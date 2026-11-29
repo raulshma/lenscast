@@ -11,11 +11,12 @@
 // controls with no ::after, self-clipping truncation hints on
 // non-interactive text, and the status-strip chips. A new exception is a
 // human decision — add it here with its reason, not silently in a component.
-import { readdirSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parse } from '@babel/parser'
 import { describe, expect, it } from 'vitest'
+import { walkSource } from '../../testing/sourceWalk'
 
 const NEXT_ROOT = dirname(fileURLToPath(import.meta.url))
 
@@ -71,14 +72,6 @@ const DOCUMENTED_NATIVE_TITLES: Record<string, { count: number; why: string }> =
   },
 }
 
-function* walkTsx(dir: string): Generator<string> {
-  for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-    const path = join(dir, entry.name)
-    if (entry.isDirectory()) yield* walkTsx(path)
-    else if (entry.name.endsWith('.tsx') && !entry.name.endsWith('.test.tsx')) yield path
-  }
-}
-
 interface BabelNode {
   type?: string
   name?: unknown
@@ -120,7 +113,7 @@ function intrinsicNativeTitles(source: string): { line: number; tag: string }[] 
 describe('beta UI tooltip dialect (no native titles)', () => {
   it('plain elements carry no native title outside the documented exceptions', () => {
     const offenders: string[] = []
-    for (const file of walkTsx(NEXT_ROOT)) {
+    for (const file of walkSource(NEXT_ROOT, ['.tsx'])) {
       const rel = relative(NEXT_ROOT, file)
       if (DOCUMENTED_NATIVE_TITLES[rel] !== undefined) continue
       for (const hit of intrinsicNativeTitles(readFileSync(file, 'utf8'))) {

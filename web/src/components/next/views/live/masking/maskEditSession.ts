@@ -19,6 +19,7 @@ import {
   type ZoneRect,
 } from '../../../../../lib/maskingZonePolicy'
 import { endMaskEdit, maskEditFocusZoneId } from '../../../../../lib/maskEditStore'
+import { newId } from '../../../../../lib/ids'
 import type { NextState } from '../../../NextState'
 import { pushToast } from '../../../ui/toast'
 
@@ -131,20 +132,14 @@ export interface MaskEditSession {
   dispose(): void
 }
 
-// randomUUID exists only in secure contexts, and the dashboard is routinely
-// opened over plain HTTP on a LAN — the same fallback the Privacy Masking
-// panel's Add Zone uses.
-function newZoneId(): string {
-  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID()
-  return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`
-}
-
 // A drawn zone starts as the panel's Add Zone makes one, and as the device's
 // own default: an enabled blackout with the standard pixel size and blur
-// radius, ready for whichever type the inspector then picks.
+// radius, ready for whichever type the inspector then picks. The id comes
+// from lib/ids — the browser's UUID mint is secure-context-only and the
+// dashboard is routinely opened over plain HTTP on a LAN.
 function createZone(rect: ZoneRect): MaskingZone {
   return {
-    id: newZoneId(),
+    id: newId(),
     label: '',
     enabled: true,
     type: 'BLACKOUT',

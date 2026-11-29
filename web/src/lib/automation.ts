@@ -20,6 +20,7 @@ import type {
 } from '../types'
 import { API_DEFAULTS } from '../api/defaults'
 import { isDayArmed } from '../armDays'
+import { newId } from './ids'
 import automationFixture from '../../contract/automation.json'
 
 /**
@@ -816,14 +817,15 @@ export function lastFiredLabel(lastFiredAtMs: number, nowMs: number): Automation
 
 // ── rule-list transforms ──
 
-/** A fresh fire-journal UUID (crypto.randomUUID, with a fallback for non-secure contexts). */
+/**
+ * A fresh fire-journal key for a duplicated rule — minted through the shared
+ * lib/ids helper (the browser's UUID mint is secure-context-only and the
+ * dashboard is routinely opened over plain HTTP). Always carries the rule-
+ * prefix: the journal keys off the id verbatim, so only freshness matters,
+ * not shape.
+ */
 export function newRuleId(): string {
-  try {
-    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID()
-  } catch {
-    // Non-secure context: fall through to the hand-rolled id.
-  }
-  return `rule-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+  return `rule-${newId()}`
 }
 
 /**

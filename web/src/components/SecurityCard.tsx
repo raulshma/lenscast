@@ -7,6 +7,7 @@ import ToggleRow from './ToggleRow'
 import { downloadDetectionModel, sendTestAlert, setSiren, setTorch } from '../api/client'
 import { automationDayLabelKey } from '../lib/automation'
 import { t } from '../lib/i18n'
+import { newId } from '../lib/ids'
 
 interface Props {
   settings: () => AllSettings | null
@@ -178,7 +179,7 @@ export default function SecurityCard(props: Props) {
   function addZone() {
     const current = zones()
     const next: MotionZone = {
-      id: crypto.randomUUID(),
+      id: newId(),
       label: t('security.zone', { n: current.length + 1 }),
       enabled: true,
       x: 0.1 + 0.05 * (current.length % 4),

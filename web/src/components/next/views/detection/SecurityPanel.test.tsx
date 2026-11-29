@@ -4,10 +4,14 @@ import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
 import settingsFixture from '../../../../../contract/settings.json'
 import { en } from '../../../../i18n/en'
 import type { AllSettings, DeviceStatus } from '../../../../types'
+import { describeAddZoneOverInsecureOrigin } from '../../../../testing/addZone'
 import { InspectorSectionContext } from '../../ui/SettingItem'
 import SecurityPanel from './SecurityPanel'
 
-afterEach(() => cleanup())
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
 
 function settings(): AllSettings {
   return {
@@ -65,3 +69,13 @@ describe('SecurityPanel inspector bindings', () => {
     expect(screen.queryByRole('slider', { name: en['security.sensitivity'] })).toBeNull()
   })
 })
+
+// The issue-#28 regression (Add zone over plain http) is stated once for both
+// Detection surfaces in testing/addZone; this file wires it to the beta panel.
+describeAddZoneOverInsecureOrigin('SecurityPanel', (props) =>
+  render(() => (
+    <InspectorSectionContext.Provider value={{ hiddenItems: () => [], readOnly: () => false }}>
+      <SecurityPanel {...props} />
+    </InspectorSectionContext.Provider>
+  )),
+)

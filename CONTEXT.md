@@ -886,6 +886,37 @@ audit trail), SystemPanel (the /api/system triage view), and ConfigBackupCard
 (the settings export/import pair) — are one-card clients of the same client
 API surface.
 
+### Web Id Mint
+**`web/src/lib/ids.ts`** — the one client-side id mint (`newId()`): the
+engine's UUID (`crypto.randomUUID`) when the origin allows it, otherwise a
+hand-rolled non-empty token — because the browser exposes the UUID mint only
+in secure contexts and the dashboard is routinely opened over plain HTTP on
+a LAN, where a bare call throws before the entity is ever created (issue
+#28: both Detection Add zone buttons died this way and the phone kept
+`motionZones: []`). Every id the dashboard creates — detection zones,
+privacy masks, duplicated automation rules, multi-cam tiles, inspector
+placements and presets — goes through it (prefixed consumers wrap it:
+`rule-${newId()}`, `cam-${newId()}`, `mintedId(prefix)` in
+inspectorLayout.ts). The device treats all these ids as opaque strings — it
+mints a UUID only for a blank one — so the fallback's shape is free; it only
+has to be non-empty and unique enough within a list. The ids.test.ts source
+scan keeps the UUID-mint token in exactly one production file — it walks all
+of `web/`, the TypeScript and the files Vite ships verbatim alike — so a new
+bare call is a recorded decision, not a silent regression.
+
+### Web Test Support
+**`web/src/testing/`** — the one home for vitest support code shared
+between test files; production code never imports it, so the bundler never
+sees it (and the ids source scan exempts it, as it exempts `*.test.*`).
+`sourceWalk.ts` is the sorted file walk behind both dialect tests
+(noNativeTitle's JSX scan and the ids source scan; test files are never
+yielded — they name what those tests police). `addZone.ts` states the
+issue-#28 Add zone contract once for both Detection surfaces
+(`describeAddZoneOverInsecureOrigin`): the classic `SecurityCard` and the
+beta `SecurityPanel` speak it identically, so each test file supplies only
+its JSX wiring and owns the jsdom docblock and the afterEach that cleans
+up and unstubs the global.
+
 ### Touched-Key Camera Save
 **`web/src/lib/touchedPatch.ts`** — the client half of issue #25's
 touched-fields camera save: `createPendingPatch` is the staged patch behind

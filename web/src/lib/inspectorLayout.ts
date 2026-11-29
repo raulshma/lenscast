@@ -4,6 +4,7 @@ import type {
   WebUiLayoutPresetDto,
   WebUiSectionPlacementDto,
 } from '../types'
+import { newId } from './ids'
 
 export type {
   WebUiColumnDto,
@@ -117,9 +118,9 @@ function stringList(value: unknown): string[] {
   return result
 }
 
-function newId(prefix: string): string {
-  const uuid = globalThis.crypto?.randomUUID?.()
-  return `${prefix}_${uuid ?? `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`}`
+/** Minted placement/preset ids go through the shared lib/ids helper; the prefix keeps the layout ids self-describing. */
+function mintedId(prefix: string): string {
+  return `${prefix}_${newId()}`
 }
 
 function uniqueId(value: unknown, used: Set<string>, prefix: string): string {
@@ -128,8 +129,8 @@ function uniqueId(value: unknown, used: Set<string>, prefix: string): string {
     used.add(candidate)
     return candidate
   }
-  let minted = newId(prefix)
-  while (used.has(minted)) minted = newId(prefix)
+  let minted = mintedId(prefix)
+  while (used.has(minted)) minted = mintedId(prefix)
   used.add(minted)
   return minted
 }
@@ -291,7 +292,7 @@ export function addBuiltinSection(layout: WebUiLayoutDto, sectionId: string): We
 export function addCustomSection(layout: WebUiLayoutDto, title: string, itemIds: string[]): WebUiLayoutDto {
   const customTitle = text(title, INSPECTOR_LAYOUT_LIMITS.maxTitleLength)
   if (!customTitle || layout.sections.length >= INSPECTOR_LAYOUT_LIMITS.maxSections) return layout
-  const id = newId('custom')
+  const id = mintedId('custom')
   return {
     ...layout,
     sections: [...layout.sections, {
@@ -388,7 +389,7 @@ export function applyPreset(layout: WebUiLayoutDto, presetId: string): WebUiLayo
 export function saveCustomPreset(layout: WebUiLayoutDto, name: string): WebUiLayoutDto {
   const presetName = text(name, INSPECTOR_LAYOUT_LIMITS.maxPresetNameLength)
   if (!presetName || layout.presets.length >= INSPECTOR_LAYOUT_LIMITS.maxCustomPresets) return layout
-  const id = newId('preset')
+  const id = mintedId('preset')
   return {
     ...layout,
     activePresetId: id,

@@ -3,6 +3,7 @@ import SettingsCard from './SettingsCard'
 import type { MaskingType, MaskingZone, StreamingSettings } from '../types'
 import { MASKING_TYPE_LABELS } from '../types'
 import { t } from '../lib/i18n'
+import { newId } from '../lib/ids'
 
 /** Wire value → i18n key for the masking-type options. */
 const MASK_KEYS: Record<MaskingType, string> = {
@@ -16,13 +17,9 @@ interface Props {
   onUpdate: (patch: Partial<StreamingSettings>) => void
 }
 
-function generateId(): string {
-  return crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`
-}
-
 function createDefaultZone(): MaskingZone {
   return {
-    id: generateId(),
+    id: newId(),
     label: '',
     enabled: true,
     type: 'BLACKOUT',

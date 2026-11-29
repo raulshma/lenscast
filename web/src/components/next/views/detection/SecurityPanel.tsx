@@ -5,6 +5,7 @@ import { isDayArmed, toggleArmDayMask } from '../../../../armDays'
 import { downloadDetectionModel, sendTestAlert, setSiren, setTorch } from '../../../../api/client'
 import { automationDayLabelKey, dayListLabel, isEveryDayMask } from '../../../../lib/automation'
 import { t } from '../../../../lib/i18n'
+import { newId } from '../../../../lib/ids'
 import { Panel, ToggleField, SliderField, FieldRow, TextInput, Button, Empty } from '../../ui'
 import { SettingItem, useInspectorSection } from '../../ui/SettingItem'
 
@@ -190,7 +191,7 @@ export default function SecurityPanel(props: Props) {
     if (readOnly()) return
     const current = zones()
     const next: MotionZone = {
-      id: crypto.randomUUID(),
+      id: newId(),
       label: t('security.zone', { n: current.length + 1 }),
       enabled: true,
       x: 0.1 + 0.05 * (current.length % 4),

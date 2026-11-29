@@ -13,6 +13,7 @@ import {
   withMode,
 } from '../../../../../lib/multicamStorage'
 import { SNAPSHOT_PATH, tileBadgeKind, tileRung } from '../../../../../lib/tileRung'
+import { newId } from '../../../../../lib/ids'
 import { t, tCount } from '../../../../../lib/i18n'
 import { Panel, FieldRow, TextInput, Button } from '../../../ui'
 import { SettingItem, useInspectorSection } from '../../../ui/SettingItem'
@@ -36,12 +37,6 @@ type CaptureStatus = 'sending' | 'sent' | 'failed'
 
 /** The snapshot auto-refresh choices, in seconds (the 5 s rung notes "default"). */
 const REFRESH_CHOICES = [2000, 5000, 10000, 30000]
-
-function makeId(): string {
-  return typeof crypto !== 'undefined' && 'randomUUID' in crypto
-    ? crypto.randomUUID()
-    : `cam-${Date.now()}-${Math.random().toString(36).slice(2)}`
-}
 
 function loadCameras(): SavedCamera[] {
   try {
@@ -505,7 +500,7 @@ export default function MultiCamPanel() {
     setFormError('')
     update((current) => [
       ...current,
-      { id: makeId(), name: name().trim() || hostLabel(normalized), baseUrl: normalized },
+      { id: `cam-${newId()}`, name: name().trim() || hostLabel(normalized), baseUrl: normalized },
     ])
     setName('')
     setUrl('')
