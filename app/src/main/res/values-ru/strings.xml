@@ -113,6 +113,9 @@
     <string name="capture_flash_mode">Режим вспышки</string>
     <string name="capture_stop_interval">Остановить интервал</string>
     <string name="capture_start_interval">Запустить интервал</string>
+    <string name="capture_interval_running">Идёт интервальная съёмка</string>
+    <string name="capture_interval_stopped">Интервальная съёмка остановлена</string>
+    <string name="capture_interval_unknown">Статус интервальной съёмки неизвестен</string>
     <string name="capture_assembling">Сборка…</string>
     <string name="capture_assemble_timelapse">Собрать таймлапс (последние 100 фото)</string>
     <string name="capture_auto_timelapse">Автотаймлапс по завершении</string>
@@ -196,6 +199,7 @@
     <string name="gallery_search_hint">Поиск по имени файла</string>
     <string name="gallery_search_clear_cd">Очистить поиск</string>
     <string name="gallery_favorite_cd">Добавить в избранное</string>
+    <string name="gallery_favorited_cd">В избранном</string>
     <string name="gallery_unfavorite_cd">Убрать из избранного</string>
     <string name="gallery_undo">Отменить</string>
     <string name="gallery_empty_none_title">Медиафайлов пока нет</string>
@@ -374,6 +378,8 @@
     <string name="settings_disable_battery_opt">Отключить оптимизацию батареи</string>
     <string name="settings_disable_battery_opt_description">Не даёт системе останавливать приложение в фоне</string>
     <string name="settings_resume_on_boot">Возобновлять трансляции после перезагрузки</string>
+    <string name="settings_fsi_camera_resume">Запрос возобновления камеры</string>
+    <string name="settings_fsi_camera_resume_description">Если после сбоя или перезагрузки сервер остался работать без камеры, один раз кратко включает экран, чтобы вернуть камеру и возобновить трансляцию, которую вы оставили работать. Опция подключается вручную: она включает дисплей.</string>
 
     <string name="settings_keep_awake">Не давать устройству засыпать</string>
     <string name="settings_keep_awake_description">Держит CPU активной, пока приложение работает, поэтому правила автоматизации срабатывают по расписанию даже при заблокированном экране. Расходует больше батареи; при выходе из приложения удержание снимается. Глубокий Doze (без зарядки и в покое) всё же может приостановить его — сочетайте с отключением оптимизации батареи выше.</string>
@@ -382,6 +388,8 @@
     <string name="settings_rtsp_port">Порт RTSP</string>
     <string name="settings_rtsp_port_invalid">Введите порт от %1$d до %2$d</string>
     <string name="settings_rtsp_input_format">Формат входных данных кодировщика RTSP</string>
+    <string name="settings_rtsp_basic_auth">Совместимость с Basic-аутентификацией RTSP</string>
+    <string name="settings_rtsp_basic_auth_description">Объявлять Basic-аутентификацию вместо Digest для проигрывателей, которые не могут завершить рукопожатие Digest (например, tinyCam). Digest по-прежнему принимается.</string>
     <string name="settings_section_rtmp">RTMP-публикация</string>
     <string name="settings_enable_rtmp">Включить RTMP-публикацию</string>
     <string name="settings_rtmp_push_url">URL публикации</string>
@@ -841,12 +849,210 @@
     <string name="automation_condition_desc_recording">Только пока запись идёт (или не идёт)</string>
     <string name="automation_condition_desc_thermal">Только при наличии (или отсутствии) троттлинга</string>
     <string name="automation_condition_desc_motion_detection">Только при включённом (или выключенном) обнаружении движения</string>
+    <string name="lock_bypass_title">Запуск камеры</string>
+    <string name="lock_bypass_message">LensCast будит камеру для трансляции, запущенной удалённо</string>
 
+    <!-- ── FSI camera resume (blueprint P1 item 11): the post-death prompt ── -->
+    <string name="fsi_resume_channel_name">Возобновление камеры</string>
+    <string name="fsi_resume_channel_description">Предлагает вернуть камеру, если приложение перезапустилось само</string>
+    <string name="fsi_resume_title">Возобновить трансляцию с камеры?</string>
+    <string name="fsi_resume_message">Нажмите, чтобы вернуть камеру после перезапуска — оставленная трансляция ждёт</string>
+
+    <!-- ── Companion mode ── -->
+    <string name="companion_nav_devices_cd">Устройства — просмотр и управление сопряжёнными камерами LensCast</string>
+
+    <!-- Roster -->
+    <string name="companion_title">Устройства</string>
+    <string name="companion_empty">Сопряжённых устройств пока нет.\nНайдите камеру в этой сети или добавьте её вручную, чтобы начать.</string>
+    <string name="companion_add">Добавить устройство</string>
+    <string name="companion_add_cd">Добавить устройство</string>
+    <string name="companion_remove">Удалить</string>
+    <string name="companion_remove_confirm">Удалить %1$s из ваших устройств? Сохранённые учётные данные для него тоже будут удалены.</string>
+    <string name="companion_last_seen">Последний раз в сети %1$s</string>
+
+    <!-- Device screen tabs -->
+
+    <!-- Connection states -->
+    <string name="companion_connecting">Подключение…</string>
+    <string name="companion_connected">Подключено</string>
+    <string name="companion_reconnecting">Переподключение…</string>
+    <string name="companion_offline">Не в сети</string>
+    <string name="companion_auth_failed">Ошибка входа</string>
+
+    <!-- Pairing sheet -->
+    <string name="companion_scan_qr_cd">Сканировать QR-код</string>
+    <string name="companion_scan_qr_hint">Наведите камеру на QR-код подключения, показанный на устройстве LensCast</string>
+    <string name="companion_discover_mdns">Найти в сети</string>
+    <string name="companion_discover_scanning">Поиск…</string>
+    <string name="companion_discover_empty">Устройства LensCast в этой сети не найдены</string>
+    <string name="companion_manual">Добавить вручную</string>
+    <string name="companion_name">Название</string>
+    <string name="companion_host">Хост</string>
+    <string name="companion_host_paste_hint">Или вставьте ссылку для сопряжения камеры (http://host:port)</string>
+    <string name="companion_host_invalid">Недопустимый адрес камеры</string>
+    <string name="companion_port">Порт</string>
+    <string name="companion_port_invalid">Порт должен быть от 1 до 65535</string>
+    <string name="companion_use_tls">Использовать HTTPS</string>
+    <string name="companion_tls_fingerprint">Отпечаток сертификата (SHA-256)</string>
+    <string name="companion_tofu_warning">Этот сертификат самоподписанный. Сверьте отпечаток с показанным на экране подключения камеры, прежде чем доверять этому устройству.</string>
+    <string name="companion_token">API-токен</string>
+    <string name="companion_username">Имя пользователя</string>
+    <string name="companion_password">Пароль</string>
+    <string name="companion_auth_kind_token">API-токен</string>
+    <string name="companion_auth_kind_basic">Имя пользователя и пароль</string>
+    <string name="companion_role_admin">Администратор</string>
+    <string name="companion_role_viewer">Зритель</string>
+    <string name="companion_test">Проверить соединение</string>
+    <string name="companion_testing">Проверка…</string>
+    <string name="companion_test_ok">Подключено как %1$s</string>
+    <string name="companion_test_failed">Не удалось подключиться: %1$s</string>
+    <string name="companion_save">Сохранить</string>
+
+    <!-- Live tab: video ladder, controls, clients -->
+    <string name="companion_rung_whep">WebRTC</string>
+    <string name="companion_rung_hls">HLS</string>
+    <string name="companion_rung_mjpeg">MJPEG</string>
+    <string name="companion_rung_connecting">Подключение…</string>
+    <string name="companion_rung_failed">Поток недоступен</string>
+    <string name="companion_cycle_rung_cd">Переключить транспорт потока</string>
+    <string name="companion_listen_audio">Слушать</string>
+    <string name="companion_stop_audio">Остановить прослушивание</string>
+    <string name="companion_talkback_start">Говорить</string>
+    <string name="companion_talkback_stop">Прекратить говорить</string>
+    <!-- unused: reserved for phase 2 tap-to-focus (web console's focus quick-selects) -->
+    <string name="companion_clients_title">Подключённые клиенты</string>
+    <string name="companion_clients_empty">Нет подключённых клиентов</string>
+    <string name="companion_kick_cd">Отключить клиента %1$s</string>
+    <!-- unused: reserved for phase 2 fullscreen (web console's fullscreen preview) -->
+    <string name="companion_pip_cd">Картинка в картинке</string>
+
+    <!-- Events tab -->
+    <!-- unused: reserved for phase 2 event filters (web console's events.filter.*) -->
+    <!-- unused: reserved for phase 2 event filters (web console's events.filter.*) -->
+    <!-- unused: reserved for phase 2 event filters (web console's events.filter.*) -->
+    <!-- unused: reserved for phase 2 event filters (web console's events.filter.*) -->
+    <!-- unused: reserved for phase 2 stats card header (web console's stats card) -->
+    <!-- unused: reserved for phase 2 all-time stats window (web console's stats card) -->
+    <!-- unused: reserved for phase 2 event snapshots (web console's event snapshot view) -->
+    <!-- unused: reserved for phase 2 event clips (web console's events.viewClip) -->
+
+    <!-- Media tab -->
+    <!-- unused: reserved for phase 2 file downloads (web console's gallery.download) -->
+    <!-- unused: reserved for phase 2 day-grouped gallery timeline (web console's gallery.today) -->
+    <!-- unused: reserved for phase 2 gallery file-name search (web console's gallery.searchPlaceholder) -->
+    <!-- unused: reserved for phase 2 gallery load-more (web console's gallery.loadMore) -->
+
+    <!-- System tab -->
+
+    <!-- Device screen shell (per-device tabs) -->
+    <string name="companion_conn_idle">Ожидание</string>
+
+    <!-- Roster chrome (devices screen) -->
+    <string name="companion_refresh_cd">Обновить состояние устройства</string>
+    <string name="companion_capture_all_cd">Сделать фото на каждом устройстве в сети</string>
+    <string name="companion_capture_all_ok">Фото сделано на %1$s</string>
+    <string name="companion_capture_all_failed">Не удалось сделать снимок на %1$s</string>
+    <string name="companion_device_options_cd">Другие параметры для %1$s</string>
+    <string name="companion_cancel">Отмена</string>
+    <string name="companion_device_removed">Устройство %1$s удалено</string>
+    <string name="companion_tls_pinned">Сертификат закреплён</string>
+    <string name="companion_tls_tofu">Доверие при первом использовании</string>
+    <string name="companion_role_unknown">Роль неизвестна</string>
+
+    <!-- Pairing sheet: probe chain + scan pane -->
+    <string name="companion_pair_camera_rationale">LensCast нужен доступ к камере, чтобы отсканировать QR-код сопряжения.</string>
+    <string name="companion_qr_invalid">Это не код сопряжения LensCast</string>
+    <string name="companion_discover_pick_cd">Использовать это устройство</string>
+    <string name="companion_tls_fingerprint_hint">Оставьте пустым, чтобы подтвердить сертификат при сопряжении (доверие при первом использовании)</string>
+    <string name="companion_tofu_title">Доверять этому устройству?</string>
+    <string name="companion_tofu_confirm">Доверять устройству</string>
+    <string name="companion_pair_step_tls">Проверка сертификата…</string>
+    <string name="companion_pair_step_auth">Проверка входа…</string>
+    <string name="companion_pair_step_signin">Выполняется вход…</string>
+    <string name="companion_pair_invalid_input">Укажите хост и порт от 1 до 65535</string>
+    <string name="companion_pair_no_credentials">Введите учётные данные этого устройства</string>
+    <string name="companion_pair_error_network">Устройство недоступно</string>
+    <string name="companion_pair_error_login">Не удалось войти — проверьте имя пользователя и пароль</string>
+    <string name="companion_pair_error_auth">Для этого устройства требуется вход</string>
+    <string name="companion_pair_error_pin">Отпечаток сертификата не совпадает — идентичность устройства изменилась</string>
+    <string name="companion_pair_error_tls">Не удалось прочитать сертификат устройства</string>
+    <string name="companion_pair_error_tofu_declined">Сопряжение отменено — сертификат не был признан доверенным</string>
+    <string name="companion_pair_error_request">Устройство ответило ошибкой</string>
+
+    <!-- System tab: device info card -->
+    <string name="companion_system_info_title">Устройство</string>
+    <string name="companion_system_info_app_version">Версия приложения</string>
+    <string name="companion_system_info_model">Модель</string>
+    <string name="companion_system_info_android">Android</string>
+    <string name="companion_system_info_uptime">Время работы</string>
+    <string name="companion_system_info_battery">Батарея</string>
+    <string name="companion_system_info_battery_percent">%1$d%%</string>
+    <string name="companion_system_info_battery_charging">заряжается</string>
+    <string name="companion_system_info_storage">Хранилище</string>
+    <string name="companion_system_info_storage_used_of">Использовано %1$s из %2$s</string>
+    <string name="companion_system_info_lenses">Объективы</string>
+    <string name="companion_system_info_lens_active">Активный</string>
+    <string name="companion_system_info_unavailable">Сведения об устройстве недоступны</string>
+
+    <!-- System tab: settings editor -->
+    <string name="companion_system_settings_read_only">Сеанс зрителя — настройки доступны только для чтения</string>
+    <string name="companion_system_settings_dirty_save">Сохранить</string>
+
+    <!-- System tab: web sessions card -->
+
+    <!-- System tab: audit card -->
+    <string name="companion_system_audit_title">Журнал аудита</string>
+    <string name="companion_system_audit_empty">Аудируемых действий пока нет</string>
+    <string name="companion_system_audit_load_more">Показать ещё</string>
+    <string name="companion_system_audit_loading">Загрузка…</string>
+    <string name="companion_system_audit_unavailable">Журнал аудита недоступен</string>
+
+    <!-- System tab: shell states + snackbars -->
+
+    <!-- Settings screens (P6): the remote App-settings screen\'s folded diagnostics section.
+         Reuses the System tab\'s info/audit/clients/kick copy single-homed above. -->
+    <string name="settings_diagnostics_title">Диагностика</string>
+    <string name="settings_diagnostics_maintenance_title">Обслуживание</string>
+    <string name="settings_diagnostics_restart_soft">Мягкий перезапуск</string>
+    <string name="settings_diagnostics_restart_full">Перезапустить приложение</string>
+    <string name="settings_diagnostics_reset_camera">Сбросить камеру</string>
     <string name="settings_diagnostics_soft_restart_confirm_title">Выполнить мягкий перезапуск потоков?</string>
     <string name="settings_diagnostics_soft_restart_confirm_body">Перезапускает потоки и камеру без закрытия приложения, сохраняя доступ к камере.</string>
+    <string name="settings_diagnostics_restart_confirm_title">Перезапустить приложение на устройстве?</string>
+    <string name="settings_diagnostics_restart_confirm_body">Закрывает и заново запускает приложение в фоне. На Android 11+ сервер вернётся, но доступ к камере останется заблокированным политикой ОС, пока приложение не откроют на устройстве.</string>
+    <string name="settings_diagnostics_reset_confirm_title">Сбросить камеру устройства?</string>
+    <string name="settings_diagnostics_reset_confirm_body">Конвейер камеры переподключается; незавершённый снимок будет потерян.</string>
     <string name="settings_diagnostics_soft_restart_sent">Запрошен мягкий перезапуск — потоки перезапускаются</string>
+    <string name="settings_diagnostics_restart_sent">Перезапуск — сервер вернётся автоматически; откройте приложение на устройстве, если доступ к камере запрещён</string>
     <string name="settings_diagnostics_restart_denied_exact_alarm">Перезапуск отклонён: выдайте LensCast разрешение «Будильники и напоминания» в настройках приложения на устройстве или используйте мягкий перезапуск.</string>
     <string name="settings_diagnostics_restart_failed">Устройство отклонило перезапуск.</string>
     <string name="settings_diagnostics_exact_alarm_note">«Перезапустить приложение» требует разрешения «Будильники и напоминания»; «Мягкий перезапуск» работает без него.</string>
+    <string name="settings_diagnostics_reset_sent">Запрошен сброс камеры</string>
     <string name="settings_diagnostics_reset_failed">Устройство отклонило сброс камеры.</string>
+    <string name="settings_diagnostics_export">Экспортировать настройки</string>
+    <string name="settings_diagnostics_import">Импортировать настройки</string>
+    <string name="settings_diagnostics_export_done">Настройки экспортированы</string>
+    <string name="settings_diagnostics_export_failed">Ошибка экспорта — не удалось получить или сохранить документ настроек</string>
+    <string name="settings_diagnostics_import_done">Настройки импортированы</string>
+    <string name="settings_diagnostics_import_failed">Ошибка импорта — файл не является экспортом настроек</string>
+    <string name="settings_diagnostics_backup_note">Экспорт содержит весь документ настроек устройства; учётные данные, доступные только на запись, остаются пустыми и при импорте не меняются.</string>
+
+    <!-- Events tab (wave 3): live chip, refresh, clear-all, test-fire, relative ages -->
+    <string name="companion_events_clear_confirm_title">Очистить журнал событий?</string>
+    <string name="companion_events_clear_confirm_body">Все события детекции, сохранённые на устройстве, будут удалены безвозвратно.</string>
+    <string name="companion_events_clear_confirm_action">Очистить</string>
+
+    <!-- Media tab (wave 3): filter chips, viewer, delete/share, recordings, interval capture -->
+    <string name="companion_media_delete_confirm_single">Удалить %1$s с устройства? Это действие нельзя отменить.</string>
+    <string name="companion_media_delete_confirm_batch">Удалить %1$d снимков с устройства? Это действие нельзя отменить.</string>
+
+    <!-- Live tab (wave 3): verdict snackbars, kick dialog, client kinds, recording elapsed -->
+    <string name="companion_live_forbidden">Права зрителя — камера отклонила эту команду</string>
+    <string name="companion_live_control_auth">Требуется вход — проверьте учётные данные этого устройства</string>
+    <string name="companion_live_control_failed">Камера отклонила эту команду</string>
+    <string name="companion_live_kick_confirm_body">Отключить %1$s от потока камеры?</string>
+    <string name="companion_live_kick_yes">Отключить</string>
+    <string name="companion_live_audio_failed">Не удалось включить звук в прямом эфире</string>
+    <string name="companion_live_talkback_failed">Не удалось установить двустороннюю связь</string>
+    <string name="companion_live_talkback_needs_login">Для двусторонней связи нужен выполненный вход — сопрягите это устройство с именем пользователя и паролем, чтобы говорить</string>
 </resources>

@@ -105,6 +105,9 @@
     <string name="capture_flash_mode">闪光灯模式</string>
     <string name="capture_stop_interval">停止间隔拍摄</string>
     <string name="capture_start_interval">开始间隔拍摄</string>
+    <string name="capture_interval_running">间隔拍摄进行中</string>
+    <string name="capture_interval_stopped">间隔拍摄已停止</string>
+    <string name="capture_interval_unknown">间隔拍摄状态未知</string>
     <string name="capture_assembling">正在合成…</string>
     <string name="capture_assemble_timelapse">合成延时摄影（最近 100 张照片）</string>
     <string name="capture_auto_timelapse">完成后自动合成延时摄影</string>
@@ -182,6 +185,7 @@
     <string name="gallery_search_hint">按文件名搜索</string>
     <string name="gallery_search_clear_cd">清除搜索</string>
     <string name="gallery_favorite_cd">标记为收藏</string>
+    <string name="gallery_favorited_cd">已收藏</string>
     <string name="gallery_unfavorite_cd">取消收藏</string>
     <string name="gallery_undo">撤销</string>
     <string name="gallery_empty_none_title">暂无媒体文件</string>
@@ -351,6 +355,8 @@
     <string name="settings_disable_battery_opt">禁用电池优化</string>
     <string name="settings_disable_battery_opt_description">防止系统在后台停止应用</string>
     <string name="settings_resume_on_boot">开机后恢复直播</string>
+    <string name="settings_fsi_camera_resume">相机恢复提示</string>
+    <string name="settings_fsi_camera_resume_description">当崩溃或重启导致服务器在没有相机的情况下继续运行时，短暂点亮屏幕一次，以恢复相机并继续您留下的推流。需手动开启：它会点亮显示屏。</string>
 
     <string name="settings_keep_awake">保持设备唤醒</string>
     <string name="settings_keep_awake_description">应用运行期间保持 CPU 唤醒，即使屏幕锁定，自动化规则也会准时触发。耗电较多；退出应用后即释放。深度休眠（未充电且静止）仍可能将其挂起——请配合上方的电池优化豁免一起使用。</string>
@@ -359,6 +365,8 @@
     <string name="settings_rtsp_port">RTSP 端口</string>
     <string name="settings_rtsp_port_invalid">请输入 %1$d 到 %2$d 之间的端口</string>
     <string name="settings_rtsp_input_format">RTSP 编码器输入格式</string>
+    <string name="settings_rtsp_basic_auth">RTSP Basic Auth 兼容性</string>
+    <string name="settings_rtsp_basic_auth_description">为无法完成 Digest 握手的播放器（例如 tinyCam）通告 Basic 认证而非 Digest。Digest 认证仍可使用。</string>
     <string name="settings_section_rtmp">RTMP 推流</string>
     <string name="settings_enable_rtmp">启用 RTMP 推流</string>
     <string name="settings_rtmp_push_url">推流 URL</string>
@@ -817,6 +825,186 @@
     <string name="automation_condition_desc_recording">仅在录制(或未)进行时</string>
     <string name="automation_condition_desc_thermal">仅在设备降频(或未降频)时</string>
     <string name="automation_condition_desc_motion_detection">仅在移动检测开启(或关闭)时</string>
+    <string name="lock_bypass_title">正在启动相机</string>
+    <string name="lock_bypass_message">LensCast 正在为远程启动的推流唤醒相机</string>
+
+    <!-- ── FSI camera resume (blueprint P1 item 11): the post-death prompt ── -->
+    <string name="fsi_resume_channel_name">相机恢复</string>
+    <string name="fsi_resume_channel_description">应用自行重启后，提示将相机恢复运行</string>
+    <string name="fsi_resume_title">恢复相机推流？</string>
+    <string name="fsi_resume_message">点按即可在重启后唤醒相机 — 您之前开启的推流仍在等待</string>
+
+    <!-- ── Companion mode ── -->
+    <string name="companion_nav_devices_cd">设备 — 查看和控制已配对的 LensCast 相机</string>
+
+    <!-- Roster -->
+    <string name="companion_title">设备</string>
+    <string name="companion_empty">尚无已配对设备。\n在此网络上发现相机，或手动添加一台以开始使用。</string>
+    <string name="companion_add">添加设备</string>
+    <string name="companion_add_cd">添加设备</string>
+    <string name="companion_remove">移除</string>
+    <string name="companion_remove_confirm">要从您的设备中移除 %1$s 吗？其存储的凭据也将一并删除。</string>
+    <string name="companion_last_seen">最后在线：%1$s</string>
+
+    <!-- Device screen tabs -->
+
+    <!-- Connection states -->
+    <string name="companion_connecting">连接中…</string>
+    <string name="companion_connected">已连接</string>
+    <string name="companion_reconnecting">正在重新连接…</string>
+    <string name="companion_offline">离线</string>
+    <string name="companion_auth_failed">登录失败</string>
+
+    <!-- Pairing sheet -->
+    <string name="companion_scan_qr_cd">扫描二维码</string>
+    <string name="companion_scan_qr_hint">将相机对准 LensCast 设备上显示的连接二维码</string>
+    <string name="companion_discover_mdns">在网络上发现</string>
+    <string name="companion_discover_scanning">正在扫描…</string>
+    <string name="companion_discover_empty">在此网络上未发现 LensCast 设备</string>
+    <string name="companion_manual">手动添加</string>
+    <string name="companion_name">名称</string>
+    <string name="companion_host">主机</string>
+    <string name="companion_host_paste_hint">或粘贴相机的配对链接 (http://host:port)</string>
+    <string name="companion_host_invalid">不是有效的相机地址</string>
+    <string name="companion_port">端口</string>
+    <string name="companion_port_invalid">端口必须在 1-65535 之间</string>
+    <string name="companion_use_tls">使用 HTTPS</string>
+    <string name="companion_tls_fingerprint">证书指纹 (SHA-256)</string>
+    <string name="companion_tofu_warning">此证书为自签名证书。请将其指纹与相机连接界面上显示的指纹比对，确认无误后再信任此设备。</string>
+    <string name="companion_token">API 令牌</string>
+    <string name="companion_username">用户名</string>
+    <string name="companion_password">密码</string>
+    <string name="companion_auth_kind_token">API 令牌</string>
+    <string name="companion_auth_kind_basic">用户名和密码</string>
+    <string name="companion_role_admin">管理员</string>
+    <string name="companion_role_viewer">观看者</string>
+    <string name="companion_test">测试连接</string>
+    <string name="companion_testing">正在测试…</string>
+    <string name="companion_test_ok">已以 %1$s 身份连接</string>
+    <string name="companion_test_failed">连接失败：%1$s</string>
+    <string name="companion_save">保存</string>
+
+    <!-- Live tab: video ladder, controls, clients -->
+    <string name="companion_rung_whep">WebRTC</string>
+    <string name="companion_rung_hls">HLS</string>
+    <string name="companion_rung_mjpeg">MJPEG</string>
+    <string name="companion_rung_connecting">连接中…</string>
+    <string name="companion_rung_failed">视频流不可用</string>
+    <string name="companion_cycle_rung_cd">切换推流传输方式</string>
+    <string name="companion_listen_audio">收听</string>
+    <string name="companion_stop_audio">停止收听</string>
+    <string name="companion_talkback_start">对讲</string>
+    <string name="companion_talkback_stop">停止对讲</string>
+    <!-- unused: reserved for phase 2 tap-to-focus (web console's focus quick-selects) -->
+    <string name="companion_clients_title">已连接的客户端</string>
+    <string name="companion_clients_empty">没有已连接的客户端</string>
+    <string name="companion_kick_cd">断开客户端 %1$s</string>
+    <!-- unused: reserved for phase 2 fullscreen (web console's fullscreen preview) -->
+    <string name="companion_pip_cd">画中画</string>
+
+    <!-- Events tab -->
+    <!-- unused: reserved for phase 2 event filters (web console's events.filter.*) -->
+    <!-- unused: reserved for phase 2 event filters (web console's events.filter.*) -->
+    <!-- unused: reserved for phase 2 event filters (web console's events.filter.*) -->
+    <!-- unused: reserved for phase 2 event filters (web console's events.filter.*) -->
+    <!-- unused: reserved for phase 2 stats card header (web console's stats card) -->
+    <!-- unused: reserved for phase 2 all-time stats window (web console's stats card) -->
+    <!-- unused: reserved for phase 2 event snapshots (web console's event snapshot view) -->
+    <!-- unused: reserved for phase 2 event clips (web console's events.viewClip) -->
+
+    <!-- Media tab -->
+    <!-- unused: reserved for phase 2 file downloads (web console's gallery.download) -->
+    <!-- unused: reserved for phase 2 day-grouped gallery timeline (web console's gallery.today) -->
+    <!-- unused: reserved for phase 2 gallery file-name search (web console's gallery.searchPlaceholder) -->
+    <!-- unused: reserved for phase 2 gallery load-more (web console's gallery.loadMore) -->
+
+    <!-- System tab -->
+
+    <!-- Device screen shell (per-device tabs) -->
+    <string name="companion_conn_idle">空闲</string>
+
+    <!-- Roster chrome (devices screen) -->
+    <string name="companion_refresh_cd">刷新设备状态</string>
+    <string name="companion_capture_all_cd">在所有在线设备上拍摄一张照片</string>
+    <string name="companion_capture_all_ok">已在 %1$s 上拍摄照片</string>
+    <string name="companion_capture_all_failed">在 %1$s 上拍摄失败</string>
+    <string name="companion_device_options_cd">%1$s 的更多选项</string>
+    <string name="companion_cancel">取消</string>
+    <string name="companion_device_removed">已移除 %1$s</string>
+    <string name="companion_tls_pinned">证书已固定</string>
+    <string name="companion_tls_tofu">首次使用即信任</string>
+    <string name="companion_role_unknown">未知角色</string>
+
+    <!-- Pairing sheet: probe chain + scan pane -->
+    <string name="companion_pair_camera_rationale">LensCast 需要使用相机来扫描配对二维码。</string>
+    <string name="companion_qr_invalid">不是 LensCast 配对码</string>
+    <string name="companion_discover_pick_cd">使用此设备</string>
+    <string name="companion_tls_fingerprint_hint">留空即可在配对时确认证书（首次使用即信任）</string>
+    <string name="companion_tofu_title">信任此设备？</string>
+    <string name="companion_tofu_confirm">信任设备</string>
+    <string name="companion_pair_step_tls">正在检查证书…</string>
+    <string name="companion_pair_step_auth">正在检查登录…</string>
+    <string name="companion_pair_step_signin">正在登录…</string>
+    <string name="companion_pair_invalid_input">请输入主机和 1 到 65535 之间的端口</string>
+    <string name="companion_pair_no_credentials">请输入此设备的登录凭据</string>
+    <string name="companion_pair_error_network">设备无法访问</string>
+    <string name="companion_pair_error_login">登录失败 — 请检查用户名和密码</string>
+    <string name="companion_pair_error_auth">此设备需要登录</string>
+    <string name="companion_pair_error_pin">证书指纹不匹配 — 设备身份已变更</string>
+    <string name="companion_pair_error_tls">无法读取设备证书</string>
+    <string name="companion_pair_error_tofu_declined">配对已取消 — 证书未获信任</string>
+    <string name="companion_pair_error_request">设备返回了错误</string>
+
+    <!-- System tab: device info card -->
+    <string name="companion_system_info_title">设备</string>
+    <string name="companion_system_info_app_version">应用版本</string>
+    <string name="companion_system_info_model">型号</string>
+    <string name="companion_system_info_android">Android</string>
+    <string name="companion_system_info_uptime">运行时长</string>
+    <string name="companion_system_info_battery">电池</string>
+    <string name="companion_system_info_battery_percent">%1$d%%</string>
+    <string name="companion_system_info_battery_charging">充电中</string>
+    <string name="companion_system_info_storage">存储</string>
+    <string name="companion_system_info_storage_used_of">已使用 %1$s，共 %2$s</string>
+    <string name="companion_system_info_lenses">镜头</string>
+    <string name="companion_system_info_lens_active">使用中</string>
+    <string name="companion_system_info_unavailable">设备信息不可用</string>
+
+    <!-- System tab: settings editor -->
+    <string name="companion_system_settings_read_only">观看者会话 — 设置为只读</string>
+    <string name="companion_system_settings_dirty_save">保存</string>
+
+    <!-- System tab: web sessions card -->
+
+    <!-- System tab: audit card -->
+    <string name="companion_system_audit_title">审计日志</string>
+    <string name="companion_system_audit_empty">暂无已审计的操作</string>
+    <string name="companion_system_audit_load_more">加载更多</string>
+    <string name="companion_system_audit_loading">正在加载…</string>
+    <string name="companion_system_audit_unavailable">审计日志不可用</string>
+
+    <!-- System tab: shell states + snackbars -->
+
+    <!-- Settings screens (P6): the remote App-settings screen\'s folded diagnostics section.
+         Reuses the System tab\'s info/audit/clients/kick copy single-homed above. -->
+    <string name="settings_diagnostics_title">诊断</string>
+    <string name="settings_diagnostics_maintenance_title">维护</string>
+    <string name="settings_diagnostics_restart_soft">软重启</string>
+    <string name="settings_diagnostics_restart_full">重启应用</string>
+    <string name="settings_diagnostics_reset_camera">重置相机</string>
+    <string name="settings_diagnostics_restart_confirm_title">重启该设备上的应用？</string>
+    <string name="settings_diagnostics_restart_confirm_body">在后台退出并重新启动应用。在 Android 11 及更高版本上，服务器会恢复运行，但在设备上打开应用之前，系统策略仍会阻止相机访问。</string>
+    <string name="settings_diagnostics_reset_confirm_title">重置该设备上的相机？</string>
+    <string name="settings_diagnostics_reset_confirm_body">相机管线将重新绑定；进行中的拍摄会被丢弃。</string>
+    <string name="settings_diagnostics_restart_sent">正在重启 — 服务器会自动恢复；如果相机访问被拒绝，请在设备上打开应用</string>
+    <string name="settings_diagnostics_reset_sent">已请求重置相机</string>
+    <string name="settings_diagnostics_export">导出设置</string>
+    <string name="settings_diagnostics_import">导入设置</string>
+    <string name="settings_diagnostics_export_done">设置已导出</string>
+    <string name="settings_diagnostics_export_failed">导出失败 — 无法获取或保存设置文档</string>
+    <string name="settings_diagnostics_import_done">设置已导入</string>
+    <string name="settings_diagnostics_import_failed">导入失败 — 该文件不是设置导出文件</string>
+    <string name="settings_diagnostics_backup_note">导出内容包含设备的完整设置文档；只写凭据将留空，导入时保持不变。</string>
 
     <string name="settings_diagnostics_soft_restart_confirm_title">软重启推流？</string>
     <string name="settings_diagnostics_soft_restart_confirm_body">在不杀死应用的情况下就地重连推流与相机，保持相机访问权限。</string>
@@ -825,4 +1013,23 @@
     <string name="settings_diagnostics_restart_failed">设备拒绝了重启请求。</string>
     <string name="settings_diagnostics_exact_alarm_note">“重启应用”需要此设备授予“闹钟和提醒”权限；“软重启”无需该权限。</string>
     <string name="settings_diagnostics_reset_failed">设备拒绝了相机重置请求。</string>
+
+    <!-- Events tab (wave 3): live chip, refresh, clear-all, test-fire, relative ages -->
+    <string name="companion_events_clear_confirm_title">清空事件日志？</string>
+    <string name="companion_events_clear_confirm_body">设备上存储的所有检测事件都将被永久删除。</string>
+    <string name="companion_events_clear_confirm_action">清空</string>
+
+    <!-- Media tab (wave 3): filter chips, viewer, delete/share, recordings, interval capture -->
+    <string name="companion_media_delete_confirm_single">要从设备中删除 %1$s 吗？此操作无法撤消。</string>
+    <string name="companion_media_delete_confirm_batch">要从设备中删除 %1$d 个拍摄内容吗？此操作无法撤消。</string>
+
+    <!-- Live tab (wave 3): verdict snackbars, kick dialog, client kinds, recording elapsed -->
+    <string name="companion_live_forbidden">观看者权限 — 此相机拒绝了该控制操作</string>
+    <string name="companion_live_control_auth">需要登录 — 请检查此设备的凭据</string>
+    <string name="companion_live_control_failed">相机拒绝了该控制操作</string>
+    <string name="companion_live_kick_confirm_body">要将 %1$s 从相机的推流中断开吗？</string>
+    <string name="companion_live_kick_yes">断开</string>
+    <string name="companion_live_audio_failed">实时音频失败</string>
+    <string name="companion_live_talkback_failed">对讲连接失败</string>
+    <string name="companion_live_talkback_needs_login">对讲需要已登录的会话 — 请改用用户名和密码配对此设备，以便进行对讲</string>
 </resources>

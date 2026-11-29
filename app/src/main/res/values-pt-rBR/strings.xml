@@ -109,6 +109,9 @@
     <string name="capture_flash_mode">Modo do flash</string>
     <string name="capture_stop_interval">Parar intervalo</string>
     <string name="capture_start_interval">Iniciar intervalo</string>
+    <string name="capture_interval_running">Captura por intervalos em andamento</string>
+    <string name="capture_interval_stopped">Captura por intervalos parada</string>
+    <string name="capture_interval_unknown">Status do intervalo desconhecido</string>
     <string name="capture_assembling">Montando…</string>
     <string name="capture_assemble_timelapse">Montar timelapse (últimas 100 fotos)</string>
     <string name="capture_auto_timelapse">Timelapse automático ao concluir</string>
@@ -186,6 +189,7 @@
     <string name="gallery_search_hint">Pesquisar por nome do arquivo</string>
     <string name="gallery_search_clear_cd">Limpar pesquisa</string>
     <string name="gallery_favorite_cd">Marcar como favorito</string>
+    <string name="gallery_favorited_cd">Favoritado</string>
     <string name="gallery_unfavorite_cd">Remover dos favoritos</string>
     <string name="gallery_undo">Desfazer</string>
     <string name="gallery_empty_none_title">Ainda não há mídias</string>
@@ -358,6 +362,8 @@
     <string name="settings_disable_battery_opt">Desativar otimização de bateria</string>
     <string name="settings_disable_battery_opt_description">Impede que o sistema interrompa o app em segundo plano</string>
     <string name="settings_resume_on_boot">Retomar transmissões na inicialização</string>
+    <string name="settings_fsi_camera_resume">Aviso de retomada da câmera</string>
+    <string name="settings_fsi_camera_resume_description">Quando uma falha ou reinicialização deixa o servidor em execução sem a câmera, acende a tela brevemente uma vez para trazer a câmera de volta e retomar a transmissão que você deixou em execução. Recurso opcional: liga a tela.</string>
 
     <string name="settings_keep_awake">Manter o dispositivo acordado</string>
     <string name="settings_keep_awake_description">Mantém a CPU acordada enquanto o app estiver em execução, para que as regras de automação disparem no horário mesmo com a tela bloqueada. Consome mais bateria; ao sair do app, a retenção é liberada. O Doze profundo (sem cabo e parado) ainda pode suspendê-la — combine com a isenção da otimização de bateria acima.</string>
@@ -366,6 +372,8 @@
     <string name="settings_rtsp_port">Porta RTSP</string>
     <string name="settings_rtsp_port_invalid">Digite uma porta entre %1$d e %2$d</string>
     <string name="settings_rtsp_input_format">Formato de entrada do codificador RTSP</string>
+    <string name="settings_rtsp_basic_auth">Compatibilidade com autenticação Basic no RTSP</string>
+    <string name="settings_rtsp_basic_auth_description">Anuncia autenticação Basic em vez de Digest para players que não conseguem concluir o handshake Digest (ex.: tinyCam). Digest ainda é aceito.</string>
     <string name="settings_section_rtmp">Push RTMP</string>
     <string name="settings_enable_rtmp">Ativar push RTMP</string>
     <string name="settings_rtmp_push_url">URL de push</string>
@@ -825,12 +833,211 @@
     <string name="automation_condition_desc_recording">Somente enquanto há (ou não há) uma gravação ativa</string>
     <string name="automation_condition_desc_thermal">Somente enquanto o dispositivo está (ou não está) com limitação térmica</string>
     <string name="automation_condition_desc_motion_detection">Somente com a detecção de movimento ligada (ou desligada)</string>
+    <string name="lock_bypass_title">Iniciando a câmera</string>
+    <string name="lock_bypass_message">O LensCast está despertando a câmera para uma transmissão iniciada remotamente</string>
+
+    <!-- ── FSI camera resume (blueprint P1 item 11): the post-death prompt ── -->
+    <string name="fsi_resume_channel_name">Retomada da câmera</string>
+    <string name="fsi_resume_channel_description">Exibe um aviso para trazer a câmera de volta depois que o app reinicia por conta própria</string>
+    <string name="fsi_resume_title">Retomar a transmissão da câmera?</string>
+    <string name="fsi_resume_message">Toque para trazer a câmera de volta após a reinicialização — a transmissão que você deixou em execução está esperando</string>
+
+    <!-- ── Companion mode ── -->
+    <string name="companion_nav_devices_cd">Dispositivos — veja e controle câmeras LensCast emparelhadas</string>
+
+    <!-- Roster -->
+    <string name="companion_title">Dispositivos</string>
+    <string name="companion_empty">Ainda não há dispositivos emparelhados.\nDescubra uma câmera nesta rede ou adicione uma manualmente para começar.</string>
+    <string name="companion_add">Adicionar dispositivo</string>
+    <string name="companion_add_cd">Adicionar dispositivo</string>
+    <string name="companion_remove">Remover</string>
+    <string name="companion_remove_confirm">Remover %1$s dos seus dispositivos? As credenciais armazenadas para ele também são excluídas.</string>
+    <string name="companion_last_seen">Visto pela última vez %1$s</string>
+
+    <!-- Device screen tabs -->
+
+    <!-- Connection states -->
+    <string name="companion_connecting">Conectando…</string>
+    <string name="companion_connected">Conectado</string>
+    <string name="companion_reconnecting">Reconectando…</string>
+    <string name="companion_offline">Off-line</string>
+    <string name="companion_auth_failed">Falha no login</string>
+
+    <!-- Pairing sheet -->
+    <string name="companion_scan_qr_cd">Escanear QR code</string>
+    <string name="companion_scan_qr_hint">Aponte a câmera para o QR code de conexão exibido no dispositivo LensCast</string>
+    <string name="companion_discover_mdns">Descobrir na rede</string>
+    <string name="companion_discover_scanning">Procurando…</string>
+    <string name="companion_discover_empty">Nenhum dispositivo LensCast encontrado nesta rede</string>
+    <string name="companion_manual">Adicionar manualmente</string>
+    <string name="companion_name">Nome</string>
+    <string name="companion_host">Host</string>
+    <string name="companion_host_paste_hint">Ou cole o link de emparelhamento da câmera (http://host:porta)</string>
+    <string name="companion_host_invalid">Não é um endereço de câmera válido</string>
+    <string name="companion_port">Porta</string>
+    <string name="companion_port_invalid">A porta deve estar entre 1 e 65535</string>
+    <string name="companion_use_tls">Usar HTTPS</string>
+    <string name="companion_tls_fingerprint">Impressão digital do certificado (SHA-256)</string>
+    <string name="companion_tofu_warning">Este certificado é autoassinado. Compare a impressão digital com a da tela Conectar da câmera antes de confiar neste dispositivo.</string>
+    <string name="companion_token">Token da API</string>
+    <string name="companion_username">Nome de usuário</string>
+    <string name="companion_password">Senha</string>
+    <string name="companion_auth_kind_token">Token da API</string>
+    <string name="companion_auth_kind_basic">Nome de usuário e senha</string>
+    <string name="companion_role_admin">Administrador</string>
+    <string name="companion_role_viewer">Espectador</string>
+    <string name="companion_test">Testar conexão</string>
+    <string name="companion_testing">Testando…</string>
+    <string name="companion_test_ok">Conectado como %1$s</string>
+    <string name="companion_test_failed">Falha na conexão: %1$s</string>
+    <string name="companion_save">Salvar</string>
+
+    <!-- Live tab: video ladder, controls, clients -->
+    <string name="companion_rung_whep">WebRTC</string>
+    <string name="companion_rung_hls">HLS</string>
+    <string name="companion_rung_mjpeg">MJPEG</string>
+    <string name="companion_rung_connecting">Conectando…</string>
+    <string name="companion_rung_failed">Stream indisponível</string>
+    <string name="companion_cycle_rung_cd">Alternar transporte do stream</string>
+    <string name="companion_listen_audio">Ouvir</string>
+    <string name="companion_stop_audio">Parar de ouvir</string>
+    <string name="companion_talkback_start">Falar</string>
+    <string name="companion_talkback_stop">Parar de falar</string>
+    <!-- unused: reserved for phase 2 tap-to-focus (web console's focus quick-selects) -->
+    <string name="companion_clients_title">Clientes conectados</string>
+    <string name="companion_clients_empty">Nenhum cliente conectado</string>
+    <string name="companion_kick_cd">Desconectar cliente %1$s</string>
+    <!-- unused: reserved for phase 2 fullscreen (web console's fullscreen preview) -->
+    <string name="companion_pip_cd">Picture-in-picture</string>
+
+    <!-- Events tab -->
+    <!-- unused: reserved for phase 2 event filters (web console's events.filter.*) -->
+    <!-- unused: reserved for phase 2 event filters (web console's events.filter.*) -->
+    <!-- unused: reserved for phase 2 event filters (web console's events.filter.*) -->
+    <!-- unused: reserved for phase 2 event filters (web console's events.filter.*) -->
+    <!-- unused: reserved for phase 2 stats card header (web console's stats card) -->
+    <!-- unused: reserved for phase 2 all-time stats window (web console's stats card) -->
+    <!-- unused: reserved for phase 2 event snapshots (web console's event snapshot view) -->
+    <!-- unused: reserved for phase 2 event clips (web console's events.viewClip) -->
+
+    <!-- Media tab -->
+    <!-- unused: reserved for phase 2 file downloads (web console's gallery.download) -->
+    <!-- unused: reserved for phase 2 day-grouped gallery timeline (web console's gallery.today) -->
+    <!-- unused: reserved for phase 2 gallery file-name search (web console's gallery.searchPlaceholder) -->
+    <!-- unused: reserved for phase 2 gallery load-more (web console's gallery.loadMore) -->
+
+    <!-- System tab -->
+
+    <!-- Device screen shell (per-device tabs) -->
+    <string name="companion_conn_idle">Inativo</string>
+
+    <!-- Roster chrome (devices screen) -->
+    <string name="companion_refresh_cd">Atualizar status do dispositivo</string>
+    <string name="companion_capture_all_cd">Capturar uma foto em todos os dispositivos on-line</string>
+    <string name="companion_capture_all_ok">Foto capturada em %1$s</string>
+    <string name="companion_capture_all_failed">Falha na captura em %1$s</string>
+    <string name="companion_device_options_cd">Mais opções para %1$s</string>
+    <string name="companion_cancel">Cancelar</string>
+    <string name="companion_device_removed">%1$s removido</string>
+    <string name="companion_tls_pinned">Certificado fixado</string>
+    <string name="companion_tls_tofu">Confiança na primeira conexão</string>
+    <string name="companion_role_unknown">Papel desconhecido</string>
+
+    <!-- Pairing sheet: probe chain + scan pane -->
+    <string name="companion_pair_camera_rationale">O LensCast precisa de acesso à câmera para escanear um QR code de emparelhamento.</string>
+    <string name="companion_qr_invalid">Não é um código de emparelhamento do LensCast</string>
+    <string name="companion_discover_pick_cd">Usar este dispositivo</string>
+    <string name="companion_tls_fingerprint_hint">Deixe vazio para confirmar o certificado durante o emparelhamento (confiança na primeira conexão)</string>
+    <string name="companion_tofu_title">Confiar neste dispositivo?</string>
+    <string name="companion_tofu_confirm">Confiar no dispositivo</string>
+    <string name="companion_pair_step_tls">Verificando certificado…</string>
+    <string name="companion_pair_step_auth">Verificando login…</string>
+    <string name="companion_pair_step_signin">Entrando…</string>
+    <string name="companion_pair_invalid_input">Digite um host e uma porta entre 1 e 65535</string>
+    <string name="companion_pair_no_credentials">Digite as credenciais de login deste dispositivo</string>
+    <string name="companion_pair_error_network">Dispositivo inacessível</string>
+    <string name="companion_pair_error_login">Falha no login — verifique o nome de usuário e a senha</string>
+    <string name="companion_pair_error_auth">Este dispositivo exige login</string>
+    <string name="companion_pair_error_pin">A impressão digital do certificado não confere — a identidade do dispositivo mudou</string>
+    <string name="companion_pair_error_tls">Não foi possível ler o certificado do dispositivo</string>
+    <string name="companion_pair_error_tofu_declined">Emparelhamento cancelado — o certificado não foi aceito como confiável</string>
+    <string name="companion_pair_error_request">O dispositivo respondeu com um erro</string>
+
+    <!-- System tab: device info card -->
+    <string name="companion_system_info_title">Dispositivo</string>
+    <string name="companion_system_info_app_version">Versão do app</string>
+    <string name="companion_system_info_model">Modelo</string>
+    <string name="companion_system_info_android">Android</string>
+    <string name="companion_system_info_uptime">Tempo de atividade</string>
+    <string name="companion_system_info_battery">Bateria</string>
+    <string name="companion_system_info_battery_percent">%1$d%%</string>
+    <string name="companion_system_info_battery_charging">carregando</string>
+    <string name="companion_system_info_storage">Armazenamento</string>
+    <string name="companion_system_info_storage_used_of">%1$s usados de %2$s</string>
+    <string name="companion_system_info_lenses">Lentes</string>
+    <string name="companion_system_info_lens_active">Ativa</string>
+    <string name="companion_system_info_unavailable">Informações do dispositivo indisponíveis</string>
+
+    <!-- System tab: settings editor -->
+    <string name="companion_system_settings_read_only">Sessão de espectador — as configurações são somente leitura</string>
+    <string name="companion_system_settings_dirty_save">Salvar</string>
+
+    <!-- System tab: web sessions card -->
+
+    <!-- System tab: audit card -->
+    <string name="companion_system_audit_title">Registro de auditoria</string>
+    <string name="companion_system_audit_empty">Ainda não há ações auditadas</string>
+    <string name="companion_system_audit_load_more">Carregar mais</string>
+    <string name="companion_system_audit_loading">Carregando…</string>
+    <string name="companion_system_audit_unavailable">Registro de auditoria indisponível</string>
+
+    <!-- System tab: shell states + snackbars -->
+
+    <!-- Settings screens (P6): the remote App-settings screen\'s folded diagnostics section.
+         Reuses the System tab\'s info/audit/clients/kick copy single-homed above. -->
+    <string name="settings_diagnostics_title">Diagnósticos</string>
+    <string name="settings_diagnostics_maintenance_title">Manutenção</string>
+    <string name="settings_diagnostics_restart_soft">Reinício suave</string>
+    <string name="settings_diagnostics_restart_full">Reiniciar app</string>
+    <string name="settings_diagnostics_reset_camera">Redefinir câmera</string>
 
     <string name="settings_diagnostics_soft_restart_confirm_title">Reiniciar transmissões suavemente?</string>
     <string name="settings_diagnostics_soft_restart_confirm_body">Reativa transmissões e câmera sem encerrar o app, mantendo o acesso à câmera.</string>
+    <string name="settings_diagnostics_restart_confirm_title">Reiniciar o app do dispositivo?</string>
+    <string name="settings_diagnostics_restart_confirm_body">Encerra e relança o app em segundo plano. No Android 11 ou mais recente, o servidor volta, mas o acesso à câmera permanece bloqueado pela política do sistema até que o app seja aberto no dispositivo.</string>
+    <string name="settings_diagnostics_reset_confirm_title">Redefinir a câmera do dispositivo?</string>
+    <string name="settings_diagnostics_reset_confirm_body">O pipeline da câmera é religado; uma captura em andamento é descartada.</string>
     <string name="settings_diagnostics_soft_restart_sent">Reinício suave solicitado — reativando transmissões</string>
+    <string name="settings_diagnostics_restart_sent">Reiniciando — o servidor volta automaticamente; abra o app no dispositivo se o acesso à câmera for negado</string>
     <string name="settings_diagnostics_restart_denied_exact_alarm">Reinício recusado: conceda “Alarmes e lembretes” ao LensCast nas configurações do app no dispositivo ou use Reinício suave.</string>
     <string name="settings_diagnostics_restart_failed">O reinício foi recusado pelo dispositivo.</string>
     <string name="settings_diagnostics_exact_alarm_note">“Reiniciar app” exige “Alarmes e lembretes” neste dispositivo; “Reinício suave” funciona sem isso.</string>
+    <string name="settings_diagnostics_reset_sent">Redefinição da câmera solicitada</string>
     <string name="settings_diagnostics_reset_failed">A redefinição da câmera foi recusada pelo dispositivo.</string>
+    <string name="settings_diagnostics_export">Exportar configurações</string>
+    <string name="settings_diagnostics_import">Importar configurações</string>
+    <string name="settings_diagnostics_export_done">Configurações exportadas</string>
+    <string name="settings_diagnostics_export_failed">Falha na exportação — não foi possível obter ou salvar o documento de configurações</string>
+    <string name="settings_diagnostics_import_done">Configurações importadas</string>
+    <string name="settings_diagnostics_import_failed">Falha na importação — o arquivo não era uma exportação de configurações</string>
+    <string name="settings_diagnostics_backup_note">A exportação carrega o documento completo de configurações do dispositivo; credenciais somente para escrita ficam em branco e atravessam uma importação intactas.</string>
+
+    <!-- Events tab (wave 3): live chip, refresh, clear-all, test-fire, relative ages -->
+    <string name="companion_events_clear_confirm_title">Limpar o registro de eventos?</string>
+    <string name="companion_events_clear_confirm_body">Todos os eventos de detecção armazenados no dispositivo são excluídos permanentemente.</string>
+    <string name="companion_events_clear_confirm_action">Limpar</string>
+
+    <!-- Media tab (wave 3): filter chips, viewer, delete/share, recordings, interval capture -->
+    <string name="companion_media_delete_confirm_single">Excluir %1$s do dispositivo? Isso não pode ser desfeito.</string>
+    <string name="companion_media_delete_confirm_batch">Excluir %1$d capturas do dispositivo? Isso não pode ser desfeito.</string>
+
+    <!-- Live tab (wave 3): verdict snackbars, kick dialog, client kinds, recording elapsed -->
+    <string name="companion_live_forbidden">Permissões de espectador — esta câmera recusou o controle</string>
+    <string name="companion_live_control_auth">Login necessário — verifique as credenciais deste dispositivo</string>
+    <string name="companion_live_control_failed">A câmera recusou esse controle</string>
+    <string name="companion_live_kick_confirm_body">Desconectar %1$s do stream da câmera?</string>
+    <string name="companion_live_kick_yes">Desconectar</string>
+    <string name="companion_live_audio_failed">Falha no áudio ao vivo</string>
+    <string name="companion_live_talkback_failed">Falha na conexão do talkback</string>
+    <string name="companion_live_talkback_needs_login">O talkback precisa de uma sessão autenticada — emparelhe este dispositivo com nome de usuário e senha para falar</string>
 </resources>
