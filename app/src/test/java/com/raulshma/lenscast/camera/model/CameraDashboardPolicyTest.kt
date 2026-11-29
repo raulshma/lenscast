@@ -206,6 +206,37 @@ class CameraDashboardPolicyTest {
         )
     }
 
+    // ── top overlay status row ──
+
+    @Test
+    fun `status row renders when any element exists and hides when none do`() {
+        assertTrue(
+            CameraDashboardPolicy.statusRowVisible(
+                hasDeviceName = true, streamActive = false, recording = false, hasTrailing = false,
+            )
+        )
+        assertTrue(
+            CameraDashboardPolicy.statusRowVisible(
+                hasDeviceName = false, streamActive = true, recording = false, hasTrailing = false,
+            )
+        )
+        assertTrue(
+            CameraDashboardPolicy.statusRowVisible(
+                hasDeviceName = false, streamActive = false, recording = true, hasTrailing = false,
+            )
+        )
+        assertTrue(
+            CameraDashboardPolicy.statusRowVisible(
+                hasDeviceName = false, streamActive = false, recording = false, hasTrailing = true,
+            )
+        )
+        assertFalse(
+            CameraDashboardPolicy.statusRowVisible(
+                hasDeviceName = false, streamActive = false, recording = false, hasTrailing = false,
+            )
+        )
+    }
+
     // ── connection panel ──
 
     @Test

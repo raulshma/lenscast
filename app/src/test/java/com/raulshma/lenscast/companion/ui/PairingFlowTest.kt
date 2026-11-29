@@ -487,7 +487,17 @@ class PairingFlowTest {
     }
 
     @Test
-    fun `reopening sheet in DISCOVER mode restarts discovery after outside dismiss`() = runBlocking {
+    fun `a fresh ViewModel opens on DISCOVER with the radar pending`() = runBlocking {
+        val vm = viewModel(CoroutineScope(coroutineContext))
+
+        val editing = vm.state.value as AddDeviceUiState.Editing
+        assertEquals(AddDeviceMode.DISCOVER, editing.mode)
+        assertTrue(editing.scanning)
+        assertEquals(PairingForm(), editing.form)
+    }
+
+    @Test
+    fun `opens on DISCOVER and restarts the radar on every sheet open`() = runBlocking {
         var starts = 0
         var stops = 0
         val vm = viewModel(
@@ -499,16 +509,15 @@ class PairingFlowTest {
             ),
         )
 
+        // The fresh draft ships scanning=true; the sheet-open effect starts
+        // the radar — no tab switch needed.
         vm.onSheetOpened()
-        assertEquals(0, starts)
-
-        vm.onModeChanged(AddDeviceMode.DISCOVER)
         assertEquals(1, starts)
 
         vm.onDismissRequested()
         assertEquals(1, stops)
 
-        // Reopen while still in DISCOVER mode: radar must restart without switching tabs.
+        // Reopen: the default mode is still DISCOVER, the radar restarts.
         vm.onSheetOpened()
         assertEquals(2, starts)
         val state = vm.state.value as AddDeviceUiState.Editing
@@ -517,11 +526,39 @@ class PairingFlowTest {
     }
 
     @Test
-    fun `reopening sheet after Saved resets to fresh SCAN Editing state`() = runBlocking {
+    fun `leaving the default DISCOVER pane stops the radar`() = runBlocking {
+        var stops = 0
+        val vm = viewModel(
+            CoroutineScope(coroutineContext),
+            discovery = DiscoveryHandle(
+                kotlinx.coroutines.flow.flowOf(emptyList()),
+                start = {},
+                stop = { stops++ },
+            ),
+        )
+
+        vm.onModeChanged(AddDeviceMode.MANUAL)
+
+        assertEquals(1, stops)
+        val editing = vm.state.value as AddDeviceUiState.Editing
+        assertEquals(AddDeviceMode.MANUAL, editing.mode)
+        assertFalse(editing.scanning)
+    }
+
+    @Test
+    fun `reopening sheet after Saved resets to a fresh DISCOVER draft`() = runBlocking {
         server.enqueue(ok("""{"required":false}"""))
         server.enqueue(ok(statusJson))
 
-        val vm = viewModel(CoroutineScope(coroutineContext))
+        var starts = 0
+        val vm = viewModel(
+            CoroutineScope(coroutineContext),
+            discovery = DiscoveryHandle(
+                kotlinx.coroutines.flow.flowOf(emptyList()),
+                start = { starts++ },
+                stop = {},
+            ),
+        )
         editManual(vm, basicForm())
         vm.onTestClicked()
         awaitTested(vm)
@@ -529,11 +566,16 @@ class PairingFlowTest {
         vm.onSaveClicked()
         awaitSaved(vm)
 
-        // Returning to Devices and tapping Add device again must reset Saved -> Editing(SCAN).
+        // Returning to Devices and tapping Add device again must reset
+        // Saved -> a fresh DISCOVER draft — and its radar starts with the
+        // sheet (nothing started it before: the VM was born into DISCOVER
+        // but editManual left the pane before onSheetOpened ever ran).
         vm.onSheetOpened()
         val reset = vm.state.value as AddDeviceUiState.Editing
-        assertEquals(AddDeviceMode.SCAN, reset.mode)
+        assertEquals(AddDeviceMode.DISCOVER, reset.mode)
         assertEquals(PairingForm(), reset.form)
+        assertTrue(reset.scanning)
+        assertEquals(1, starts) // the reopen is the first radar start
     }
 
     @Test

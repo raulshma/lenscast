@@ -38,6 +38,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledTonalIconToggleButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LoadingIndicator
@@ -94,9 +95,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
- * The add-device modal: three segmented modes (scan the camera's QR /
- * discover over mDNS / manual entry) feeding one confirm-and-test flow with
- * the TOFU trust step. Resolves its [AddDeviceViewModel] off the app graph;
+ * The add-device modal: a two-segment selector (discover over mDNS — the
+ * default / manual entry) with the QR scan mode parked behind the icon-only
+ * toggle at the row's end, all feeding one confirm-and-test flow with the
+ * TOFU trust step. Resolves its [AddDeviceViewModel] off the app graph;
  * the frozen contract is [onDismiss] (user backed out) and [onPaired] (the
  * roster accepted the new device — the caller navigates to it).
  */
@@ -253,7 +255,7 @@ fun AddDeviceSheet(
 /** The sheet's body: mode selector + the active pane + test/save actions. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AddDevicePane(
+internal fun AddDevicePane(
     editing: AddDeviceUiState.Editing,
     testing: AddDeviceUiState.Testing?,
     tested: AddDeviceUiState.Tested?,
@@ -284,34 +286,54 @@ private fun AddDevicePane(
             .padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        // The three modes. Disabled while a test is in flight — the chain
-        // owns the sheet until it lands. Each segment carries its glyph so
-        // the row reads as switchable tabs, not a stray decoration.
-        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+        // The modes. Discovery leads (it needs nothing from the user) and
+        // manual follows; the QR scan rides beside the row as an icon-only
+        // toggle — the least-used path gets the least chrome, its label
+        // moved to the content description. Both are disabled while a test
+        // is in flight — the chain owns the sheet until it lands.
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             val modes = listOf(
-                Triple(AddDeviceMode.SCAN, R.string.companion_scan_qr, Icons.Filled.QrCodeScanner),
-                Triple(AddDeviceMode.DISCOVER, R.string.companion_discover_mdns, Icons.Filled.WifiTethering),
-                Triple(AddDeviceMode.MANUAL, R.string.companion_manual, Icons.Filled.Edit),
+                AddDeviceMode.DISCOVER to R.string.companion_discover_mdns,
+                AddDeviceMode.MANUAL to R.string.companion_manual,
             )
-            modes.forEachIndexed { index, (mode, label, icon) ->
-                SegmentedButton(
-                    selected = editing.mode == mode,
-                    onClick = { onModeChange(mode) },
-                    enabled = testing == null,
-                    shape = SegmentedButtonDefaults.itemShape(
-                        index = index,
-                        count = modes.size,
-                    ),
-                    icon = {
-                        Icon(
-                            icon,
-                            contentDescription = null,
-                            modifier = Modifier.size(SegmentedButtonDefaults.IconSize),
-                        )
-                    },
-                ) {
-                    Text(stringResource(label))
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.weight(1f)) {
+                modes.forEachIndexed { index, (mode, label) ->
+                    SegmentedButton(
+                        selected = editing.mode == mode,
+                        onClick = { onModeChange(mode) },
+                        enabled = testing == null,
+                        shape = SegmentedButtonDefaults.itemShape(
+                            index = index,
+                            count = modes.size,
+                        ),
+                        icon = {
+                            Icon(
+                                when (mode) {
+                                    AddDeviceMode.DISCOVER -> Icons.Filled.WifiTethering
+                                    else -> Icons.Filled.Edit
+                                },
+                                contentDescription = null,
+                                modifier = Modifier.size(SegmentedButtonDefaults.IconSize),
+                            )
+                        },
+                    ) {
+                        Text(stringResource(label))
+                    }
                 }
+            }
+            FilledTonalIconToggleButton(
+                checked = editing.mode == AddDeviceMode.SCAN,
+                onCheckedChange = { checked -> if (checked) onModeChange(AddDeviceMode.SCAN) },
+                enabled = testing == null,
+            ) {
+                Icon(
+                    Icons.Filled.QrCodeScanner,
+                    contentDescription = stringResource(R.string.companion_scan_qr_cd),
+                )
             }
         }
 

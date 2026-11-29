@@ -48,6 +48,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -57,6 +58,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -165,6 +167,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -806,6 +809,17 @@ private fun ImmersiveCameraView(
                     )
                 )
         )
+        // The band elements' verdicts, named once: the slot's null-gate and
+        // the lambda's gating read the same policy folds — the band row must
+        // not exist when neither element would render.
+        val showWifiBanner = CameraDashboardPolicy.shouldShowWifiBanner(
+            wifiConnected,
+            streamStatus.isServerRunning,
+        )
+        val showQualityCard = CameraDashboardPolicy.qualityIndicatorVisible(
+            streamStatusActive = streamStatus.isActive,
+            adaptiveEnabled = adaptiveBitrateState.enabled,
+        )
 
         CameraTopOverlay(
             streamStatus = streamStatus,
@@ -845,46 +859,62 @@ private fun ImmersiveCameraView(
             onCopyRtspUrl = onCopyRtspUrl,
             onShowConnect = onShowConnect,
             onToggleServer = onToggleServer,
+            // The remote rung affordance rides the status row's trailing
+            // slot — it used to float inside the preview box's top band at a
+            // hardcoded offset from the one-row header. The header is
+            // composed after the preview, so the chip still rides above the
+            // viewfinder's gesture layer and its tap cycles the rung instead
+            // of feeding the focus/zoom detectors.
+            statusTrailing = if (remote != null) {
+                { RemoteRungChip(viewModel = remote) }
+            } else {
+                null
+            },
+            // The band slot, null when neither element shows — an empty band
+            // row would spend 4dp of header air on nothing. The wifi banner
+            // rides a filling Box so the quality card hugs the row's END
+            // whether it is alone (the common case: streaming over a healthy
+            // wifi — the banner is a wifi-down alert, not a status line) or
+            // sharing the row, and the banner hugs the start, yielding width
+            // to the card under pressure — the old layout pinned the card
+            // TopEnd at a hardcoded 56dp offset from the one-row header.
+            band = if (showWifiBanner || showQualityCard) {
+                {
+                    Box(modifier = Modifier.weight(1f, fill = true)) {
+                        if (showWifiBanner) {
+                            WifiBanner(
+                                variant = CameraDashboardPolicy.wifiBannerVariant(streamStatus.isActive),
+                            )
+                        }
+                    }
+                    // The kbps readouts are window-measured facts (issue #25): the
+                    // per-client figure from the clients' windows, the Bandwidth row
+                    // from the encoded lane while it runs (else the MJPEG windows) —
+                    // the ladders' drain-rate estimate stays their internal input.
+                    if (showQualityCard) {
+                        ConnectionQualityIndicator(
+                            qualityLevel = adaptiveBitrateState.qualityLevel,
+                            currentQuality = adaptiveBitrateState.currentQuality,
+                            currentFps = adaptiveBitrateState.currentFps,
+                            activeClients = adaptiveBitrateState.activeClients,
+                            minThroughputKbps = CameraDashboardPolicy.clientSummaryKbps(connectionQualityStats),
+                            measuredBandwidthKbps = CameraDashboardPolicy.measuredBandwidthKbps(
+                                encodedStream = encodedStreamStatus,
+                                stats = connectionQualityStats,
+                            ),
+                            stats = connectionQualityStats,
+                        )
+                    }
+                }
+            } else {
+                null
+            },
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .fillMaxWidth()
                 .statusBarsPadding()
                 .padding(horizontal = 8.dp, vertical = 8.dp)
         )
-
-        if (CameraDashboardPolicy.shouldShowWifiBanner(wifiConnected, streamStatus.isServerRunning)) {
-            Surface(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = 56.dp),
-                color = LensOrange.copy(alpha = 0.92f),
-                shape = RoundedCornerShape(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        Icons.Default.Wifi,
-                        contentDescription = null,
-                        modifier = Modifier.size(14.dp),
-                        tint = Color.White
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = stringResource(
-                            when (CameraDashboardPolicy.wifiBannerVariant(streamStatus.isActive)) {
-                                CameraDashboardPolicy.WifiBannerVariant.STREAM_ACTIVE -> R.string.camera_wifi_banner_active
-                                CameraDashboardPolicy.WifiBannerVariant.STREAM_IDLE -> R.string.camera_wifi_banner_idle
-                            }
-                        ),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White
-                    )
-                }
-            }
-        }
 
         CameraBottomOverlay(
             streamStatus = streamStatus,
@@ -924,33 +954,6 @@ private fun ImmersiveCameraView(
             )
         }
 
-        if (CameraDashboardPolicy.qualityIndicatorVisible(
-                streamStatusActive = streamStatus.isActive,
-                adaptiveEnabled = adaptiveBitrateState.enabled,
-            )
-        ) {
-            // The kbps readouts are window-measured facts (issue #25): the
-            // per-client figure from the clients' windows, the Bandwidth row
-            // from the encoded lane while it runs (else the MJPEG windows) —
-            // the ladders' drain-rate estimate stays their internal input.
-            ConnectionQualityIndicator(
-                qualityLevel = adaptiveBitrateState.qualityLevel,
-                currentQuality = adaptiveBitrateState.currentQuality,
-                currentFps = adaptiveBitrateState.currentFps,
-                activeClients = adaptiveBitrateState.activeClients,
-                minThroughputKbps = CameraDashboardPolicy.clientSummaryKbps(connectionQualityStats),
-                measuredBandwidthKbps = CameraDashboardPolicy.measuredBandwidthKbps(
-                    encodedStream = encodedStreamStatus,
-                    stats = connectionQualityStats,
-                ),
-                stats = connectionQualityStats,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .statusBarsPadding()
-                    .padding(top = 56.dp, end = 8.dp)
-            )
-        }
-
         if (isPinching) {
             ZoomIndicator(
                 zoomRatio = pinchZoomRatio,
@@ -973,7 +976,7 @@ private fun ImmersiveCameraView(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CameraTopOverlay(
+internal fun CameraTopOverlay(
     streamStatus: com.raulshma.lenscast.camera.model.StreamStatus,
     isRecording: Boolean,
     recordingElapsedSeconds: Int,
@@ -1012,6 +1015,14 @@ private fun CameraTopOverlay(
     onCopyRtspUrl: () -> Unit,
     onShowConnect: () -> Unit,
     onToggleServer: () -> Unit,
+    /** Content rendered at the status row's end (the remote rung chip);
+     *  null hides the slot. Internal for the two-row geometry test. */
+    statusTrailing: (@Composable () -> Unit)? = null,
+    /** Content rendered in the band under the two rows (the wifi banner and
+     *  the connection-quality card, via [RowScope.weight]); null hides the
+     *  band — the band flows under whatever rows exist, so nothing in the
+     *  file may position itself against this header with a literal offset. */
+    band: (@Composable RowScope.() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     // The remote branch's signal: the backend selector itself, independent
@@ -1027,306 +1038,357 @@ private fun CameraTopOverlay(
             PackageManager.FEATURE_PICTURE_IN_PICTURE
         )
     var menuExpanded by remember { mutableStateOf(false) }
+    // The status row renders only when at least one of its elements exists —
+    // an empty row would spend vertical viewfinder on nothing.
+    val showStatusRow = CameraDashboardPolicy.statusRowVisible(
+        hasDeviceName = deviceName != null,
+        streamActive = streamStatus.isActive,
+        recording = isRecording,
+        hasTrailing = statusTrailing != null,
+    )
 
-    Row(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.Top
-    ) {
+    Column(modifier = modifier) {
+        // Row 1 — the actions. SpaceBetween pins the two clusters to the
+        // bar's edges: the camera controls hug the start (at most two 40dp
+        // buttons — the identity/stream chips moved to row 2, so the left
+        // cluster no longer needs the weight and scroll the one-row layout
+        // gave them), and the right cluster hugs the end, buttons riding
+        // beside the More menu. The right cluster is this row's only
+        // weighted child: unweighted, an overflowing secondary row is
+        // measured FIRST and claims the whole bar, squeezing the pinned
+        // button off-screen. Inside the cluster the scroll row takes the
+        // same fill=false weight so the More menu stays PINNED outside the
+        // scroll (camera controls, capture tools, settings, quit reachable
+        // without swiping the tail into view — the overflow fix for the
+        // pushed-off-screen Gallery/Menu report).
         Row(
-            modifier = Modifier
-                // The left cluster's chips (identity, stream badges) are
-                // content-sized: a long roster name at a large font scale on
-                // a 320dp screen would claim the whole bar and push the
-                // pinned More button off-screen. Both clusters take a
-                // bounded weighted share (this row's fill=false idiom, the
-                // right cluster's own weight mirroring it): the row hugs its
-                // content but never exceeds its share, and an overflow
-                // scrolls instead of overflowing (the More button keeps both
-                // its slot and its 40dp hit target).
-                .weight(1f, fill = false)
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // The lens switch is a camera-pipeline write: viewer-role
-            // pairings never see it (their console no-ops it anyway).
-            if (capabilities.canControl) {
-                CameraControlButton(
-                    icon = Icons.Default.Cameraswitch,
-                    contentDescription = stringResource(R.string.camera_switch_camera_cd),
-                    onClick = onSwitchCamera
-                )
-            }
-            // The main-shutter flash chip: cycles OFF → AUTO → ON through the
-            // persisted setting (the icon is the mode's own state). Rendered
-            // only when the backend can carry the mode into a photo.
-            if (capabilities.flashControl) {
-                CameraControlButton(
-                    icon = when (flashMode) {
-                        FlashMode.ON -> Icons.Default.FlashOn
-                        FlashMode.AUTO -> Icons.Default.FlashAuto
-                        FlashMode.OFF -> Icons.Default.FlashOff
-                    },
-                    contentDescription = stringResource(R.string.camera_flash_cd),
-                    onClick = onCycleFlashMode
-                )
-            }
-            if (deviceName != null) {
-                // The remote backend's identity chip (the roster's display
-                // name, the device shell's label idiom).
-                Surface(
-                    color = OverlayScrim,
-                    shape = RoundedCornerShape(16.dp)
-                ) {
-                    Text(
-                        text = deviceName,
-                        style = MaterialTheme.typography.labelMedium.copy(
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                        color = Color.White.copy(alpha = 0.9f),
-                        maxLines = 1,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp)
-                    )
-                }
-            }
-            if (streamStatus.isActive) {
-                StreamIndicator(streamStatus = streamStatus)
-            }
-            if (isRecording) {
-                RecordingIndicator(elapsedSeconds = recordingElapsedSeconds)
-            }
-        }
-
-        // The right cluster overflows the screen with the stream chips up
-        // (six buttons never fit beside LIVE/WEB): the secondary buttons
-        // scroll, while the More-options button is PINNED outside the scroll
-        // so the menu (camera controls, capture tools, settings, quit) stays
-        // reachable without swiping the tail into view — the overflow fix for
-        // the pushed-off-screen Gallery/Menu report. The scroll row takes a
-        // fill=false weight: an overflowing scroll row without one claims the
-        // parent's whole width and clips the pinned button off-screen —
-        // weight carves the pinned button its slot first, fill=false keeps
-        // width-hugging when idle so SpaceBetween still pins the cluster to
-        // the edge. The cluster itself takes the same fill=false weight as
-        // the left cluster: unweighted, an overflowing secondary row is
-        // measured FIRST and claims the whole bar, squeezing the left
-        // cluster's weighted share to nothing — the weight bounds both
-        // clusters to an even split of the bar.
-        Row(
-            modifier = Modifier
-                .weight(1f, fill = false),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(
-                modifier = Modifier
-                    .weight(1f, fill = false)
-                    .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // The server panel is local-server chrome: the remote
-                // backend serves no viewers of its own (serverPanel = false
-                // keeps both the status button and the connect sheet off).
-                if (capabilities.serverPanel) {
-                    ServerStatusButton(
-                        streamStatus = streamStatus,
-                        lastServerError = lastServerError,
-                        onCopyUrl = onCopyStreamUrl,
-                        onCopyRtspUrl = onCopyRtspUrl,
-                        onToggleServer = onToggleServer,
-                    )
+                // The lens switch is a camera-pipeline write: viewer-role
+                // pairings never see it (their console no-ops it anyway).
+                if (capabilities.canControl) {
                     CameraControlButton(
-                        icon = Icons.Default.ContentCopy,
-                        contentDescription = stringResource(R.string.camera_connect_cd),
-                        onClick = onShowConnect
+                        icon = Icons.Default.Cameraswitch,
+                        contentDescription = stringResource(R.string.camera_switch_camera_cd),
+                        onClick = onSwitchCamera
                     )
                 }
-                // The companion audio lanes (remote backend only — the
-                // capability flags are off on the local one): push-to-talk
-                // hold and the live-listen toggle, the companion live view's
-                // audio affordances compacted into the top-bar chrome. The hold
-                // tints error while the last dial failed on the cookie gate
-                // (the re-pair cue; the notice rides the toast).
-                if (capabilities.talkback) {
-                    CameraHoldButton(
-                        icon = Icons.Default.Mic,
-                        contentDescription = stringResource(
-                            if (talkbackActive) R.string.companion_talkback_stop
-                            else R.string.companion_talkback_start
-                        ),
-                        active = talkbackActive,
-                        activeTint = LensGreen,
-                        warnTint = if (talkbackNeedsLogin) MaterialTheme.colorScheme.error else Color.White,
-                        onStart = onTalkStart,
-                        onEnd = onTalkEnd,
-                        holdOpen = talkHoldActive,
-                    )
-                }
-                if (capabilities.liveAudio) {
+                // The main-shutter flash chip: cycles OFF → AUTO → ON through the
+                // persisted setting (the icon is the mode's own state). Rendered
+                // only when the backend can carry the mode into a photo.
+                if (capabilities.flashControl) {
                     CameraControlButton(
-                        icon = Icons.Default.Hearing,
-                        contentDescription = stringResource(
-                            if (listening) R.string.companion_stop_audio
-                            else R.string.companion_listen_audio
-                        ),
-                        onClick = onListenToggle,
-                        tint = if (listening) LensGreen else Color.White,
+                        icon = when (flashMode) {
+                            FlashMode.ON -> Icons.Default.FlashOn
+                            FlashMode.AUTO -> Icons.Default.FlashAuto
+                            FlashMode.OFF -> Icons.Default.FlashOff
+                        },
+                        contentDescription = stringResource(R.string.camera_flash_cd),
+                        onClick = onCycleFlashMode
                     )
                 }
-                // PiP is a remote-only affordance (the local dashboard never
-                // renders one — capabilities.local pins pip false), and it
-                // needs the device's own PiP support.
-                if (capabilities.pip && pipSupported) {
-                    CameraControlButton(
-                        icon = Icons.Default.PictureInPictureAlt,
-                        contentDescription = stringResource(R.string.companion_pip_cd),
-                        onClick = onEnterPip,
-                        enabled = pipEnabled,
-                    )
-                }
-                CameraControlButton(
-                    icon = if (showPreview) Icons.Default.Visibility else Icons.Default.VisibilityOff,
-                    contentDescription = if (showPreview) stringResource(R.string.camera_hide_preview_cd)
-                    else stringResource(R.string.camera_show_preview_cd),
-                    onClick = onTogglePreview
-                )
-                CameraControlButton(
-                    icon = Icons.Default.Collections,
-                    contentDescription = stringResource(R.string.camera_gallery_cd),
-                    onClick = onNavigateToGallery
-                )
-                // The paired device's event log — a remote-only affordance
-                // (the local dashboard reaches its own log through app
-                // settings, as always).
-                if (onNavigateToEvents != null) {
-                    CameraControlButton(
-                        icon = Icons.Default.Notifications,
-                        contentDescription = stringResource(R.string.detection_title),
-                        onClick = onNavigateToEvents
-                    )
-                }
-                CameraControlButton(
-                    icon = Icons.Default.Devices,
-                    contentDescription = stringResource(R.string.companion_nav_devices_cd),
-                    onClick = onNavigateToDevices
-                )
             }
-            Box {
-                CameraControlButton(
-                    icon = Icons.Default.MoreVert,
-                    contentDescription = stringResource(R.string.camera_more_options_cd),
-                    onClick = { menuExpanded = true }
-                )
-                DropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false },
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shape = RoundedCornerShape(16.dp),
+
+            // The right cluster: the secondary actions plus the pinned More
+            // button — one unit for SpaceBetween to pin to the bar's end.
+            Row(
+                modifier = Modifier.weight(1f, fill = false),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // The secondary actions (server/connect, talk, listen, PiP,
+                // preview, gallery, events, devices) overflow the screen with
+                // the stream chips up — six-plus buttons never fit — so they
+                // scroll, while the More-options button is pinned outside the
+                // scroll (the cluster's trailing Box).
+                Row(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // "Camera controls" opens the quick-settings sheet stack
-                    // — every entry in it is a state write, so it is
-                    // viewer-gated like the bar itself.
-                    if (capabilities.canControl) {
+                    // The server panel is local-server chrome: the remote
+                    // backend serves no viewers of its own (serverPanel = false
+                    // keeps both the status button and the connect sheet off).
+                    if (capabilities.serverPanel) {
+                        ServerStatusButton(
+                            streamStatus = streamStatus,
+                            lastServerError = lastServerError,
+                            onCopyUrl = onCopyStreamUrl,
+                            onCopyRtspUrl = onCopyRtspUrl,
+                            onToggleServer = onToggleServer,
+                        )
+                        CameraControlButton(
+                            icon = Icons.Default.ContentCopy,
+                            contentDescription = stringResource(R.string.camera_connect_cd),
+                            onClick = onShowConnect
+                        )
+                    }
+                    // The companion audio lanes (remote backend only — the
+                    // capability flags are off on the local one): push-to-talk
+                    // hold and the live-listen toggle, the companion live view's
+                    // audio affordances compacted into the top-bar chrome. The hold
+                    // tints error while the last dial failed on the cookie gate
+                    // (the re-pair cue; the notice rides the toast).
+                    if (capabilities.talkback) {
+                        CameraHoldButton(
+                            icon = Icons.Default.Mic,
+                            contentDescription = stringResource(
+                                if (talkbackActive) R.string.companion_talkback_stop
+                                else R.string.companion_talkback_start
+                            ),
+                            active = talkbackActive,
+                            activeTint = LensGreen,
+                            warnTint = if (talkbackNeedsLogin) MaterialTheme.colorScheme.error else Color.White,
+                            onStart = onTalkStart,
+                            onEnd = onTalkEnd,
+                            holdOpen = talkHoldActive,
+                        )
+                    }
+                    if (capabilities.liveAudio) {
+                        CameraControlButton(
+                            icon = Icons.Default.Hearing,
+                            contentDescription = stringResource(
+                                if (listening) R.string.companion_stop_audio
+                                else R.string.companion_listen_audio
+                            ),
+                            onClick = onListenToggle,
+                            tint = if (listening) LensGreen else Color.White,
+                        )
+                    }
+                    // PiP is a remote-only affordance (the local dashboard never
+                    // renders one — capabilities.local pins pip false), and it
+                    // needs the device's own PiP support.
+                    if (capabilities.pip && pipSupported) {
+                        CameraControlButton(
+                            icon = Icons.Default.PictureInPictureAlt,
+                            contentDescription = stringResource(R.string.companion_pip_cd),
+                            onClick = onEnterPip,
+                            enabled = pipEnabled,
+                        )
+                    }
+                    CameraControlButton(
+                        icon = if (showPreview) Icons.Default.Visibility else Icons.Default.VisibilityOff,
+                        contentDescription = if (showPreview) stringResource(R.string.camera_hide_preview_cd)
+                        else stringResource(R.string.camera_show_preview_cd),
+                        onClick = onTogglePreview
+                    )
+                    CameraControlButton(
+                        icon = Icons.Default.Collections,
+                        contentDescription = stringResource(R.string.camera_gallery_cd),
+                        onClick = onNavigateToGallery
+                    )
+                    // The paired device's event log — a remote-only affordance
+                    // (the local dashboard reaches its own log through app
+                    // settings, as always).
+                    if (onNavigateToEvents != null) {
+                        CameraControlButton(
+                            icon = Icons.Default.Notifications,
+                            contentDescription = stringResource(R.string.detection_title),
+                            onClick = onNavigateToEvents
+                        )
+                    }
+                    CameraControlButton(
+                        icon = Icons.Default.Devices,
+                        contentDescription = stringResource(R.string.companion_nav_devices_cd),
+                        onClick = onNavigateToDevices
+                    )
+                }
+                Box {
+                    CameraControlButton(
+                        icon = Icons.Default.MoreVert,
+                        contentDescription = stringResource(R.string.camera_more_options_cd),
+                        onClick = { menuExpanded = true }
+                    )
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false },
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = RoundedCornerShape(16.dp),
+                    ) {
+                        // "Camera controls" opens the quick-settings sheet stack
+                        // — every entry in it is a state write, so it is
+                        // viewer-gated like the bar itself.
+                        if (capabilities.canControl) {
+                            DropdownMenuItem(
+                                text = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            Icons.Default.Tune,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                            tint = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Text(
+                                            stringResource(R.string.camera_menu_camera_controls),
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
+                                    }
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onToggleQuickSettings()
+                                }
+                            )
+                        }
+                        // Capture tools open the interval/scheduled capture
+                        // screen against the SAME backend this dashboard rides
+                        // (the route carries the device argument — P5), so the
+                        // entry renders on the remote branch too.
                         DropdownMenuItem(
                             text = {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
-                                        Icons.Default.Tune,
+                                        Icons.Default.CameraAlt,
                                         contentDescription = null,
                                         modifier = Modifier.size(18.dp),
                                         tint = MaterialTheme.colorScheme.onSurface
                                     )
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Text(
-                                        stringResource(R.string.camera_menu_camera_controls),
+                                        stringResource(R.string.camera_menu_capture_tools),
                                         style = MaterialTheme.typography.bodyMedium
                                     )
                                 }
                             },
                             onClick = {
                                 menuExpanded = false
-                                onToggleQuickSettings()
+                                onNavigateToCapture()
                             }
                         )
-                    }
-                    // Capture tools open the interval/scheduled capture
-                    // screen against the SAME backend this dashboard rides
-                    // (the route carries the device argument — P5), so the
-                    // entry renders on the remote branch too.
-                    DropdownMenuItem(
-                        text = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    Icons.Default.CameraAlt,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                    tint = MaterialTheme.colorScheme.onSurface
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Text(
-                                    stringResource(R.string.camera_menu_capture_tools),
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                            }
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            onNavigateToCapture()
-                        }
-                    )
-                    // Per-camera settings ride the paired device too (P6): the
-                    // route's device argument selects the backend — this
-                    // phone's store locally, the device's settings document
-                    // remotely.
-                    DropdownMenuItem(
-                        text = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    Icons.Default.Settings,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp),
-                                    tint = MaterialTheme.colorScheme.onSurface
-                                )
-                                Spacer(modifier = Modifier.width(12.dp))
-                                Text(
-                                    stringResource(R.string.camera_menu_settings),
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                            }
-                        },
-                        onClick = {
-                            menuExpanded = false
-                            onNavigateToSettings()
-                        }
-                    )
-                    if (!isRemote) {
-                        // Local only: the quit kills THIS phone's app — on a
-                        // paired device's dashboard it would be a lie.
+                        // Per-camera settings ride the paired device too (P6): the
+                        // route's device argument selects the backend — this
+                        // phone's store locally, the device's settings document
+                        // remotely.
                         DropdownMenuItem(
                             text = {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
-                                        Icons.Default.PowerSettingsNew,
+                                        Icons.Default.Settings,
                                         contentDescription = null,
                                         modifier = Modifier.size(18.dp),
-                                        tint = MaterialTheme.colorScheme.error
+                                        tint = MaterialTheme.colorScheme.onSurface
                                     )
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Text(
-                                        stringResource(R.string.camera_menu_quit),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.error
+                                        stringResource(R.string.camera_menu_settings),
+                                        style = MaterialTheme.typography.bodyMedium
                                     )
                                 }
                             },
                             onClick = {
                                 menuExpanded = false
-                                onQuitApplication()
+                                onNavigateToSettings()
                             }
                         )
+                        if (!isRemote) {
+                            // Local only: the quit kills THIS phone's app — on a
+                            // paired device's dashboard it would be a lie.
+                            DropdownMenuItem(
+                                text = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            Icons.Default.PowerSettingsNew,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp),
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Text(
+                                            stringResource(R.string.camera_menu_quit),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onQuitApplication()
+                                }
+                            )
+                        }
                     }
                 }
+            }
+        }
+
+        // Row 2 — the status row: the identity chip and the stream/recording
+        // chips CENTER in the row (an idle indicator block floats mid-bar,
+        // not glued to the edge), and the trailing slot (the remote rung
+        // chip) hugs the end — the chips center within the space left of it.
+        // The cluster scrolls inside its centered box: a long roster name at
+        // a large font scale must scroll, not push the trailing slot
+        // off-screen. The chips moved out of the action row so the header
+        // reads two clean rows — what you can do, then what the camera is
+        // doing — with a full 8dp of air between them.
+        if (showStatusRow) {
+            Row(
+                modifier = Modifier.padding(top = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (deviceName != null) {
+                            // The remote backend's identity chip (the roster's
+                            // display name, the device shell's label idiom). The
+                            // width cap turns a very long name into an ellipsis
+                            // instead of an endless scroll.
+                            Surface(
+                                color = OverlayScrim,
+                                shape = RoundedCornerShape(16.dp)
+                            ) {
+                                Text(
+                                    text = deviceName,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                                    color = Color.White.copy(alpha = 0.9f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .widthIn(max = 160.dp)
+                                        .padding(horizontal = 10.dp, vertical = 9.dp)
+                                )
+                            }
+                        }
+                        if (streamStatus.isActive) {
+                            StreamIndicator(streamStatus = streamStatus)
+                        }
+                        if (isRecording) {
+                            RecordingIndicator(elapsedSeconds = recordingElapsedSeconds)
+                        }
+                    }
+                }
+                statusTrailing?.invoke()
+            }
+        }
+
+        // Row 3 — the band slot: the wifi banner and the connection-quality
+        // card flow under whatever rows exist above (they used to hardcode a
+        // 56dp offset against the one-row header, which a second row would
+        // have overwritten). The slot is empty on the remote branch — the
+        // wifi banner and the quality card are local-server chrome.
+        val bandContent = band
+        if (bandContent != null) {
+            Row(
+                modifier = Modifier.padding(top = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                bandContent(this)
             }
         }
     }
@@ -2353,8 +2415,8 @@ private fun CameraPreview(
         if (remote != null) {
             // The remote backend's video: the ladder-driven stage fills the
             // preview box with its own chrome OFF (the dashboard renders the
-            // rung affordance itself, in dashboard aesthetics, clear of the
-            // top overlay row). The overlays stay OFF — re-enabling them
+            // rung affordance itself, in dashboard aesthetics, in the top
+            // overlay's status row). The overlays stay OFF — re-enabling them
             // would restore the stage's duplicate cycle button — so the
             // localized playback phase (and a failure's reason) renders
             // here instead, as one merged live-region node so screen
@@ -2471,21 +2533,6 @@ private fun CameraPreview(
                     }
                 }
         )
-
-        // The rung chip rides ABOVE the gesture layer: its own tap must
-        // cycle the playback rung, not feed the viewfinder's focus/zoom
-        // detectors (the full-size gesture box below would otherwise
-        // swallow it); the gesture layer stays active over the rest of the
-        // viewfinder.
-        if (remote != null) {
-            RemoteRungChip(
-                viewModel = remote,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .statusBarsPadding()
-                    .padding(top = 56.dp)
-            )
-        }
     }
 
     // The indicator retires INDICATOR_HIDE_DELAY_MS after the LAST zoom
@@ -2503,12 +2550,54 @@ private fun CameraPreview(
 }
 
 /**
+ * The no-wifi banner (the wifi-prediction visual): an amber pill warning
+ * that the server is running without a network. Extracted from its old
+ * absolutely-positioned strip so it can share the header's band row with
+ * the connection-quality card — [modifier] carries the RowScope weight.
+ */
+@Composable
+private fun WifiBanner(
+    variant: CameraDashboardPolicy.WifiBannerVariant,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        color = LensOrange.copy(alpha = 0.92f),
+        shape = RoundedCornerShape(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                Icons.Default.Wifi,
+                contentDescription = null,
+                modifier = Modifier.size(14.dp),
+                tint = Color.White
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = stringResource(
+                    when (variant) {
+                        CameraDashboardPolicy.WifiBannerVariant.STREAM_ACTIVE -> R.string.camera_wifi_banner_active
+                        CameraDashboardPolicy.WifiBannerVariant.STREAM_IDLE -> R.string.camera_wifi_banner_idle
+                    }
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White
+            )
+        }
+    }
+}
+
+/**
  * The remote viewfinder's rung affordance: which transport the ladder is on
  * (WebRTC / HLS / MJPEG) and that rung's phase as a colored dot, one tap
  * cycling to the next rung — the live tab's rung-header shape, restyled to
- * the dashboard's scrim-chip aesthetics and parked in the top band the
- * remote branch never uses for anything else (the wifi banner and the
- * connection-quality card are both local-server chrome).
+ * the dashboard's scrim-chip aesthetics and riding the top overlay's status
+ * row trailing slot (the header's band slot beneath stays the remote
+ * branch's alone — the wifi banner and the connection-quality card are both
+ * local-server chrome).
  */
 @Composable
 private fun RemoteRungChip(

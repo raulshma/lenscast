@@ -858,7 +858,7 @@
 
     <!-- Roster -->
     <string name="companion_title">Devices</string>
-    <string name="companion_empty">No paired devices yet.\nScan a camera QR code or add one manually to start.</string>
+    <string name="companion_empty">No paired devices yet.\nDiscover a camera on this network or add one manually to start.</string>
     <string name="companion_add">Add device</string>
     <string name="companion_add_cd">Add device</string>
     <string name="companion_remove">Remove</string>
@@ -875,7 +875,7 @@
     <string name="companion_auth_failed">Sign-in failed</string>
 
     <!-- Pairing sheet -->
-    <string name="companion_scan_qr">Scan QR code</string>
+    <string name="companion_scan_qr_cd">Scan QR code</string>
     <string name="companion_scan_qr_hint">Point the camera at the Connect QR code shown on the LensCast device</string>
     <string name="companion_discover_mdns">Discover on network</string>
     <string name="companion_discover_scanning">Scanning…</string>

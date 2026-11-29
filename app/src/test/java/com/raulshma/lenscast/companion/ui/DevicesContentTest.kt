@@ -1,7 +1,5 @@
 package com.raulshma.lenscast.companion.ui
 
-import android.content.ComponentName
-import androidx.activity.ComponentActivity
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -12,17 +10,14 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.raulshma.lenscast.companion.model.CompanionAuthKind
 import com.raulshma.lenscast.companion.model.CompanionDevice
+import com.raulshma.lenscast.ui.registerHarnessActivity
 import com.raulshma.lenscast.ui.theme.LensCastTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.rules.RuleChain
-import org.junit.rules.TestRule
-import org.junit.runners.model.Statement
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
-import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -35,17 +30,13 @@ import org.robolectric.annotation.GraphicsMode
  * [DevicesContent] directly and records the taps.
  *
  * Hosting note: `createComposeRule()` launches
- * `androidx.activity.ComponentActivity`, which the test-scope manifest
- * (`app/src/test/AndroidManifest.xml`) declares — but AGP packages the
- * *app* manifest (not the test-scope merge) into the
- * `apk-for-local-test` Robolectric boots from, so the harness activity is
- * not in the package manager the launch resolves against (robolectric#4736's
- * exact symptom). [registerHarnessActivity] therefore registers it at
- * runtime, in an outer rule so it lands before the compose rule's launch.
- * Assertions go through the semantics tree; duplicates are plausible (the
- * FAB renders on the Scaffold *and* inside the empty state, dialog copy can
- * land on more than one node), so `onAllNodesWithText(...).onFirst()` is the
- * default.
+ * `androidx.activity.ComponentActivity`, registered at runtime by the
+ * shared [registerHarnessActivity] rule (com.raulshma.lenscast.ui) in an
+ * outer rule so it lands before the compose rule's launch — the origin of
+ * that rule's robolectric#4736 workaround. Assertions go through the
+ * semantics tree; duplicates are plausible (the FAB renders on the
+ * Scaffold *and* inside the empty state, dialog copy can land on more
+ * than one node), so `onAllNodesWithText(...).onFirst()` is the default.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -53,27 +44,6 @@ import org.robolectric.annotation.GraphicsMode
 class DevicesContentTest {
 
     private val composeRule: ComposeContentTestRule = createComposeRule()
-
-    /**
-     * The compose harness's [ComponentActivity] is declared in the test-scope
-     * manifest, which never reaches the binary manifest Robolectric's package
-     * manager is built from — add it explicitly before the compose rule
-     * resolves and launches it. Direct instantiation is not an option here:
-     * `ActivityScenario` (inside `createComposeRule`) always goes through
-     * `resolveActivityInfo`.
-     */
-    private val registerHarnessActivity =
-        TestRule { base, _ ->
-            object : Statement() {
-                override fun evaluate() {
-                    val app = RuntimeEnvironment.getApplication()
-                    Shadows.shadowOf(app.packageManager).addActivityIfNotPresent(
-                        ComponentName(app, ComponentActivity::class.java),
-                    )
-                    base.evaluate()
-                }
-            }
-        }
 
     // The registration must run before the compose rule's activity launch —
     // an explicit chain pins the order (a bare pair of @Rule fields does not).

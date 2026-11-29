@@ -54,7 +54,11 @@ fun DiscoveryHandle(client: NsdDiscoveryClient): DiscoveryHandle = DiscoveryHand
     stop = client::stop,
 )
 
-/** The sheet's three panes, as the segmented control names them. */
+/**
+ * The sheet's three panes. DISCOVER and MANUAL are the selector's two
+ * segments (in that order — discovery is the common path); SCAN rides
+ * behind the icon-only QR toggle at the row's end.
+ */
 enum class AddDeviceMode { SCAN, DISCOVER, MANUAL }
 
 /** The probe chain's step, for progress copy while a test is running. */
@@ -152,7 +156,7 @@ sealed interface AddDeviceUiState {
  *    connection — its self-signed cert fails the system-trust engine before
  *    any route can answer — so the fingerprint probe ([CertificateFingerprintProbe],
  *    the loud trust-all seam) must run and the user must confirm the digest
- *    BEFORE auth steps leave the box. QR-paired devices (the common path)
+ *    BEFORE auth steps leave the box. Devices paired from a scanned QR
  *    carry the digest already and skip this step entirely. Confirm installs
  *    the digest into the form; decline aborts with [PairingFailure.TOFU_DECLINED].
  * 1. `authStatus` → does the remote require a sign-in at all?
@@ -179,9 +183,10 @@ sealed interface AddDeviceUiState {
  *    [PairingFailure] → [AddDeviceUiState.Failed] — the chain never crashes,
  *    never throws across its boundary.
  *
- * Discovery lifecycle: the mDNS radar starts when the mode enters DISCOVER
- * and stops on mode change, dismissal, and disposal — the sheet never
- * leaves NsdManager running behind another pane.
+ * Discovery lifecycle: the sheet OPENS into DISCOVER (the default mode),
+ * the radar runs while that pane is up, and stops on mode change,
+ * dismissal, and disposal — the sheet never leaves NsdManager running
+ * behind another pane.
  */
 class AddDeviceViewModel(
     private val roster: DeviceRosterStore,
@@ -208,10 +213,19 @@ class AddDeviceViewModel(
     /** The role the login probe revealed during the current chain, if any. */
     private var revealedRole: String? = null
 
+    /**
+     * A fresh Editing draft: the default mode with the radar already pending,
+     * so the first frame reads "Scanning…" and never flashes the empty
+     * network verdict before the radar has had a chance to answer.
+     */
+    private fun freshDraft() = AddDeviceUiState.Editing(
+        mode = DEFAULT_MODE,
+        form = PairingForm(),
+        scanning = true,
+    )
+
     init {
-        _state.update {
-            AddDeviceUiState.Editing(mode = AddDeviceMode.SCAN, form = PairingForm())
-        }
+        _state.update { freshDraft() }
         // Radar snapshots flow only while the DISCOVER pane is up; the
         // collector is cheap and always-on, the client itself is gated.
         scope.launch {
@@ -420,29 +434,27 @@ class AddDeviceViewModel(
     /**
      * Sheet-open hygiene: a sheet re-opened after a completed pairing must
      * leave the terminal [AddDeviceUiState.Saved] state and start a fresh
-     * scan; a sheet re-opened into [AddDeviceMode.DISCOVER] after an outside-
-     * tap dismiss restarts the radar that [onDismissRequested] stopped.
+     * discover draft; a sheet re-opened into [AddDeviceMode.DISCOVER] — the
+     * fresh draft included — restarts the radar that [onDismissRequested]
+     * stopped. An Editing draft in another mode is untouched, so a
+     * half-typed manual form survives dismissal.
      */
     fun onSheetOpened() {
-        when (val current = _state.value) {
-            is AddDeviceUiState.Saved -> {
-                revealedRole = null
-                _state.value = AddDeviceUiState.Editing(
-                    mode = AddDeviceMode.SCAN,
-                    form = PairingForm(),
-                )
-            }
-            is AddDeviceUiState.Editing -> if (current.mode == AddDeviceMode.DISCOVER) {
-                _state.update { s ->
-                    if (s is AddDeviceUiState.Editing && s.mode == AddDeviceMode.DISCOVER) {
-                        s.copy(scanning = true, discovered = emptyList())
-                    } else {
-                        s
-                    }
+        val current = _state.value
+        if (current is AddDeviceUiState.Saved) {
+            revealedRole = null
+            _state.value = freshDraft()
+        }
+        val reopened = _state.value
+        if (reopened is AddDeviceUiState.Editing && reopened.mode == AddDeviceMode.DISCOVER) {
+            _state.update { s ->
+                if (s is AddDeviceUiState.Editing && s.mode == AddDeviceMode.DISCOVER) {
+                    s.copy(scanning = true, discovered = emptyList())
+                } else {
+                    s
                 }
-                discovery.start()
             }
-            else -> Unit
+            discovery.start()
         }
     }
 
@@ -689,5 +701,13 @@ class AddDeviceViewModel(
                 scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
             ) as T
         }
+    }
+
+    companion object {
+        /**
+         * The sheet's opening mode: discovery needs nothing from the user, so
+         * it leads. The QR toggle and manual entry are the fallbacks.
+         */
+        val DEFAULT_MODE = AddDeviceMode.DISCOVER
     }
 }

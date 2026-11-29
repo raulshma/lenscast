@@ -139,6 +139,20 @@ object CameraDashboardPolicy {
         NetworkQualityLevel.CRITICAL -> QualityBadge(Color(0xFFF44336))
     }
 
+    // ── Top overlay status row ──
+
+    /**
+     * The camera top overlay's second row (identity chip + stream/recording
+     * chips + the trailing slot) renders only when at least one element
+     * exists in it — an empty row would spend vertical viewfinder on nothing.
+     */
+    fun statusRowVisible(
+        hasDeviceName: Boolean,
+        streamActive: Boolean,
+        recording: Boolean,
+        hasTrailing: Boolean,
+    ): Boolean = hasDeviceName || streamActive || recording || hasTrailing
+
     // ── Connection panel ──
 
     /** The indicator collapses into the corner only while a stream runs with adaptation on. */

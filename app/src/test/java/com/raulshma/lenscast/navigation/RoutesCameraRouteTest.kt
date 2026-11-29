@@ -1,13 +1,12 @@
 package com.raulshma.lenscast.navigation
 
-import android.content.ComponentName
-import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.raulshma.lenscast.ui.registerHarnessActivity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -15,12 +14,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.RuleChain
-import org.junit.rules.TestRule
-import org.junit.runners.model.Statement
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
-import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -47,26 +42,8 @@ class RoutesCameraRouteTest {
 
     private val composeRule: ComposeContentTestRule = createComposeRule()
 
-    /**
-     * The compose harness's [ComponentActivity] is declared in the test-scope
-     * manifest, which never reaches the binary manifest Robolectric's package
-     * manager is built from — add it explicitly before the compose rule
-     * launches it (the [DevicesContentTest] precedent).
-     */
-    private val registerHarnessActivity =
-        TestRule { base, _ ->
-            object : Statement() {
-                override fun evaluate() {
-                    val app = RuntimeEnvironment.getApplication()
-                    Shadows.shadowOf(app.packageManager).addActivityIfNotPresent(
-                        ComponentName(app, ComponentActivity::class.java),
-                    )
-                    base.evaluate()
-                }
-            }
-        }
-
-    // The registration must run before the compose rule's activity launch.
+    // The registration must run before the compose rule's activity launch —
+    // an explicit chain pins the order (a bare pair of @Rule fields does not).
     @get:Rule
     val rules: RuleChain = RuleChain.outerRule(registerHarnessActivity).around(composeRule)
 

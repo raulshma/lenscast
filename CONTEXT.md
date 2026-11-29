@@ -2586,6 +2586,27 @@ navigates `Routes.camera(deviceId)`, and pairing is `ui/pairing/` over the
 probe chain (TLS → auth → sign-in). Playback is the ladder `PlayerLadder`
 (WHEP → HLS → MJPEG) in `playback/`, driven by the console backend.
 
+### Companion Add Device Sheet
+**`companion/ui/AddDeviceSheet.kt` + `companion/ui/AddDeviceViewModel.kt`** —
+the add-device modal's mode surface: a two-segment selector, **Discover** →
+**Add manually**, with the QR scan mode parked behind the icon-only toggle at
+the row's end (its `companion_scan_qr_cd` string is a content description,
+not a label — the least-used path gets the least chrome). DISCOVER is the
+opening mode (`AddDeviceViewModel.DEFAULT_MODE`): discovery needs nothing
+from the user, so the sheet opens with the mDNS radar already pending
+(`freshDraft()` ships `scanning = true`, so the first frame reads
+"Scanning…" and never flashes the empty-network verdict). One private
+`freshDraft()` backs both openings — the ViewModel's `init` and the
+Saved-reset in `onSheetOpened` — so a completed pairing followed by a
+reopen lands in a fresh DISCOVER draft AND restarts the radar the dismissal
+stopped (the fall-through is deliberate: the reset no longer skips the
+start). A half-typed manual draft survives dismissal and reopens as it was.
+SCAN stays a full mode — its decode → prefill → jump-to-MANUAL flow is
+untouched — and every mode still funnels into the one confirm-and-test
+probe chain with the TOFU step. Sheet hygiene is idempotent: a normal
+dismiss runs `onDismissRequested` twice (the sheet's `onDismissRequest`
+and the `DisposableEffect` disposal).
+
 ### Camera Console Seam
 **`camera/CameraConsole.kt` + `camera/model/ConsoleCapabilities.kt`** — the
 camera dashboard's render contract, "one interface, two backends": the
@@ -2599,6 +2620,35 @@ hide/disable decision on the dashboard is a capability read
 `pip`, …), with the local backend pinning the server chrome true and the
 remote backend deriving all of them from the paired device's status and
 roster role.
+
+### Camera Top Overlay
+**`camera/CameraScreen.kt` → `CameraTopOverlay`** — the dashboard's two-row
+header over the viewfinder, one composable shared by both backends of the
+Camera Console Seam. **Row 1 is the actions**: `SpaceBetween` pins the
+camera controls (at most two 40dp scrim buttons) to the start and the
+right cluster — the scrolling secondary actions plus the More menu, one
+nested unit — to the end, so the More menu stays pinned outside the scroll
+even when the row underflows (the cluster is the row's only weighted
+child, the scroll row the cluster's own `weight(1f, fill = false)`).
+**Row 2 is the status row** (`CameraDashboardPolicy.statusRowVisible` —
+rendered only when at least one element exists): the device-name chip
+(ellipsis-capped at 160dp), the LIVE/WEB/RTSP stream badges and the
+recording timer CENTER in the row inside a bounded scroll, and the
+`statusTrailing` slot hugs the end (the remote rung chip lives there; the
+chips center within the space left of it). **Row 3 is the `band` slot**
+(null — the row absent — when neither element would render): the wifi
+banner (extracted `WifiBanner`) rides a filling `Box(Modifier.weight(1f))`
+so it hugs the start and yields width to the connection-quality card,
+which hugs the row's END whether it is alone (streaming over healthy wifi
+— the banner is a wifi-down alert) or sharing the row — the old layout's
+`TopEnd` pinning, minus the hardcoded offset. The band lambda owns that
+geometry; the overlay row just flows it under whatever rows exist. The
+layout contract this exists for:
+nothing in the file may position itself against this header with a literal
+offset — the old band elements hardcoded `padding(top = 56.dp)` against the
+one-row header, which a second row would have overwritten. Chips state what
+the camera is doing; buttons state what you can do; they no longer share a
+row. Geometry is pinned by `CameraTopOverlayTest` (Robolectric bounds).
 
 ### Device Console Backend
 **`companion/console/DeviceConsoleViewModel.kt`** — the paired device's
