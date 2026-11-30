@@ -78,8 +78,8 @@ export default function Navbar(props: Props) {
           <span>{st()?.streaming?.clientCount ?? API_DEFAULTS.clientCount}</span>
         </div>
 
-        {/* Opt-in: the redesigned console shell. Classic stays the default
-            until the redesign graduates — the switch persists per user. */}
+        {/* The console is the shipped UI; keep a way back from the classic
+            dashboard for anyone who prefers it. The switch persists. */}
         <button
           id="next-ui-btn"
           class="navbar-next-pill"

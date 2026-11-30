@@ -12,7 +12,7 @@ hub's own dimension logcat lines. `--selftest` runs the built-in vectors.
 See [docs/device-testing.md](../docs/device-testing.md) for the full
 drive-and-observe recipe.
 
-## web/ — beta console without a device
+## web/ — console without a device
 
 Debugging web-console CSS/layout doesn't need a phone: **`web/mock-api.cjs`**
 is a zero-dependency mock of the API surface the UI boots against, and

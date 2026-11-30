@@ -272,10 +272,10 @@ export default function NextShell(props: Props) {
           </div>
         </Show>
 
-        {/* Utility row: theme, language, shortcuts, the way back, logout.
-            All carry the same compact style — on mobile only theme, exit
-            and logout survive, and none of them can masquerade as a view
-            tab anymore. */}
+        {/* Utility row: theme, language, shortcuts, the classic UI switch,
+            logout. All carry the same compact style — on mobile only theme,
+            exit and logout survive, and none of them can masquerade as a
+            view tab anymore. */}
         <div class="nx-side-util">
           <button
             type="button"

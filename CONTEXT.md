@@ -831,7 +831,7 @@ and contract drift stop shipping inside the APK.
 
 ### Web UI Layout Policy
 **`streaming/web/WebUiLayoutPolicy.kt`** — the pure sanitizer and default
-provider for the Beta console's persisted inspector document
+provider for the console's persisted inspector document
 (`WebUiLayoutDto`: schema version, server timestamp, active preset, column
 width/collapse, ordered built-in/custom sections, and custom presets). It
 clamps the column to 260–560px, caps sections/presets/items/titles, trims and
@@ -942,8 +942,8 @@ sees it (and the ids source scan exempts it, as it exempts `*.test.*`).
 yielded — they name what those tests police). `addZone.ts` states the
 issue-#28 Add zone contract once for both Detection surfaces
 (`describeAddZoneOverInsecureOrigin`): the classic `SecurityCard` and the
-beta `SecurityPanel` speak it identically, so each test file supplies only
-its JSX wiring and owns the jsdom docblock and the afterEach that cleans
+default console's `SecurityPanel` speak it identically, so each test file
+supplies only its JSX wiring and owns the jsdom docblock and the afterEach that cleans
 up and unstubs the global.
 
 ### Touched-Key Camera Save
@@ -1048,7 +1048,7 @@ Escape while fullscreen; the in-container exit button and hint ride inside the
 container because the action bar is invisible in native fullscreen.
 
 ### Masking Zone Editor
-**`web/src/lib/maskingZonePolicy.ts`** — the beta web UI's draw-to-edit mode
+**`web/src/lib/maskingZonePolicy.ts`** — the default console's draw-to-edit mode
 for privacy masking zones: an editing state on the Live stage (next UI only;
 the classic `PrivacyMaskingCard.tsx` keeps its percent sliders). While it
 runs, the stage's persistent `StreamPreview` is switched to the MJPEG feed —
@@ -2055,8 +2055,11 @@ honest idle convention — nothing fake, nothing frozen); the CL chip stays
 the honest client count (`clientCount + whepClients`, untouched by the
 stats work).
 
+### Web UI Mode
+**`web/src/lib/uiMode.ts`** — the one persisted switch between the two dashboard shells: `'next'` (the operator console, the shipped default) and `'classic'` (the legacy dashboard, still switchable). Stored `lenscast.ui` values are honored — `'classic'` opts out, `'next'` is already home, no stored value takes the default — so promoting the console needed no migration marker: `DEFAULT_UI_MODE` and the `parseUiMode` predicate ("anything but `'classic'` is the default") flipped together. The pre-paint snippet in `web/index.html` mirrors that predicate so `data-ui`/`data-theme` land before first paint; `uiMode.boot.test.ts` pins both halves against a future half-flip. Each shell offers a switch into the other (`nav.newUi` = "Default UI" in the classic navbar, `nav.exitNewUi` = "Classic UI" in the console's utility row) on the same storage key; theme storage stays disjoint (`lenscast.theme` vs `lenscast.nextTheme`), and App's dispatcher applies only the active shell's theme while keeping the browser's `theme-color` in step.
+
 ### Preview Action-Bar Label Mode
-**`web/src/lib/previewActionsMode.ts`** — the beta web UI's action-bar
+**`web/src/lib/previewActionsMode.ts`** — the default console's action-bar
 compactness switch (the uiMode store shape, `localStorage` key
 `lenscast.previewActions`): `'compact'` (default) renders secondary stream
 controls (Preview player, Stats, Full Screen, Snap, Share, Talk) as 32 px icon
@@ -2067,7 +2070,7 @@ labels. Enabled via `compactActions` on `StreamPreview` from `StreamPipHost`
 so the classic shell and existing unit tests stay untouched.
 
 ### Web UI Tooltip (data-tooltip)
-**`web/src/styles/next/tooltip.css`** — the beta console's one tooltip
+**`web/src/styles/next/tooltip.css`** — the default console's one tooltip
 dialect, promoted from a preview-action-bar-only rule to every `[data-ui='next']`
 surface: a control speaks through the `data-tooltip` attribute and the bubble
 is the host's own `::after` (no DOM node, no JS), revealed on hover (pointer
@@ -2095,7 +2098,7 @@ static ones add `position: relative` in their own rule, and tooltip.css
 deliberately forces no position so absolutely-placed hosts (zone rects, tile
 deletes, timeline segments) keep their placement. `StreamPreview`, shared
 with the classic shell, keeps both dialects through its `tipAttr`/`titleAttr`
-gates: beta gets `data-tooltip`, classic keeps the native `title`.
+gates: the console gets `data-tooltip`, classic keeps the native `title`.
 
 ### Stream Watchdog
 **`core/StreamWatchdog.kt`** — monitors a live stream and performs recovery

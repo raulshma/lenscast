@@ -95,11 +95,12 @@ async function main() {
     })),
     presets: [],
   }
-  // localStorage is the local-only fallback path; the mock also serves
-  // /api/ui/layout with the same shape, so either load path lands here.
+  // No lenscast.ui seed: the console is the shipped default, so the rig
+  // exercises the same first-load path a fresh browser takes. localStorage
+  // is the local-only fallback path for the inspector layout; the mock also
+  // serves /api/ui/layout with the same shape, so either load path lands here.
   await page.addInitScript((doc) => {
     try {
-      localStorage.setItem('lenscast.ui', 'next')
       localStorage.setItem('lenscast.nextInspectorLayout', JSON.stringify(doc))
     } catch { }
   }, layoutDoc)

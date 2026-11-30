@@ -11,7 +11,7 @@ import { createSignal } from 'solid-js'
 //   #/gallery           gallery overlay open
 //   #/gallery/<mediaId> gallery overlay open + the media viewer at that id
 //
-// Next UI (opt-in redesign, one route per view):
+// Next UI (the console, shipped default, one route per view):
 //   #/live              live view
 //   #/media[/<mediaId>] media view (+ the media viewer at that id)
 //   #/detection         detection view

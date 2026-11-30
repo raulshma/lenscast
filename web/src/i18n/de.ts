@@ -14,11 +14,11 @@ export const de: Partial<Record<MessageKey, string>> = {
   'nav.shortcuts': 'Tastenkürzel (?)',
   'nav.logout': 'Abmelden',
   'nav.language': 'Sprache',
-  'nav.newUi': 'Neue Oberfläche (Beta)',
-  'nav.exitNewUi': 'Zur klassischen Oberfläche zurück',
+  'nav.newUi': 'Standardoberfläche',
+  'nav.exitNewUi': 'Klassische Oberfläche',
 
-  // ── Next UI (Opt-in-Redesign) ──
-  'next.placeholderHint': 'Das neu gestaltete Dashboard wird hier als Vorschau angezeigt. Du kannst jederzeit zurückwechseln.',
+  // ── Next UI (Konsole, Standardoberfläche) ──
+  'next.placeholderHint': 'Die Konsole ist das Standard-Dashboard. Du kannst jederzeit zur klassischen Oberfläche wechseln.',
   'view.live': 'Live',
   'view.media': 'Medien',
   'view.detection': 'Erkennung',

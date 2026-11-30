@@ -5,7 +5,7 @@
  * theme. Open it on the vite dev server at /src/smoke/dashboard.html — no
  * device needed. URL params:
  *
- *   ?ui=next|classic  persisted UI mode (default classic)
+ *   ?ui=next|classic  persisted UI mode (default next)
  *   ?theme=dark|light persisted next-UI theme (default dark)
  *   ?view=live|media|detection|system   starting hash route
  *
@@ -47,7 +47,7 @@ import '@fontsource/golos-text/cyrillic-600.css'
 
 // ── Query-param presets (before any store reads localStorage) ──
 const params = new URLSearchParams(window.location.search)
-const ui = params.get('ui') === 'classic' ? 'classic' : params.get('ui') === 'next' ? 'next' : 'classic'
+const ui = params.get('ui') === 'classic' ? 'classic' : 'next'
 const nextTheme = params.get('theme') === 'dark' ? 'dark' : params.get('theme') === 'light' ? 'light' : 'dark'
 const startView = params.get('view') ?? 'live'
 const requireAuth = params.get('auth') === '1'

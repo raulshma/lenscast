@@ -14,11 +14,11 @@ export const pt: Partial<Record<MessageKey, string>> = {
   'nav.shortcuts': 'Atalhos de teclado (?)',
   'nav.logout': 'Sair',
   'nav.language': 'Idioma',
-  'nav.newUi': 'Nova interface (beta)',
-  'nav.exitNewUi': 'Voltar à interface clássica',
+  'nav.newUi': 'Interface padrão',
+  'nav.exitNewUi': 'Interface clássica',
 
-  // ── Nova interface (redesenho opcional) ──
-  'next.placeholderHint': 'O painel redesenhado é exibido aqui como prévia. Você pode voltar a qualquer momento.',
+  // ── Next UI (console padrão) ──
+  'next.placeholderHint': 'O console é o painel padrão. Você pode voltar à interface clássica a qualquer momento.',
   'view.live': 'Ao vivo',
   'view.media': 'Mídia',
   'view.detection': 'Detecção',

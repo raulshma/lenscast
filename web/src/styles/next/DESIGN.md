@@ -92,7 +92,7 @@ hairlines are decorative seams only.
   styled bubble (styles/next/tooltip.css) rendered by the host's own
   `::after`. The kit's `Button`/`IconButton` carry it through the
   `tooltip`/`tooltipEdge` props; `IconButton` defaults the bubble to
-  its required `label`. Never set a native `title` on a beta control.
+  its required `label`. Never set a native `title` on a console control.
 - The accessible name still comes from `aria-label` (icon-only
   buttons must say what they do); the bubble is the visual echo, and
   `:focus-visible` reveals it so a keyboard pass sees what the hand

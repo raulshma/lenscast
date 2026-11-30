@@ -14,11 +14,11 @@ export const en: Record<string, string> = {
   'nav.shortcuts': 'Keyboard shortcuts (?)',
   'nav.logout': 'Logout',
   'nav.language': 'Language',
-  'nav.newUi': 'New UI (beta)',
-  'nav.exitNewUi': 'Return to classic UI',
+  'nav.newUi': 'Default UI',
+  'nav.exitNewUi': 'Classic UI',
 
-  // ── Next UI (opt-in redesign) ──
-  'next.placeholderHint': 'The redesigned dashboard is previewing here. You can switch back anytime.',
+  // ── Next UI (the console, shipped default) ──
+  'next.placeholderHint': 'The console is the default dashboard. You can switch to Classic UI anytime.',
   'view.live': 'Live',
   'view.media': 'Media',
   'view.detection': 'Detection',

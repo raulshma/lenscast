@@ -90,13 +90,14 @@ LensCast is an Android camera application with live video/audio streaming to web
 
 ### Web UI (Remote Control Dashboard)
 - Full remote camera control dashboard built with SolidJS, Tailwind CSS v4, and DaisyUI
+- The operator console is the default UI; the original dashboard stays available as **Classic UI** via the switch in either shell, and the choice persists in localStorage (`lenscast.ui`)
 - Live stream preview with start/stop/resume controls for both web (M-JPEG) and RTSP streams, plus a full-screen mode (native Fullscreen API with a CSS-overlay fallback for iOS) that keeps the screen awake while live over HTTPS
-- Floating camera controls strip on the preview: zoom (steppers, slider, one-tap wide reset), torch, lens picker, exposure-compensation steps, and focus/white-balance quick-selects — collapsible, reachable in fullscreen, and disabled with a hint for the read-only viewer role (the same controls live in both the classic and the beta dashboard UI)
+- Floating camera controls strip on the preview: zoom (steppers, slider, one-tap wide reset), torch, lens picker, exposure-compensation steps, and focus/white-balance quick-selects — collapsible, reachable in fullscreen, and disabled with a hint for the read-only viewer role (the same controls live in both the default and the classic dashboard UI)
 - Remote camera settings: exposure, focus, white balance, zoom, resolution, frame rate, HDR, stabilization, night vision, and scene mode
 - Streaming settings: port, JPEG quality, adaptive bitrate toggle, web/RTSP enable/disable, audio configuration
 - Stream overlay configuration: timestamp, branding, custom text, position, font size, colors
 - Privacy masking editor: create, position, resize, and configure masking zones (blackout/pixelate/blur)
-- Detection-zone editor in the beta web UI: draw, move, resize, rename, enable, and remove motion detection zones on the live picture — the same editor as the privacy masks, opened from "Edit zones" or a zone's own key in the Security panel
+- Detection-zone editor in the default web UI: draw, move, resize, rename, enable, and remove motion detection zones on the live picture — the same editor as the privacy masks, opened from "Edit zones" or a zone's own key in the Security panel
 - Interval capture controls: interval, total captures, quality, capture mode, flash mode
 - Video recording controls with scheduled recording via time picker, quality presets, duration limits, and repeat intervals
 - Connected-clients panel with true socket kick, per-session stats, and remote credential rotation + session revocation

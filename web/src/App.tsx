@@ -27,10 +27,10 @@ function triggerDownload(url: string) {
 /**
  * App is the shell dispatcher: it owns the single useAppState instance, the
  * global keyboard shortcuts, the auth gate, and the persisted classic/next
- * UI-mode switch (the opt-in redesign). Everything below the auth gate is
- * one of the two shells — LegacyShell (the shipped default, unchanged) or
- * NextShell (the opt-in redesign). Only one mounts at a time; the shared
- * state instance means the switch is instant and nothing re-polls.
+ * UI-mode switch. Everything below the auth gate is one of the two shells —
+ * NextShell (the console, shipped default) or LegacyShell (the classic UI,
+ * still switchable). Only one mounts at a time; the shared state instance
+ * means the switch is instant and nothing re-polls.
  */
 function App() {
   const state = useAppState()
@@ -51,11 +51,15 @@ function App() {
   createEffect(() => {
     const root = document.documentElement
     root.setAttribute('data-ui', ui.mode())
+    const meta = document.querySelector('meta[name="theme-color"]')
     if (ui.mode() === 'next') {
       if (nextTheme() === 'light') root.setAttribute('data-theme', 'light')
       else root.removeAttribute('data-theme')
-      const meta = document.querySelector('meta[name="theme-color"]')
       if (meta) meta.setAttribute('content', nextTheme() === 'dark' ? '#07080c' : '#eef1f5')
+    } else {
+      // Classic's light surface is #f2f3f9 (App.css); keep the browser
+      // chrome in step when switching back from the console.
+      if (meta) meta.setAttribute('content', theme() === 'light' ? '#f2f3f9' : '#07080c')
     }
   })
 

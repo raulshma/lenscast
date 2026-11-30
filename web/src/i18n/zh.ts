@@ -14,11 +14,11 @@ export const zh: Partial<Record<MessageKey, string>> = {
   'nav.shortcuts': '键盘快捷键 (?)',
   'nav.logout': '退出登录',
   'nav.language': '语言',
-  'nav.newUi': '新版界面（测试版）',
-  'nav.exitNewUi': '返回经典界面',
+  'nav.newUi': '默认界面',
+  'nav.exitNewUi': '经典界面',
 
-  // ── 新版界面（可选重新设计） ──
-  'next.placeholderHint': '重新设计的仪表板在此处预览。你可以随时切换回经典版本。',
+  // ── Next UI (默认控制台) ──
+  'next.placeholderHint': '控制台是默认仪表板。你可以随时切换到经典界面。',
   'view.live': '实时画面',
   'view.media': '媒体',
   'view.detection': '侦测',

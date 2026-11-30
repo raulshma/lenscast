@@ -1,21 +1,20 @@
 import { createSignal } from 'solid-js'
 
-// UI mode — the opt-in switch for the redesigned dashboard. 'classic' is the
-// shipped default; 'next' is the new console shell. The choice persists to
-// localStorage so a refresh keeps the user where they were, and flipping the
-// constant below is the whole migration when the next UI graduates from
-// opt-in to default.
+// UI mode — the switch between the shipped console ('next') and the legacy
+// dashboard ('classic'). The choice persists to localStorage so a refresh
+// keeps the user where they were: an explicit stored 'classic' is honored,
+// while anyone with no stored choice lands on the default below.
 
 export type UiMode = 'classic' | 'next'
 
-/** Flip to 'next' when the redesign graduates from opt-in to default. */
-export const DEFAULT_UI_MODE: UiMode = 'classic'
+/** The shipped default; 'classic' stays available as the legacy option. */
+export const DEFAULT_UI_MODE: UiMode = 'next'
 
 const STORAGE_KEY = 'lenscast.ui'
 
-/** Anything but 'next' is classic — an unknown value can never wedge the app. */
+/** Anything but 'classic' is the default — an unknown value can never wedge the app. */
 export function parseUiMode(raw: string | null): UiMode {
-  return raw === 'next' ? 'next' : DEFAULT_UI_MODE
+  return raw === 'classic' ? 'classic' : DEFAULT_UI_MODE
 }
 
 export function otherUiMode(mode: UiMode): UiMode {

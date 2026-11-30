@@ -14,11 +14,11 @@ export const es: Partial<Record<MessageKey, string>> = {
   'nav.shortcuts': 'Atajos de teclado (?)',
   'nav.logout': 'Cerrar sesión',
   'nav.language': 'Idioma',
-  'nav.newUi': 'Interfaz nueva (beta)',
-  'nav.exitNewUi': 'Volver a la interfaz clásica',
+  'nav.newUi': 'Interfaz predeterminada',
+  'nav.exitNewUi': 'Interfaz clásica',
 
-  // ── Interfaz nueva (rediseño opcional) ──
-  'next.placeholderHint': 'El panel renovado se muestra aquí como vista previa. Puedes volver en cualquier momento.',
+  // ── Next UI (consola predeterminada) ──
+  'next.placeholderHint': 'La consola es el panel predeterminado. Puedes cambiar a la interfaz clásica cuando quieras.',
   'view.live': 'En vivo',
   'view.media': 'Medios',
   'view.detection': 'Detección',
