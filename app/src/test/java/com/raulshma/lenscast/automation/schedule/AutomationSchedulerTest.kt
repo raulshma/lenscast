@@ -148,11 +148,12 @@ class AutomationSchedulerTest {
     private fun scheduler(
         target: AutomationFireJournal,
         runner: AutomationActionRunner,
+        snapshot: AutomationSensorSnapshot = fixedSnapshot,
     ): AutomationScheduler = AutomationScheduler(
         settingsDataStore = settingsDataStore,
         journal = target,
         runner = runner,
-        snapshotProvider = { fixedSnapshot },
+        snapshotProvider = { snapshot },
         nowMs = { now },
     ).also(started::add)
 
@@ -373,6 +374,37 @@ class AutomationSchedulerTest {
         // The fixed snapshot has streamingActive = true: fires.
         s.evaluateEvent(AutomationEvent.MotionDetected, rules = rules, enabled = true)
         assertEquals(listOf("rule-1"), runner.firedIds)
+    }
+
+    // ── I4: unsampled lux fails closed on both evaluation paths ──
+
+    @Test
+    fun `an illuminance condition holds both paths while lux is unsampled`() = runBlocking {
+        now = noon
+        val runner = FakeRunner()
+        val target = journal()
+        val unsampled = fixedSnapshot.copy(illuminanceLux = null)
+        val condition = AutomationConditionSpec(
+            AutomationConditionCatalog.ILLUMINANCE,
+            mapOf("max_lux" to "500"),
+        )
+        val s = scheduler(target, runner, unsampled)
+
+        // Time path: at the scheduled minute an unknown reading is not a met
+        // condition. No fire and no journal entry, so the rule can still fire
+        // on a later tick once the demand gate has produced a sample.
+        s.evaluate(listOf(rule(conditions = listOf(condition))), enabled = true)
+        assertTrue(runner.firedIds.isEmpty())
+        assertTrue(target.load().isEmpty())
+
+        // Event path: the same fail-closed verdict on the event entry point.
+        s.evaluateEvent(
+            AutomationEvent.MotionDetected,
+            rules = listOf(eventRule(conditions = listOf(condition))),
+            enabled = true,
+        )
+        assertTrue(runner.firedIds.isEmpty())
+        assertTrue(target.load().isEmpty())
     }
 
     @Test
