@@ -228,6 +228,33 @@ side is seamed the same way: the coordinator holds `ObjectClassifier` /
 defaults, and the submit ladder (throttle / single-flight / fail-open) is
 pinned by `DetectionCoordinatorTest` against fakes.
 
+### Motion Zone Space
+**`camera/model/MotionZone.kt`** — the coordinate space a detection zone's
+rectangle is written in: the upright picture the stream shows, normalized
+0..1 from its top-left corner — the same space as a `MaskingZone`, so the web
+console's one zone editor (see Masking Zone Editor) draws both kinds without
+knowing anything about the device's mounting, and a zone is always where it
+is drawn on the picture. Detection itself still reads the raw analysis
+frame — the sensor frame, rotated by nothing — so the detector is handed the
+rotation the picture carries (`OutputRotationPolicy.effectiveRotation`, the
+value `StreamingManager.pushFrame` rotates the M-JPEG frame by) and maps
+each zone into the sensor frame itself: `MotionZone.toSensorFrame` is the
+inverse of `YuvConverter.rotateNv21` — `90: (y, 1−x−w, h, w)`,
+`180: (1−x−w, 1−y−h)`, `270: (1−y−h, x, h, w)`, anything else the identity.
+`MotionDetector` keeps the picture-space list and a sensor-frame list it
+re-derives under one lock whenever either input changes — a zones write or a
+rotation write — so no frame is evaluated against a list built from a
+zones/rotation pair that never existed together. Pinned three independent
+ways — the unit-square algebra and the inverse of the real rotation's output
+on a rotated frame in `MotionZoneSensorFrameTest`, and end to end through
+the detector with re-targeting rotation writes in `MotionDetectorTest` —
+plus the 8×6 grid cases in `MotionEventPolicyGridTest`. Zones saved before this space was adopted were
+sensor-frame rects: the two spaces coincide at effective rotation 0, and
+elsewhere such a zone now reads rotated on the picture. Nothing rewrites
+them automatically — the rotation a zone was calibrated under is recorded
+nowhere, and the stream rotation is known only once frames arrive — so the
+zone editor is the way to re-place them.
+
 ### Detection Sinks
 **`capture/DetectionSinks.kt`** — the alert fan-out seam:
 `DetectionSink` is one dispatch destination for a detection event's alert
@@ -1030,20 +1057,68 @@ container. The split: `maskingZonePolicy.ts` is the pure geometry (frame
 rule, drag/resize/move verdicts, vitest-pinned), `web/src/lib/
 maskEditStore.ts` is the module-level "an edit is running" shared state
 (arm-then-own: entry points arm, the Live view mounts the session),
-`web/src/components/next/views/live/masking/maskEditSession.ts` is the
+`web/src/components/next/views/live/masking/zoneEditSession.ts` is the
 controller factory (signals, targeted `saveStreamingPatch` per gesture end
-— one in flight, latest wins — and the debounced publish on "Done"), and
-the components there (`MaskEditLayer`, `MaskEditBar`, `MaskZoneInspector`,
+— one in flight, latest wins — and the debounced publish on "Done"), bound
+to the masking kind by `maskEditSession.ts` beside it, and the components
+there (`MaskEditLayer`, `MaskEditBar`, `MaskZoneInspector`,
 `MaskingQuickPanel`) are the picture and chrome skins. The draft lives
 locally so the settings poll cannot clobber it; a failed save toasts and
 the next commit retries. The editor mounts only after streaming settings have
 hydrated, so a default-first empty value cannot replace saved zones, and an
-armed draw owns presses over existing zones. Zones paint on MJPEG and every
+armed draw owns presses over existing zones. (The store, the controller, the
+layer and the bar are the motion-zone editor's too — see Motion Zone
+Editor.) Zones paint on MJPEG and every
 live encoded output (RTSP, HLS, WS video, RTMP, SRT, WHIP, WHEP and `/sub`),
 plus the retained detection-snapshot fallback. Native recordings, saved photos,
 on-device Preview and direct high-resolution captures use separate CameraX
 paths and remain unmasked. Manual percent entry survives as a collapsed
 fine-tune row in the inspector.
+
+### Motion Zone Editor
+**`web/src/lib/zoneEditKind.ts`** — what differs between the two zone
+editors the Live stage hosts, written down once. The Masking Zone Editor's
+machinery — the store, the controller, the picture layer, the bar, the
+inspector — is one implementation over a `ZoneEditKind`: the settings key the
+list lives under (`maskingZones` / `motionZones`), the master switch that
+gates it (`maskingEnabled` / `motionDetectionEnabled`), what a freshly added
+zone starts life as (a blackout with the standard parameters / an enabled
+zone named "Zone {n}", one past the list — the Security panel's Add zone
+makes one through the same `createZone`), the kind's own equality, the
+inspector-section items its editor answers to (`itemIds`: the entry
+control's, the master switch's, the zone list's), and every word the shared
+chrome speaks (`messages`: the bar's hints, the layer's readout, the
+inspector's fields, the refusal and the save failure). Everything geometric
+is shared because it is the same operation. The split: `maskEditStore.ts`
+holds whichever kind of edit is in progress (`zoneEditActive`,
+`zoneEditKind`, `startMotionEdit` beside the masking names; a focus zone is
+readable only by its own kind's editor),
+`web/src/components/next/views/live/masking/zoneEditSession.ts` is the
+generic controller (`createZoneEditSession`; `maskEditSession.ts` and
+`motionEditSession.ts` bind it to a kind and keep each editor's names),
+every commit is a targeted `saveStreamingPatch` of the kind's one list key
+so a motion edit never carries a mask, and `MaskEditLayer` / `MaskEditBar` /
+`ZoneInspector` are kind-agnostic skins that keep their `Mask` names (the
+bar registers under the kind's entry item, `masking.edit` / `security.edit`,
+so a host that hides one kind's entry control does not take the other
+kind's bar with it). `MaskZoneInspector` and `MotionZoneInspector` bind
+`ZoneInspector` to a kind and add only what that kind's zone carries beyond
+a name, a flag and a rectangle — the masking kind, the type badge and the
+type/parameter fields — over the geometry fields in
+`zoneInspectorFields.tsx`; both lead with a warning row while the master
+switch is off, since the switch is the device's gate, and its action turns
+it on through the streaming mirror. The Live view answers an armed edit of
+either kind with the same contract, and the store holds one edit: an edit of
+the other kind armed while one runs ends the running one the way its own
+Done does, then is answered in its place. Entry points, both in the
+Security panel: "Edit zones" opens the editor with no zone selected, and
+each zone row's key — the zone's name — opens it on that zone; both arm the
+edit and route to Live, and stand down while the web stream is off (the
+reason printed on the row as text, and carried as the disabled control's
+tooltip) and for a viewer, since the Detection view hands the panel its
+read-only verdict through the inspector-section context the way the Live
+view does for its decks. The zones block keeps its place under the motion
+detection switch, as the Privacy panel's keeps its under the masking switch.
 
 ### Gallery Page
 **`streaming/web/GalleryPage.kt`** — the pure `/api/gallery` pagination:

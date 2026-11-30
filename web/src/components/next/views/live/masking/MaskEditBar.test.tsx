@@ -4,10 +4,18 @@ import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import settingsFixture from '../../../../../../contract/settings.json'
 import { en } from '../../../../../i18n/en'
-import { maskEditActive, resetMaskEditStoreForTests, startMaskEdit } from '../../../../../lib/maskEditStore'
-import type { AllSettings, MaskingZone } from '../../../../../types'
+import {
+  maskEditActive,
+  resetMaskEditStoreForTests,
+  startMaskEdit,
+  startMotionEdit,
+  zoneEditActive,
+} from '../../../../../lib/maskEditStore'
+import type { AllSettings, MaskingZone, MotionZone } from '../../../../../types'
 import type { PlayerMode } from '../../../../../video/playerLadder'
+import { InspectorSectionContext } from '../../../ui/SettingItem'
 import { createMaskEditSession, type MaskEditState } from './maskEditSession'
+import { createMotionEditSession } from './motionEditSession'
 import MaskEditBar from './MaskEditBar'
 
 // The editor's command bar over a real session: the hint is the session's
@@ -116,5 +124,81 @@ describe('MaskEditBar', () => {
     expect(doneButton().disabled).toBe(false)
     expect(addButton().classList.contains('nx-btn-sm')).toBe(true)
     expect(doneButton().classList.contains('nx-btn-sm')).toBe(true)
+  })
+})
+
+// ══ The motion kind ══════════════════════════════════════════════════
+
+function motion(id: string, overrides: Partial<MotionZone> = {}): MotionZone {
+  return { id, label: '', enabled: true, x: 0.25, y: 0.25, width: 0.25, height: 0.25, ...overrides }
+}
+
+/** The same bar over a motion session. `hidden` stands in for a host's hidden-items list. */
+function mountMotionBar(zones: MotionZone[] = [], hidden: readonly string[] = []) {
+  const save = { commit: vi.fn(async () => {}), onError: vi.fn() }
+  const doc = (): AllSettings =>
+    ({ ...settingsFixture, streaming: { ...settingsFixture.streaming, motionZones: zones } }) as unknown as AllSettings
+  const [settings] = createSignal<AllSettings | null>(doc())
+  const [playerMode, setPlayerMode] = createSignal<PlayerMode>('whep')
+  const updateStreamingDebounced = vi.fn(() => {})
+  const session = createMotionEditSession({ settings, playerMode, setPlayerMode, updateStreamingDebounced }, { focusZoneId: null, commit: save.commit, onError: save.onError })
+  render(() => (
+    <InspectorSectionContext.Provider value={{ hiddenItems: () => hidden, readOnly: () => false }}>
+      <MaskEditBar session={session} />
+    </InspectorSectionContext.Provider>
+  ))
+  const bar = () => document.querySelector<HTMLElement>('.nx-mask-bar')
+  const addButton = () => screen.getByRole('button', { name: en['security.addZone'] }) as HTMLButtonElement
+  const doneButton = () => screen.getByRole('button', { name: en['privacy.editor.done'] }) as HTMLButtonElement
+  const hint = () => document.querySelector('.nx-mask-bar-hint')?.textContent ?? null
+  const keys = () => document.querySelector('.nx-mask-bar-keys')?.textContent ?? null
+  return { session, bar, addButton, doneButton, hint, keys }
+}
+
+describe('MaskEditBar over the motion kind', () => {
+  it('is the same bar, named and worded for the motion editor', () => {
+    const { bar, hint, keys, addButton, doneButton } = mountMotionBar([motion('a')])
+    expect(bar()!.getAttribute('role')).toBe('region')
+    expect(bar()!.getAttribute('aria-label')).toBe(en['security.editor.title'])
+    expect(document.querySelector('.nx-mask-bar-title')?.textContent).toBe(en['security.editor.title'])
+    // A selected zone explains moving, with the keyboard line under it.
+    expect(hint()).toBe(en['security.editor.hint'])
+    expect(keys()).toBe(en['security.editor.keyHint'])
+    // "Add zone" is the motion verb; "Done" is the one verb both editors share.
+    expect(screen.queryByRole('button', { name: en['privacy.addZone'] })).toBeNull()
+    expect(doneButton().classList.contains('nx-btn-primary')).toBe(true)
+    expect(addButton().classList.contains('nx-btn-sm')).toBe(true)
+    expect(screen.getAllByRole('button')).toHaveLength(2)
+  })
+
+  it('the hint follows the session through the same states, in the motion words', () => {
+    const { session, hint, keys, addButton } = mountMotionBar([motion('a'), motion('b')])
+    session.select(null)
+    expect(hint()).toBe(en['security.editor.selectHint'])
+    expect(keys()).toBeNull()
+    session.toggleDrawing()
+    expect(hint()).toBe(en['security.editor.drawHint'])
+    expect(addButton().getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(addButton())
+    expect(session.drawing()).toBe(false)
+    expect(hint()).toBe(en['security.editor.selectHint'])
+  })
+
+  it('"Done" finishes the motion edit: the store is no longer armed', () => {
+    const { doneButton } = mountMotionBar([motion('a')])
+    startMotionEdit()
+    expect(zoneEditActive()).toBe(true)
+    fireEvent.click(doneButton())
+    expect(zoneEditActive()).toBe(false)
+  })
+
+  it('is keyed by its own hide-items id: hiding the masking bar leaves the motion bar standing', () => {
+    // An operator who hid the masking editor's bar from a framed inspector
+    // did not ask to hide this one.
+    const { bar } = mountMotionBar([motion('a')], ['masking.edit'])
+    expect(bar()).not.toBeNull()
+    cleanup()
+    const hidden = mountMotionBar([motion('a')], ['security.edit'])
+    expect(hidden.bar()).toBeNull()
   })
 })

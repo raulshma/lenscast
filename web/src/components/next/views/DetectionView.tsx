@@ -3,6 +3,7 @@ import type { NextState } from '../NextState'
 import { isArmed } from '../../../armDays'
 import { t } from '../../../lib/i18n'
 import { Led, Skeleton } from '../ui'
+import { InspectorSectionContext } from '../ui/SettingItem'
 import StatsPanel from './detection/StatsPanel'
 import EventLog from './detection/EventLog'
 import SecurityPanel from './detection/SecurityPanel'
@@ -92,12 +93,19 @@ export default function DetectionView(props: { state: NextState }) {
               </div>
             }
           >
-            <SecurityPanel
-              settings={state.settings}
-              status={state.status}
-              updateStreamingAndSave={state.updateStreamingAndSave}
-              updateStreamingDebounced={state.updateStreamingDebounced}
-            />
+            {/* The panel reads its read-only verdict off the inspector
+                context, as it does in the Live inspector. Standalone here it
+                had none, so a viewer could flip every control — and arm the
+                zone editor for an edit they could not finish. Nothing hides
+                items in this surface: the empty list. */}
+            <InspectorSectionContext.Provider value={{ hiddenItems: () => [], readOnly: state.isViewer }}>
+              <SecurityPanel
+                settings={state.settings}
+                status={state.status}
+                updateStreamingAndSave={state.updateStreamingAndSave}
+                updateStreamingDebounced={state.updateStreamingDebounced}
+              />
+            </InspectorSectionContext.Provider>
           </Show>
           <div class="nx-detection-side">
             <AutomationPanel readOnly={state.isViewer} />

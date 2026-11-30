@@ -96,6 +96,7 @@ LensCast is an Android camera application with live video/audio streaming to web
 - Streaming settings: port, JPEG quality, adaptive bitrate toggle, web/RTSP enable/disable, audio configuration
 - Stream overlay configuration: timestamp, branding, custom text, position, font size, colors
 - Privacy masking editor: create, position, resize, and configure masking zones (blackout/pixelate/blur)
+- Detection-zone editor in the beta web UI: draw, move, resize, rename, enable, and remove motion detection zones on the live picture — the same editor as the privacy masks, opened from "Edit zones" or a zone's own key in the Security panel
 - Interval capture controls: interval, total captures, quality, capture mode, flash mode
 - Video recording controls with scheduled recording via time picker, quality presets, duration limits, and repeat intervals
 - Connected-clients panel with true socket kick, per-session stats, and remote credential rotation + session revocation

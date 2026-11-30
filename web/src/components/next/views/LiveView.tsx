@@ -19,10 +19,14 @@ import { shortcutFor } from '../../../lib/shortcuts'
 import { inspectorSectionTitle } from './live/inspectorRegistry'
 import type { WebUiSectionPlacementDto } from '../../../types'
 import {
-  endMaskEdit,
-  maskEditActive,
-  maskEditSession,
-  setMaskEditSession,
+  endZoneEdit,
+  isMaskingSession,
+  setZoneEditSession,
+  startZoneEdit,
+  zoneEditActive,
+  zoneEditFocusZoneId,
+  zoneEditKind,
+  zoneEditSession,
 } from '../../../lib/maskEditStore'
 import { IconChevronLeft, IconChevronRight, IconSliders } from '../../icons'
 import { Button, ConfirmDialog, Drawer, IconButton, Skeleton, pushToast } from '../ui'
@@ -32,8 +36,10 @@ import InspectorPanelFrame from '../ui/InspectorPanelFrame'
 import InspectorSectionContent from './live/InspectorSectionContent'
 import MaskEditBar from './live/masking/MaskEditBar'
 import MaskZoneInspector from './live/masking/MaskZoneInspector'
+import MotionZoneInspector from './live/masking/MotionZoneInspector'
 import MaskingQuickPanel from './live/masking/MaskingQuickPanel'
 import { createMaskEditSession } from './live/masking/maskEditSession'
+import { createMotionEditSession } from './live/masking/motionEditSession'
 import { webStreamActive } from './live/masking/webStreamActive'
 
 /**
@@ -47,15 +53,19 @@ import { webStreamActive } from './live/masking/webStreamActive'
  * inspector is unreachable inline, so a slide-over Drawer carries it —
  * the tablet no longer loses the channel rack.
  *
- * ── The masking-zone editor ──
- * While the Live route is mounted, this view OWNS the masking-zone editor
- * (maskEditStore, maskEditSession.ts). Arming is anyone's — "Edit zones" in
- * the inspector, or the Privacy Masking panel elsewhere — and costs nothing;
+ * ── The zone editors ──
+ * While the Live route is mounted, this view OWNS the zone editors — the
+ * privacy-masking one and the motion-detection one (maskEditStore,
+ * zoneEditSession.ts). Arming is anyone's — "Edit zones" in the inspector,
+ * the Privacy Masking panel or the Security panel — and costs nothing;
  * answering is the Live view's, because the editor is drawn on this view's
  * picture. The contract, in the order it applies:
  *
  * 1. An armed edit with no editor published is answered here: one session is
- *    created and published, and never a second while one exists.
+ *    created and published, and never a second of the same kind while one
+ *    exists. The store holds one edit, so an edit of the OTHER kind armed
+ *    while one runs ends the running one the way its own Done does, and is
+ *    then answered in its place.
  * 2. It is not answered when there is no web stream to draw on. Without this
  *    the edit would stay armed with nothing on screen to finish it, while
  *    the camera strip stays hidden and the picture's gestures stay locked.
@@ -160,23 +170,27 @@ export default function LiveView(props: {
     onCleanup(() => registerStageSlot(null))
   }
 
-  // ── The masking-zone editor: this view's while it is mounted ──────
+  // ── The zone editor, of either kind: this view's while it is mounted ─
   /** True from the arm until the edit ends. */
-  const editing = () => maskEditActive()
+  const editing = () => zoneEditActive()
   /** The published editor, while the edit runs; null before this view has answered an arm and after the edit ends. */
-  const editor = () => (maskEditActive() ? maskEditSession() : null)
+  const editor = () => (zoneEditActive() ? zoneEditSession() : null)
 
   // (1) and (2). Every write here changes a value the effect reads, and lands
   // it on a branch that writes nothing more: created → the session exists;
   // refused → the edit is no longer armed. So it settles in one re-run.
   createEffect(() => {
-    if (!maskEditActive()) return
-    // Already answered — never a second.
-    if (maskEditSession()) return
-    // (2) Nothing to draw on: the request is turned away, and said why.
+    if (!zoneEditActive()) return
+    const kind = zoneEditKind()
+    const published = zoneEditSession()
+    // Already answered — never a second of the same kind.
+    if (published && published.kind.id === kind?.id) return
+    // (2) Nothing to draw on: the request is turned away, and said why — in
+    // the words of the kind that asked.
     if (!webStreamActive(state)) {
-      endMaskEdit()
-      pushToast('warning', t('privacy.streamOffHint'))
+      const asked = zoneEditKind()
+      endZoneEdit()
+      pushToast('warning', t(asked?.messages.streamOffHint ?? 'privacy.streamOffHint'))
       return
     }
     // The shared settings flows replay their default-first placeholder until
@@ -185,7 +199,22 @@ export default function LiveView(props: {
     if (!state.settings()?.streaming) return
     // (1) The session reads the settings mirror, the focus zone and the
     // player rung once, at creation: none of those may re-run this effect.
-    setMaskEditSession(untrack(() => createMaskEditSession(state)))
+    // The armed request names its kind; the session is that kind's editor.
+    if (!kind) return
+    if (published) {
+      // The other kind asked while this edit runs. The running edit ends
+      // exactly as its own Done ends it — zones published, feed put back —
+      // and because that also clears the armed request, the newcomer is
+      // re-armed (with its focus) for the run this effect makes next.
+      const focus = zoneEditFocusZoneId(kind)
+      published.finish()
+      setZoneEditSession(null)
+      startZoneEdit(kind, focus ?? undefined)
+      return
+    }
+    setZoneEditSession(untrack(() => (kind.id === 'masking'
+      ? createMaskEditSession(state)
+      : createMotionEditSession(state))))
   })
 
   // (2b). The stream going away mid-edit is the arm-time refusal's twin. The
@@ -199,22 +228,22 @@ export default function LiveView(props: {
   // re-runs this effect, whichever branch ran last.
   createEffect(() => {
     const streamOn = webStreamActive(state)
-    const published = maskEditActive() ? maskEditSession() : null
+    const published = zoneEditActive() ? zoneEditSession() : null
     if (!published) return
     if (!streamOn) {
-      endMaskEdit()
-      pushToast('warning', t('privacy.streamOffHint'))
+      endZoneEdit()
+      pushToast('warning', t(published.kind.messages.streamOffHint))
     }
   })
 
   // (3). The edit ended by some other hand than this view's cleanup: release
   // what was published (a session that already finished releases nothing).
   createEffect(() => {
-    if (maskEditActive()) return
-    const published = maskEditSession()
+    if (zoneEditActive()) return
+    const published = zoneEditSession()
     if (!published) return
     published.dispose()
-    setMaskEditSession(null)
+    setZoneEditSession(null)
   })
 
   // (4). Unmounting is always the end of the edit, whichever way the view
@@ -223,15 +252,15 @@ export default function LiveView(props: {
   // puts the remembered feed back, and clears the armed flag; the trailing
   // `dispose` is then a no-op that keeps the two releases symmetrical.
   onCleanup(() => {
-    const published = maskEditSession()
+    const published = zoneEditSession()
     if (!published) {
       // Armed, but this view never got to answer: the request leaves with it.
-      if (maskEditActive()) endMaskEdit()
+      if (zoneEditActive()) endZoneEdit()
       return
     }
     published.finish()
     published.dispose()
-    setMaskEditSession(null)
+    setZoneEditSession(null)
   })
 
   // The inspector Drawer belongs to the normal Live view. An edit that
@@ -257,7 +286,7 @@ export default function LiveView(props: {
   // the one key: stopping any other would also swallow the editor's arrows,
   // Delete and Escape on their way to the picture.
   createEffect(() => {
-    if (!maskEditActive()) return
+    if (!zoneEditActive()) return
     const onKeyDown = (e: KeyboardEvent) => {
       if (shortcutFor(e) === 'cycle-player') e.stopPropagation()
     }
@@ -282,12 +311,12 @@ export default function LiveView(props: {
   // refused — registers nothing, and when the edit ends the listener goes
   // with the session: Escape exits fullscreen as normal again.
   createEffect(() => {
-    if (!maskEditActive() || !maskEditSession()) return
+    if (!zoneEditActive() || !zoneEditSession()) return
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.ctrlKey || e.altKey || e.metaKey) return
       if (state.showShortcuts()) return
-      const editor = maskEditSession()
-      if (!maskEditActive() || !editor) return
+      const editor = zoneEditSession()
+      if (!zoneEditActive() || !editor) return
       e.preventDefault()
       e.stopPropagation()
       // The picture's ladder, one step at a time; with nothing left, Done.
@@ -524,8 +553,13 @@ export default function LiveView(props: {
           style={inspectorStyle()}
           aria-label={t('next.inspector')}
         >
+          {/* The inspector is the session's kind: each kind has its own skin
+              over the same draft, selection and commands. The guard narrows
+              the union, so no cast is needed to hand it over. */}
           <Show when={editor()} keyed fallback={drawerOpen() ? null : inspector()}>
-            {(session) => <MaskZoneInspector session={session} />}
+            {(session) => (isMaskingSession(session)
+              ? <MaskZoneInspector session={session} />
+              : <MotionZoneInspector session={session} />)}
           </Show>
           <Show when={!editor()}>
             <button

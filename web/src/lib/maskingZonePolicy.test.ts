@@ -13,9 +13,12 @@ import {
   resizeZone,
   roundZone,
   sameRect,
+  sameEditableZone,
   sameZone,
   zoneFromDrag,
+  zoneListsEqual,
   zonesEqual,
+  type EditableZone,
   type ZonePoint,
   type ZoneRect,
 } from './maskingZonePolicy'
@@ -564,6 +567,57 @@ describe('zonesEqual', () => {
   it('a number that is not a number is never the same', () => {
     expect(zonesEqual([zone()], [zone({ x: Number.NaN })])).toBe(false)
     expect(zonesEqual([zone({ x: Number.NaN })], [zone({ x: Number.NaN })])).toBe(false)
+  })
+})
+
+describe('zoneListsEqual / sameEditableZone — the equality every editable zone shares', () => {
+  // The motion editor's zone carries exactly the fields an EditableZone has.
+  const motion = (id: string, overrides: Partial<EditableZone> = {}): EditableZone =>
+    ({ id, label: 'Zone 1', enabled: true, x: 0.25, y: 0.25, width: 0.25, height: 0.25, ...overrides })
+
+  it('sameEditableZone is the shared fields: id, label, enabled and the rectangle', () => {
+    expect(sameEditableZone(motion('a'), motion('a'))).toBe(true)
+    expect(sameEditableZone(motion('a'), motion('a', { id: 'b' }))).toBe(false)
+    expect(sameEditableZone(motion('a'), motion('a', { label: 'Door' }))).toBe(false)
+    expect(sameEditableZone(motion('a'), motion('a', { enabled: false }))).toBe(false)
+    expect(sameEditableZone(motion('a'), motion('a', { height: 0.4 }))).toBe(false)
+  })
+
+  it('tolerates the device\'s float-widened read-back, as the masking equality does', () => {
+    const stored = motion('a', { x: 0.3 })
+    const readBack = motion('a', { x: widened(0.3) })
+    expect(readBack.x).not.toBe(stored.x)
+    expect(sameEditableZone(stored, readBack)).toBe(true)
+    expect(zoneListsEqual([stored], [readBack], sameEditableZone)).toBe(true)
+  })
+
+  it('zoneListsEqual asks the comparator it is given, and nothing else', () => {
+    const a = [zone()]
+    const b = [zone({ blurRadius: 12 })]
+    // A mask with another blur radius is another mask…
+    expect(zoneListsEqual(a, b, sameZone)).toBe(false)
+    // …but as far as the shared fields go, the same zone.
+    expect(zoneListsEqual(a, b, sameEditableZone)).toBe(true)
+    // A comparator that looks at one field only compares that field.
+    const byId = (x: EditableZone, y: EditableZone): boolean => x.id === y.id
+    expect(zoneListsEqual(a, [zone({ label: 'Renamed', type: 'BLUR' })], byId)).toBe(true)
+    expect(zoneListsEqual(a, [zone({ id: 'other' })], byId)).toBe(false)
+  })
+
+  it('length and order are part of the list, whatever the comparator', () => {
+    const always = (): boolean => true
+    expect(zoneListsEqual([motion('a')], [], always)).toBe(false)
+    expect(zoneListsEqual([], [motion('a')], always)).toBe(false)
+    expect(zoneListsEqual([], [], always)).toBe(true)
+    expect(zoneListsEqual([motion('a'), motion('b')], [motion('b'), motion('a')], sameEditableZone)).toBe(false)
+    expect(zoneListsEqual([motion('a'), motion('b')], [motion('a'), motion('b')], sameEditableZone)).toBe(true)
+  })
+
+  it('zonesEqual is the masking comparator over the shared list compare — and what it was', () => {
+    expect(zonesEqual([zone()], [zone()])).toBe(true)
+    expect(zonesEqual([zone()], [zone({ x: 0.3002 })])).toBe(false)
+    expect(zonesEqual([zone()], [zone({ pixelateSize: 15 })])).toBe(false)
+    expect(zonesEqual([zone()], [zone({ type: 'BLUR' })])).toBe(false)
   })
 })
 

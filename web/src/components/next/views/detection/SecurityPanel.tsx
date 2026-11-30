@@ -5,7 +5,10 @@ import { isDayArmed, toggleArmDayMask } from '../../../../armDays'
 import { downloadDetectionModel, sendTestAlert, setSiren, setTorch } from '../../../../api/client'
 import { automationDayLabelKey, dayListLabel, isEveryDayMask } from '../../../../lib/automation'
 import { t } from '../../../../lib/i18n'
-import { newId } from '../../../../lib/ids'
+import { hashRouter } from '../../../../lib/router'
+import { startMotionEdit } from '../../../../lib/maskEditStore'
+import { motionZoneEditKind } from '../../../../lib/zoneEditKind'
+import { webStreamActive } from '../live/masking/webStreamActive'
 import { Panel, ToggleField, SliderField, FieldRow, TextInput, Button, Empty } from '../../ui'
 import { SettingItem, useInspectorSection } from '../../ui/SettingItem'
 
@@ -96,6 +99,19 @@ export default function SecurityPanel(props: Props) {
   // One reader per toggled setting: the row's `checked`, its flip, and any
   // dependent <Show> all read the same server-or-default value.
   const motionOn = () => stream()?.motionDetectionEnabled ?? API_DEFAULTS.motionDetectionEnabled
+  // "Edit zones" and every zone row's key draw on the Live stage's picture,
+  // so they need the web stream — the Live view would only refuse the
+  // request otherwise. The reason stands on the row as text (a disabled
+  // button is not one a keyboard or screen reader user can reach) and rides
+  // each disabled control as its tooltip, through the kit's own prop (Button
+  // forwards no other attribute).
+  const editZonesAvailable = () => webStreamActive({ status: props.status })
+  const editZonesHint = () => {
+    if (editZonesAvailable()) return ''
+    return t(motionZoneEditKind.messages.streamOffHint)
+  }
+  /** A zone row's key says what it does while it works, and why it does not while the stream is off. */
+  const zoneKeyTooltip = () => (editZonesAvailable() ? t('security.editZoneTitle') : t('security.streamOffHint'))
   const motionRecordingOn = () => stream()?.motionRecordingEnabled ?? API_DEFAULTS.motionRecordingEnabled
   const armScheduleOn = () => stream()?.motionArmScheduleEnabled ?? API_DEFAULTS.motionArmScheduleEnabled
   const soundOn = () => stream()?.soundDetectionEnabled ?? API_DEFAULTS.soundDetectionEnabled
@@ -190,16 +206,31 @@ export default function SecurityPanel(props: Props) {
   function addZone() {
     if (readOnly()) return
     const current = zones()
-    const next: MotionZone = {
-      id: newId(),
-      label: t('security.zone', { n: current.length + 1 }),
-      enabled: true,
-      x: 0.1 + 0.05 * (current.length % 4),
-      y: 0.1 + 0.05 * (current.length % 3),
-      width: 0.25,
-      height: 0.25,
-    }
+    // A zone added from the list starts life as one drawn on the picture
+    // does — the kind's own — on a canned rect stepped past the zones that
+    // are already there.
+    const next = motionZoneEditKind.createZone(
+      { x: 0.1 + 0.05 * (current.length % 4), y: 0.1 + 0.05 * (current.length % 3), width: 0.25, height: 0.25 },
+      current,
+    )
     save({ motionZones: [...current, next] })
+  }
+
+  /** The zone's own label, or its number in the list — the name the event log quotes back. */
+  function zoneName(zone: MotionZone, index: number): string {
+    return zone.label || t('security.zone', { n: index + 1 })
+  }
+
+  /**
+   * Open the Live stage's zone editor — on `zoneId`, when a row's key names
+   * its zone — the Privacy panel's call sequence: arm, then route to Live,
+   * which owns the editor and answers the arm. Neither happens without a web
+   * stream: the picture zones are drawn on.
+   */
+  function openEditor(zoneId?: string) {
+    if (readOnly() || !editZonesAvailable()) return
+    startMotionEdit(zoneId)
+    hashRouter().navigate({ name: 'live' })
   }
 
   function patchZone(id: string, patch: Partial<MotionZone>) {
@@ -333,8 +364,24 @@ export default function SecurityPanel(props: Props) {
             </div>
           </Show>
 
-          {/* Detection zones */}
-          <FieldRow label={t('security.zones')}>
+          {/* Detection zones. "Edit zones" — and each row's key, on that
+              zone — arms the Live stage's zone editor for motion areas and
+              routes there: the same editor the privacy masks use, where a
+              zone is drawn, moved and resized on the picture. The rows stay
+              the quick list: add, on/off, remove. */}
+          <FieldRow label={t('security.zones')} hint={editZonesAvailable() ? undefined : editZonesHint()}>
+            <SettingItem id="security.edit">
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => openEditor()}
+              disabled={readOnly() || !editZonesAvailable()}
+              ariaLabel={t('security.editZones')}
+              tooltip={editZonesHint() || undefined}
+            >
+              {t('security.editZones')}
+            </Button>
+            </SettingItem>
             <Button size="sm" variant="ghost" onClick={addZone} disabled={readOnly()} ariaLabel={t('security.addZone')}>
               {t('security.addZone')}
             </Button>
@@ -343,8 +390,24 @@ export default function SecurityPanel(props: Props) {
             <Empty title={t('security.noZones')} />
           </Show>
           <For each={zones()}>
-            {(zone) => (
+            {(zone, index) => (
               <div class="nx-zone-row">
+                {/* The key says which zone it opens before what it does: the
+                    name is on screen inside it, the way the Privacy panel's
+                    row key does. The rect beside it stays a reading. */}
+                <SettingItem id="security.edit">
+                <Button
+                  class="nx-zone-open"
+                  size="sm"
+                  variant="ghost"
+                  disabled={readOnly() || !editZonesAvailable()}
+                  tooltip={zoneKeyTooltip()}
+                  ariaLabel={`${zoneName(zone, index())} · ${t('security.editZoneTitle')}`}
+                  onClick={() => openEditor(zone.id)}
+                >
+                  <span class="nx-field-label nx-zone-open-name">{zoneName(zone, index())}</span>
+                </Button>
+                </SettingItem>
                 <span class="nx-mono nx-zone-rect" title={zone.label}>
                   ({zone.x.toFixed(2)}, {zone.y.toFixed(2)}) {zone.width.toFixed(2)}×{zone.height.toFixed(2)}
                 </span>

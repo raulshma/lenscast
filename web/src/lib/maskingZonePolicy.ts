@@ -3,6 +3,10 @@
  * The picture layer maps its pixels to normalized points, and everything
  * here runs on those, so the editor's rules vitest without a render.
  *
+ * The geometry is every editable zone's — a motion detection area is drawn,
+ * dragged and resized by these same rules — and keeps the masking editor's
+ * name, where it was written first.
+ *
  * A zone's rectangle is normalized against the web-stream frame: `x` and `y`
  * are the top-left origin, `width` and `height` the size, each in 0..1 — the
  * unit is the PICTURE, never the letterboxed container around it.
@@ -277,25 +281,51 @@ export function roundZone(zone: ZoneRect): ZoneRect {
 // ── Equality ─────────────────────────────────────────────────────────
 
 /**
+ * Every rectangle the visual editor can edit: an identity, the two flags
+ * every zone kind carries, and the four normalized fields. MaskingZone and
+ * MotionZone both extend it.
+ */
+export interface EditableZone extends ZoneRect {
+  id: string
+  label: string
+  enabled: boolean
+}
+
+/**
+ * Two zone lists as the same content: same length, same order, each pair
+ * equal under `same` — the kind's own comparison, so a masking list and a
+ * motion list each compare the fields that actually exist on them.
+ */
+export function zoneListsEqual<Z extends EditableZone>(
+  a: readonly Z[],
+  b: readonly Z[],
+  same: (a: Z, b: Z) => boolean,
+): boolean {
+  if (a.length !== b.length) return false
+  return a.every((zone, index) => same(zone, b[index]))
+}
+
+/** Two zones of any kind with the same id, label and enabled flag, and a rectangle that reads back the same. */
+export function sameEditableZone(a: EditableZone, b: EditableZone): boolean {
+  return a.id === b.id && a.label === b.label && a.enabled === b.enabled && sameRect(a, b)
+}
+
+/**
  * Two zone lists as the same content: same length, same order, each pair
  * equal field for field. Numbers compare within ZONE_NUMBER_TOLERANCE
  * (the device's float-widened read-back), every other field exactly.
  */
 export function zonesEqual(a: readonly MaskingZone[], b: readonly MaskingZone[]): boolean {
-  if (a.length !== b.length) return false
-  return a.every((zone, index) => sameZone(zone, b[index]))
+  return zoneListsEqual(a, b, sameZone)
 }
 
 /** Two zones with the same id, label, enabled flag and type, and a rectangle that reads back the same. */
 export function sameZone(a: MaskingZone, b: MaskingZone): boolean {
   return (
-    a.id === b.id &&
-    a.label === b.label &&
-    a.enabled === b.enabled &&
     a.type === b.type &&
-    sameRect(a, b) &&
     near(a.pixelateSize, b.pixelateSize) &&
-    near(a.blurRadius, b.blurRadius)
+    near(a.blurRadius, b.blurRadius) &&
+    sameEditableZone(a, b)
   )
 }
 

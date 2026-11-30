@@ -171,6 +171,7 @@ object OpenApiSpec {
         "srtUrl" to "Write-only: responses are blank",
         "mqttPassword" to "Write-only: responses are blank",
         "keepAwakeEnabled" to "Keep the CPU awake for the process's whole life (the security-phone posture); released on quit",
+        "motionZones" to "Detection areas as normalized rects of the upright picture the stream shows (0..1, top-left origin); empty = the whole frame detects",
         "fsiCameraResumeEnabled" to "Opt-in, default off: after a process death or reboot lands the app back in the server-only state, post a full-screen-intent prompt (content-tap heads-up when the FSI permission is revoked) that restarts the journal-recorded outputs while visible — the only unattended camera restore; lights the screen by design",
     )
 

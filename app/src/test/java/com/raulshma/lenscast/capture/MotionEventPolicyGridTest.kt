@@ -144,4 +144,67 @@ class MotionEventPolicyGridTest {
         assertTrue(MotionZone.overlapsSample(zone, 0f, 0f, tileW, tileH))
         assertFalse(MotionZone.overlapsSample(zone, 1f - tileW, 1f - tileH, tileW, tileH))
     }
+
+    // ── picture-space zones on a rotated sensor frame ──
+    //
+    // The detector samples the raw sensor frame; the operator draws on the
+    // upright picture. These cases run the hand through the real mapping and
+    // show that reading the picture rect as a sensor rect would watch the
+    // wrong tiles.
+
+    @Test
+    fun `portrait 90 - the picture top-left zone watches the sensor bottom-left tiles`() {
+        // Clockwise quarter turn: the sensor's bottom-left is the picture's top-left.
+        val pictureZone = MotionZone(label = "Doorway", x = 0f, y = 0f, width = 0.5f, height = 0.5f, enabled = true)
+        val sensorZone = MotionZone.toSensorFrame(pictureZone, rotationDegrees = 90)
+        val verdict = MotionEventPolicy.evaluateGrid(
+            lastGrid = grid(), currentGrid = hotTile(0, rows - 1),
+            zones = listOf(sensorZone), nowMs = 100_000, lastFireMs = 0,
+            framesSeen = MotionEventPolicy.WARMUP_FRAMES,
+        )
+        assertTrue(verdict.fire)
+        assertEquals(listOf("Doorway"), verdict.zones)
+
+        // The same motion, with the picture rect read as a sensor rect: top-left
+        // tiles only, and the hand is at the bottom-left — nothing fires.
+        val naive = MotionEventPolicy.evaluateGrid(
+            lastGrid = grid(), currentGrid = hotTile(0, rows - 1),
+            zones = listOf(pictureZone), nowMs = 100_000, lastFireMs = 0,
+            framesSeen = MotionEventPolicy.WARMUP_FRAMES,
+        )
+        assertFalse(naive.fire)
+    }
+
+    @Test
+    fun `portrait 270 - the picture top-left zone watches the sensor top-right tiles`() {
+        val pictureZone = MotionZone(label = "Doorway", x = 0f, y = 0f, width = 0.5f, height = 0.5f, enabled = true)
+        val sensorZone = MotionZone.toSensorFrame(pictureZone, rotationDegrees = 270)
+        val verdict = MotionEventPolicy.evaluateGrid(
+            lastGrid = grid(), currentGrid = hotTile(cols - 1, 0),
+            zones = listOf(sensorZone), nowMs = 100_000, lastFireMs = 0,
+            framesSeen = MotionEventPolicy.WARMUP_FRAMES,
+        )
+        assertTrue(verdict.fire)
+        assertEquals(listOf("Doorway"), verdict.zones)
+
+        val naive = MotionEventPolicy.evaluateGrid(
+            lastGrid = grid(), currentGrid = hotTile(cols - 1, 0),
+            zones = listOf(pictureZone), nowMs = 100_000, lastFireMs = 0,
+            framesSeen = MotionEventPolicy.WARMUP_FRAMES,
+        )
+        assertFalse(naive.fire)
+    }
+
+    @Test
+    fun `landscape 180 - the picture top-left zone watches the sensor bottom-right tiles`() {
+        val pictureZone = MotionZone(label = "Doorway", x = 0f, y = 0f, width = 0.5f, height = 0.5f, enabled = true)
+        val sensorZone = MotionZone.toSensorFrame(pictureZone, rotationDegrees = 180)
+        val verdict = MotionEventPolicy.evaluateGrid(
+            lastGrid = grid(), currentGrid = hotTile(cols - 1, rows - 1),
+            zones = listOf(sensorZone), nowMs = 100_000, lastFireMs = 0,
+            framesSeen = MotionEventPolicy.WARMUP_FRAMES,
+        )
+        assertTrue(verdict.fire)
+        assertEquals(listOf("Doorway"), verdict.zones)
+    }
 }
