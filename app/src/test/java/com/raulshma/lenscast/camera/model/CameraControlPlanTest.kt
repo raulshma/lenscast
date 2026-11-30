@@ -413,6 +413,8 @@ class CameraControlPlanTest {
         // The rest of the night-vision AUTO plan is untouched.
         assertEquals(CaptureRequest.CONTROL_SCENE_MODE_NIGHT_PORTRAIT, plan.sceneMode)
         assertNull(plan.aeLock)
+        // And a plain ON never travels as an explicit session key.
+        assertNull(plan.sessionAeMode)
     }
 
     @Test
@@ -424,6 +426,49 @@ class CameraControlPlanTest {
 
         assertEquals(CaptureRequest.CONTROL_AE_MODE_ON_AUTO_FLASH, plan.aeMode)
         assertTrue(plan.unsupported.isEmpty())
+        assertEquals(CaptureRequest.CONTROL_AE_MODE_ON_AUTO_FLASH, plan.sessionAeMode)
+    }
+
+    // ── the session bundle's AE key ──
+
+    @Test
+    fun `plain automatic exposure sends no AE mode to the session bundle`() {
+        // The bundle lands on every capture AFTER the capture's own
+        // parameters: an explicit ON overrode the AE mode each still capture
+        // brings for its flash mode, so the flash chip did nothing. Unsaid,
+        // the session keeps CameraX's own ON default and a still capture
+        // keeps its flash AE mode.
+        assertNull(CameraControlPlan.from(CameraSettings(), isoRange, exposureRange).sessionAeMode)
+    }
+
+    @Test
+    fun `manual exposure and night auto still send their AE mode`() {
+        assertEquals(
+            CaptureRequest.CONTROL_AE_MODE_OFF,
+            CameraControlPlan.from(CameraSettings(iso = 800), isoRange, exposureRange).sessionAeMode,
+        )
+        assertEquals(
+            CaptureRequest.CONTROL_AE_MODE_ON_AUTO_FLASH,
+            CameraControlPlan.from(
+                CameraSettings(nightVisionMode = NightVisionMode.AUTO),
+                isoRange,
+                exposureRange,
+            ).sessionAeMode,
+        )
+    }
+
+    @Test
+    fun `an AE mode the capability fold retires to on sends nothing`() {
+        // [sessionAeMode] reads the FOLDED mode: a manual exposure the camera
+        // cannot hold leaves a plain ON plan, and that must not travel as an
+        // explicit key either.
+        val plan = planFor(
+            CameraSettings(iso = 3200, exposureTime = 100_000_000L),
+            CaptureSupport(aeModes = setOf(CaptureRequest.CONTROL_AE_MODE_ON)),
+        )
+
+        assertEquals(CaptureRequest.CONTROL_AE_MODE_ON, plan.aeMode)
+        assertNull(plan.sessionAeMode)
     }
 
     @Test

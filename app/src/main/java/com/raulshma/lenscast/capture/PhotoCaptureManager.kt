@@ -111,11 +111,15 @@ class PhotoCaptureManager(
     /**
      * High-resolution snapshot returning the JPEG bytes. With
      * [saveToDisk] the photo also lands in the gallery and history.
+     * Snapshots never fire the flash: a photo use case now outlives the
+     * capture that took it, so it keeps that capture's flash mode until the
+     * next capture says otherwise.
      */
     suspend fun captureSnapshot(saveToDisk: Boolean): SnapshotResult {
         return try {
             val imageCapture = acquireUseCase()
                 ?: return SnapshotResult.Error("Camera not available")
+            imageCapture.flashMode = ImageCapture.FLASH_MODE_OFF
 
             try {
                 if (saveToDisk) {

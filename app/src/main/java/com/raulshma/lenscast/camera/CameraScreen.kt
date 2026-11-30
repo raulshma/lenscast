@@ -1053,7 +1053,12 @@ internal fun CameraTopOverlay(
         // buttons — the identity/stream chips moved to row 2, so the left
         // cluster no longer needs the weight and scroll the one-row layout
         // gave them), and the right cluster hugs the end, buttons riding
-        // beside the More menu. The right cluster is this row's only
+        // beside the More menu. The row itself fills the bar's width: a
+        // weighted fill=false child only wraps its parent — without the fill
+        // the Row shrank to the clusters' sum, SpaceBetween had no width to
+        // pin within, and an underflowing bar (the local dashboard's, after
+        // the companion audio lanes stopped rendering) drifted its More menu
+        // off the trailing edge. The right cluster is this row's only
         // weighted child: unweighted, an overflowing secondary row is
         // measured FIRST and claims the whole bar, squeezing the pinned
         // button off-screen. Inside the cluster the scroll row takes the
@@ -1062,6 +1067,7 @@ internal fun CameraTopOverlay(
         // without swiping the tail into view — the overflow fix for the
         // pushed-off-screen Gallery/Menu report).
         Row(
+            modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -1811,7 +1817,9 @@ private fun ShutterRow(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 16.dp),
+            // An 8dp top edge keeps the pill close under the lens row (6dp of
+            // its own padding); the bottom keeps the navigation-bar clearance.
+            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp),
         color = OverlayScrim.copy(alpha = 0.45f),
         shape = RoundedCornerShape(30.dp)
     ) {
@@ -3417,44 +3425,46 @@ private fun LensSelectorRow(
     selectedIndex: Int,
     onLensSelected: (Int) -> Unit,
 ) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        color = OverlayScrim.copy(alpha = 0.6f),
-        shape = RoundedCornerShape(0.dp)
+    // No band behind the row: the chips carry their own translucent fill and
+    // sit straight on the viewfinder.
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            lenses.forEachIndexed { index, lens ->
-                if (index > 0) Spacer(modifier = Modifier.width(6.dp))
-                val isSelected = index == selectedIndex
-                FilterChip(
-                    selected = isSelected,
-                    onClick = { onLensSelected(index) },
-                    label = {
-                        Text(
-                            text = localizedLensLabel(lens),
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                            ),
-                            textAlign = TextAlign.Center,
-                        )
-                    },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = Color.White.copy(alpha = 0.25f),
-                        selectedLabelColor = Color.White,
-                        containerColor = Color.White.copy(alpha = 0.08f),
-                        labelColor = Color.White.copy(alpha = 0.7f),
-                    ),
-                    border = null,
-                    shape = RoundedCornerShape(50),
-                )
-            }
+        lenses.forEachIndexed { index, lens ->
+            if (index > 0) Spacer(modifier = Modifier.width(6.dp))
+            val isSelected = index == selectedIndex
+            FilterChip(
+                selected = isSelected,
+                onClick = { onLensSelected(index) },
+                label = {
+                    Text(
+                        text = localizedLensLabel(lens),
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                        ),
+                        textAlign = TextAlign.Center,
+                    )
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    // The stock-camera inversion: the selected lens is a solid
+                    // white pill with near-black bold text (the 0.25-white-on-
+                    // white fill washed out against bright walls — unreadable
+                    // badge, white-on-white label), the rest dark glass with
+                    // white text, the shutter pill's own scrim family. Both
+                    // survive every scene the viewfinder can show.
+                    selectedContainerColor = Color.White.copy(alpha = 0.92f),
+                    selectedLabelColor = Color.Black.copy(alpha = 0.87f),
+                    containerColor = OverlayScrim.copy(alpha = 0.55f),
+                    labelColor = Color.White.copy(alpha = 0.88f),
+                ),
+                border = null,
+                shape = RoundedCornerShape(50),
+            )
         }
     }
 }

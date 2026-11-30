@@ -90,14 +90,16 @@ class CameraServiceCaptureBundleTest {
     private val opticalStabilization get() = CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE.name
     private val videoStabilization get() = CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE.name
 
-    /** The keys every plan carries, whatever the settings. */
+    /**
+     * The keys every plan carries, whatever the settings. The AE mode is not
+     * among them: it rides only off plain automatic exposure.
+     */
     private val alwaysPresentKeys = setOf(
         fpsRange,
         videoStabilization,
         opticalStabilization,
         CaptureRequest.CONTROL_SCENE_MODE.name,
         CaptureRequest.CONTROL_MODE.name,
-        CaptureRequest.CONTROL_AE_MODE.name,
         CaptureRequest.CONTROL_AWB_MODE.name,
     )
 
@@ -142,13 +144,13 @@ class CameraServiceCaptureBundleTest {
 
         apply(CameraSettings())
 
-        // The way back is the same single write: AE back on and the scene
-        // mode reset in the bundle — and the sensor keys simply ABSENT,
-        // which is what returns the sensor to automatic exposure under
-        // replace semantics.
+        // The way back is the same single write: the AE key ABSENT (the
+        // session back on CameraX's ON default) and the scene mode reset in
+        // the bundle — and the sensor keys simply ABSENT, which is what
+        // returns the sensor to automatic exposure under replace semantics.
         assertEquals(2, submitted.size)
         val bundle = submitted[1]
-        assertEquals(CaptureRequest.CONTROL_AE_MODE_ON, bundle.getCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE))
+        assertFalse(CaptureRequest.CONTROL_AE_MODE.name in bundle.keyNames())
         assertEquals(CaptureRequest.CONTROL_SCENE_MODE_DISABLED, bundle.getCaptureRequestOption(CaptureRequest.CONTROL_SCENE_MODE))
         assertEquals(CaptureRequest.CONTROL_MODE_AUTO, bundle.getCaptureRequestOption(CaptureRequest.CONTROL_MODE))
         assertFalse(sensorSensitivity in bundle.keyNames())
@@ -171,6 +173,7 @@ class CameraServiceCaptureBundleTest {
         val bundle = submitted.single()
         assertEquals(
             alwaysPresentKeys + setOf(
+                CaptureRequest.CONTROL_AE_MODE.name,
                 CaptureRequest.CONTROL_AE_LOCK.name,
                 sensorSensitivity,
                 sensorExposureTime,
@@ -251,6 +254,30 @@ class CameraServiceCaptureBundleTest {
         assertEquals(listOf("Capture options not supported by this camera: scene mode"), unsupportedReports())
     }
 
+    // ── the AE key: unsaid on plain automatic exposure ──
+
+    @Test
+    fun `default settings leave the AE key out so a still capture keeps its flash mode`() {
+        // The bundle is written onto every capture AFTER the capture's own
+        // parameters (the CameraX 1.6 pipe's merge order): an explicit ON
+        // there overrode the AE mode each still capture brings for its flash
+        // mode — the flash chip did nothing. Plain automatic exposure stays
+        // unsaid; the session runs CameraX's own ON default.
+        apply(CameraSettings())
+
+        assertFalse(CaptureRequest.CONTROL_AE_MODE.name in submitted.single().keyNames())
+    }
+
+    @Test
+    fun `night auto still carries its flash AE mode`() {
+        apply(CameraSettings(nightVisionMode = NightVisionMode.AUTO))
+
+        assertEquals(
+            CaptureRequest.CONTROL_AE_MODE_ON_AUTO_FLASH,
+            submitted.single().getCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE),
+        )
+    }
+
     @Test
     fun `unadvertised optical stabilization switches OIS off and leaves every other key alone`() {
         val settings = CameraSettings(iso = 800, exposureTime = 20_000_000L)
@@ -311,7 +338,8 @@ class CameraServiceCaptureBundleTest {
 
         assertEquals(1, submitted.size)
         val bundle = submitted.single()
-        assertEquals(CaptureRequest.CONTROL_AE_MODE_ON, bundle.getCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE))
+        // Retired to plain ON — which travels as no key at all.
+        assertFalse(CaptureRequest.CONTROL_AE_MODE.name in bundle.keyNames())
         assertFalse(sensorSensitivity in bundle.keyNames())
         assertFalse(sensorExposureTime in bundle.keyNames())
         // Everything the camera does advertise stands: the night scene, the

@@ -366,7 +366,9 @@ bytes). CameraViewModel, CaptureViewModel, and the Web API Capture Handler are
 one-call clients. The save destinations (MediaStore vs legacy file) live
 behind one internal `PhotoDestination` seam and one `takePictureAwait`
 primitive serving disk and memory; a single bounded Main-hop acquire seam
-serves both entry points.
+serves both entry points. Whether a photo's acquire/release rebuilds the
+camera session or rides the standing one is the Photo Capture Session
+verdict; snapshots never fire the flash.
 
 ### Capture Media Format
 **`capture/model/CaptureMediaFormat.kt`** — the capture-media identity
@@ -1593,6 +1595,10 @@ it; and **manual white balance rides only a camera that can apply it** — it
 is AWB OFF driven by the color-correction gains, which need
 `MANUAL_POST_PROCESSING`, so without that capability the whole request falls
 back to AWB AUTO (Kelvin null), never bare AWB OFF at the default gains.
+`aeMode` is the plan's Camera2 AE mode — ON, ON_AUTO_FLASH (night vision
+AUTO) or OFF (manual exposure) — and `sessionAeMode` is the part of it the
+session-wide bundle may carry: everything but plain ON, which is null (the
+rule and its reason are under Capture Options Submit).
 
 ### Focus Apply Policy
 **`camera/model/FocusApplyPolicy.kt`** — the pure verdict on whether a
@@ -1655,6 +1661,21 @@ the Run-now test) while exposure compensation, zoom and torch carried on:
 those ride CameraX's native APIs, not the bundle. Replace semantics are also
 what the fix relies on — a manual → auto apply simply omits the sensor keys,
 and AE and the scene mode return to defaults in the same write.
+
+**The AE key rides only off plain ON.** The bundle is session-wide, and on
+the CameraX 1.6 pipe it is merged onto EVERY capture after the capture's own
+parameters — the last write wins. So the explicit `CONTROL_AE_MODE = ON`
+every default plan sent overrode the AE mode each still capture brings for
+its flash mode (ON_ALWAYS_FLASH / ON_AUTO_FLASH): the flash chip changed
+nothing a photo could see, while the read-back still said ok (the repeating
+request really was ON). The bundle now carries the AE mode only when the
+plan is off plain ON (`CameraControlPlan.sessionAeMode`: manual exposure's
+OFF, night AUTO's ON_AUTO_FLASH) and says nothing otherwise — unsaid, the
+session keeps CameraX's own ON default and a still capture keeps its flash
+AE mode; replace semantics drop a previous OFF in the very submit that
+returns to automatic. Known limit: those two modes still rule still
+captures — no flash under manual exposure (there is no auto exposure for it
+to ride), and night AUTO fires by its own AE verdict whatever the chip says.
 
 **Validate, never split.** Isolation against unsupported keys belongs on the
 VALUES — the Camera Control Plan retires what the camera does not advertise
@@ -1836,6 +1857,32 @@ from ResolutionApplyPolicy. The resume path's known asymmetry (resume gates
 on `previewRequested` alone, so a keep-alive-only session with a pending
 resolution waits for the next flush) is preserved and pinned by test, not
 silently "fixed".
+
+### Photo Capture Session
+**`camera/model/PhotoCaptureSessionPolicy.kt` + `CameraService.acquirePhotoCapture`
+/ `releasePhotoCapture`** — the verdict on whether a photo's acquire or
+release REBUILDS the camera session or rides the one standing. A rebuild is
+`unbindAll` plus a fresh bind: it closes the camera under any capture still
+in flight (CameraX fails it with "Camera is closed") and restarts the
+preview, the torch and every control. The photo choreography is a keep-alive
+span: the first photo to acquire with no other holder still rebuilds — that
+bind takes the session onto the keep-alive lifecycle, so the capture
+survives the activity stopping under it — and the release that drops the
+last ref rebuilds back. Every other photo of the span (a motion auto-photo
+under the user's shutter press, a Web snapshot beside a running stream) and
+every release that leaves a holder behind rides the standing session:
+CameraX queues overlapping `takePicture` calls on one photo use case itself,
+its flash lock carrying each capture's own flash mode. The invariant: **a
+photo rebuilds the session only while no photo, stream or recording holds
+the camera** — every photo used to rebuild twice, so a second photo arriving
+mid-capture tore the first one down. A photo still rebuilds when it cannot
+ride: a recording's exclusive hold (the arbiter's Noop, as before), a
+session without the photo use case, or a camera that is not pending,
+opening or open. Two states ride a reused use case and are reset per
+capture: the target rotation (`captureTargetRotation` is otherwise read only
+at a bind, so the acquire writes it on the ridden use case) and the flash
+mode (the use case keeps its last capture's mode, so `captureSnapshot`
+states FLASH_MODE_OFF explicitly; the gallery path always did).
 
 ### Frame Error Policy
 **`camera/model/FrameErrorPolicy.kt`** — the pure verdict on whether a
@@ -2694,12 +2741,21 @@ hide/disable decision on the dashboard is a capability read
 (`canControl`, `flashControl`, `serverPanel`, `talkback`, `liveAudio`,
 `pip`, …), with the local backend pinning the server chrome true and the
 remote backend deriving all of them from the paired device's status and
-roster role.
+roster role. `ConsoleCapabilities.local()` keeps one invariant: **it is
+exactly what the local dashboard renders**, not what the phone could do.
+Hence `pip`, `talkback` and `liveAudio` are false there — the dashboard has
+no PiP affordance, and talk/listen are companion lanes whose callbacks only
+reach a paired device — so the once-true flags rendered a mic and an ear
+button that did nothing.
 
 ### Camera Top Overlay
 **`camera/CameraScreen.kt` → `CameraTopOverlay`** — the dashboard's two-row
 header over the viewfinder, one composable shared by both backends of the
-Camera Console Seam. **Row 1 is the actions**: `SpaceBetween` pins the
+Camera Console Seam. **Row 1 is the actions**: the row carries
+`fillMaxWidth()` — a weighted `fill = false` child only wraps its parent,
+so an unfilled row shrank to the clusters' sum and drifted the More menu
+off the trailing edge (the dead space past the local dashboard's eight
+underflowing icons) — and then `SpaceBetween` pins the
 camera controls (at most two 40dp scrim buttons) to the start and the
 right cluster — the scrolling secondary actions plus the More menu, one
 nested unit — to the end, so the More menu stays pinned outside the scroll
@@ -3525,6 +3581,7 @@ contracts.
 | `AudioModelStore.State` | `AudioModelStore` (`requestDownload`, idempotent) | `capture/ml/AudioModelStore.kt` | NotDownloaded / Downloading(progress) / Ready(file) / Failed(reason) | same shape as `DetectionModelStore.State` |
 | Continuous-loop rearm discipline | `ContinuousRecordingController.decideIdle`/`tryArm` | `capture/ContinuousRecordingController.kt` | a live suppression always keeps exactly one wake-up scheduled | a second chain break inside a suppression window retargets the pending job (`scheduleRearm` cancels+replaces) — the old `rearmJob == null ? ScheduleRearm : Noop` left the stale job aimed at the old deadline; its fire failed `canArm` and the loop sat Idle with no flow emission ever coming, silently dead |
 | Photo capture completion invariant | `PhotoCaptureManager.takePictureCallback` wrappers | `capture/PhotoCaptureManager.kt` | — | history is best-effort; the use-case release and the caller's completion signal are unconditional — a history throw used to leak the photo use-case slot and hold AutomationReceiver's goAsync window until the OS timeout |
+| Photo session rebuild invariant | `PhotoCaptureSessionPolicy` (consulted by `CameraService.acquirePhotoCapture` / `releasePhotoCapture`) | `camera/model/PhotoCaptureSessionPolicy.kt` | — | a photo rebuilds the camera session only while no photo, stream or recording holds it — the first acquire of a keep-alive span and the release that ends it; a photo joining a held, live session rides it (CameraX queues overlapping captures itself) — every photo rebuilding twice is how a background auto-photo used to fail the user's in-flight shutter press |
 | RecordingService destroy rescue | `onDestroy` | `capture/RecordingService.kt` | — | a destroy during Recording runs the same rescue as the Finalizing path (session ladder + `onServiceStopped` + temp delete) — the controller and the camera session cannot outlive the service |
 | `LoopState` | `ContinuousRecordingController` (lock-confined, the only writer) | `capture/ContinuousRecordingController.kt` | Dormant / Maintaining(ours, graceIdleSinceMs) / Suppressing(untilMs) | the armed/armedByUs/suppressedUntilMs/idleSinceMs cluster as one machine; the `ours` update formula keeps its deliberate `\|\|` (a foreign takeover over an ours-chain still reads ours — the disable-time teardown then stops the foreign recording — and a config-equal recording adopts the loop's own late repeat re-start); entering Maintaining drops a suppression stamp, provably decision-identical (post-wave-6 a pending rearm always targets the current stamp, so the only armed-side stamp read — tryArm's rider — sees ≤0 remaining); `rearmJob`/`graceJob` stay beside it (`rearmJob` deliberately outlives Suppressing: its fire over a live user recording is the quiet no-op that keeps exactly one wake-up) |
 | RecordingService `Phase` | `RecordingService` (private, main-thread-written) | `capture/RecordingService.kt` | Idle / Recording / Finalizing | the boolean cluster's shadow of `RecordingController.state` (the service never holds Scheduled); (Recording ∧ Finalizing) is unreachable by construction, so the onDestroy rescue and the stopRecording guard are exhaustive `when`s with exactly the old predicates — stop during Finalizing still re-reports `onServiceStopped` (the idempotent no-op that keeps a stale stop from wedging the controller); `pendingTempFile` stays a plain field (its IO-coroutine writes are deliberate, not machine state) |

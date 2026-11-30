@@ -2,12 +2,14 @@ package com.raulshma.lenscast.camera
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -66,7 +68,13 @@ class CameraTopOverlayTest {
     ) {
         composeRule.setContent {
             LensCastTheme {
-                CameraTopOverlay(
+                // The window-sized host: the overlay (bare, no fill of its
+                // own here) wraps its content, so `onRoot()` must come from
+                // OUTSIDE it — against a bare host the root IS the overlay
+                // and every trailing-edge assertion passes vacuously (the
+                // hole the underflow drift fell through).
+                Box(modifier = Modifier.fillMaxSize()) {
+                    CameraTopOverlay(
                     streamStatus = streamStatus,
                     isRecording = isRecording,
                     recordingElapsedSeconds = recordingElapsedSeconds,
@@ -101,7 +109,8 @@ class CameraTopOverlayTest {
                     onToggleServer = {},
                     statusTrailing = statusTrailing,
                     band = band,
-                )
+                    )
+                }
             }
         }
     }
@@ -178,6 +187,42 @@ class CameraTopOverlayTest {
         val root = bounds(composeRule.onRoot())
         val more = bounds(composeRule.onNodeWithContentDescription("More options"))
         assertTrue(abs(more.right - root.right) < 0.5f)
+    }
+
+    @Test
+    fun `the local dashboard pins the more button to the bar's end too`() {
+        // The local shape is where the drift actually showed: after the
+        // companion audio lanes stopped rendering, its eight underflowing
+        // actions left the More button mid-bar with dead space past it —
+        // the row itself must fill the bar's width for SpaceBetween to have
+        // anything to pin within.
+        setContent()
+
+        val root = bounds(composeRule.onRoot())
+        val more = bounds(composeRule.onNodeWithContentDescription("More options"))
+        val switch = bounds(composeRule.onNodeWithContentDescription("Switch camera"))
+        assertTrue(abs(more.right - root.right) < 0.5f)
+        assertTrue(abs(switch.left - root.left) < 0.5f)
+    }
+
+    @Test
+    fun `the local dashboard renders no talk or listen button`() {
+        // Both lanes are companion ones — their callbacks only reach a
+        // paired device — so the local backend, which has no endpoint to
+        // start, pins them off and the action row carries neither. (A true
+        // local flag rendered a mic and an ear button that did nothing.)
+        setContent()
+
+        assertTrue(composeRule.onAllNodesWithContentDescription("Talk").fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodesWithContentDescription("Listen").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun `a remote backend with the audio lanes opted in renders both buttons`() {
+        setContent(capabilities = ConsoleCapabilities.remote(talkback = true, liveAudio = true))
+
+        composeRule.onNodeWithContentDescription("Talk").assertExists()
+        composeRule.onNodeWithContentDescription("Listen").assertExists()
     }
 
     @Test

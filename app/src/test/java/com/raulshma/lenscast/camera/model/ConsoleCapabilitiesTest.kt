@@ -7,11 +7,11 @@ import org.junit.Test
 
 /**
  * The capability tables' verdict contracts: `local()` must stay exactly what
- * the local dashboard renders (the behavior-neutral invariant — the screen
- * hides nothing on the local branch), and `remote()` must default every
- * flag OFF so an unknown device never renders a dead control — with each
- * capability opted in independently, pinned one flag per case so a wiring
- * swap between any pair (liveAudio and talkback included) cannot hide
+ * the local dashboard renders (the behavior-neutral invariant — every
+ * rendered affordance on, every absent one off), and `remote()` must default
+ * every flag OFF so an unknown device never renders a dead control — with
+ * each capability opted in independently, pinned one flag per case so a
+ * wiring swap between any pair (liveAudio and talkback included) cannot hide
  * inside a batched assertion.
  */
 class ConsoleCapabilitiesTest {
@@ -25,8 +25,6 @@ class ConsoleCapabilitiesTest {
         assertTrue(caps.spiritLevel)
         assertTrue(caps.tapToFocus)
         assertTrue(caps.canControl)
-        assertTrue(caps.talkback)
-        assertTrue(caps.liveAudio)
         assertTrue(caps.serverPanel)
         assertTrue(caps.selfTimer)
         // The flash chip exists on the local dashboard (the flash mode is a
@@ -41,6 +39,15 @@ class ConsoleCapabilitiesTest {
         // dashboard has no affordance for it; a true here would ask the
         // screen to render a control it never had.
         assertFalse(ConsoleCapabilities.local().pip)
+    }
+
+    @Test
+    fun `local pins the companion audio lanes off — no local endpoint to drive`() {
+        // The same invariant: talk and listen are companion lanes whose
+        // callbacks only reach a paired device. A true flag here rendered a
+        // mic and an ear button on the local dashboard that did nothing.
+        assertFalse(ConsoleCapabilities.local().talkback)
+        assertFalse(ConsoleCapabilities.local().liveAudio)
     }
 
     // ── remote(): everything off unless the device opts in ──

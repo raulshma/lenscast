@@ -31,6 +31,10 @@ data class CameraControlPlan(
      * can never disagree.
      */
     val controlMode: Int,
+    /**
+     * Camera2 AE mode the plan asks for: ON (automatic exposure),
+     * ON_AUTO_FLASH (night vision AUTO) or OFF (manual ISO/exposure).
+     */
     val aeMode: Int,
     /** Null leaves AE unlock unset (night AUTO); otherwise false. */
     val aeLock: Boolean?,
@@ -56,6 +60,24 @@ data class CameraControlPlan(
      */
     val unsupported: List<String> = emptyList(),
 ) {
+    /**
+     * The AE mode the session-wide control bundle carries — null while the
+     * plan sits on plain automatic exposure.
+     *
+     * The bundle is written onto EVERY capture of the session, after the
+     * capture's own parameters (the CameraX 1.6 pipe's merge order), so an
+     * explicit ON there overrode the AE mode each still capture brings for
+     * its flash mode (ON_ALWAYS_FLASH / ON_AUTO_FLASH) — the flash never
+     * fired, however the flash chip was set. Unsaid, the session stays on
+     * CameraX's own ON default and each still capture keeps its flash AE
+     * mode. The non-default modes must still travel — manual exposure's
+     * OFF, night AUTO's ON_AUTO_FLASH — and still rule still captures
+     * too: no flash under manual exposure (there is no auto exposure for a
+     * flash to ride), and night AUTO fires by its own AE verdict whatever
+     * the chip says.
+     */
+    val sessionAeMode: Int? get() = aeMode.takeIf { it != CaptureRequest.CONTROL_AE_MODE_ON }
+
     /**
      * Folds the device's advertised capabilities onto this — the requested —
      * plan: a value the camera does not advertise is retired to the camera2

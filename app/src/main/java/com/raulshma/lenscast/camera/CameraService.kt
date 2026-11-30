@@ -54,6 +54,7 @@ import com.raulshma.lenscast.camera.model.CameraSessionArbiter
 import com.raulshma.lenscast.camera.model.FocusApplyPolicy
 import com.raulshma.lenscast.camera.model.FrameErrorPolicy
 import com.raulshma.lenscast.camera.model.PhotoCapturePlan
+import com.raulshma.lenscast.camera.model.PhotoCaptureSessionPolicy
 import com.raulshma.lenscast.camera.model.OutputRotationPolicy
 import com.raulshma.lenscast.camera.model.PhotoAspectRatioPolicy
 import com.raulshma.lenscast.camera.model.SelectedLens
@@ -1539,19 +1540,72 @@ class CameraService internal constructor(
         }
     }
 
+    /**
+     * The photo use case, under this photo's keep-alive ref — the one seam
+     * every photo route (dashboard shutter, self-timer, Web API, automation,
+     * detection auto-captures) acquires through. Whether the acquire also
+     * REBUILDS the session is [PhotoCaptureSessionPolicy]'s verdict, read
+     * before the ref lands: the first photo of a keep-alive span rebuilds
+     * (that bind takes the session onto the keep-alive lifecycle, so its
+     * capture survives the activity stopping under it); a photo joining a
+     * held, live session rides it — a rebuild closes the camera under any
+     * capture still in flight, which is how a background auto-photo used to
+     * fail the user's shutter press. CameraX queues overlapping takePicture
+     * calls on one photo use case itself.
+     *
+     * @return the use case to take the photo with, or null when no session
+     * could provide one (the ref is released again).
+     */
     fun acquirePhotoCapture(): ImageCapture? {
+        val session = PhotoCaptureSessionPolicy.LiveSession(
+            exclusiveSessionActive = sessionDemand.exclusiveSessionRefCount > 0,
+            photoUseCaseBound = imageCapture != null,
+            cameraLive = isCameraLive(liveCamera),
+            keepAliveHeld = sessionDemand.keepAliveRefCount > 0,
+        )
+        val rebuild = PhotoCaptureSessionPolicy.acquireNeedsRebuild(session)
+        // One line per photo: which verdict, and the facts a rebuild was read off.
+        Log.d(
+            TAG,
+            if (rebuild) {
+                "acquirePhotoCapture: rebuilding (exclusive=${session.exclusiveSessionActive}, " +
+                    "photoBound=${session.photoUseCaseBound}, live=${session.cameraLive}, " +
+                    "keepAliveHeld=${session.keepAliveHeld})"
+            } else {
+                "acquirePhotoCapture: riding the held live session"
+            },
+        )
         acquireKeepAlive()
-        rebindUseCases()
-        return imageCapture ?: run {
+        if (rebuild) rebindUseCases()
+        return imageCapture?.also {
+            // A rebuilt session reads the rotation at its bind; a ridden one
+            // was bound earlier, so a handheld device's turns since then
+            // reach the photo here.
+            it.targetRotation = captureTargetRotation()
+        } ?: run {
             releaseKeepAlive()
             rebindUseCases()
             null
         }
     }
 
+    /** The other half of the photo choreography: drop this photo's ref, and rebuild only if that ended the span. */
     fun releasePhotoCapture() {
+        // Read before the release — the count with this photo's ref still in it.
+        val rebuild = PhotoCaptureSessionPolicy.releaseNeedsRebuild(sessionDemand.keepAliveRefCount)
         releaseKeepAlive()
-        rebindUseCases()
+        if (rebuild) rebindUseCases()
+    }
+
+    /**
+     * The standing camera is pending, opening or open with no error — the
+     * session a photo can ride. Not closing, closed or failed: those still
+     * rebuild.
+     */
+    private fun isCameraLive(cam: Camera?): Boolean {
+        val state = cam?.cameraInfo?.cameraState?.value ?: return false
+        return state.error == null && state.type != CameraXCameraState.Type.CLOSING &&
+            state.type != CameraXCameraState.Type.CLOSED
     }
 
     /**
@@ -2803,7 +2857,16 @@ class CameraService internal constructor(
                 // ignored by every device (issue #25). The plan derives the
                 // switch from the scene mode, so the pair always agrees.
                 .setCaptureRequestOption(CaptureRequest.CONTROL_MODE, plan.controlMode)
-                .setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, plan.aeMode)
+            // The AE mode rides the bundle only off plain automatic exposure.
+            // The bundle lands on every capture of the session LAST, after
+            // the capture's own parameters — so an explicit ON overrode the
+            // AE mode each still capture brings for its flash mode, and the
+            // flash chip did nothing. Unsaid, the session keeps CameraX's
+            // own ON default (replace semantics drop a previous OFF /
+            // ON_AUTO_FLASH in the very submit that returns to it).
+            plan.sessionAeMode?.let {
+                builder.setCaptureRequestOption(CaptureRequest.CONTROL_AE_MODE, it)
+            }
             plan.aeLock?.let {
                 builder.setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, it)
             }

@@ -79,27 +79,29 @@ data class ConsoleCapabilities(
     companion object {
 
         /**
-         * The local phone's set: a camera phone can do everything the
-         * dashboard renders, so the screen hides nothing — exactly today's
-         * behavior. [CameraViewModel] publishes this constant; nothing here
-         * asks the hardware — the flags are the design's verdict, not a
-         * probe result.
+         * The local phone's set. [CameraViewModel] publishes this constant;
+         * nothing here asks the hardware — the flags are the design's
+         * verdict, not a probe result.
          *
          * The invariant that keeps the screen behavior-neutral: **`local()`
-         * is what the local dashboard ACTUALLY RENDERS today**, not what the
-         * phone could theoretically do. Hence [pip] = false even though the
+         * is what the local dashboard ACTUALLY RENDERS**, not what the phone
+         * could theoretically do. Hence [pip] = false even though the
          * platform offers picture-in-picture: the dashboard has no PiP
          * affordance on the local branch, and a true flag here would ask the
          * screen to render a control it never had (supersedes this table's
-         * original all-true note).
+         * original all-true note). And hence [talkback] and [liveAudio] =
+         * false: both are companion lanes (console mic → a paired device's
+         * speaker, the device's mic → console playback) whose callbacks only
+         * reach a remote backend — the local one has no endpoint to start, so
+         * the true flags rendered a mic and an ear button that did nothing.
          */
         fun local(): ConsoleCapabilities = ConsoleCapabilities(
             proToolsOverlays = true,
             spiritLevel = true,
             tapToFocus = true,
             canControl = true,
-            talkback = true,
-            liveAudio = true,
+            talkback = false,
+            liveAudio = false,
             serverPanel = true,
             selfTimer = true,
             flashControl = true,
