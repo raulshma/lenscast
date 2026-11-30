@@ -1,12 +1,14 @@
 import { For, Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
 import type { NextState } from '../../../NextState'
 import type { PreviewMedia } from '../../../../StreamPreview'
-import { maskEditActive, maskEditSession } from '../../../../../lib/maskEditStore'
+import { zoneEditActive, zoneEditSession } from '../../../../../lib/maskEditStore'
+import type { AnyZoneEditSession } from '../../../../../lib/maskEditStore'
 import {
   RESIZE_HANDLES,
   clampPoint,
   containRect,
   sameRect,
+  type EditableZone,
   type PixelRect,
   type PixelSize,
   type ResizeHandle,
@@ -14,12 +16,15 @@ import {
   type ZoneRect,
 } from '../../../../../lib/maskingZonePolicy'
 import { t } from '../../../../../lib/i18n'
-import type { MaskingZone } from '../../../../../types'
-import type { MaskEditSession } from './maskEditSession'
 
 /**
- * The masking-zone editor's picture layer: the surface the zones are drawn,
- * moved and resized on, over the Live stage's picture.
+ * The zone editor's picture layer: the surface the zones are drawn, moved
+ * and resized on, over the Live stage's picture. One layer serves both
+ * kinds the stage can edit — privacy masks and motion detection areas —
+ * because drawing a rectangle on a picture is the same operation either
+ * way; the words come from the session's kind. It keeps its `Mask` name for
+ * the reason the bar does: the masking editor's layer first, now the zone
+ * editor's.
  *
  * It renders only while an edit is active and its session is published
  * (maskEditStore); the Live view creates the session and owns its lifetime.
@@ -46,7 +51,7 @@ export interface MaskEditLayerProps {
 export default function MaskEditLayer(props: MaskEditLayerProps) {
   // Armed but not yet answered (the Live view has not published its
   // session), or finished: there is nothing to draw.
-  const session = createMemo(() => (maskEditActive() ? maskEditSession() : null))
+  const session = createMemo(() => (zoneEditActive() ? zoneEditSession() : null))
   // A modal over the stage — the shortcuts help — covers the picture and
   // leaves the focus exactly where it was: on this picture, if the operator
   // was mid-edit. While it is up its keys are its own: the Escape that
@@ -125,7 +130,7 @@ const onLabel = (el: Element | null): boolean => el !== null && el.closest('.nx-
 const ZONE_KEYS: ReadonlySet<string> = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Delete', 'Backspace'])
 
 function MaskEditPicture(props: {
-  editor: MaskEditSession
+  editor: AnyZoneEditSession
   media: () => PreviewMedia | undefined
   /** True while a modal is over the picture: the keys are the modal's until it goes. */
   covered: () => boolean
@@ -186,7 +191,7 @@ function MaskEditPicture(props: {
    * makes it focusable without joining the tab order.
    */
   function focusAfterPicture(): void {
-    const done = maskEditActive() ? document.querySelector<HTMLElement>('.nx-mask-bar .nx-btn-primary') : null
+    const done = zoneEditActive() ? document.querySelector<HTMLElement>('.nx-mask-bar .nx-btn-primary') : null
     ;(done ?? document.querySelector<HTMLElement>('.nx-view-flush'))?.focus()
   }
 
@@ -276,7 +281,7 @@ function MaskEditPicture(props: {
   }
 
   /** The topmost zone under a point of the picture: the last of the list wins. */
-  function zoneAt(point: ZonePoint): MaskingZone | null {
+  function zoneAt(point: ZonePoint): EditableZone | null {
     const zones = editor.zones()
     for (let i = zones.length - 1; i >= 0; i--) {
       const zone = zones[i]
@@ -466,7 +471,7 @@ function MaskEditPicture(props: {
         when={picture()}
         fallback={
           <div class="nx-mask-waiting" role="status">
-            {t('privacy.editor.waiting')}
+            {t(editor.kind.messages.waiting)}
           </div>
         }
       >
@@ -476,7 +481,7 @@ function MaskEditPicture(props: {
             ref={(el) => (surfaceEl = el)}
             classList={{ 'nx-mask-drawing': editor.drawing() }}
             role="application"
-            aria-label={t('privacy.editor.title')}
+            aria-label={t(editor.kind.messages.title)}
             tabindex={0}
             style={{
               left: `${measured().rect.x}px`,
@@ -496,7 +501,9 @@ function MaskEditPicture(props: {
               {(band) => <div class="nx-mask-rubber" aria-hidden="true" style={rectStyle(band())} />}
             </Show>
             <Show when={changing()}>
-              {(changed) => <MaskReadout rect={changed} pictureHeight={() => measured().rect.height} />}
+              {(changed) => (
+                <MaskReadout rect={changed} pictureHeight={() => measured().rect.height} dimsKey={editor.kind.messages.dims} />
+              )}
             </Show>
           </div>
         )}
@@ -513,7 +520,7 @@ function MaskEditPicture(props: {
  * above — to the corner opposite the selected zone's label, which sits at
  * the other one, so the two chips never meet.
  */
-function MaskReadout(props: { rect: () => ZoneRect; pictureHeight: () => number }) {
+function MaskReadout(props: { rect: () => ZoneRect; pictureHeight: () => number; dimsKey: string }) {
   const above = createMemo(() => {
     const rect = props.rect()
     return props.pictureHeight() * (1 - rect.y - rect.height) < READOUT_ROOM
@@ -529,18 +536,20 @@ function MaskReadout(props: { rect: () => ZoneRect; pictureHeight: () => number 
         top: pct(above() ? props.rect().y : props.rect().y + props.rect().height),
       }}
     >
-      {t('privacy.editor.dims', { w: wholePct(props.rect().width), h: wholePct(props.rect().height) })}
+      {t(props.dimsKey, { w: wholePct(props.rect().width), h: wholePct(props.rect().height) })}
     </div>
   )
 }
 
 // ── One zone ─────────────────────────────────────────────────────────
 
-function MaskZone(props: { editor: MaskEditSession; zone: () => MaskingZone | undefined; index: () => number }) {
+function MaskZone(props: { editor: AnyZoneEditSession; zone: () => EditableZone | undefined; index: () => number }) {
   const selected = () => props.editor.selectedId() === props.zone()?.id
   const name = () => {
     const zone = props.zone()
-    return zone ? zone.label || t('privacy.zone', { n: props.index() + 1 }) : ''
+    if (!zone) return ''
+    // A named zone speaks for itself; an unnamed one is "Zone n" in the kind's words.
+    return zone.label || t(props.editor.kind.messages.zoneName, { n: props.index() + 1 })
   }
   return (
     <Show when={props.zone()}>

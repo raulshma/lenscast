@@ -552,6 +552,25 @@
   min-width: 0;
 }
 
+/* The row's key opens the visual editor on that zone: the kit's small ghost
+   button carrying the zone's name, so the row reads name → rect → actions.
+   It keeps the kit's height and hit area and sets none of its own; a long
+   label is cut inside the key before it can push the rect off the row
+   (min-width 0 is what lets a button shrink below its own text). */
+[data-ui='next'] .nx-zone-open {
+  flex-shrink: 0;
+  min-width: 0;
+  max-width: 50%;
+  justify-content: flex-start;
+}
+
+[data-ui='next'] .nx-zone-open-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* The rect readout is a measurement: the markup's .nx-mono, muted. */
 [data-ui='next'] .nx-zone-rect {
   flex: 1;
@@ -833,7 +852,7 @@
 }
 
 /* ── Narrow phones: the journal row keeps its columns; the stats
-   metrics pair tightens. ──────────────────────────────────────────── */
+   metrics pair tightens; a zone row keeps its name and drops the rect. ── */
 @media (max-width: 480px) {
   [data-ui='next'] .nx-log-row {
     gap: var(--space-2xs);
@@ -841,5 +860,17 @@
 
   [data-ui='next'] .nx-stats-metrics {
     gap: var(--space-sm);
+  }
+
+  /* The row has room for the zone's name or its measurement, not both, and
+     the name wins — it is what the event log quotes back. The rectangle is
+     on the picture in the editor, and in the inspector's fine-tune numbers. */
+  [data-ui='next'] .nx-zone-rect {
+    display: none;
+  }
+
+  [data-ui='next'] .nx-zone-open {
+    flex: 1;
+    max-width: none;
   }
 }

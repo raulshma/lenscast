@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import settingsFixture from '../../../../../../contract/settings.json'
-import type { AllSettings, MaskingZone } from '../../../../../types'
+import type { AllSettings, MaskingZone, MotionZone } from '../../../../../types'
 import type { PreviewMedia } from '../../../../StreamPreview'
 import type { PlayerMode } from '../../../../../video/playerLadder'
 import {
@@ -11,12 +11,16 @@ import {
   maskEditSession,
   resetMaskEditStoreForTests,
   setMaskEditSession,
+  setZoneEditSession,
   startMaskEdit,
+  startMotionEdit,
+  zoneEditActive,
 } from '../../../../../lib/maskEditStore'
 import type { PixelSize, ZoneRect } from '../../../../../lib/maskingZonePolicy'
 import { en } from '../../../../../i18n/en'
 import type { NextState } from '../../../NextState'
 import { createMaskEditSession, type MaskEditSession, type MaskEditState } from './maskEditSession'
+import { createMotionEditSession } from './motionEditSession'
 import MaskEditLayer from './MaskEditLayer'
 
 // The masking-zone editor's picture layer, in jsdom: a real session, driven
@@ -907,5 +911,119 @@ describe('the focus, when the picture goes', () => {
     } finally {
       elsewhere.remove()
     }
+  })
+})
+
+// ══ The motion kind ══════════════════════════════════════════════════
+// One layer serves both editors. The gestures are the session's and are
+// covered above; what the kind changes on the picture is the words — an
+// unnamed zone's name, the waiting chip — and what a drawn zone becomes.
+
+function motion(id: string, overrides: Partial<MotionZone> = {}): MotionZone {
+  return { id, label: '', enabled: true, x: 0.25, y: 0.25, width: 0.25, height: 0.25, ...overrides }
+}
+
+/** The same layer over a motion edit, armed and published the way the Live view does it. */
+function mountMotionEditor(zones: MotionZone[] = [], media?: () => HTMLImageElement | undefined) {
+  const img = document.createElement('img')
+  rebox(img, MEDIA)
+  Object.defineProperty(img, 'naturalWidth', { value: FRAME.width, configurable: true })
+  Object.defineProperty(img, 'naturalHeight', { value: FRAME.height, configurable: true })
+  const doc = (): AllSettings =>
+    ({ ...settingsFixture, streaming: { ...settingsFixture.streaming, motionZones: zones } }) as unknown as AllSettings
+  const [settings] = createSignal<AllSettings | null>(doc())
+  const [playerMode, setPlayerMode] = createSignal<PlayerMode>('whep')
+  const updateStreamingDebounced = vi.fn((_patch: Partial<AllSettings['streaming']>) => {})
+  const state = {
+    settings,
+    playerMode,
+    setPlayerMode,
+    updateStreamingDebounced,
+    showShortcuts: () => false,
+    isViewer: () => false,
+  }
+  const save = {
+    calls: [] as MotionZone[][],
+    onError: vi.fn(),
+    commit: vi.fn((list: MotionZone[]): Promise<void> => {
+      save.calls.push(list)
+      return Promise.resolve()
+    }),
+  }
+  const session = createMotionEditSession(state, { focusZoneId: null, commit: save.commit, onError: save.onError })
+  startMotionEdit()
+  setZoneEditSession(session)
+  render(() => <MaskEditLayer state={state as unknown as NextState} media={media ?? (() => img)} />)
+  return { session, save }
+}
+
+describe('the layer over the motion kind', () => {
+  it('renders for a motion edit as for a masking one, and names an unnamed zone the motion way', () => {
+    mountMotionEditor([motion('a', { label: 'Driveway' }), motion('b'), motion('c', { x: 0.6, y: 0.6, width: 0.3, height: 0.3 })])
+    expect(layer()).not.toBeNull()
+    expect(zoneElements()).toHaveLength(3)
+    const a = zoneElement('a')!
+    expect(a.classList.contains('nx-mask-zone-selected')).toBe(true)
+    expect(a.getAttribute('aria-label')).toBe('Driveway')
+    expect(labelElement()?.textContent).toBe('Driveway')
+    expect(a.querySelectorAll('.nx-mask-handle')).toHaveLength(8)
+    // Numbered by its place in the list, in the Security panel's words.
+    // (privacy.zone reads the same in English — "Zone {n}" — so the wording
+    // is pinned in zoneEditKind.test.ts, catalog by catalog.)
+    expect(zoneElement('b')!.getAttribute('aria-label')).toBe(en['security.zone'].replace('{n}', '2'))
+    expect(zoneElement('c')!.getAttribute('aria-label')).toBe(en['security.zone'].replace('{n}', '3'))
+  })
+
+  it('the waiting chip is the motion editor\'s, politely announced', () => {
+    mountMotionEditor([], () => undefined)
+    const chip = document.querySelector<HTMLElement>('.nx-mask-waiting')
+    expect(chip?.textContent).toBe(en['security.editor.waiting'])
+    expect(chip?.getAttribute('role')).toBe('status')
+    expect(surface()).toBeNull()
+  })
+
+  it('a drag draws a motion zone: enabled, named one past the list, saved once', () => {
+    const { session, save } = mountMotionEditor([motion('a', { label: 'Doorway' })], undefined)
+    // A list with a zone does not arm drawing: "Add zone" on the bar does.
+    session.toggleDrawing()
+    fireEvent.pointerDown(surface()!, pointer(0.2, 0.2))
+    fireEvent.pointerMove(window, pointer(0.5, 0.6))
+    expect(readout()).toBe(dims(30, 40))
+    expect(save.calls).toHaveLength(0)
+
+    fireEvent.pointerUp(window, pointer(0.5, 0.6))
+    expect(save.calls).toHaveLength(1)
+    const drawn = session.zones()[1]
+    expect(drawn).toEqual({ id: expect.any(String), label: 'Zone 2', enabled: true, x: 0.2, y: 0.2, width: 0.3, height: 0.4 })
+    expect(save.calls[0]).toEqual(session.zones())
+    expect(session.selectedId()).toBe(drawn.id)
+    expect(session.drawing()).toBe(false)
+    expect(zoneElement(drawn.id)!.getAttribute('aria-label')).toBe('Zone 2')
+  })
+
+  it('a move on the picture is the same gesture, landing in the motion list', () => {
+    const { session, save } = mountMotionEditor([motion('a'), motion('b', { x: 0.5, y: 0.5 })])
+    fireEvent.pointerDown(zoneElement('b')!, pointer(0.6, 0.6))
+    expect(session.selectedId()).toBe('b')
+    expect(session.gesture()?.kind).toBe('move')
+    fireEvent.pointerMove(window, pointer(0.7, 0.6))
+    expectRect(drawnRect(zoneElement('b')!), { x: 0.6, y: 0.5, width: 0.25, height: 0.25 })
+    expect(save.calls).toHaveLength(0)
+
+    fireEvent.pointerUp(window, pointer(0.7, 0.6))
+    expect(save.calls).toHaveLength(1)
+    expect(save.calls[0][0]).toEqual(motion('a'))
+    expectRect(save.calls[0][1], { x: 0.6, y: 0.5, width: 0.25, height: 0.25 })
+    // The zone's own fields ride along untouched: still enabled, still unnamed.
+    expect(save.calls[0][1].enabled).toBe(true)
+    expect(save.calls[0][1].label).toBe('')
+  })
+
+  it('finishing the motion edit takes the layer down, and clears the store', () => {
+    const { session } = mountMotionEditor([motion('a')])
+    expect(layer()).not.toBeNull()
+    session.finish()
+    expect(layer()).toBeNull()
+    expect(zoneEditActive()).toBe(false)
   })
 })

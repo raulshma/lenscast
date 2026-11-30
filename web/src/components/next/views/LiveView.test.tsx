@@ -10,14 +10,21 @@ import { useKeyboardShortcuts } from '../../../hooks/useKeyboardShortcuts'
 import { clearToasts, toastList } from '../ui/toast'
 import {
   endMaskEdit,
+  isMaskingSession,
+  isMotionSession,
   maskEditActive,
   maskEditSession,
   resetMaskEditStoreForTests,
   setMaskEditSession,
   startMaskEdit,
+  startMotionEdit,
+  zoneEditActive,
+  zoneEditKind,
+  zoneEditSession,
 } from '../../../lib/maskEditStore'
+import { motionZoneEditKind } from '../../../lib/zoneEditKind'
 import { hashRouter, isNextRoute, type RouteName } from '../../../lib/router'
-import type { AllSettings, DeviceStatus, MaskingZone, WebUiLayoutDto } from '../../../types'
+import type { AllSettings, DeviceStatus, MaskingZone, MotionZone, WebUiLayoutDto } from '../../../types'
 import type { InspectorLayoutController } from '../../../hooks/useInspectorLayout'
 import {
   defaultInspectorLayout,
@@ -82,18 +89,32 @@ function zone(id: string, overrides: Partial<MaskingZone> = {}): MaskingZone {
   return { id, label: '', enabled: true, type: 'BLACKOUT', x: 0.25, y: 0.25, width: 0.25, height: 0.25, pixelateSize: 16, blurRadius: 10, ...overrides }
 }
 
+function motion(id: string, overrides: Partial<MotionZone> = {}): MotionZone {
+  return { id, label: `Zone ${id}`, enabled: true, x: 0.25, y: 0.25, width: 0.25, height: 0.25, ...overrides }
+}
+
 const streamStatus = (on: boolean): DeviceStatus => ({ streaming: { webStreamingActive: on, isActive: on } }) as unknown as DeviceStatus
 
 /** A hand-built state with what LiveView and the session read; every write to the player rung is recorded in order. */
-function fixtureState(opts: { streamOn?: boolean; statusLoaded?: boolean; settingsLoaded?: boolean; mode?: PlayerMode; zones?: MaskingZone[] } = {}) {
-  const doc = (zones: MaskingZone[]): AllSettings =>
+function fixtureState(
+  opts: { streamOn?: boolean; statusLoaded?: boolean; settingsLoaded?: boolean; mode?: PlayerMode; zones?: MaskingZone[]; motionZones?: MotionZone[] } = {},
+) {
+  const doc = (zones: MaskingZone[], motionZones: MotionZone[]): AllSettings =>
     ({
       ...settingsFixture,
-      // The master switch on: the editor's own warning row is the inspector
-      // suite's subject, not these tests'.
-      streaming: { ...settingsFixture.streaming, maskingZones: zones, maskingEnabled: true },
+      // Both master switches on: the editors' own warning rows are the
+      // inspector suites' subject, not these tests'.
+      streaming: {
+        ...settingsFixture.streaming,
+        maskingZones: zones,
+        maskingEnabled: true,
+        motionZones,
+        motionDetectionEnabled: true,
+      },
     }) as unknown as AllSettings
-  const [settings, setSettings] = createSignal<AllSettings | null>(opts.settingsLoaded === false ? null : doc(opts.zones ?? []))
+  const [settings, setSettings] = createSignal<AllSettings | null>(
+    opts.settingsLoaded === false ? null : doc(opts.zones ?? [], opts.motionZones ?? []),
+  )
   const [status, setStatus] = createSignal<DeviceStatus | null>(opts.statusLoaded === false ? null : streamStatus(opts.streamOn ?? true))
   const [playerMode, writeMode] = createSignal<PlayerMode>(opts.mode ?? 'whep')
   const [showShortcuts, setShowShortcuts] = createSignal(false)
@@ -251,6 +272,232 @@ describe('LiveView — the masking edit is answered here, once', () => {
     expect(modeWrites).toEqual(before)
     expect(bar()).not.toBeNull()
     expect(column()!.querySelector('.nx-mask-inspector')).not.toBeNull()
+  })
+})
+
+// ══ 1b. The motion kind runs the same contract ════════════════════════
+// The editor is one implementation over a kind (lib/zoneEditKind.ts); these
+// are the rules above read again with the other kind armed — and the one
+// situation two kinds add: an edit armed while the other kind's runs.
+
+describe('LiveView — the motion edit is the same editor', () => {
+  it('an armed motion edit gets one session of its own kind, published, and the stage goes to MJPEG for it', () => {
+    const { state, modeWrites } = fixtureState({ zones: [zone('mask')], motionZones: [motion('a'), motion('b')], mode: 'whep' })
+    const { root } = mountLive(state)
+    expect(zoneEditSession()).toBeNull()
+    expect(bar()).toBeNull()
+    expect(modeWrites).toEqual([])
+
+    startMotionEdit('b')
+    const session = zoneEditSession()
+    expect(isMotionSession(session)).toBe(true)
+    expect(zoneEditKind()).toBe(motionZoneEditKind)
+    // It is not the masking editor by another name.
+    expect(maskEditActive()).toBe(false)
+    expect(maskEditSession()).toBeNull()
+    // Seeded from the detection zones — not the masks on the same device —
+    // and opened on the zone the entry point named.
+    expect(session!.zones()).toEqual([motion('a'), motion('b')])
+    expect(session!.selectedId()).toBe('b')
+    expect(modeWrites).toEqual(['mjpeg'])
+    expect(root()!.classList.contains('nx-mask-editing')).toBe(true)
+
+    // The chrome is the shared one, saying the motion editor's words: the bar
+    // above the stage, the motion inspector in the column, the decks gone.
+    const region = screen.getByRole('region', { name: en['security.editor.title'] })
+    expect(region).toBe(bar())
+    expect(within(bar()!).getByRole('button', { name: en['security.addZone'] })).toBeTruthy()
+    expect(within(bar()!).getByRole('button', { name: en['privacy.editor.done'] })).toBeTruthy()
+    // (privacy.removeZone and security.removeZone read the same in English —
+    // "Remove zone" — so which inspector is up is the bar's name, above.)
+    expect(within(column()!).getAllByRole('button', { name: en['security.removeZone'] })).toHaveLength(1)
+    expect(document.querySelectorAll('.nx-mask-inspector')).toHaveLength(1)
+    expect(document.querySelector('[data-testid="panel-channels"]')).toBeNull()
+  })
+
+  it('waits for settings hydration so the first new zone cannot replace persisted ones', () => {
+    const { state, setSettings, modeWrites } = fixtureState({ settingsLoaded: false, motionZones: [motion('saved')] })
+    mountLive(state)
+    startMotionEdit()
+
+    expect(zoneEditActive()).toBe(true)
+    expect(zoneEditSession()).toBeNull()
+    expect(modeWrites).toEqual([])
+
+    setSettings({
+      ...settingsFixture,
+      streaming: { ...settingsFixture.streaming, motionZones: [motion('saved')] },
+    } as unknown as AllSettings)
+    expect(zoneEditSession()?.zones()).toEqual([motion('saved')])
+    expect(modeWrites).toEqual(['mjpeg'])
+  })
+
+  it('nothing that changes under the edit makes a second session', () => {
+    const { state, setStatus, setSettings, writeMode, modeWrites } = fixtureState({ motionZones: [motion('a')], mode: 'whep' })
+    mountLive(state)
+    startMotionEdit()
+    const first = zoneEditSession()
+    const before = [...modeWrites]
+
+    setStatus(streamStatus(true))
+    setSettings({ ...settingsFixture, streaming: { ...settingsFixture.streaming, motionZones: [] } } as unknown as AllSettings)
+    writeMode('hls')
+    // And the same kind armed again — a re-arm is not a request for a new editor.
+    startMotionEdit('a')
+    expect(zoneEditSession()).toBe(first)
+    expect(zoneEditActive()).toBe(true)
+    expect(modeWrites).toEqual(before)
+    expect(document.querySelectorAll('.nx-mask-bar')).toHaveLength(1)
+  })
+
+  it('an armed motion edit is turned away while the web stream is off, in its own words', () => {
+    const { state, modeWrites } = fixtureState({ streamOn: false, mode: 'whep' })
+    mountLive(state)
+    startMotionEdit()
+
+    expect(zoneEditSession()).toBeNull()
+    expect(zoneEditActive()).toBe(false)
+    expect(modeWrites).toEqual([])
+    expect(toastList().map((toast) => [toast.tone, toast.message])).toEqual([['warning', en['security.streamOffHint']]])
+    expect(en['security.streamOffHint']).not.toBe(en['privacy.streamOffHint'])
+    expect(bar()).toBeNull()
+  })
+
+  it('the stream going off mid-edit ends it, in its own words, and puts the feed back', () => {
+    const { state, setStatus, modeWrites } = fixtureState({ motionZones: [motion('a')], mode: 'whep' })
+    mountLive(state)
+    startMotionEdit()
+    expect(modeWrites).toEqual(['mjpeg'])
+
+    setStatus(streamStatus(false))
+    expect(zoneEditActive()).toBe(false)
+    expect(zoneEditSession()).toBeNull()
+    expect(modeWrites).toEqual(['mjpeg', 'whep'])
+    expect(toastList().map((toast) => toast.message)).toEqual([en['security.streamOffHint']])
+    expect(bar()).toBeNull()
+  })
+
+  it('"Done" publishes the detection zones to the mirror, and nothing of the masks', () => {
+    const { state, updateStreamingDebounced, modeWrites } = fixtureState({ zones: [zone('mask')], motionZones: [motion('a')], mode: 'whep' })
+    mountLive(state)
+    startMotionEdit()
+    zoneEditSession()!.updateZone({ label: 'Doorway' }, 'a')
+    expect(updateStreamingDebounced).not.toHaveBeenCalled()
+
+    fireEvent.click(done()!)
+    expect(updateStreamingDebounced).toHaveBeenCalledTimes(1)
+    expect(updateStreamingDebounced).toHaveBeenCalledWith({ motionZones: [motion('a', { label: 'Doorway' })] })
+    expect(zoneEditActive()).toBe(false)
+    expect(zoneEditSession()).toBeNull()
+    expect(modeWrites).toEqual(['mjpeg', 'whep'])
+    expect(bar()).toBeNull()
+  })
+
+  it('leaving Live finishes it like any other edit: zones published, feed restored, nothing left armed', () => {
+    const { state, updateStreamingDebounced, modeWrites } = fixtureState({ motionZones: [motion('a')], mode: 'whep' })
+    const view = mountLive(state)
+    startMotionEdit()
+    zoneEditSession()!.updateZone({ enabled: false }, 'a')
+
+    hashRouter().navigate({ name: 'media' })
+    expect(screen.getByTestId('elsewhere')).toBeTruthy()
+    expect(updateStreamingDebounced).toHaveBeenCalledWith({ motionZones: [motion('a', { enabled: false })] })
+    expect(zoneEditActive()).toBe(false)
+    expect(zoneEditSession()).toBeNull()
+    expect(modeWrites).toEqual(['mjpeg', 'whep'])
+    view.unmount()
+  })
+})
+
+describe('LiveView — one edit at a time, whichever kind asks', () => {
+  it('a motion edit armed while the masking editor runs ends it by the book and takes the stage', () => {
+    const { state, updateStreamingDebounced, modeWrites } = fixtureState({ zones: [zone('mask')], motionZones: [motion('a'), motion('b')], mode: 'whep' })
+    mountLive(state)
+    startMaskEdit()
+    const masking = maskEditSession()!
+    masking.updateZone({ label: 'Door' }, 'mask')
+    expect(modeWrites).toEqual(['mjpeg'])
+
+    startMotionEdit('b')
+    // The masking edit ended the way its own Done ends it: its zones
+    // published to the mirror, under its own key…
+    expect(updateStreamingDebounced).toHaveBeenCalledTimes(1)
+    expect(updateStreamingDebounced).toHaveBeenCalledWith({ maskingZones: [zone('mask', { label: 'Door' })] })
+    expect(maskEditActive()).toBe(false)
+    // …its editor gone, and the motion editor in its place with its own focus.
+    expect(isMotionSession(zoneEditSession())).toBe(true)
+    expect(isMaskingSession(zoneEditSession())).toBe(false)
+    expect(zoneEditSession()!.selectedId()).toBe('b')
+    expect(zoneEditSession()!.zones()).toEqual([motion('a'), motion('b')])
+    expect(zoneEditActive()).toBe(true)
+    // The feed went back for the one and was taken again for the other: an
+    // edit is running, so the stage is on MJPEG.
+    expect(modeWrites).toEqual(['mjpeg', 'whep', 'mjpeg'])
+    // One editor on screen, saying so in the motion words.
+    expect(document.querySelectorAll('.nx-mask-bar')).toHaveLength(1)
+    expect(screen.queryByRole('region', { name: en['privacy.editor.title'] })).toBeNull()
+    expect(screen.getByRole('region', { name: en['security.editor.title'] })).toBeTruthy()
+    expect(document.querySelectorAll('.nx-mask-inspector')).toHaveLength(1)
+    expect(within(column()!).getAllByRole('button', { name: en['security.removeZone'] })).toHaveLength(1)
+  })
+
+  it('and the other way round: a masking edit armed while the motion editor runs', () => {
+    const { state, updateStreamingDebounced, modeWrites } = fixtureState({ zones: [zone('mask')], motionZones: [motion('a'), motion('b')], mode: 'hls' })
+    mountLive(state)
+    startMotionEdit('a')
+    zoneEditSession()!.updateZone({ label: 'Doorway' }, 'a')
+
+    startMaskEdit('mask')
+    expect(updateStreamingDebounced).toHaveBeenCalledWith({ motionZones: [motion('a', { label: 'Doorway' }), motion('b')] })
+    expect(isMaskingSession(zoneEditSession())).toBe(true)
+    expect(zoneEditSession()!.selectedId()).toBe('mask')
+    expect(zoneEditActive()).toBe(true)
+    expect(modeWrites).toEqual(['mjpeg', 'hls', 'mjpeg'])
+    expect(screen.getByRole('region', { name: en['privacy.editor.title'] })).toBeTruthy()
+    expect(screen.queryByRole('region', { name: en['security.editor.title'] })).toBeNull()
+  })
+
+  it('the newcomer is answered once the settings are hydrated, like any armed edit', () => {
+    // Hydration is checked before the running edit is touched: an edit in
+    // hand is never ended for a request that cannot be answered yet.
+    const { state, setSettings, updateStreamingDebounced, modeWrites } = fixtureState({ zones: [zone('mask')], mode: 'whep' })
+    mountLive(state)
+    startMaskEdit()
+    const masking = maskEditSession()
+
+    // The mirror unloads, and then the other kind asks.
+    setSettings(null)
+    startMotionEdit()
+    expect(zoneEditSession()).toBe(masking)
+    expect(updateStreamingDebounced).not.toHaveBeenCalled()
+    expect(modeWrites).toEqual(['mjpeg'])
+
+    setSettings({
+      ...settingsFixture,
+      streaming: { ...settingsFixture.streaming, maskingZones: [zone('mask')], maskingEnabled: true, motionZones: [motion('a')] },
+    } as unknown as AllSettings)
+    expect(isMotionSession(zoneEditSession())).toBe(true)
+    expect(modeWrites).toEqual(['mjpeg', 'whep', 'mjpeg'])
+  })
+
+  it('the newcomer is not answered while there is no stream, and the running edit is left whole', () => {
+    const { state, setStatus, modeWrites } = fixtureState({ zones: [zone('mask')], mode: 'whep' })
+    mountLive(state)
+    startMaskEdit()
+    const masking = maskEditSession()
+
+    setStatus(streamStatus(false))
+    // The stream going off ends the running edit by its own rule first…
+    expect(zoneEditActive()).toBe(false)
+    expect(zoneEditSession()).toBeNull()
+    expect(modeWrites).toEqual(['mjpeg', 'whep'])
+    expect(masking).not.toBeNull()
+
+    // …and a request made with nothing to draw on is turned away as ever.
+    startMotionEdit()
+    expect(zoneEditActive()).toBe(false)
+    expect(zoneEditSession()).toBeNull()
+    expect(toastList().map((toast) => toast.message)).toEqual([en['privacy.streamOffHint'], en['security.streamOffHint']])
   })
 })
 
@@ -968,10 +1215,12 @@ describe('LiveView — the edit layout, as written in masking.css', () => {
 
   it('every nx-mask-* class the chrome renders has a rule there', () => {
     const styled = new Set([...masking.matchAll(/\.(nx-mask-[a-z0-9-]+)/g)].map((match) => match[1]))
+    // The chrome that names the classes: the view, the bar and the one
+    // inspector both kinds use (the per-kind skins name none).
     const rendered = [
       'src/components/next/views/LiveView.tsx',
       'src/components/next/views/live/masking/MaskEditBar.tsx',
-      'src/components/next/views/live/masking/MaskZoneInspector.tsx',
+      'src/components/next/views/live/masking/ZoneInspector.tsx',
     ]
     let counted = 0
     for (const file of rendered) {

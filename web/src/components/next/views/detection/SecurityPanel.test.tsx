@@ -1,9 +1,18 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
 import settingsFixture from '../../../../../contract/settings.json'
 import { en } from '../../../../i18n/en'
-import type { AllSettings, DeviceStatus } from '../../../../types'
+import {
+  maskEditActive,
+  resetMaskEditStoreForTests,
+  zoneEditActive,
+  zoneEditFocusZoneId,
+  zoneEditKindIs,
+} from '../../../../lib/maskEditStore'
+import { motionZoneEditKind } from '../../../../lib/zoneEditKind'
+import { hashRouter } from '../../../../lib/router'
+import type { AllSettings, DeviceStatus, MotionZone } from '../../../../types'
 import { describeAddZoneOverInsecureOrigin } from '../../../../testing/addZone'
 import { InspectorSectionContext } from '../../ui/SettingItem'
 import SecurityPanel from './SecurityPanel'
@@ -11,28 +20,40 @@ import SecurityPanel from './SecurityPanel'
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+  resetMaskEditStoreForTests()
 })
 
-function settings(): AllSettings {
+function settings(motionZones: MotionZone[] = []): AllSettings {
   return {
     ...settingsFixture,
     streaming: {
       ...settingsFixture.streaming,
       motionDetectionEnabled: true,
       motionSensitivityPercent: 50,
+      motionZones,
     },
   } as unknown as AllSettings
 }
 
-function mount(readOnly = false, hiddenItems: readonly string[] = []) {
+/** A detection zone as the device stores one; unnamed unless a label is given. */
+function zone(id: string, label = ''): MotionZone {
+  return { id, label, enabled: true, x: 0.1, y: 0.1, width: 0.25, height: 0.25 }
+}
+
+function mount(
+  readOnly = false,
+  hiddenItems: readonly string[] = [],
+  status: DeviceStatus | null = null,
+  motionZones: MotionZone[] = [],
+) {
   const updateStreamingAndSave = vi.fn()
   const updateStreamingDebounced = vi.fn()
-  const state = settings()
+  const state = settings(motionZones)
   render(() => (
     <InspectorSectionContext.Provider value={{ hiddenItems: () => hiddenItems, readOnly: () => readOnly }}>
       <SecurityPanel
         settings={() => state}
-        status={() => null as DeviceStatus | null}
+        status={() => status}
         updateStreamingAndSave={updateStreamingAndSave}
         updateStreamingDebounced={updateStreamingDebounced}
       />
@@ -79,3 +100,170 @@ describeAddZoneOverInsecureOrigin('SecurityPanel', (props) =>
     </InspectorSectionContext.Provider>
   )),
 )
+
+// "Edit zones" arms the Live stage's motion-zone editor and routes there. The
+// editor itself is LiveView's (LiveView.test.tsx); what this file owns is the
+// button: when it may arm, what it says when it may not, and that it never
+// saves anything itself.
+describe('SecurityPanel — "Edit zones"', () => {
+  const streamStatus = (on: boolean): DeviceStatus =>
+    ({ streaming: { webStreamingActive: on, isActive: on } }) as unknown as DeviceStatus
+  const editZones = () => screen.getByRole('button', { name: en['security.editZones'] }) as HTMLButtonElement
+
+  beforeEach(() => {
+    resetMaskEditStoreForTests()
+    hashRouter().navigate({ name: 'detection' })
+    expect(zoneEditActive()).toBe(false)
+  })
+
+  it('arms the motion-zone editor and routes to Live, where the zones are drawn', () => {
+    const { updateStreamingAndSave } = mount(false, [], streamStatus(true))
+    expect(hashRouter().route().name).toBe('detection')
+
+    fireEvent.click(editZones())
+    expect(zoneEditActive()).toBe(true)
+    expect(zoneEditKindIs(motionZoneEditKind)).toBe(true)
+    // Not the masking editor's request.
+    expect(maskEditActive()).toBe(false)
+    // The Security panel names no zone: the editor opens on the first.
+    expect(zoneEditFocusZoneId(motionZoneEditKind)).toBeNull()
+    expect(hashRouter().route().name).toBe('live')
+    // Arming is free — the list is the editor's to save, on its own terms.
+    expect(updateStreamingAndSave).not.toHaveBeenCalled()
+  })
+
+  it('is an enabled button with nothing to explain while the stream is on', () => {
+    mount(false, [], streamStatus(true))
+    expect(editZones().disabled).toBe(false)
+    expect(editZones().hasAttribute('data-tooltip')).toBe(false)
+  })
+
+  it('is disabled while the web stream is off, says why as its tooltip, and arms nothing', () => {
+    const { updateStreamingAndSave } = mount(false, [], streamStatus(false))
+    const edit = editZones()
+    expect(edit.disabled).toBe(true)
+    // The reason reaches the button: the kit's Button forwards only its own
+    // props, so a stray data-tooltip spread would be dropped in silence.
+    expect(edit.getAttribute('data-tooltip')).toBe(en['security.streamOffHint'])
+
+    fireEvent.click(edit)
+    expect(zoneEditActive()).toBe(false)
+    expect(hashRouter().route().name).toBe('detection')
+    expect(updateStreamingAndSave).not.toHaveBeenCalled()
+  })
+
+  it('a status that has not loaded counts as no stream', () => {
+    mount()
+    expect(editZones().disabled).toBe(true)
+    expect(editZones().getAttribute('data-tooltip')).toBe(en['security.streamOffHint'])
+  })
+
+  it('prints the reason on the row while the stream is off: a disabled button is not one a keyboard can reach', () => {
+    mount(false, [], streamStatus(false))
+    expect(screen.getByText(en['security.streamOffHint'])).toBeTruthy()
+  })
+
+  it('prints nothing on the row while the stream is on', () => {
+    mount(false, [], streamStatus(true))
+    expect(screen.queryByText(en['security.streamOffHint'])).toBeNull()
+  })
+
+  it('is disabled for a read-only inspector even with the stream on, and arms nothing', () => {
+    mount(true, [], streamStatus(true))
+    expect(editZones().disabled).toBe(true)
+    fireEvent.click(editZones())
+    expect(zoneEditActive()).toBe(false)
+    expect(hashRouter().route().name).toBe('detection')
+  })
+
+  it('leaves "Add zone" the quick list it was: it adds its own zone and stays put', () => {
+    const { updateStreamingAndSave } = mount(false, [], streamStatus(true))
+    const before = document.querySelectorAll('.nx-zone-row').length
+    fireEvent.click(screen.getByRole('button', { name: en['security.addZone'] }))
+    expect(updateStreamingAndSave).toHaveBeenCalledTimes(1)
+    const patch = updateStreamingAndSave.mock.calls[0][0]
+    expect(patch!.motionZones).toHaveLength(before + 1)
+    // The added zone is the kind's own — what a drawn zone starts life as.
+    const added = patch!.motionZones![before]
+    expect(added.label).toBe(`Zone ${before + 1}`)
+    expect(added.enabled).toBe(true)
+    expect(Object.keys(added).sort()).toEqual(['enabled', 'height', 'id', 'label', 'width', 'x', 'y'])
+    expect(zoneEditActive()).toBe(false)
+    expect(hashRouter().route().name).toBe('detection')
+  })
+
+  it('"Add zone" needs no stream: it works with the web stream off', () => {
+    const { updateStreamingAndSave } = mount(false, [], streamStatus(false))
+    expect(editZones().disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: en['security.addZone'] }))
+    expect(updateStreamingAndSave).toHaveBeenCalledTimes(1)
+  })
+})
+
+// Each zone row carries a key — the zone's name — that opens the editor on
+// that zone, the way a Privacy Masking row's key does. It is the "Edit zones"
+// call sequence with the zone named, and stands down under the same terms.
+describe("SecurityPanel — a zone row's key", () => {
+  const streamStatus = (on: boolean): DeviceStatus =>
+    ({ streaming: { webStreamingActive: on, isActive: on } }) as unknown as DeviceStatus
+  /** The key of the row whose zone reads `name` on screen. */
+  const zoneKey = (name: string) =>
+    screen.getByRole('button', { name: `${name} · ${en['security.editZoneTitle']}` }) as HTMLButtonElement
+
+  beforeEach(() => {
+    resetMaskEditStoreForTests()
+    hashRouter().navigate({ name: 'detection' })
+    expect(zoneEditActive()).toBe(false)
+  })
+
+  it('opens the editor on that zone: arms the motion edit naming it, and routes to Live', () => {
+    const { updateStreamingAndSave } = mount(false, [], streamStatus(true), [zone('door'), zone('window')])
+
+    fireEvent.click(zoneKey('Zone 2'))
+    expect(zoneEditKindIs(motionZoneEditKind)).toBe(true)
+    expect(zoneEditFocusZoneId(motionZoneEditKind)).toBe('window')
+    expect(hashRouter().route().name).toBe('live')
+    // Arming is free — the list is the editor's to save, on its own terms.
+    expect(updateStreamingAndSave).not.toHaveBeenCalled()
+  })
+
+  it('is named for its zone: the label when it has one, its number when it does not', () => {
+    mount(false, [], streamStatus(true), [zone('a', 'Doorway'), zone('b')])
+    expect(zoneKey('Doorway')).toBeTruthy()
+    expect(zoneKey('Zone 2')).toBeTruthy()
+  })
+
+  it('explains itself while it works', () => {
+    mount(false, [], streamStatus(true), [zone('a', 'Doorway')])
+    const key = zoneKey('Doorway')
+    expect(key.disabled).toBe(false)
+    expect(key.getAttribute('data-tooltip')).toBe(en['security.editZoneTitle'])
+  })
+
+  it('stands down while the web stream is off, says why, and arms nothing', () => {
+    mount(false, [], streamStatus(false), [zone('a', 'Doorway')])
+    const key = zoneKey('Doorway')
+    expect(key.disabled).toBe(true)
+    expect(key.getAttribute('data-tooltip')).toBe(en['security.streamOffHint'])
+
+    fireEvent.click(key)
+    expect(zoneEditActive()).toBe(false)
+    expect(hashRouter().route().name).toBe('detection')
+  })
+
+  it('stands down for a read-only inspector even with the stream on, and arms nothing', () => {
+    mount(true, [], streamStatus(true), [zone('a', 'Doorway')])
+    const key = zoneKey('Doorway')
+    expect(key.disabled).toBe(true)
+    fireEvent.click(key)
+    expect(zoneEditActive()).toBe(false)
+    expect(hashRouter().route().name).toBe('detection')
+  })
+
+  it('is the editor\'s way in under the same item as "Edit zones": hiding that item hides both, and leaves "Add zone"', () => {
+    mount(false, ['security.edit'], streamStatus(true), [zone('a', 'Doorway')])
+    expect(screen.queryByRole('button', { name: en['security.editZones'] })).toBeNull()
+    expect(screen.queryByRole('button', { name: `Doorway · ${en['security.editZoneTitle']}` })).toBeNull()
+    expect(screen.getByRole('button', { name: en['security.addZone'] })).toBeTruthy()
+  })
+})

@@ -1672,9 +1672,11 @@ class StreamingManager(
      *
      * The output-rotation correction (issue #6) is applied once here, at the
      * single fan-out: every *output* consumer receives the effective rotation
-     * (setting applied on top of the sensor's), while detection consumes the
-     * raw sensor frames — the motion zones are defined on the sensor view,
-     * and rotating them upstream would shift their semantics.
+     * (setting applied on top of the sensor's). Detection still reads the raw
+     * sensor frame, but the motion zones are picture-space, so the detector
+     * is handed that same effective rotation and carries each zone into
+     * sensor space itself (CONTEXT.md "Motion Zone Space") — the zones then
+     * mean what the picture shows, whatever the mount.
      */
     fun pushFrame(yuvData: ByteArray, width: Int, height: Int, rotation: Int = 0, timestampNs: Long = 0L) {
         // The viewer-independent camera-frame counter — the watchdog's
@@ -1699,6 +1701,8 @@ class StreamingManager(
         // with none still deserves a snapshot.
         snapshotFrameStore.maybeRetain(yuvData, width, height, outputRotation, System.currentTimeMillis())
         try {
+            // Same rotation the picture carries: zones are drawn on what the viewer sees.
+            motionDetector.rotation = outputRotation
             motionDetector.feed(yuvData, width, height)
         } catch (_: Exception) {
         }
