@@ -1,0 +1,9 @@
+Since 0.2.3:
+• Web console: the operator console is now the default web UI, with a persisted, device-synced inspector layout and a one-click switch back to the Classic UI
+• Privacy masks: draw, move, resize, and fine-tune privacy masking zones directly on the live preview; masks burn into every live encoded output before the overlay text strip
+• Motion detection zones: draw, move, resize, name, and fine-tune motion zones on the live picture with full output-rotation support and per-zone attribution
+• Light sensor & automation: ambient lux is exposed end-to-end behind a demand gate, adding illuminance triggers and conditions to automation rules and lux telemetry to the overlay and web UI
+• Companion & pairing: paired devices now open straight into the main camera UI instead of a separate companion tab shell; fixed device discovery, pairing, vanishing lenses, and re-enabling disabled outputs (issues #25, #26)
+• Camera controls & capture: capture controls now travel as one validated bundle with Camera2 capture-result read-back; night vision submits CONTROL_MODE and rebinds FPS properly, photos obey the flash control without tearing down active sessions, and portrait encodes preserve the full field of view with sensor-timestamp pacing
+• Stream stats: measured sliding-window kbps/fps replace drain-rate estimates across MJPEG, encoded, and WHEP preview lanes, with an auto/on/off stats toggle in the dashboard
+• Polish & i18n: unified console tooltips, confirmation before hiding inspector sections, plain-HTTP zone creation fix, cleaner local camera top bar without dead remote-only audio buttons, and updated translations across all seven locales
