@@ -355,6 +355,7 @@
     <string name="settings_disable_battery_opt">禁用电池优化</string>
     <string name="settings_disable_battery_opt_description">防止系统在后台停止应用</string>
     <string name="settings_resume_on_boot">开机后恢复直播</string>
+    <string name="settings_resume_on_boot_description">设备重启后在后台启动 LensCast 及其网页界面，并恢复之前正在运行的直播。关闭时：只有在你打开应用时它才会启动。</string>
     <string name="settings_fsi_camera_resume">相机恢复提示</string>
     <string name="settings_fsi_camera_resume_description">当崩溃或重启导致服务器在没有相机的情况下继续运行时，短暂点亮屏幕一次，以恢复相机并继续您留下的推流。需手动开启：它会点亮显示屏。</string>
 

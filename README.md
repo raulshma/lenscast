@@ -85,7 +85,7 @@ LensCast is an Android camera application with live video/audio streaming to web
 - mDNS / NSD service discovery so clients can find the stream on the local network automatically
 - Network quality monitoring with per-client throughput tracking and quality level classification (Excellent → Critical)
 - Foreground service with persistent notification to keep streaming alive in the background
-- Resume streams on boot (when the setting is enabled) and a Quick Settings tile for unattended camera operation — the tile is a manual request and always starts, restoring the outputs the on-device journal last recorded
+- Resume streams on boot (opt-in, off by default: with it off the app does not start at boot at all; with it on it starts in the background and resumes the streams that were running) and a Quick Settings tile for unattended camera operation — the tile is a manual request and always starts, restoring the outputs the on-device journal last recorded
 - Optional API token (Bearer / X-Api-Token header) for programmatic clients like Home Assistant or curl: read-only GET/HEAD on the protected routes (except `/api/auth/*` and the browser push subscription list) plus POST on an explicit allow-list (stream/web/RTSP/RTMP/WHIP/SRT start and stop, photo capture, recording start and stop, siren, torch, the ML-model and audio-model downloads, the detection-test alert, and UnifiedPush receiver registration/removal) — auth and session-management routes are never token-readable or token-writable
 
 ### Web UI (Remote Control Dashboard)
@@ -335,7 +335,7 @@ A separate beta workflow (`.github/workflows/beta.yml`) publishes the **pre-rele
 | `CHANGE_WIFI_MULTICAST_STATE` | mDNS service discovery |
 | `FOREGROUND_SERVICE` / `FOREGROUND_SERVICE_CAMERA` / `FOREGROUND_SERVICE_MICROPHONE` | Background streaming and recording |
 | `FOREGROUND_SERVICE_CONNECTED_DEVICE` | Keeping the camera web server and its outbound alert delivery alive between streams |
-| `RECEIVE_BOOT_COMPLETED` | Resuming streams after boot (when the setting is enabled) |
+| `RECEIVE_BOOT_COMPLETED` | Starting the app and resuming streams after boot (opt-in via "Resume Streams on Boot"; the boot receiver is disabled unless that setting is on) |
 | `BIND_QUICK_SETTINGS_TILE` | The stream Quick Settings tile |
 | `WAKE_LOCK` | Keeping the device awake during long sessions |
 | `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS` | Requesting Doze mode exemption |

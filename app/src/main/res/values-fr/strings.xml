@@ -362,6 +362,7 @@
     <string name="settings_disable_battery_opt">Désactiver l\'optimisation de la batterie</string>
     <string name="settings_disable_battery_opt_description">Empêche le système d\'arrêter l\'application en arrière-plan</string>
     <string name="settings_resume_on_boot">Reprendre les flux au démarrage de l\'appareil</string>
+    <string name="settings_resume_on_boot_description">Démarre LensCast et son interface web en arrière-plan après le redémarrage de l\'appareil et reprend les flux qui étaient en marche. Désactivé : l\'application ne démarre que lorsque vous l\'ouvrez.</string>
     <string name="settings_fsi_camera_resume">Invite de reprise de la caméra</string>
     <string name="settings_fsi_camera_resume_description">Après un plantage ou un redémarrage laissant le serveur tourner sans la caméra, allume brièvement l\'écran une fois pour ramener la caméra et reprendre le flux laissé en marche. Option volontaire : elle allume l\'écran.</string>
 

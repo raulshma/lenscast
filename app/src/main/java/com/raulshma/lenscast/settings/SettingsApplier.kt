@@ -47,6 +47,7 @@ class SettingsApplier(
     private val mqttAlertPublisher: MqttAlertPublisher,
     private val onvifServer: OnvifServer,
     private val fsiResumeController: com.raulshma.lenscast.core.FsiResumeController,
+    private val bootReceiverGate: com.raulshma.lenscast.streaming.BootReceiverGate,
     // Trailing-edge settle window for the port/TLS restart cycle (issue #14):
     // a slider emits one value per frame, and every emission restarts the
     // transport — dozens of stop/start cycles per drag whose service teardown
@@ -546,6 +547,32 @@ class SettingsApplier(
         scope.launch {
             settingsDataStore.ecoIdleFpsEnabled.collectLatest { enabled ->
                 streamingManager.setEcoIdleFpsEnabled(enabled)
+            }
+        }
+
+        // Boot receiver gate (issue #29): the resume-on-boot setting owns the
+        // BOOT_COMPLETED receiver's component state — off means Android must
+        // not launch this process at boot at all. A dedicated single-flow
+        // rule like the FSI-resume one below.
+        //
+        // The disk read first, and it is the hydration signal (the Store
+        // Hydration rule): the shared StateFlow's first value is the
+        // descriptor default (off), so applying THAT outright would flip an
+        // opted-in user's receiver off and on again on every cold start.
+        // `resumeStreamsOnBootNow()` suspends until DataStore's first read
+        // lands — the same read that populates the shared flow — so once it
+        // returns, the flow's value is disk truth too and its replay can be
+        // collected plainly, with NOTHING skipped. Neither a positional skip
+        // (`drop(1)`) nor a value skip (`dropWhile`) is correct here: the
+        // first discards a toggle landing between the disk read and the
+        // subscription, the second re-applies the placeholder when the two
+        // reads interleave the other way. Emission position and value are
+        // never hydration signals; the disk read is.
+        scope.launch {
+            val persisted = settingsDataStore.resumeStreamsOnBootNow()
+            bootReceiverGate.apply(persisted)
+            settingsDataStore.resumeStreamsOnBoot.collectLatest { enabled ->
+                bootReceiverGate.apply(enabled)
             }
         }
 

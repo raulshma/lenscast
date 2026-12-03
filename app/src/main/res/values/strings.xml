@@ -361,6 +361,7 @@
     <string name="settings_disable_battery_opt">Disable Battery Optimization</string>
     <string name="settings_disable_battery_opt_description">Prevents the system from stopping the app in the background</string>
     <string name="settings_resume_on_boot">Resume Streams on Boot</string>
+    <string name="settings_resume_on_boot_description">Starts LensCast and its web interface in the background after the device restarts, and resumes the streams that were running before. Off: the app only starts when you open it.</string>
     <string name="settings_fsi_camera_resume">Camera Resume Prompt</string>
     <string name="settings_fsi_camera_resume_description">After a crash or reboot leaves the server running without the camera, briefly lights the screen once to bring the camera back and resume the stream you left running. Opt-in: it turns the display on.</string>
 

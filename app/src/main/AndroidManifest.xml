@@ -174,9 +174,17 @@
             </intent-filter>
         </service>
 
+        <!--
+          Disabled by default (issue #29): a manifest-enabled receiver makes
+          BOOT_COMPLETED launch this process, whose Application.onCreate
+          brings the web interface up with no opt-in. The Settings Applier
+          enables the component only while the resume-on-boot setting is on
+          (streaming/BootReceiverGate); the manifest value is the fresh-install
+          default and the applier's disk-first read is what an upgrade lands.
+        -->
         <receiver
             android:name=".streaming.BootCompletedReceiver"
-            android:enabled="true"
+            android:enabled="false"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

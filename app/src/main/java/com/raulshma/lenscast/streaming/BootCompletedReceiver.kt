@@ -20,6 +20,11 @@ import kotlinx.coroutines.launch
  * StateFlow's default-first race that a plain `.value` read at BOOT time
  * would lose). This receiver owns only what a receiver must: `goAsync`,
  * the failure guard, the finish.
+ *
+ * The component is manifest-DISABLED (issue #29): [BootReceiverGate] — the
+ * Settings Applier's rule — enables it only while the resume-on-boot
+ * setting is on, so with the setting off BOOT_COMPLETED never launches
+ * this process at all (no background process, no web interface).
  */
 class BootCompletedReceiver : BroadcastReceiver() {
 

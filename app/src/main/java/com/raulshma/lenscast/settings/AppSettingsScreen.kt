@@ -637,6 +637,7 @@ fun AppSettingsScreen(
                     if (capabilities.resumeOnBootRow) {
                         SwitchSetting(
                             title = stringResource(R.string.settings_resume_on_boot),
+                            description = stringResource(R.string.settings_resume_on_boot_description),
                             checked = resumeStreamsOnBoot,
                             onCheckedChange = { viewModel.updateResumeStreamsOnBoot(it) }
                         )

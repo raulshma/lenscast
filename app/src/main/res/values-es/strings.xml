@@ -359,6 +359,7 @@
     <string name="settings_disable_battery_opt">Desactivar la optimización de batería</string>
     <string name="settings_disable_battery_opt_description">Evita que el sistema detenga la app en segundo plano</string>
     <string name="settings_resume_on_boot">Reanudar transmisiones al arrancar</string>
+    <string name="settings_resume_on_boot_description">Inicia LensCast y su interfaz web en segundo plano tras reiniciar el dispositivo y reanuda las transmisiones que estaban activas. Desactivado: la app solo se inicia cuando la abres.</string>
     <string name="settings_fsi_camera_resume">Aviso de reanudación de cámara</string>
     <string name="settings_fsi_camera_resume_description">Cuando un fallo o un reinicio deja el servidor en marcha sin la cámara, ilumina la pantalla brevemente una vez para recuperar la cámara y reanudar la transmisión que dejaste activa. Opcional: enciende la pantalla.</string>
 

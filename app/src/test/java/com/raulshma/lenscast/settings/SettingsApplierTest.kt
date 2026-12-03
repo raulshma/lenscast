@@ -115,6 +115,7 @@ private val rtspTlsEnabled = MutableStateFlow(false)
     private val onvifEnabled = MutableStateFlow(false)
     private val ecoIdleFpsEnabled = MutableStateFlow(false)
     private val fsiCameraResume = MutableStateFlow(false)
+    private val resumeStreamsOnBoot = MutableStateFlow(false)
 
     // Manager-side flows the MQTT stream-state publisher reads.
     private val isWebStreamingActive = MutableStateFlow(false)
@@ -131,6 +132,7 @@ private val rtspTlsEnabled = MutableStateFlow(false)
     private val mqttAlertPublisher: MqttAlertPublisher = mockk(relaxed = true)
     private val onvifServer: OnvifServer = mockk(relaxed = true)
     private val fsiResumeController: FsiResumeController = mockk(relaxed = true)
+    private val bootReceiverGate: com.raulshma.lenscast.streaming.BootReceiverGate = mockk(relaxed = true)
 
     // One dedicated thread: the applier's collectors serialize on it
     // deterministically, so the flush/apply tests answer on the applier's
@@ -209,6 +211,12 @@ private val rtspTlsEnabled = MutableStateFlow(false)
         every { settingsDataStore.onvifEnabled } returns onvifEnabled
         every { settingsDataStore.ecoIdleFpsEnabled } returns ecoIdleFpsEnabled
         every { settingsDataStore.fsiCameraResume } returns fsiCameraResume
+        every { settingsDataStore.resumeStreamsOnBoot } returns resumeStreamsOnBoot
+        // The suspend disk twin the boot-gate rule seeds from. Answers
+        // lazily from the flow: the real store's disk read and shared flow
+        // agree once hydrated, so the default models that agreement and a
+        // test that needs them to disagree overrides the stub explicitly.
+        coEvery { settingsDataStore.resumeStreamsOnBootNow() } coAnswers { resumeStreamsOnBoot.value }
 
         applier = SettingsApplier(
             settingsDataStore = settingsDataStore,
@@ -218,6 +226,7 @@ private val rtspTlsEnabled = MutableStateFlow(false)
             mqttAlertPublisher = mqttAlertPublisher,
             onvifServer = onvifServer,
             fsiResumeController = fsiResumeController,
+            bootReceiverGate = bootReceiverGate,
             serverApplyDebounceMs = 0,
         )
         applier.start(scope)
@@ -389,6 +398,7 @@ private val rtspTlsEnabled = MutableStateFlow(false)
                 mqttAlertPublisher = mqttAlertPublisher,
                 onvifServer = onvifServer,
                 fsiResumeController = fsiResumeController,
+                bootReceiverGate = bootReceiverGate,
                 serverApplyDebounceMs = 0,
             ).flushCameraApply()
         }
@@ -465,6 +475,7 @@ private val rtspTlsEnabled = MutableStateFlow(false)
                 mqttAlertPublisher = mqttAlertPublisher,
                 onvifServer = onvifServer,
                 fsiResumeController = fsiResumeController,
+                bootReceiverGate = bootReceiverGate,
                 serverApplyDebounceMs = 400,
             ).start(burstScope)
             eventually {
@@ -900,6 +911,71 @@ private val rtspTlsEnabled = MutableStateFlow(false)
         eventually {
             verify(exactly = 1) { fsiResumeController.onSettingApplied(true) }
             verify(exactly = 2) { fsiResumeController.onSettingApplied(any()) }
+        }
+    }
+
+    // ── boot receiver gate (issue #29) ──
+
+    @Test
+    fun `boot gate seeds from the disk truth before the shared flow is collected`() {
+        // An opted-in user: disk says ON. The disk read is the hydration
+        // signal (the Store Hydration rule) — it suspends until the same
+        // DataStore read that populates the shared flow has landed, so the
+        // gate's FIRST apply must be the disk value, and nothing may apply
+        // the descriptor default before it.
+        coEvery { settingsDataStore.resumeStreamsOnBootNow() } returns true
+        resumeStreamsOnBoot.value = true
+
+        eventually {
+            // Exactly two applies, both ON: the disk seed, then the flow's
+            // replay of the same hydrated value — never the default's OFF.
+            verify(exactly = 2) { bootReceiverGate.apply(true) }
+        }
+        verify(exactly = 0) { bootReceiverGate.apply(false) }
+    }
+
+    @Test
+    fun `boot gate lands an explicit disabled state for a default install`() {
+        eventually {
+            verify(exactly = 1) { bootReceiverGate.apply(false) }
+        }
+        verify(exactly = 0) { bootReceiverGate.apply(true) }
+    }
+
+    @Test
+    fun `boot gate follows live toggles of the resume-on-boot setting`() {
+        eventually {
+            verify(atLeast = 1) { bootReceiverGate.apply(false) }
+        }
+        clearMocks(bootReceiverGate)
+        resumeStreamsOnBoot.value = true
+        eventually {
+            verify(exactly = 1) { bootReceiverGate.apply(true) }
+        }
+        resumeStreamsOnBoot.value = false
+        eventually {
+            verify(exactly = 1) { bootReceiverGate.apply(false) }
+            verify(exactly = 2) { bootReceiverGate.apply(any()) }
+        }
+    }
+
+    @Test
+    fun `boot gate honors a toggle that lands between the disk read and the subscription`() {
+        // Disk says ON, then the user flips OFF before the collector
+        // subscribes: the StateFlow replays that fresh OFF intent, and the
+        // gate must follow it. A positional skip (drop(1)) discards exactly
+        // this replay and leaves the receiver ENABLED after the user turned
+        // it off.
+        coEvery { settingsDataStore.resumeStreamsOnBootNow() } returns true
+        resumeStreamsOnBoot.value = false
+
+        eventually {
+            verify(exactly = 1) { bootReceiverGate.apply(true) }
+            verify(exactly = 1) { bootReceiverGate.apply(false) }
+        }
+        verifyOrder {
+            bootReceiverGate.apply(true)
+            bootReceiverGate.apply(false)
         }
     }
 

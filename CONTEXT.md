@@ -73,7 +73,25 @@ flip ever carries. The RTSP
 group's combine sits at the typed five-flow limit — the independent
 `rtspTlsEnabled` flag (issue #18's decoupled RTSPS) applies through its own
 single-flow collector onto `StreamingManager.setRtspTlsEnabled` (an
-early-return no-op when unchanged), not a sixth combine argument.
+early-return no-op when unchanged), not a sixth combine argument. The
+Boot Receiver Gate (issue #29) is a rule of the same single-flow shape:
+the resume-on-boot setting owns the manifest-registered `BOOT_COMPLETED`
+receiver's component state through `streaming/BootReceiverGate`, and the
+applier is that gate's only writer. Its first apply reads the DISK truth
+(`resumeStreamsOnBootNow`, the store's suspend twin): the shared
+StateFlow's first value is the descriptor default (off), so applying it
+outright would flip an opted-in user's receiver off and on again on every
+cold start — and that disk read is what an upgrade lands, since the
+receiver shipped manifest-enabled before the gate and a user with the
+setting off must have the explicit DISABLED state written once. That disk
+read is also the rule's hydration anchor (the Store Hydration rule below):
+it suspends until the same DataStore read that populates the shared flow
+has landed, so the collector that follows applies the flow plainly, with
+nothing skipped — neither a positional skip (`drop(1)`, which discards a
+toggle landing between the disk read and the subscription) nor a value
+skip (`dropWhile`, which re-applies the descriptor default when the two
+reads interleave the other way). Emission position and value are never
+hydration signals; the disk read is.
 
 ### Settings Store
 **`data/SettingsDataStore.kt`** — persistence for camera, streaming, watchdog,
@@ -2206,6 +2224,28 @@ the FSI Resume Prompt: set when that prompt posts, cleared by
 lifetime rule. The writer (`StreamStateJournalWriter`) observes the
 web/RTSP active flows and persists through `recordLiveOutputs` so the
 flags' clearing lives in exactly one method.
+
+### Boot Receiver Gate
+**`streaming/BootReceiverGate.kt`** — the one writer of the manifest-
+registered `BootCompletedReceiver`'s component state (issue #29). The
+manifest declares the receiver **disabled**: a manifest-enabled receiver
+made `BOOT_COMPLETED` launch this process on every reboot, whose
+`MainApplication.onCreate` → Settings Applier → `ensureServerRunning`
+brought the web interface up with no opt-in and no way to turn it off.
+With the setting off (the default) Android never starts LensCast at
+boot — no background process, no web interface; the app starts only when
+the user opens it. With the setting on, the applier lands
+`COMPONENT_ENABLED_STATE_ENABLED` and boot behaves as before: the process
+starts, the web server comes up, and `BootResumePolicy` resumes the
+journal's outputs. The gate lands explicit states only (never `DEFAULT`,
+which defers to the manifest), reads back before writing so a matching
+state costs no PackageManager write, and always passes `DONT_KILL_APP` so
+a toggle never tears down a live session. `isEnabled` trusts only the
+explicit `ENABLED` state — `DEFAULT` resolves to the manifest's disabled.
+Two tests pin it: the Robolectric pass (`BootReceiverGateTest`) the
+manifest default and the state round trips through the framework's own
+component store, the JVM pass (`BootReceiverGateProtocolTest`) the
+read-back guard and the flags.
 
 ### Crash Relaunch Handler
 **`MainApplication.kt` + `core/CrashRelaunchPolicy.kt` +

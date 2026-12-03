@@ -359,6 +359,7 @@
     <string name="settings_disable_battery_opt">Akkuoptimierung deaktivieren</string>
     <string name="settings_disable_battery_opt_description">Verhindert, dass das System die App im Hintergrund stoppt</string>
     <string name="settings_resume_on_boot">Streams beim Neustart fortsetzen</string>
+    <string name="settings_resume_on_boot_description">Startet LensCast und seine Weboberfläche im Hintergrund, nachdem das Gerät neu gestartet wurde, und setzt die zuvor laufenden Streams fort. Aus: Die App wird nur gestartet, wenn Sie sie öffnen.</string>
     <string name="settings_fsi_camera_resume">Hinweis zum Fortsetzen der Kamera</string>
     <string name="settings_fsi_camera_resume_description">Wenn ein Absturz oder Neustart den Server ohne Kamera weiterlaufen lässt, leuchtet der Bildschirm einmal kurz auf, um die Kamera wieder zu aktivieren und den Stream fortzusetzen, den Sie laufen ließen. Opt-in: Schaltet das Display ein.</string>
 

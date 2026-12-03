@@ -378,6 +378,7 @@
     <string name="settings_disable_battery_opt">Отключить оптимизацию батареи</string>
     <string name="settings_disable_battery_opt_description">Не даёт системе останавливать приложение в фоне</string>
     <string name="settings_resume_on_boot">Возобновлять трансляции после перезагрузки</string>
+    <string name="settings_resume_on_boot_description">Запускает LensCast и его веб-интерфейс в фоновом режиме после перезапуска устройства и возобновляет трансляции, которые работали раньше. Выключено: приложение запускается только когда вы его открываете.</string>
     <string name="settings_fsi_camera_resume">Запрос возобновления камеры</string>
     <string name="settings_fsi_camera_resume_description">Если после сбоя или перезагрузки сервер остался работать без камеры, один раз кратко включает экран, чтобы вернуть камеру и возобновить трансляцию, которую вы оставили работать. Опция подключается вручную: она включает дисплей.</string>
 

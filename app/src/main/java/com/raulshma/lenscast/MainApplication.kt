@@ -66,6 +66,7 @@ import com.raulshma.lenscast.gallery.GallerySource
 import com.raulshma.lenscast.gallery.LocalGallerySource
 import com.raulshma.lenscast.core.NetworkUtils
 import com.raulshma.lenscast.settings.SettingsApplier
+import com.raulshma.lenscast.streaming.BootReceiverGate
 import com.raulshma.lenscast.streaming.ResumeController
 import com.raulshma.lenscast.streaming.ServerForegroundController
 import com.raulshma.lenscast.streaming.StreamStateJournal
@@ -407,6 +408,7 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
         SettingsApplier(
             settingsDataStore, cameraService, streamingManager, streamWatchdog,
             mqttAlertPublisher, onvifServer, fsiResumeController,
+            BootReceiverGate.create(this),
         )
     }
     // The ONVIF device service reads its advertised values live per request
