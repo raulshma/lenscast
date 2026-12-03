@@ -937,7 +937,10 @@ private val rtspTlsEnabled = MutableStateFlow(false)
     @Test
     fun `boot gate lands an explicit disabled state for a default install`() {
         eventually {
-            verify(exactly = 1) { bootReceiverGate.apply(false) }
+            // Two applies, both OFF — the disk seed, then the flow's replay
+            // of the same default (the agreeing-ON case above counts the
+            // same pair); the gate never lands on ON.
+            verify(exactly = 2) { bootReceiverGate.apply(false) }
         }
         verify(exactly = 0) { bootReceiverGate.apply(true) }
     }

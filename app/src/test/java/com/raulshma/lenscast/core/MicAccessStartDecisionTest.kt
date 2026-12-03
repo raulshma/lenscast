@@ -1,7 +1,6 @@
 package com.raulshma.lenscast.core
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -53,14 +52,6 @@ class MicAccessStartDecisionTest {
             MicAccess.startDecision(false, granted = true, featureLabel = "Recording video")
                 is MicStartDecision.Proceed
         )
-    }
-
-    @Test
-    fun `auto request fires once, only when ready and ungranted`() {
-        assertTrue(MicAccess.shouldAutoRequest(featureReady = true, granted = false, alreadyRequested = false))
-        assertFalse(MicAccess.shouldAutoRequest(featureReady = true, granted = false, alreadyRequested = true))
-        assertFalse(MicAccess.shouldAutoRequest(featureReady = true, granted = true, alreadyRequested = false))
-        assertFalse(MicAccess.shouldAutoRequest(featureReady = false, granted = false, alreadyRequested = false))
     }
 
     @Test

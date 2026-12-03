@@ -132,7 +132,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -171,11 +170,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.raulshma.lenscast.AppGraph
 import com.raulshma.lenscast.R
+import com.raulshma.lenscast.onboarding.AndroidSetupProbes
+import com.raulshma.lenscast.onboarding.FinishSetupCard
+import com.raulshma.lenscast.onboarding.SetupAccess
+import com.raulshma.lenscast.onboarding.SetupRemediation
+import com.raulshma.lenscast.onboarding.SetupVerdict
 import java.util.Locale
 import com.raulshma.lenscast.camera.model.CameraDashboardPolicy
 import com.raulshma.lenscast.camera.model.CameraLensInfo
@@ -185,7 +191,6 @@ import com.raulshma.lenscast.camera.model.ConnectInfoPolicy
 import com.raulshma.lenscast.camera.model.GridViewPolicy
 import com.raulshma.lenscast.camera.model.LevelIndicatorPolicy
 import com.raulshma.lenscast.camera.model.LensLabelKind
-import com.raulshma.lenscast.camera.model.NotificationPermissionPolicy
 import com.raulshma.lenscast.camera.model.PreviewGestures
 import com.raulshma.lenscast.camera.model.ProToolsPolicy
 import com.raulshma.lenscast.camera.model.QuickSettingCatalog
@@ -204,7 +209,6 @@ import com.raulshma.lenscast.companion.console.DeviceConsoleViewModel
 import com.raulshma.lenscast.companion.console.RemotePreviewStage
 import com.raulshma.lenscast.companion.console.RungPhase
 import com.raulshma.lenscast.companion.playback.PlaybackRung
-import com.raulshma.lenscast.core.MicAccess
 import com.raulshma.lenscast.core.NetworkQualityMonitor.NetworkQualityLevel
 import com.raulshma.lenscast.core.ThermalState
 import com.raulshma.lenscast.gallery.formatDuration
@@ -250,8 +254,11 @@ private fun QuickSettingIcon.vector(): ImageVector = when (this) {
     QuickSettingIcon.TORCH -> Icons.Default.FlashlightOn
 }
 
-/** The Activity behind a composition context (possibly wrapper-wrapped) — the quit's finishAffinity target. */
-private tailrec fun Context.findActivity(): Activity? = when (this) {
+/**
+ * The Activity behind a composition context (possibly wrapper-wrapped) —
+ * the quit's finishAffinity target, and the setup probes' rationale host.
+ */
+internal tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
@@ -280,6 +287,8 @@ fun CameraScreen(
     onNavigateToCapture: () -> Unit,
     onNavigateToGallery: () -> Unit,
     onNavigateToDevices: () -> Unit,
+    /** The Setup & permissions checklist — the Finish-setup card's way in (the card is local-only). */
+    onNavigateToSetup: () -> Unit,
     /**
      * The backend selector: null (the start destination's no-arg form) is
      * this phone's local camera — today's dashboard verbatim; a paired
@@ -337,69 +346,50 @@ fun CameraScreen(
     val flashMode by console.flashModeSetting.collectAsState()
     val availableZoomRange by console.availableZoomRange.collectAsState()
 
-    val mediaPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { results ->
-        console.onPermissionResult(
-            cameraGranted = results[Manifest.permission.CAMERA] == true,
-            audioGranted = results[Manifest.permission.RECORD_AUDIO] == true,
-        )
-    }
-    val audioPermissionLauncher = rememberLauncherForActivityResult(
+    // The camera ask is camera-only, and the dialog's answer is never the
+    // verdict: every result re-probes through the console. The microphone
+    // is asked where an audio feature needs it (the talk button), and
+    // notifications from the setup checklist — neither rides this ask.
+    val setupProbes = remember(context) { AndroidSetupProbes(context, app.powerManager) }
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        console.onAudioPermissionResult(granted)
+    ) {
+        app.setupStatus.refresh(setupProbes)
+        console.onPermissionResult()
     }
-    // Detection alerts ride the same first-launch permission pass: a one-shot
-    // POST_NOTIFICATIONS ask on API 33+, silently skipped when already granted
-    // and never repeated after a denial — the ask-once verdict is
-    // NotificationPermissionPolicy's, the once-flag lives in the ViewModel's
-    // state (the old home was a process-global var in this file).
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { }
-    // Saveable: the once-per-session ask budget must survive rotation, or a
-    // configuration change would re-prompt for an already-denied mic.
-    var requestedMissingAudioPermission by rememberSaveable { mutableStateOf(false) }
     if (remoteDeviceId == null) {
-        // Local-only plumbing: the remote backend's cameraState never enters
-        // RequestPermission (the permission screens below never render), its
-        // notification state is this phone's concern, and auto-asking for
-        // THIS phone's mic when the device console turns Ready would be a
-        // surprise — the mic is requested on the remote branch only when the
-        // user first holds the talk button.
-        LaunchedEffect(Unit) {
-            // Fresh StateFlow read rather than a composition-collected delegate:
-            // the old global was visible to the next fresh composition
-            // immediately, and the ask-once guard must stay that airtight.
-            val askedBefore = console.notificationPermissionAsked.value
-            if (NotificationPermissionPolicy.shouldMarkAsked(askedBefore)) {
-                console.markNotificationPermissionAsked()
+        // A grant made in system Settings after a permanent denial needs no
+        // tap: every resume re-probes, and the console starts the camera
+        // the moment the grant exists.
+        val lifecycleOwner = LocalLifecycleOwner.current
+        DisposableEffect(lifecycleOwner) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) console.onPermissionResult()
             }
-            if (NotificationPermissionPolicy.shouldAsk(
-                    granted = ContextCompat.checkSelfPermission(
-                        context, NotificationPermissionPolicy.PERMISSION,
-                    ) == PackageManager.PERMISSION_GRANTED,
-                    askedBefore = askedBefore,
-                    apiLevel = Build.VERSION.SDK_INT,
-                )
-            ) {
-                notificationPermissionLauncher.launch(NotificationPermissionPolicy.PERMISSION)
-            }
-        }
-
-        LaunchedEffect(cameraState, hasAudioPermission) {
-            if (MicAccess.shouldAutoRequest(
-                    featureReady = cameraState is CameraState.Ready,
-                    granted = hasAudioPermission,
-                    alreadyRequested = requestedMissingAudioPermission,
-                )
-            ) {
-                requestedMissingAudioPermission = true
-                audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
         }
     }
+
+    // Local-only, read on both backends for a stable composition: the live
+    // setup status carries the permission request's verdict (a permanent
+    // denial offers Settings instead of a dead button) and the Finish-setup
+    // card's facts. The remote console uses neither.
+    val setupItems by app.setupStatus.items.collectAsState()
+    val setupCardVisible by app.setupStatus.cardVisible.collectAsState()
+    val finishSetupCard: (@Composable () -> Unit)? =
+        if (remoteDeviceId == null && setupCardVisible) {
+            {
+                FinishSetupCard(
+                    pendingCount = setupItems?.count { it.pending } ?: 0,
+                    onReview = onNavigateToSetup,
+                    onDismiss = { app.setupStatus.dismissCard() },
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                )
+            }
+        } else {
+            null
+        }
 
     val flashAlpha = remember { Animatable(0f) }
 
@@ -529,13 +519,18 @@ fun CameraScreen(
         }
     }
 
+    val cameraVerdict = setupItems?.firstOrNull { it.access == SetupAccess.CAMERA }?.verdict
+        ?: SetupVerdict.NOT_ASKED
     when (cameraState) {
         is CameraState.RequestPermission -> CameraPermissionRequest(
+            verdict = cameraVerdict,
             onRequestPermission = {
-                mediaPermissionLauncher.launch(
-                    arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
-                )
-            }
+                // The ask is recorded the moment it launches — the marker
+                // is what later tells "never asked" from "don't ask again".
+                app.setupStatus.markAsked(SetupAccess.CAMERA)
+                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+            },
+            onOpenSettings = { SetupRemediation.openAppSettings(context) },
         )
         is CameraState.Initializing -> CameraInitializingScreen()
         is CameraState.Error -> ErrorDisplay(
@@ -615,6 +610,7 @@ fun CameraScreen(
                 onShowConnect = { showConnectSheet = true },
                 onToggleServer = { console.toggleServer() },
                 onSelectLens = { console.selectLens(it) },
+                underTopOverlay = finishSetupCard,
             )
 
             // The connect sheet is local-server-only: the remote console's
@@ -728,6 +724,8 @@ private fun ImmersiveCameraView(
     onToggleServer: () -> Unit,
     onSelectLens: (Int) -> Unit,
     onPinchStateChange: (Boolean, Float) -> Unit,
+    /** Directly under the top overlay — the local dashboard's Finish-setup card; null renders nothing. */
+    underTopOverlay: (@Composable () -> Unit)? = null,
 ) {
     val lastServerError by console.lastServerError.collectAsState()
     val selfTimerSeconds by console.selfTimerSecondsRemaining.collectAsState()
@@ -821,100 +819,109 @@ private fun ImmersiveCameraView(
             adaptiveEnabled = adaptiveBitrateState.enabled,
         )
 
-        CameraTopOverlay(
-            streamStatus = streamStatus,
-            isRecording = isRecording,
-            recordingElapsedSeconds = recordingElapsedSeconds,
-            showPreview = showPreview,
-            lastServerError = lastServerError,
-            flashMode = flashMode,
-            capabilities = capabilities,
-            deviceName = deviceName,
-            remoteDeviceId = remoteDeviceId,
-            listening = listening,
-            talkbackActive = talkbackActive,
-            talkbackNeedsLogin = talkbackNeedsLogin,
-            pipEnabled = pipEnabled,
-            onCycleFlashMode = { console.cycleFlashMode() },
-            onSwitchCamera = onSwitchCamera,
-            onTogglePreview = onTogglePreview,
-            onTalkStart = onTalkStart,
-            onTalkEnd = onTalkEnd,
-            talkHoldActive = talkHoldActive,
-            onListenToggle = onListenToggle,
-            onEnterPip = {
-                // PiP's gate: a rung must actually be showing frames, and the
-                // viewfinder must be on screen (a hidden preview has nothing
-                // to pipe) — the button's enabled state mirrors both.
-                if (remotePlayback?.value?.phase == RungPhase.LIVE && showPreview) onEnterPip()
-            },
-            onNavigateToGallery = onNavigateToGallery,
-            onNavigateToEvents = onNavigateToEvents,
-            onNavigateToCapture = onNavigateToCapture,
-            onNavigateToSettings = onNavigateToSettings,
-            onNavigateToDevices = onNavigateToDevices,
-            onQuitApplication = onQuitApplication,
-            onToggleQuickSettings = onToggleQuickSettings,
-            onCopyStreamUrl = onCopyStreamUrl,
-            onCopyRtspUrl = onCopyRtspUrl,
-            onShowConnect = onShowConnect,
-            onToggleServer = onToggleServer,
-            // The remote rung affordance rides the status row's trailing
-            // slot — it used to float inside the preview box's top band at a
-            // hardcoded offset from the one-row header. The header is
-            // composed after the preview, so the chip still rides above the
-            // viewfinder's gesture layer and its tap cycles the rung instead
-            // of feeding the focus/zoom detectors.
-            statusTrailing = if (remote != null) {
-                { RemoteRungChip(viewModel = remote) }
-            } else {
-                null
-            },
-            // The band slot, null when neither element shows — an empty band
-            // row would spend 4dp of header air on nothing. The wifi banner
-            // rides a filling Box so the quality card hugs the row's END
-            // whether it is alone (the common case: streaming over a healthy
-            // wifi — the banner is a wifi-down alert, not a status line) or
-            // sharing the row, and the banner hugs the start, yielding width
-            // to the card under pressure — the old layout pinned the card
-            // TopEnd at a hardcoded 56dp offset from the one-row header.
-            band = if (showWifiBanner || showQualityCard) {
-                {
-                    Box(modifier = Modifier.weight(1f, fill = true)) {
-                        if (showWifiBanner) {
-                            WifiBanner(
-                                variant = CameraDashboardPolicy.wifiBannerVariant(streamStatus.isActive),
-                            )
-                        }
-                    }
-                    // The kbps readouts are window-measured facts (issue #25): the
-                    // per-client figure from the clients' windows, the Bandwidth row
-                    // from the encoded lane while it runs (else the MJPEG windows) —
-                    // the ladders' drain-rate estimate stays their internal input.
-                    if (showQualityCard) {
-                        ConnectionQualityIndicator(
-                            qualityLevel = adaptiveBitrateState.qualityLevel,
-                            currentQuality = adaptiveBitrateState.currentQuality,
-                            currentFps = adaptiveBitrateState.currentFps,
-                            activeClients = adaptiveBitrateState.activeClients,
-                            minThroughputKbps = CameraDashboardPolicy.clientSummaryKbps(connectionQualityStats),
-                            measuredBandwidthKbps = CameraDashboardPolicy.measuredBandwidthKbps(
-                                encodedStream = encodedStreamStatus,
-                                stats = connectionQualityStats,
-                            ),
-                            stats = connectionQualityStats,
-                        )
-                    }
-                }
-            } else {
-                null
-            },
+        // The overlay and whatever rides under it share one top-anchored
+        // column: the card follows the overlay's real height (header plus
+        // band), never a hardcoded offset from it.
+        Column(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 8.dp, vertical = 8.dp)
-        )
+        ) {
+            CameraTopOverlay(
+                streamStatus = streamStatus,
+                isRecording = isRecording,
+                recordingElapsedSeconds = recordingElapsedSeconds,
+                showPreview = showPreview,
+                lastServerError = lastServerError,
+                flashMode = flashMode,
+                capabilities = capabilities,
+                deviceName = deviceName,
+                remoteDeviceId = remoteDeviceId,
+                listening = listening,
+                talkbackActive = talkbackActive,
+                talkbackNeedsLogin = talkbackNeedsLogin,
+                pipEnabled = pipEnabled,
+                onCycleFlashMode = { console.cycleFlashMode() },
+                onSwitchCamera = onSwitchCamera,
+                onTogglePreview = onTogglePreview,
+                onTalkStart = onTalkStart,
+                onTalkEnd = onTalkEnd,
+                talkHoldActive = talkHoldActive,
+                onListenToggle = onListenToggle,
+                onEnterPip = {
+                    // PiP's gate: a rung must actually be showing frames, and the
+                    // viewfinder must be on screen (a hidden preview has nothing
+                    // to pipe) — the button's enabled state mirrors both.
+                    if (remotePlayback?.value?.phase == RungPhase.LIVE && showPreview) onEnterPip()
+                },
+                onNavigateToGallery = onNavigateToGallery,
+                onNavigateToEvents = onNavigateToEvents,
+                onNavigateToCapture = onNavigateToCapture,
+                onNavigateToSettings = onNavigateToSettings,
+                onNavigateToDevices = onNavigateToDevices,
+                onQuitApplication = onQuitApplication,
+                onToggleQuickSettings = onToggleQuickSettings,
+                onCopyStreamUrl = onCopyStreamUrl,
+                onCopyRtspUrl = onCopyRtspUrl,
+                onShowConnect = onShowConnect,
+                onToggleServer = onToggleServer,
+                // The remote rung affordance rides the status row's trailing
+                // slot — it used to float inside the preview box's top band at a
+                // hardcoded offset from the one-row header. The header is
+                // composed after the preview, so the chip still rides above the
+                // viewfinder's gesture layer and its tap cycles the rung instead
+                // of feeding the focus/zoom detectors.
+                statusTrailing = if (remote != null) {
+                    { RemoteRungChip(viewModel = remote) }
+                } else {
+                    null
+                },
+                // The band slot, null when neither element shows — an empty band
+                // row would spend 4dp of header air on nothing. The wifi banner
+                // rides a filling Box so the quality card hugs the row's END
+                // whether it is alone (the common case: streaming over a healthy
+                // wifi — the banner is a wifi-down alert, not a status line) or
+                // sharing the row, and the banner hugs the start, yielding width
+                // to the card under pressure — the old layout pinned the card
+                // TopEnd at a hardcoded 56dp offset from the one-row header.
+                band = if (showWifiBanner || showQualityCard) {
+                    {
+                        Box(modifier = Modifier.weight(1f, fill = true)) {
+                            if (showWifiBanner) {
+                                WifiBanner(
+                                    variant = CameraDashboardPolicy.wifiBannerVariant(streamStatus.isActive),
+                                )
+                            }
+                        }
+                        // The kbps readouts are window-measured facts (issue #25): the
+                        // per-client figure from the clients' windows, the Bandwidth row
+                        // from the encoded lane while it runs (else the MJPEG windows) —
+                        // the ladders' drain-rate estimate stays their internal input.
+                        if (showQualityCard) {
+                            ConnectionQualityIndicator(
+                                qualityLevel = adaptiveBitrateState.qualityLevel,
+                                currentQuality = adaptiveBitrateState.currentQuality,
+                                currentFps = adaptiveBitrateState.currentFps,
+                                activeClients = adaptiveBitrateState.activeClients,
+                                minThroughputKbps = CameraDashboardPolicy.clientSummaryKbps(connectionQualityStats),
+                                measuredBandwidthKbps = CameraDashboardPolicy.measuredBandwidthKbps(
+                                    encodedStream = encodedStreamStatus,
+                                    stats = connectionQualityStats,
+                                ),
+                                stats = connectionQualityStats,
+                            )
+                        }
+                    }
+                } else {
+                    null
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 8.dp, vertical = 8.dp)
+                )
+                underTopOverlay?.invoke()
+        }
 
         CameraBottomOverlay(
             streamStatus = streamStatus,
@@ -2321,10 +2328,28 @@ private fun ProChipSelector(
     }
 }
 
+/**
+ * The camera screen's ask, verdict-aware: the system dialog while it still
+ * shows, "Try again" after a plain decline, and Settings once a permanent
+ * denial means it never will — the button is never a dead end.
+ */
 @Composable
-private fun CameraPermissionRequest(
+internal fun CameraPermissionRequest(
+    verdict: SetupVerdict,
     onRequestPermission: () -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
+    val permanentlyDenied = verdict == SetupVerdict.PERMANENTLY_DENIED
+    val explanation = when (verdict) {
+        SetupVerdict.DENIED -> R.string.onboarding_camera_denied
+        SetupVerdict.PERMANENTLY_DENIED -> R.string.camera_permission_blocked
+        else -> R.string.camera_permission_rationale
+    }
+    val actionLabel = when (verdict) {
+        SetupVerdict.PERMANENTLY_DENIED -> R.string.setup_action_open_settings
+        SetupVerdict.DENIED -> R.string.setup_action_try_again
+        else -> R.string.camera_permission_grant
+    }
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background
@@ -2359,21 +2384,21 @@ private fun CameraPermissionRequest(
             )
             Spacer(modifier = Modifier.height(12.dp))
             Text(
-                text = stringResource(R.string.camera_permission_rationale),
+                text = stringResource(explanation),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
             Spacer(modifier = Modifier.height(32.dp))
             Button(
-                onClick = onRequestPermission,
+                onClick = if (permanentlyDenied) onOpenSettings else onRequestPermission,
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary
                 )
             ) {
                 Text(
-                    text = stringResource(R.string.camera_permission_grant),
+                    text = stringResource(actionLabel),
                     modifier = Modifier.padding(horizontal = 8.dp)
                 )
             }

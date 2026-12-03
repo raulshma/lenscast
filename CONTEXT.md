@@ -1849,7 +1849,8 @@ capture screen's inline copy of the stop-vs-start rule is gone); stop never
 consults the hook. CameraViewModel and CaptureViewModel execute the decision
 and keep the wiring; the same file
 holds the two other camera-screen decisions as pure code — `stickyCameraState`
-(the never-regress-to-Idle filter over the service's camera-state flow) and
+(the never-regress-to-Idle filter over the service's camera-state flow, which
+also keeps a service Error from displacing the permission card) and
 `CameraInitRetry` (the bounded init retry budget).
 
 ### Resolution Apply Policy
@@ -2455,8 +2456,12 @@ RecordingService, AudioStreamingManager) asks here instead of hand-rolling
 `checkSelfPermission` and re-copying the toast text. Stream/record starts
 refresh their permission state and then consult the pure
 `startDecision(featureEnabled, granted, label)` — Proceed, or
-`Degrade(warning)` with the shared message — and `shouldAutoRequest` gates
-the camera screen's ask-once permission prompt. The consult rides one
+`Degrade(warning)` with the shared message. Nothing prompts for the
+microphone on its own any more: the retired `shouldAutoRequest` ask-once
+(the mic dialog the camera screen fired once the camera was ready) is gone,
+and the ask is the user's tap — the first-run guide's optional checklist,
+Setup & permissions (see Setup Status), or the camera screen's talkback
+hold, the one point-of-use ask. The consult rides one
 `core/MicGate` adapter (refresh-then-consult plus the one toast sink) shared
 by CameraViewModel, CaptureViewModel, and the Stream Toggle's pre-start hook —
 one implementation of "refresh, decide, warn-and-degrade", one wording home.
@@ -3416,18 +3421,18 @@ like the receiver; neither mode touches the other's semantics, and manual
 LED control is unchanged.
 
 ### Notification Permission Policy
-**`camera/model/NotificationPermissionPolicy.kt`** — the pure POST_NOTIFICATIONS
-ask-once decision behind the camera screen's first-launch permission pass
-(detection alerts need the permission on API 33+). The verdict was stranded
-in composition behind a process-global `var` guard in CameraScreen; it now
-lives here with the once-flag in CameraViewModel's state (surviving
-recompositions and rotation with the screen's ViewModel), mirroring the
-audio path's `MicAccess.shouldAutoRequest`. The pinned ladder: the budget is
-spent on the FIRST fresh composition even when no dialog can show (below API
-33 or already granted), the dialog launches only when `shouldAsk(granted,
-askedBefore, apiLevel)` holds, the launcher result is ignored (a denial buys
-silence — a later revocation in system settings never re-prompts within the
-flag's lifetime), and a spent budget is never re-marked.
+**`camera/model/NotificationPermissionPolicy.kt`** — the POST_NOTIFICATIONS
+facts the setup checklist rides: `PERMISSION` and `REQUIRED_API_LEVEL`
+(Android 13), with `isRequired(apiLevel)` deciding whether a notifications
+item exists at all — below it notifications are implicitly granted and
+onboarding's `SetupPolicy` omits the row. The old ask-once ladder (a budget
+spent on the camera screen's first composition, a once-flag in
+CameraViewModel, a launcher result ignored) is retired with the
+`MicAccess.shouldAutoRequest` prompt it mirrored: the notification ask is
+the user's tap in the guide or the Setup & permissions checklist, and its
+verdict is a live probe in `SetupStatus` (not set up / declined / turned
+off / switched off). `SetupAccess.NOTIFICATIONS` borrows the constant here;
+see Setup Status.
 
 ### Connect Info Policy
 **`camera/model/ConnectInfoPolicy.kt`** — the pure derivations the connect
@@ -3444,6 +3449,16 @@ port is quoted only from a scheme-less `host:port(/path)` string. The TLS
 fingerprint itself flows through CameraViewModel (`tlsCertificateFingerprint`
 — read once per sheet open); the screen no longer reaches around the
 ViewModel into the app-scoped manager.
+
+Two derivations for the guide's all-set page ride beside them.
+`dashboardUrl(httpUrl)` is the same scheme and authority with the path
+dropped (`scheme://host:port/`), null without both — a scheme-less
+`host:port` string has no dashboard form and must never print as an address.
+`isLoopbackUrl(httpUrl)` names the device itself (`localhost` in any case,
+a `127.*` literal, `[::1]` or `0.0.0.0`, matched on the whole host and never
+a substring), the placeholder the URL builders fall back to without a
+network address: the page shows no address at all rather than that one
+(see Onboarding).
 
 ### Gallery Session
 **`gallery/GallerySession.kt`** — the app-scoped owner of the gallery's
@@ -3571,8 +3586,8 @@ value, so a first emission is never a hydration signal. The store's
 the one hydration signal, and every consumer that gates a whole-document
 write on "has the store hydrated" must anchor on them (the Automation
 Test Controller's arm-time snapshot, the Automation Action Runner's
-merge base, the boot receivers' startup-critical reads — all do).
-Content heuristics are always racy and review rejects them: equality
+merge base, the boot receivers' startup-critical reads, the onboarding
+gate's first-run decision — all do). Content heuristics are always racy and review rejects them: equality
 with an earlier snapshot mis-classifies any write landing inside the
 window — a wholesale deletion can empty the shared flow while the
 snapshot read a nonempty list, and the StateFlow's dedupe never re-fires
@@ -3587,6 +3602,145 @@ deletion wedge) before collapsing to the disk-twin anchor;
 replay never arms; an empty persisted list is a hydrated verdict; the
 deletion window arms through the disk re-consult).
 
+### Onboarding
+**`onboarding/` (OnboardingGate, OnboardingViewModel, OnboardingScreen,
+LocalNetworkPermission)** — the first-run guide: what LensCast is, what it
+can do, and the required permissions asked in context and validated live.
+Every ask follows info → ask → validate, and nothing blocks — Skip on every
+page, Back from the second (the system back on the first leaves too), a
+"continue without" exit under every ask, and the actions pinned below the
+scrolling column so an exit is on screen at any font scale.
+
+The gate decides once per process. `OnboardingGate.pending` is null while
+the decision is in flight (MainActivity composes the themed surface and
+nothing else — the frame is held rather than flashing either surface), true
+while the guide shows, false once the app is the surface. The decision is
+"not completed off the DISK twin, and a fresh install" — never the shared
+flow (Store Hydration: the replayed default would show the guide to every
+upgrade for the length of the race). Fresh means
+`lastUpdateTime − firstInstallTime ≤ FRESH_INSTALL_WINDOW_MS` (10 minutes —
+a store build's auto-update landing minutes into a fresh install is still
+that new user); an upgrade owes nothing and is marked complete on the spot,
+so the decision never runs for it again. `MainApplication`'s package-info
+read fails OPEN to the skippable guide. `complete()` flips the surface at
+once and persists second. New installs only: an upgrade gets the
+Finish-setup card and the Settings entry, never the guide.
+
+The walk (`CameraValidationPolicy.pages(env)`) is Welcome → Highlights →
+Camera → Local network → All set, the local-network page only while
+`LocalNetworkPermission.isRequired` holds (API level and targetSdk both
+37 or later — built now and inert until the targetSdk bump).
+`OnboardingScreen` owns the wiring (the launchers, the lifecycle re-probes,
+the ViewModel); `OnboardingContent` is the stateless rendering the tests
+compose. `OnboardingViewModel` owns only the page index, the camera
+validation and the all-set page's address line — every verdict is Setup
+Status's. An ask fires on the user's tap alone (`request` records the asked
+marker, then launches), and the dialog's answer is never the verdict: each
+launcher result and every ON_RESUME re-probes, so a grant made in system
+Settings after a permanent denial starts the camera validation by itself.
+An ask page offers exactly the one action its verdict still allows (Allow,
+Try again, or Open settings) beside its exit.
+
+The camera page validates the grant with a real preview: the page's
+preview slot is bound for exactly as long as it is composed (a
+`DisposableEffect` keyed on the retry). `openCamera` initializes
+`CameraService`, starts the preview and folds `cameraOpenObserved` with
+`cameraState` into `CameraValidation`; `releaseCamera` drops the preview
+demand, and only for the binding's own token — a stale release from a
+superseded binding is ignored, so a fast leave-and-return cannot cancel the
+live validation. The grant the guide wins is the camera screen's: nothing
+asks again. A user who skipped the ask lands on the camera screen's
+`CameraPermissionRequest`, which is verdict-aware off the same Setup Status
+(the rationale + Grant permission, the consequence + Try again, or Open
+settings) and re-probes on resume. The all-set page prints the dashboard
+address (`ConnectInfoPolicy.dashboardUrl`, never a loopback one), warns
+while the dashboard answers anyone (no password and no API token), and
+names where the optional steps wait.
+
+Follow-ups, deliberately outside the change that introduced the guide:
+device validation of the local-network page at the targetSdk 37 bump (it
+has unit and Robolectric coverage only — the permission cannot be exercised
+on a device before then), and a point-of-use microphone ask when an audio
+feature starts without the permission (today that path is warn-and-degrade,
+see Mic Access).
+
+### Setup Status
+**`onboarding/` (SetupPolicy, SetupStatus, SetupRemediation,
+SetupChecklistScreen, FinishSetupCard)** — the one permission model every
+setup surface reads: the guide, the Setup & permissions screen, and the
+camera screen's Finish-setup card and request surface. Each access is info
+(what it unlocks) → ask (one button, on the user's tap) → validate (the
+live verdict). One vocabulary and one truth on purpose — the guide, the
+card and the camera screen would otherwise keep separate once-flags and a
+dead "Grant permission" button after a permanent denial.
+
+`SetupAccess` is a line of the checklist — CAMERA, LOCAL_NETWORK,
+NOTIFICATIONS (API 33+ only, `NotificationPermissionPolicy.isRequired`),
+MICROPHONE, BATTERY_OPTIMIZATION. Required: the camera, plus local network
+where it is enforced; optional: the rest. `SetupVerdict` is where a line
+stands: GRANTED / NOT_ASKED / DENIED / PERMANENTLY_DENIED / DISABLED. The
+runtime ladder reads three facts in order — granted; else a rationale
+showing → DENIED (the dialog still shows); else two asks without a grant
+between them → PERMANENTLY_DENIED (the platform never shows the dialog
+again — only Settings can grant); else NOT_ASKED. The platform cannot tell
+"don't ask again" from a dismissed request or an expired one-time grant
+(`shouldShowRequestPermissionRationale` is false for all of them), so the
+ask COUNT is the ONE persisted fact of the model — incremented the moment a
+request launches, one per access, never for the battery exemption (a
+special access: the system's dialog shows every time, so it is GRANTED or
+NOT_ASKED with no ladder) — and it resets to zero whenever a probe sees a
+grant, because a grant ("while using the app" or a one-time one) clears the
+history it leaves behind: an expiry must reopen the dialog, not read as a
+double denial. Both counter moves go through the store's atomic seam — the
+increment is a read-modify-write inside ONE `dataStore.edit` pass
+(`incrementCameraPermissionAsked` and siblings), and the reset guard reads
+disk truth (`...PermissionAskedNow()`), never the shared flows' `.value`:
+two asks can overlap on one scope and a resume can land before a write
+propagates, and either stale read would lose the count the ladder reads
+(device-observed: two declines once persisted a single ask and the surface
+fell back to the plain request). A held
+notification permission with notifications switched off is DISABLED, fixed
+only in the notification settings. Everything else is re-probed: a grant
+expires, Settings revokes, the notification toggle flips. Each verdict maps
+to exactly one `SetupAction` (ALLOW, TRY_AGAIN, OPEN_APP_SETTINGS,
+OPEN_NOTIFICATION_SETTINGS — NONE when granted, so a granted row carries no
+button), and `SetupItemState` derives both it and `pending` from the
+verdict, so no surface can pair a verdict with the wrong action.
+
+`SetupStatus` is app-scoped (on `AppGraph`): `items` is the pure
+`SetupPolicy.items(env, snapshot, askedFlags)` fold over the latest
+`SetupProbeSnapshot` and the four asked flows, re-emitted when either side
+moves. The snapshot is never seeded — `items` is null until the first
+`refresh(probes)`, because a probe pass without an Activity reads every
+rationale as false and would misread a one-time decline as a permanent
+denial. MainActivity runs the first pass in onCreate, before any
+composition, and again on every resume — the one refresh point that covers
+a return from system Settings, an expired one-time grant and an auto-reset
+— and every launcher result re-probes as well. `SetupProbes` is the
+interface (`AndroidSetupProbes` is the app's; the Compose tests inject
+their own facts) and `SetupRemediation` builds the two Settings intents.
+
+The surfaces hold no state of their own. `SetupChecklistScreen`
+(`Routes.SETUP`, local-only) renders the live items — the required rows
+under their header, the optional ones under theirs, an empty group prints
+no header — and runs a row's one action: a Settings intent, the battery
+exemption dialog, or the permission launcher right after `markAsked`. Below
+the accesses, "Make it yours" lists the configuration the guide introduced
+as tap-through rows (`SetupConfigRow`: each app-settings row names the
+section its setting lives in — an `AppSettingsSection`, carried on
+`Routes.APP_SETTINGS`' optional `section` query argument — except the geotag
+row, which opens the camera settings). `AppSettingsScreen` lands its list on
+the named section once per visit (saved across recreation, so a rotation
+never lands again over the user's own scrolling): the sections carry their
+enum as the lazy item `key`, and `LazyListLanding`'s `scrollToItemKey` finds
+the item's index by paging — it cannot be known ahead of time, since the
+items above a section come and go with the build flavor and the paired
+device's capabilities. `FinishSetupCard` sits on the
+camera screen under the top overlay, in local mode only, while
+`SetupPolicy.shouldShowCard(items, dismissed)` holds (something pending and
+not dismissed): the count, Review as the way in, and a labelled dismissal
+that persists for good.
+
 ## State Machines
 
 Every state machine below has a named owner type — the type that alone
@@ -3599,7 +3753,7 @@ contracts.
 
 | Machine | Owner (type) | File | States | Invariant / notes |
 | --- | --- | --- | --- | --- |
-| `CameraState` | `CameraViewModel._cameraState` — sticky overlay over `CameraService`'s flow | `camera/model/CameraState.kt` | Idle / Initializing / RequestPermission / Ready / Error | sticky filter drops an incoming Idle (see Deliberately implicit) |
+| `CameraState` | `CameraViewModel._cameraState` — sticky overlay over `CameraService`'s flow | `camera/model/CameraState.kt` | Idle / Initializing / RequestPermission / Ready / Error | sticky filter drops an incoming Idle, and a service Error while RequestPermission stands (see Deliberately implicit) |
 | `StreamStatus` | `CameraViewModel._streamStatus`, built by the Status Snapshot Builder | `camera/model/CameraState.kt` | 7 booleans (isActive, isWebActive, isServerRunning, isAudioActive, isRtspActive, isWebEnabled, isRtspEnabled) + urls, clientCount | the boolean cluster as one typed snapshot; folded by the dashboard verdicts |
 | `ServerStatusTier` / `StreamShutterContainer` / `WifiBannerVariant` | `CameraDashboardPolicy` verdicts | `camera/model/CameraDashboardPolicy.kt` | LIVE/READY/OFFLINE; RECORDING/ENABLED/DISABLED; STREAM_ACTIVE/STREAM_IDLE | pure folds over the StreamStatus cluster; the screen maps tiers onto colors and strings |
 | `RecordButtonTier` | `CameraDashboardPolicy.recordButtonTier(RecordingState)` | `camera/model/CameraDashboardPolicy.kt` | IDLE / SCHEDULED / RECORDING | visuals only — the tap verdict stays `RecordingToggle.decide`'s |
@@ -3677,6 +3831,15 @@ contracts.
 | Rule-editor dirty pair | AutomationScreen `modified`/`showDiscardConfirm` (rememberSaveable — the draft's shadow) | `automation/AutomationScreen.kt` | Closed / Open·clean / Open·dirty / ConfirmingDiscard | saveable together with the saveable draft, so a configuration change can never split truth from dirtiness (the old plain-remember dirty flag let rotation dismiss edits silently) |
 | Wiring start guard | `AutomationEventWiring` (`@Volatile started`) | `automation/AutomationEventWiring.kt` | set-once | matches `AutomationScheduler.start`'s idempotence contract — a second start would double-launch the collectors and re-run every event trigger |
 
+### Onboarding
+
+| Machine | Owner (type) | File | States | Invariant / notes |
+| --- | --- | --- | --- | --- |
+| `OnboardingGate.pending` | `OnboardingGate` (one decision per process) | `onboarding/OnboardingGate.kt` | null / true / false | read off the store's disk twin, never the shared flow (Store Hydration); an upgrade writes completed and answers false; `complete()` flips first and persists second; never returns to null |
+| Onboarding page index | `OnboardingViewModel._page` (only writer) | `onboarding/OnboardingViewModel.kt` | `0..pages.lastIndex` over `CameraValidationPolicy.pages(env)` | `nextPage()`/`previousPage()` answer false at either end and the caller finishes or leaves; not persisted — a killed process re-asks the gate |
+| `CameraValidation` | `OnboardingViewModel._cameraValidation` (only writer, through `CameraValidationPolicy`) | `onboarding/OnboardingViewModel.kt` | Idle / Opening / Open / Failed / Unconfirmed | only the camera's two facts move it — an open outranks an error, and their absence never does (`cameraOpenObserved` drops on the unbind after a page change, which is not a failure); the 8 s timeout turns only a pending Opening unconfirmed; a validation starts from Idle on a live grant alone, and a lost grant resets any; Open is kept across a page change so a return re-binds without an "opening" flash; releases are token-guarded, so a stale release cannot cancel a newer binding |
+| `SetupStatus.items` | `SetupStatus.refresh` (the snapshot's only writer) | `onboarding/SetupStatus.kt` | null → `List<SetupItemState>` | never seeded: null until the first probe pass, so no surface renders a rationale-less snapshot as verdicts; `SetupVerdict` is a pure `SetupPolicy` fold re-derived per pass — only the asked markers are stored (see Setup Status) |
+
 ### Core
 
 | Machine | Owner (type) | File | States | Invariant / notes |
@@ -3729,7 +3892,7 @@ contracts.
 
 Machines that stay implicit on purpose — do not re-flag them:
 
-- The `CameraState` stickiness overlay: two holders (`CameraService._cameraState` → `CameraViewModel._cameraState`) whose collector applies `stickyCameraState` (`camera/model/RecordingToggle.kt`) to drop an incoming Idle — the screen never regresses to Idle from a state it already reached; pinned by RecordingToggleTest. Stays implicit because the verdict is one pure function over plain flows.
+- The `CameraState` stickiness overlay: two holders (`CameraService._cameraState` → `CameraViewModel._cameraState`) whose collector applies `stickyCameraState` (`camera/model/RecordingToggle.kt`) to drop an incoming Idle — the screen never regresses to Idle from a state it already reached — and, while the screen stands on RequestPermission, to drop a service Error: without the camera permission every service camera path fails its permission gate and publishes one (a stream that auto-starts at launch takes its keep-alive before the screen does), and shown it would replace the ask with a Retry that cannot succeed; only a probe that finds the grant moves past the card. Both pinned by RecordingToggleTest. Stays implicit because the verdict is one pure function over plain flows.
 - Capability sentinels ship plausible defaults until the first bind: the zoom/ISO/exposure ranges start at the `CameraSettings` persistence bounds, RAW support and `torchStrengthMaxLevel` start null — "null/default until proven" is documented at each field in `camera/CameraService.kt`; the device's live ranges replace them at bind time.
 - Night-vision per-branch precedence in `CameraControlPlan.from` (`camera/model/CameraControlPlan.kt`): the ON branch clamps fps to 10..≤15 and forces the NIGHT scene mode ahead of the frameRate/sceneMode settings — per-branch by design, not a global precedence table.
 - The eco-idle monitor's `Job?` null-sentinel (`StreamingManager.ecoIdleMonitorJob`): null = the loop is not running; each toggle flip restarts or cancels it, so a poll loop exists only while its mode is on.

@@ -3,6 +3,7 @@ package com.raulshma.lenscast.camera.model
 import com.raulshma.lenscast.core.StreamDefaults
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -70,5 +71,41 @@ class ConnectInfoPolicyTest {
         assertFalse(ConnectInfoPolicy.isSecureHttp("HTTPS://host/stream")) // startsWith is case-sensitive
         assertFalse(ConnectInfoPolicy.isSecureHttp("https:/"))
         assertFalse(ConnectInfoPolicy.isSecureHttp(""))
+    }
+
+    @Test
+    fun `the dashboard address is the stream URL's scheme and authority with the path dropped`() {
+        assertEquals("http://192.168.1.5:8080/", ConnectInfoPolicy.dashboardUrl("http://192.168.1.5:8080/stream"))
+        assertEquals("https://[fd11::a1b2]:8443/", ConnectInfoPolicy.dashboardUrl("https://[fd11::a1b2]:8443/stream?x=1"))
+        assertEquals("http://host/", ConnectInfoPolicy.dashboardUrl("http://host"))
+    }
+
+    @Test
+    fun `the dashboard address is null without a scheme or an authority`() {
+        assertNull(ConnectInfoPolicy.dashboardUrl("192.168.1.5:8080/stream")) // the scheme-less shape: no dashboard form
+        assertNull(ConnectInfoPolicy.dashboardUrl("://host/stream"))
+        assertNull(ConnectInfoPolicy.dashboardUrl("http:///stream"))
+        assertNull(ConnectInfoPolicy.dashboardUrl(""))
+    }
+
+    @Test
+    fun `loopback hosts are localhost, a loopback literal or the any-address`() {
+        assertTrue(ConnectInfoPolicy.isLoopbackUrl("http://localhost:8080/stream"))
+        assertTrue(ConnectInfoPolicy.isLoopbackUrl("http://LOCALHOST/stream"))
+        assertTrue(ConnectInfoPolicy.isLoopbackUrl("http://127.0.0.1:8080/stream"))
+        assertTrue(ConnectInfoPolicy.isLoopbackUrl("http://127.5.6.7/stream"))
+        assertTrue(ConnectInfoPolicy.isLoopbackUrl("http://[::1]:8080/stream"))
+        assertTrue(ConnectInfoPolicy.isLoopbackUrl("http://0.0.0.0:8080/stream"))
+        assertFalse(ConnectInfoPolicy.isLoopbackUrl("http://192.168.1.5:8080/stream"))
+        assertFalse(ConnectInfoPolicy.isLoopbackUrl("http://[fd11::a1b2]:8080/stream"))
+        assertFalse(ConnectInfoPolicy.isLoopbackUrl("http://10.0.0.1/stream"))
+    }
+
+    @Test
+    fun `a loopback-looking substring is not a loopback host`() {
+        assertFalse(ConnectInfoPolicy.isLoopbackUrl("http://mylocalhost/stream"))
+        assertFalse(ConnectInfoPolicy.isLoopbackUrl("http://localhost.example.com/stream"))
+        assertFalse(ConnectInfoPolicy.isLoopbackUrl("http://2127.0.0.1/stream"))
+        assertFalse(ConnectInfoPolicy.isLoopbackUrl("http://1270.0.0.1/stream"))
     }
 }

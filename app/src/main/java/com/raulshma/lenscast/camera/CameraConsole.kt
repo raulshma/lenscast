@@ -125,10 +125,11 @@ interface CameraConsole {
 
     // Permission state the screen consults. Local plumbing: the remote
     // backend reports the paired device's readiness through [cameraState]
-    // and holds these at granted/read so no launcher path ever fires; the
-    // permission screens themselves only render on the local backend.
+    // and holds this at granted/read so no launcher path ever fires; the
+    // permission screens themselves only render on the local backend. The
+    // ask-once markers and every verdict live in onboarding's SetupStatus,
+    // not here.
     val hasAudioPermission: StateFlow<Boolean>
-    val notificationPermissionAsked: StateFlow<Boolean>
 
     // ── One-shot events ──
 
@@ -142,9 +143,8 @@ interface CameraConsole {
     // Permission plumbing — local-only. The remote backend stubs these to
     // no-ops (its [cameraState] never enters RequestPermission, so the
     // screens that call them never render).
-    fun onPermissionResult(cameraGranted: Boolean, audioGranted: Boolean)
+    fun onPermissionResult()
     fun onAudioPermissionResult(granted: Boolean)
-    fun markNotificationPermissionAsked()
 
     fun retryCameraInit()
 

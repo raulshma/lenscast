@@ -38,8 +38,4 @@ object MicAccess {
         } else {
             MicStartDecision.Proceed
         }
-
-    /** The ask-once gate behind the camera screen's auto permission prompt. */
-    fun shouldAutoRequest(featureReady: Boolean, granted: Boolean, alreadyRequested: Boolean): Boolean =
-        featureReady && !granted && !alreadyRequested
 }

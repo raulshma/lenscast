@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
@@ -36,6 +37,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,6 +69,7 @@ import com.raulshma.lenscast.update.UpdateViewModel
 import com.raulshma.lenscast.update.model.UpdateState
 import android.text.format.DateUtils
 import com.raulshma.lenscast.core.StreamDefaults
+import com.raulshma.lenscast.navigation.AppSettingsSection
 import com.raulshma.lenscast.ui.components.LensCastSectionCard
 
 // Slider spans built FROM the Settings Store's StreamDefaults clamps — the
@@ -90,6 +93,17 @@ fun AppSettingsScreen(
     onNavigateBack: () -> Unit,
     onOpenEventLog: (() -> Unit)? = null,
     onOpenAutomation: (() -> Unit)? = null,
+    /**
+     * The Setup & permissions checklist's entry row — non-null only on the
+     * local screen (the route is local-only; a paired device's permissions
+     * are its own).
+     */
+    onOpenSetup: (() -> Unit)? = null,
+    /**
+     * The section to open the list on — the route's `section` argument,
+     * which the checklist's configuration rows name. Null opens the top.
+     */
+    initialSection: AppSettingsSection? = null,
     source: SettingsSource,
     /**
      * The paired device's diagnostics seam — non-null ONLY on the remote
@@ -186,6 +200,17 @@ fun AppSettingsScreen(
     // section itself is remote-only).
     val export = diagnostics?.let { rememberRemoteSettingsExport(it) }
 
+    val listState = rememberLazyListState()
+    // The landing happens once per visit and is saved across recreation:
+    // a rotation must not undo the user's own scrolling by landing again.
+    var sectionLanded by rememberSaveable { mutableStateOf(initialSection == null) }
+    LaunchedEffect(initialSection) {
+        val section = initialSection ?: return@LaunchedEffect
+        if (sectionLanded) return@LaunchedEffect
+        listState.scrollToItemKey(section)
+        sectionLanded = true
+    }
+
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -212,6 +237,7 @@ fun AppSettingsScreen(
         }
     ) { padding ->
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
@@ -389,6 +415,40 @@ fun AppSettingsScreen(
             }
 
             item {
+                // Setup & permissions — the first-run guide's persistent
+                // checklist, one nav hop like the automation row below.
+                // Local-only and null-gated: a paired device's permissions
+                // are its own.
+                if (onOpenSetup != null) {
+                    SettingsSection(title = stringResource(R.string.setup_entry_title)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(
+                                    onClickLabel = stringResource(R.string.setup_configure),
+                                    onClick = onOpenSetup,
+                                ),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = stringResource(R.string.setup_entry_summary),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f),
+                            )
+                            // Decorative: the row's own text and click label
+                            // already say where it goes.
+                            Icon(
+                                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+
+            item {
                 // The automation screen's entry row — one nav hop like the
                 // event log above; the callback is null-gated so preview
                 // surfaces can omit the row.
@@ -416,7 +476,8 @@ fun AppSettingsScreen(
                 }
             }
 
-            item {
+            // The keys are the landing points of [initialSection].
+            item(key = AppSettingsSection.STREAMING) {
                 SettingsSection(title = stringResource(R.string.settings_section_streaming)) {
                     // Device-side editing: these controls carry the streaming
                     // section's wire values, so a viewer renders them
@@ -613,7 +674,7 @@ fun AppSettingsScreen(
                 }
             }
 
-            item {
+            item(key = AppSettingsSection.BACKGROUND) {
                 SettingsSection(title = stringResource(R.string.settings_section_background)) {
                     // The battery row is an intent on THIS phone only — the
                     // capability hides it against a paired device.
@@ -1053,7 +1114,7 @@ fun AppSettingsScreen(
 
             // The credential section rides /api/auth/config — an admin-only
             // read (the RoleGatePolicy set), so a viewer pairing hides it.
-            if (capabilities.securitySection) item {
+            if (capabilities.securitySection) item(key = AppSettingsSection.SECURITY) {
                 SettingsSection(title = stringResource(R.string.settings_section_security)) {
                     SwitchSetting(
                         title = stringResource(R.string.settings_https),

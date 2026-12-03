@@ -39,6 +39,7 @@ import com.raulshma.lenscast.gallery.ViewerSyncEffect
 import com.raulshma.lenscast.gallery.initialIndexFor
 import com.raulshma.lenscast.settings.CameraSettingsScreen
 import com.raulshma.lenscast.settings.AppSettingsScreen
+import com.raulshma.lenscast.onboarding.SetupChecklistScreen
 import com.raulshma.lenscast.ui.animation.LocalAnimatedVisibilityScope
 import com.raulshma.lenscast.ui.animation.LocalSharedTransitionScope
 import com.raulshma.lenscast.update.UpdateNotifier
@@ -57,6 +58,18 @@ private const val EXIT_DURATION = 200
  * route tests navigate the registered destinations to pin the binding.
  */
 internal val deviceNavArgument = navArgument("device") {
+    type = NavType.StringType
+    nullable = true
+    defaultValue = null
+}
+
+/**
+ * The app-settings destination's optional `section` query argument (built
+ * with [Routes.appSettings]): null (the route without the query arg) opens
+ * the list at its top, a [Routes.APP_SETTINGS] section name lands it on that
+ * section. Declared beside [deviceNavArgument] for the same reason.
+ */
+internal val appSettingsSectionNavArgument = navArgument("section") {
     type = NavType.StringType
     nullable = true
     defaultValue = null
@@ -149,6 +162,24 @@ fun NavigationGraph() {
                                     navController.navigate(Routes.DEVICES)
                                 }
                             },
+                            // The Finish-setup card's way in (the card never
+                            // shows on a paired device's console).
+                            onNavigateToSetup = { navController.navigate(Routes.SETUP) },
+                        )
+                    }
+                }
+
+                composable(Routes.SETUP) {
+                    CompositionLocalProvider(LocalAnimatedVisibilityScope provides this@composable) {
+                        SetupChecklistScreen(
+                            onNavigateBack = { navController.popBackStack() },
+                            // The configuration rows open THIS phone's
+                            // settings screens, always local — each on the
+                            // section its setting lives in.
+                            onOpenAppSettings = { section ->
+                                navController.navigate(Routes.appSettings(section = section))
+                            },
+                            onOpenCameraSettings = { navController.navigate(Routes.settings()) },
                         )
                     }
                 }
@@ -192,20 +223,31 @@ fun NavigationGraph() {
 
                 composable(
                     Routes.APP_SETTINGS,
-                    arguments = listOf(deviceNavArgument),
+                    arguments = listOf(deviceNavArgument, appSettingsSectionNavArgument),
                 ) { backStackEntry ->
                     // Null device = this phone's app settings; an id opens the
                     // same screen against the paired device's settings
                     // document, plus its folded diagnostics section.
                     val remoteDeviceId = backStackEntry.arguments?.getString("device")
+                    // A named section opens the list on it; none (or a name
+                    // the screen doesn't know) opens it at the top.
+                    val section = AppSettingsSection.fromRoute(backStackEntry.arguments?.getString("section"))
                     CompositionLocalProvider(LocalAnimatedVisibilityScope provides this@composable) {
                         AppSettingsScreen(
                             onNavigateBack = { navController.popBackStack() },
+                            initialSection = section,
                             // The entry rows ride the same device argument:
                             // the local screen opens this phone's log/rules,
                             // the remote screen the device's.
                             onOpenEventLog = { navController.navigate(Routes.detectionEvents(remoteDeviceId)) },
                             onOpenAutomation = { navController.navigate(Routes.automation(remoteDeviceId)) },
+                            // The checklist is a local-only route: no entry
+                            // row on a paired device's settings.
+                            onOpenSetup = if (remoteDeviceId == null) {
+                                { navController.navigate(Routes.SETUP) }
+                            } else {
+                                null
+                            },
                             source = if (remoteDeviceId == null) {
                                 app.localSettingsSource
                             } else {

@@ -23,6 +23,8 @@ import com.raulshma.lenscast.core.push.VapidKeys
 import com.raulshma.lenscast.data.CaptureHistoryStore
 import com.raulshma.lenscast.data.SettingsDataStore
 import com.raulshma.lenscast.gallery.GallerySession
+import com.raulshma.lenscast.onboarding.OnboardingGate
+import com.raulshma.lenscast.onboarding.SetupStatus
 import com.raulshma.lenscast.streaming.StreamingManager
 import com.raulshma.lenscast.streaming.StreamStateJournal
 import com.raulshma.lenscast.streaming.StreamingSession
@@ -84,6 +86,17 @@ interface AppGraph {
     val connectivityMonitor: ConnectivityMonitor
     val streamWatchdog: StreamWatchdog
     val streamingSession: StreamingSession
+    /**
+     * The first-run gate ([OnboardingGate]): MainActivity composes the
+     * onboarding guide or the app on its verdict.
+     */
+    val onboardingGate: OnboardingGate
+    /**
+     * The setup checklist's one live status ([SetupStatus]) — the guide, the
+     * Setup & permissions screen, the Finish-setup card and the camera
+     * screen's permission request all read it.
+     */
+    val setupStatus: SetupStatus
     /** The live keyguard truth + unlock cue ([KeyguardMonitor]); the locked-mount story's state source. */
     val keyguardMonitor: com.raulshma.lenscast.core.KeyguardMonitor
     /** The locked-mount camera wake ([com.raulshma.lenscast.core.LockBypassController]); the service's denied-promotion and the session's denied-bind trigger. */

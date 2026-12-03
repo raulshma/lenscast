@@ -67,15 +67,23 @@ object Routes {
      * The app-settings screen — the NavHost's registration pattern, and the
      * plain form stays the value the update deep-link extra carries (the
      * [DETECTION_EVENTS] rule: Navigation-Compose matches the plain value
-     * against the pattern with the query arg null). Its optional `device`
+     * against the pattern with the query args null). Its optional `device`
      * query argument (built with [appSettings]) selects the backend; the
-     * remote form also carries the folded diagnostics section.
+     * remote form also carries the folded diagnostics section. Its optional
+     * `section` query argument opens the list on one of its sections — the
+     * checklist's configuration rows name the one their setting lives in.
      */
-    const val APP_SETTINGS = "app-settings?device={device}"
+    const val APP_SETTINGS = "app-settings?device={device}&section={section}"
 
-    /** Builds [APP_SETTINGS]: null (or omitted) is the local screen's plain form. */
-    fun appSettings(deviceId: String? = null): String =
-        if (deviceId == null) "app-settings" else "app-settings?device=$deviceId"
+    /** Builds [APP_SETTINGS]: null (or omitted) ids and sections give the local screen's plain form, opened at the top. */
+    fun appSettings(deviceId: String? = null, section: AppSettingsSection? = null): String =
+        "app-settings" + listOfNotNull(
+            deviceId?.let { "device=$it" },
+            section?.let { "section=${it.name}" },
+        ).joinToString(
+            separator = "&",
+            prefix = if (deviceId == null && section == null) "" else "?",
+        )
 
     /**
      * The deterrence automation screen — the NavHost's registration pattern.
@@ -143,4 +151,29 @@ object Routes {
 
     /** The companion device roster. */
     const val DEVICES = "devices"
+
+    /**
+     * Setup & permissions — the first-run guide's persistent checklist
+     * (required and optional accesses with their live verdicts, plus the
+     * configuration rows). Local-only by design: a paired device's
+     * permissions are its own, so the route carries no `device` argument.
+     */
+    const val SETUP = "setup"
+}
+
+/**
+ * The sections of the app-settings list a route can open on — the value of
+ * [Routes.APP_SETTINGS]'s `section` argument is the enum constant's name,
+ * spelled by [Routes.appSettings] and read back with [fromRoute].
+ */
+enum class AppSettingsSection {
+    STREAMING,
+    SECURITY,
+    BACKGROUND,
+    ;
+
+    /** The [Routes.APP_SETTINGS] `section` argument's value, or null when it names nothing (the list opens at its top). */
+    companion object {
+        fun fromRoute(name: String?): AppSettingsSection? = entries.firstOrNull { it.name == name }
+    }
 }

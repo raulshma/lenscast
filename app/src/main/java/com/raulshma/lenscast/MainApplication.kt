@@ -2,6 +2,7 @@ package com.raulshma.lenscast
 
 import android.app.Application
 import android.content.Context
+import android.os.Build
 import android.util.Log
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
@@ -65,6 +66,9 @@ import com.raulshma.lenscast.gallery.GallerySession
 import com.raulshma.lenscast.gallery.GallerySource
 import com.raulshma.lenscast.gallery.LocalGallerySource
 import com.raulshma.lenscast.core.NetworkUtils
+import com.raulshma.lenscast.onboarding.OnboardingGate
+import com.raulshma.lenscast.onboarding.SetupEnv
+import com.raulshma.lenscast.onboarding.SetupStatus
 import com.raulshma.lenscast.settings.SettingsApplier
 import com.raulshma.lenscast.streaming.BootReceiverGate
 import com.raulshma.lenscast.streaming.ResumeController
@@ -246,6 +250,33 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
         )
     }
     override val powerManager: PowerManager by lazy { PowerManager(this) }
+
+    override val onboardingGate: OnboardingGate by lazy {
+        OnboardingGate(
+            settingsDataStore = settingsDataStore,
+            isNewInstall = ::isFreshInstall,
+            scope = appScope,
+        )
+    }
+
+    override val setupStatus: SetupStatus by lazy {
+        SetupStatus(
+            settingsDataStore = settingsDataStore,
+            env = SetupEnv(sdkInt = Build.VERSION.SDK_INT, targetSdk = applicationInfo.targetSdkVersion),
+            scope = appScope,
+        )
+    }
+
+    /**
+     * The onboarding gate's fresh-install reading. Unreadable package info
+     * fails OPEN to the skippable guide: a wrongly-shown guide costs one
+     * tap, a wrongly-skipped one costs the introduction.
+     */
+    private fun isFreshInstall(): Boolean = runCatching {
+        val info = packageManager.getPackageInfo(packageName, 0)
+        OnboardingGate.isFreshInstall(info.firstInstallTime, info.lastUpdateTime)
+    }.getOrDefault(true)
+
     override val thermalMonitor: ThermalMonitor by lazy { ThermalMonitor(this) }
     override val connectivityMonitor: ConnectivityMonitor by lazy { ConnectivityMonitor(this) }
     // Watchdog and session reference the manager and each other; every such

@@ -40,6 +40,16 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
+    <!--
+      Android 17's local-network gate: once an app targets API 37, every LAN
+      connection — the web dashboard's incoming TCP included — needs this
+      runtime permission, enforced in the networking stack (a denial reads
+      as a TCP timeout). Declared ahead of the targetSdk bump so the bump
+      cannot strand the dashboard; while the target stays below 37 the
+      platform grants it implicitly and onboarding/LocalNetworkPermission
+      keeps every request and checklist item switched off.
+    -->
+    <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />

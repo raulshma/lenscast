@@ -156,6 +156,28 @@ class RecordingToggleTest {
         assertEquals(CameraState.Idle, stickyCameraState(CameraState.Idle, CameraState.Idle))
     }
 
+    @Test
+    fun `a service error never displaces the permission card`() {
+        // The screen's probe found no camera permission and set the card; a
+        // stream that auto-started at launch then failed the service's
+        // permission gate. Its error is the missing permission's consequence.
+        assertEquals(
+            CameraState.RequestPermission,
+            stickyCameraState(
+                CameraState.RequestPermission,
+                CameraState.Error("Camera permission is not granted. Grant it, then retry."),
+            ),
+        )
+    }
+
+    @Test
+    fun `the permission card still yields to a camera the service brought up, and an error still replaces every other state`() {
+        assertEquals(CameraState.Initializing, stickyCameraState(CameraState.RequestPermission, CameraState.Initializing))
+        assertEquals(CameraState.Ready, stickyCameraState(CameraState.RequestPermission, CameraState.Ready))
+        assertEquals(CameraState.Error("boom"), stickyCameraState(CameraState.Ready, CameraState.Error("boom")))
+        assertEquals(CameraState.Error("boom"), stickyCameraState(CameraState.Error("first"), CameraState.Error("boom")))
+    }
+
     // ── retry budget ──
 
     @Test

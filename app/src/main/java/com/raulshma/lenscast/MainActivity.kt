@@ -14,6 +14,8 @@ import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.raulshma.lenscast.navigation.NavigationGraph
+import com.raulshma.lenscast.onboarding.AndroidSetupProbes
+import com.raulshma.lenscast.onboarding.OnboardingScreen
 import com.raulshma.lenscast.ui.theme.LensCastTheme
 import com.raulshma.lenscast.update.UpdateNotifier
 import kotlinx.coroutines.channels.BufferOverflow
@@ -41,6 +43,12 @@ class MainActivity : ComponentActivity() {
         val app = application as AppGraph
         app.cameraService.setLifecycleOwner(this)
 
+        // The setup checklist's first probe pass, before any composition
+        // reads it: the rationale query needs this Activity, and a surface
+        // must never render off a rationale-less snapshot (it would misread
+        // a one-time decline as a permanent denial).
+        app.setupStatus.refresh(AndroidSetupProbes(this, app.powerManager))
+
         lifecycle.addObserver(LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
@@ -56,6 +64,10 @@ class MainActivity : ComponentActivity() {
                     // the prompt exists to reach, so its notification has no
                     // reason to outlive it.
                     runCatching { app.fsiResumeController.cancel() }
+                    // Every resume re-probes the setup checklist: this is the
+                    // refresh that covers a grant made in system Settings, a
+                    // one-time grant that expired, and an auto-reset.
+                    app.setupStatus.refresh(AndroidSetupProbes(this, app.powerManager))
                 }
                 Lifecycle.Event.ON_STOP -> app.cameraService.onActivityStop()
                 else -> {}
@@ -68,12 +80,22 @@ class MainActivity : ComponentActivity() {
             // The persisted dynamic-color intent drives the theme directly —
             // reactive like every other store flow, no activity-scoped mirror.
             val dynamicTheming by app.settingsDataStore.dynamicThemingEnabled.collectAsState()
+            // null while the gate's disk read is in flight: the themed
+            // surface holds the frame, and nothing of the app composes.
+            val onboardingPending by app.onboardingGate.pending.collectAsState()
             LensCastTheme(dynamicColor = dynamicTheming) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    NavigationGraph()
+                    when (onboardingPending) {
+                        // The guide or the app — never both: the camera
+                        // screen's own permission flow only starts once the
+                        // user has made an informed choice here.
+                        true -> OnboardingScreen(onFinished = { app.onboardingGate.complete() })
+                        false -> NavigationGraph()
+                        else -> Unit
+                    }
                 }
             }
         }

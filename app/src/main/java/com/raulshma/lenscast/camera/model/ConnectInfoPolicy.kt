@@ -37,4 +37,38 @@ object ConnectInfoPolicy {
      * `https://` prefix check the sheet's fingerprint gate rode.
      */
     fun isSecureHttp(httpUrl: String): Boolean = httpUrl.startsWith("https://")
+
+    /**
+     * The dashboard's root address for the connect bundle's `httpUrl` —
+     * the same scheme and authority with the stream path dropped
+     * (`scheme://host:port/stream` → `scheme://host:port/`). Null when the
+     * URL has no scheme or authority (the scheme-less `host:port` shape
+     * above has no dashboard form to derive).
+     */
+    fun dashboardUrl(httpUrl: String): String? {
+        val schemeEnd = httpUrl.indexOf("://")
+        if (schemeEnd <= 0) return null
+        val authority = httpUrl.substring(schemeEnd + 3).substringBefore('/')
+        if (authority.isEmpty()) return null
+        return httpUrl.substring(0, schemeEnd + 3) + authority + "/"
+    }
+
+    /**
+     * Whether [httpUrl]'s host names the device itself — `localhost`, a
+     * loopback literal or the any-address: the placeholder the URL builders
+     * fall back to without a network address. Well-formed, and useless as
+     * an address for another device.
+     */
+    fun isLoopbackUrl(httpUrl: String): Boolean {
+        val authority = httpUrl.substringAfter("://", "").substringBefore('/')
+        val host = if (authority.startsWith("[")) {
+            authority.substringAfter("[").substringBefore("]")
+        } else {
+            authority.substringBefore(':')
+        }
+        return host.equals("localhost", ignoreCase = true) ||
+            host == "::1" ||
+            host == "0.0.0.0" ||
+            host.startsWith("127.")
+    }
 }

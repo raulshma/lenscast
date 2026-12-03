@@ -119,7 +119,7 @@ class RoutesCameraRouteTest {
             ) {
                 composable(Routes.CAMERA, arguments = listOf(deviceNavArgument)) { }
                 composable(Routes.SETTINGS, arguments = listOf(deviceNavArgument)) { }
-                composable(Routes.APP_SETTINGS, arguments = listOf(deviceNavArgument)) { }
+                composable(Routes.APP_SETTINGS, arguments = listOf(deviceNavArgument, appSettingsSectionNavArgument)) { }
                 composable(Routes.AUTOMATION, arguments = listOf(deviceNavArgument)) { }
                 composable(Routes.CAPTURE, arguments = listOf(deviceNavArgument)) { }
                 composable(Routes.DETECTION_EVENTS, arguments = listOf(deviceNavArgument)) { }
@@ -130,11 +130,11 @@ class RoutesCameraRouteTest {
         composeRule.waitForIdle()
     }
 
-    /** Navigates on the main thread; returns the destination's `device` argument. */
-    private fun deviceArgAfterNavigate(route: String): String? {
+    /** Navigates on the main thread; returns the destination's named query argument. */
+    private fun argAfterNavigate(route: String, name: String = "device"): String? {
         composeRule.runOnUiThread { navController.navigate(route) }
         composeRule.waitForIdle()
-        return navController.currentBackStackEntry?.arguments?.getString("device")
+        return navController.currentBackStackEntry?.arguments?.getString(name)
     }
 
     @Test
@@ -146,63 +146,71 @@ class RoutesCameraRouteTest {
     @Test
     fun `the camera destination binds the device query arg on the remote form and null on the local form`() {
         setUpNavHost()
-        assertEquals("a1b2c3d4-e5f6", deviceArgAfterNavigate(Routes.camera("a1b2c3d4-e5f6")))
-        assertNull(deviceArgAfterNavigate(Routes.camera()))
+        assertEquals("a1b2c3d4-e5f6", argAfterNavigate(Routes.camera("a1b2c3d4-e5f6")))
+        assertNull(argAfterNavigate(Routes.camera()))
     }
 
     @Test
     fun `the settings destination binds the device query arg on the remote form and null on the local form`() {
         setUpNavHost()
-        assertEquals("dev-6", deviceArgAfterNavigate(Routes.settings("dev-6")))
-        assertNull(deviceArgAfterNavigate(Routes.settings()))
+        assertEquals("dev-6", argAfterNavigate(Routes.settings("dev-6")))
+        assertNull(argAfterNavigate(Routes.settings()))
     }
 
     @Test
     fun `the app-settings destination binds the device query arg on the remote form and null on the local form`() {
         setUpNavHost()
-        assertEquals("dev-7", deviceArgAfterNavigate(Routes.appSettings("dev-7")))
-        assertNull(deviceArgAfterNavigate(Routes.appSettings()))
+        assertEquals("dev-7", argAfterNavigate(Routes.appSettings("dev-7")))
+        assertNull(argAfterNavigate(Routes.appSettings()))
+    }
+
+    @Test
+    fun `the app-settings destination binds the section query arg by name and null without one`() {
+        setUpNavHost()
+        assertEquals("SECURITY", argAfterNavigate(Routes.appSettings(section = AppSettingsSection.SECURITY), "section"))
+        assertEquals("dev-7", argAfterNavigate(Routes.appSettings("dev-7", AppSettingsSection.SECURITY), "device"))
+        assertNull(argAfterNavigate(Routes.appSettings(), "section"))
     }
 
     @Test
     fun `the automation destination binds the device query arg on the remote form and null on the local form`() {
         setUpNavHost()
-        assertEquals("dev-5", deviceArgAfterNavigate(Routes.automation("dev-5")))
-        assertNull(deviceArgAfterNavigate(Routes.automation()))
+        assertEquals("dev-5", argAfterNavigate(Routes.automation("dev-5")))
+        assertNull(argAfterNavigate(Routes.automation()))
     }
 
     @Test
     fun `the capture destination binds the device query arg on the remote form and null on the local form`() {
         setUpNavHost()
-        assertEquals("dev-4", deviceArgAfterNavigate(Routes.capture("dev-4")))
-        assertNull(deviceArgAfterNavigate(Routes.capture()))
+        assertEquals("dev-4", argAfterNavigate(Routes.capture("dev-4")))
+        assertNull(argAfterNavigate(Routes.capture()))
     }
 
     @Test
     fun `the detection-events destination binds the device query arg on the remote form and null on the local form`() {
         setUpNavHost()
-        assertEquals("dev-2", deviceArgAfterNavigate(Routes.detectionEvents("dev-2")))
+        assertEquals("dev-2", argAfterNavigate(Routes.detectionEvents("dev-2")))
         // The plain form is the value the update deep-link extra carries —
         // it must resolve against the pattern with the query arg null.
-        assertNull(deviceArgAfterNavigate(Routes.detectionEvents()))
+        assertNull(argAfterNavigate(Routes.detectionEvents()))
     }
 
     @Test
     fun `the gallery destination binds the device query arg on the remote form and null on the local form`() {
         setUpNavHost()
-        assertEquals("dev-1", deviceArgAfterNavigate(Routes.gallery("dev-1")))
-        assertNull(deviceArgAfterNavigate(Routes.gallery()))
+        assertEquals("dev-1", argAfterNavigate(Routes.gallery("dev-1")))
+        assertNull(argAfterNavigate(Routes.gallery()))
     }
 
     @Test
     fun `the viewer destination binds the device query arg alongside the media id on both forms`() {
         setUpNavHost()
-        val remote = deviceArgAfterNavigate(Routes.viewer("m-42", "dev-3"))
+        val remote = argAfterNavigate(Routes.viewer("m-42", "dev-3"))
         assertEquals("dev-3", remote)
         assertEquals(
             "m-42",
             navController.currentBackStackEntry?.arguments?.getString("mediaId"),
         )
-        assertNull(deviceArgAfterNavigate(Routes.viewer("m-42")))
+        assertNull(argAfterNavigate(Routes.viewer("m-42")))
     }
 }

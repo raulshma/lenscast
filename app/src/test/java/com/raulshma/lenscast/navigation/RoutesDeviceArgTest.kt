@@ -2,6 +2,7 @@ package com.raulshma.lenscast.navigation
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -136,13 +137,14 @@ class RoutesDeviceArgTest {
     }
 
     @Test
-    fun `the app-settings pattern carries the optional query arg and keeps the deep-link form`() {
-        assertEquals("app-settings?device={device}", Routes.APP_SETTINGS)
+    fun `the app-settings pattern carries the optional query args and keeps the deep-link form`() {
+        assertEquals("app-settings?device={device}&section={section}", Routes.APP_SETTINGS)
         // The update deep-link extra carries the PLAIN form — Navigation-
         // Compose must keep matching it against the pattern (the
         // detection-events rule).
         assertEquals("app-settings", Routes.appSettings())
         assertEquals("app-settings", Routes.appSettings(null))
+        assertEquals("app-settings", Routes.appSettings(section = null))
     }
 
     @Test
@@ -150,6 +152,20 @@ class RoutesDeviceArgTest {
         val route = Routes.appSettings("dev-7")
         assertEquals("app-settings?device=dev-7", route)
         assertEquals("dev-7", parseDevice(route))
+    }
+
+    @Test
+    fun `an app-settings section rides its own query arg, alone or beside a device`() {
+        assertEquals("app-settings?section=SECURITY", Routes.appSettings(section = AppSettingsSection.SECURITY))
+        assertEquals("app-settings?device=dev-7&section=STREAMING", Routes.appSettings("dev-7", AppSettingsSection.STREAMING))
+    }
+
+    @Test
+    fun `a section reads back by name, and anything else opens the top`() {
+        assertEquals(AppSettingsSection.BACKGROUND, AppSettingsSection.fromRoute("BACKGROUND"))
+        assertNull(AppSettingsSection.fromRoute(null))
+        assertNull(AppSettingsSection.fromRoute(""))
+        assertNull(AppSettingsSection.fromRoute("NOT_A_SECTION"))
     }
 
     @Test

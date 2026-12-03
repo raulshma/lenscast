@@ -551,8 +551,6 @@ class DeviceConsoleViewModel(
     private val _hasAudioPermission = MutableStateFlow(false)
     override val hasAudioPermission: StateFlow<Boolean> = _hasAudioPermission.asStateFlow()
 
-    override val notificationPermissionAsked: StateFlow<Boolean> = MutableStateFlow(false)
-
     // ── one-shot events ──
 
     private val _captureFlashEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
@@ -1931,9 +1929,8 @@ class DeviceConsoleViewModel(
 
     // Permission plumbing — no-ops: the remote cameraState never enters
     // RequestPermission, so the screens that call these never render.
-    override fun onPermissionResult(cameraGranted: Boolean, audioGranted: Boolean) = Unit
+    override fun onPermissionResult() = Unit
     override fun onAudioPermissionResult(granted: Boolean) = Unit
-    override fun markNotificationPermissionAsked() = Unit
 
     /**
      * The error screen's retry lever: remotely "the camera" is the session

@@ -249,6 +249,12 @@ private object Keys {
     val AUTOMATION_RULES = stringPreferencesKey("automation_rules")
     val KEEP_AWAKE_ENABLED = stringPreferencesKey("keep_awake_enabled")
     val TORCH_STRENGTH = intPreferencesKey("torch_strength")
+    val ONBOARDING_COMPLETED = stringPreferencesKey("onboarding_completed")
+    val SETUP_CARD_DISMISSED = stringPreferencesKey("setup_card_dismissed")
+    val CAMERA_PERMISSION_ASKED = intPreferencesKey("camera_permission_asked")
+    val MICROPHONE_PERMISSION_ASKED = intPreferencesKey("microphone_permission_asked")
+    val NOTIFICATION_PERMISSION_ASKED = intPreferencesKey("notification_permission_asked")
+    val LOCAL_NETWORK_PERMISSION_ASKED = intPreferencesKey("local_network_permission_asked")
 }
 
 /**
@@ -867,6 +873,39 @@ internal val keepAwakeEnabledPref = boolPref(Keys.KEEP_AWAKE_ENABLED, defaultTru
 internal val detectionNotificationsEnabledPref =
     boolPref(Keys.DETECTION_NOTIFICATIONS_ENABLED, defaultTrue = true)
 
+/**
+ * The first-run guide's completion flag, default OFF: a fresh install owes
+ * its user the onboarding once. The Onboarding Gate decides off the disk
+ * twin (`onboardingCompletedFromDisk`) — never this descriptor's shared
+ * flow, whose default-first replay would show the guide to every upgrade.
+ */
+internal val onboardingCompletedPref = boolPref(Keys.ONBOARDING_COMPLETED, defaultTrue = false)
+
+/** The Finish-setup card's dismissal — one persisted "stop reminding me". */
+internal val setupCardDismissedPref = boolPref(Keys.SETUP_CARD_DISMISSED, defaultTrue = false)
+
+/**
+ * The asks-since-the-last-grant counters (camera, microphone, notifications,
+ * local network): the one fact the platform cannot answer for us. A count,
+ * not a flag — "not granted, no rationale" is a permanent denial only after
+ * two unanswered asks; one is a dismissed dialog or an expired one-time
+ * grant, both of which still have a dialog to show. The count resets to
+ * zero whenever a probe sees a grant, so nothing about a GRANT is otherwise
+ * stored or trusted — grants are re-probed live on every resume (one-time
+ * grants expire, unused permissions auto-reset, Settings can revoke at any
+ * time).
+ */
+internal val cameraPermissionAskedPref = intPref(Keys.CAMERA_PERMISSION_ASKED, default = 0)
+
+internal val microphonePermissionAskedPref =
+    intPref(Keys.MICROPHONE_PERMISSION_ASKED, default = 0)
+
+internal val notificationPermissionAskedPref =
+    intPref(Keys.NOTIFICATION_PERMISSION_ASKED, default = 0)
+
+internal val localNetworkPermissionAskedPref =
+    intPref(Keys.LOCAL_NETWORK_PERMISSION_ASKED, default = 0)
+
 internal val tamperDetectionEnabledPref = boolPref(Keys.TAMPER_DETECTION_ENABLED, defaultTrue = false)
 
 internal val mqttEnabledPref = boolPref(Keys.MQTT_ENABLED, defaultTrue = false)
@@ -1418,6 +1457,17 @@ class SettingsDataStore(
         context.dataStore.edit { prefs -> encode(prefs, value) }
     }
 
+    /**
+     * Atomically adds one to an int preference — read-modify-write inside ONE
+     * `dataStore.edit` pass, through the descriptor's own decode/encode so the
+     * conventions cannot drift. A `flow.value + 1` saver would read the
+     * share-in's possibly-stale value and lose one of two overlapping
+     * increments; the ask counters (setup verdict ladder) must not.
+     */
+    private suspend fun increment(pref: SettingPref<Int>) {
+        context.dataStore.edit { prefs -> pref.encode(prefs, pref.decode(prefs) + 1) }
+    }
+
     val settings: StateFlow<CameraSettings> = cameraSettingsPref.shared()
 
     /**
@@ -1692,6 +1742,64 @@ class SettingsDataStore(
 
     /** Startup-critical: suspends on the disk value, immune to the flow's default-first race. */
     suspend fun resumeStreamsOnBootNow(): Boolean = disk(resumeStreamsOnBootPref)
+
+    val onboardingCompleted: StateFlow<Boolean> = onboardingCompletedPref.shared()
+
+    /**
+     * Startup-critical: the Onboarding Gate's first-run decision suspends on
+     * the disk value — the shared flow above replays `false` until DataStore's
+     * first read lands, and deciding off that replay would flash the guide at
+     * every upgrade for the length of the race.
+     */
+    suspend fun onboardingCompletedFromDisk(): Boolean = disk(onboardingCompletedPref)
+
+    val setupCardDismissed: StateFlow<Boolean> = setupCardDismissedPref.shared()
+
+    val cameraPermissionAsked: StateFlow<Int> = cameraPermissionAskedPref.shared()
+
+    val microphonePermissionAsked: StateFlow<Int> = microphonePermissionAskedPref.shared()
+
+    val notificationPermissionAsked: StateFlow<Int> = notificationPermissionAskedPref.shared()
+
+    val localNetworkPermissionAsked: StateFlow<Int> = localNetworkPermissionAskedPref.shared()
+
+    /**
+     * The ask counters' disk-truth twins (the verdict ladder's reset guard
+     * reads these): the shared flows start at zero and propagate writes on
+     * their own schedule, so a resume-time decision made from `.value` can
+     * miss a just-landed count — the same default-first race every `...Now()`
+     * twin exists for.
+     */
+    suspend fun cameraPermissionAskedNow(): Int = disk(cameraPermissionAskedPref)
+
+    suspend fun microphonePermissionAskedNow(): Int = disk(microphonePermissionAskedPref)
+
+    suspend fun notificationPermissionAskedNow(): Int = disk(notificationPermissionAskedPref)
+
+    suspend fun localNetworkPermissionAskedNow(): Int = disk(localNetworkPermissionAskedPref)
+
+    /**
+     * Untorn disk-truth snapshot for [com.raulshma.lenscast.onboarding.SetupStatus]
+     * in one file pass: suspends until DataStore's first read lands, so neither
+     * the ask counts nor [setupCardDismissed] ever expose their placeholder defaults.
+     */
+    internal data class SetupPersistedState(
+        val cameraAsked: Int,
+        val microphoneAsked: Int,
+        val notificationsAsked: Int,
+        val localNetworkAsked: Int,
+        val cardDismissed: Boolean,
+    )
+
+    internal suspend fun setupStateFromDisk(): SetupPersistedState = readFresh { prefs ->
+        SetupPersistedState(
+            cameraAsked = cameraPermissionAskedPref.decode(prefs),
+            microphoneAsked = microphonePermissionAskedPref.decode(prefs),
+            notificationsAsked = notificationPermissionAskedPref.decode(prefs),
+            localNetworkAsked = localNetworkPermissionAskedPref.decode(prefs),
+            cardDismissed = setupCardDismissedPref.decode(prefs),
+        )
+    }
 
     /**
      * The web-streaming enable's disk value, for the startup-critical read:
@@ -2051,4 +2159,30 @@ class SettingsDataStore(
     suspend fun saveUpdateLastCheckTime(timeMs: Long) = updateLastCheckTimePref.save(timeMs)
 
     suspend fun saveUpdateDismissedVersion(version: String) = updateDismissedVersionPref.save(version)
+
+    suspend fun saveOnboardingCompleted(completed: Boolean) = onboardingCompletedPref.save(completed)
+
+    suspend fun saveSetupCardDismissed(dismissed: Boolean) = setupCardDismissedPref.save(dismissed)
+
+    suspend fun saveCameraPermissionAsked(asks: Int) = cameraPermissionAskedPref.save(asks)
+
+    suspend fun saveMicrophonePermissionAsked(asks: Int) = microphonePermissionAskedPref.save(asks)
+
+    suspend fun saveNotificationPermissionAsked(asks: Int) = notificationPermissionAskedPref.save(asks)
+
+    suspend fun saveLocalNetworkPermissionAsked(asks: Int) = localNetworkPermissionAskedPref.save(asks)
+
+    /**
+     * The ask counters' write-increasing half: +1 under the atomic
+     * [increment], so two asks racing one scope still count twice. The only
+     * other move a counter ever makes is back to zero ([save…PermissionAsked]
+     * callers — the reset-on-grant in SetupStatus).
+     */
+    suspend fun incrementCameraPermissionAsked() = increment(cameraPermissionAskedPref)
+
+    suspend fun incrementMicrophonePermissionAsked() = increment(microphonePermissionAskedPref)
+
+    suspend fun incrementNotificationPermissionAsked() = increment(notificationPermissionAskedPref)
+
+    suspend fun incrementLocalNetworkPermissionAsked() = increment(localNetworkPermissionAskedPref)
 }

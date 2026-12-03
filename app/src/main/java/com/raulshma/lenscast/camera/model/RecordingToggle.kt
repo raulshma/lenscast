@@ -51,12 +51,23 @@ object RecordingToggle {
  * The camera state's stickiness: the service's flow reports Idle whenever no
  * camera session is live (preview stopped, rebinding), but the screen must
  * not regress to Idle from a state it already reached — an incoming Idle is
- * dropped in favor of the current state, and every other state passes
- * through. The ViewModel's collector applies this instead of hand-rolling
- * the filter.
+ * dropped in favor of the current state.
+ *
+ * A service Error is dropped the same way while the screen waits for the
+ * camera permission: without it every service camera path fails its
+ * permission gate and publishes an Error (a stream that auto-starts at
+ * launch takes its keep-alive before the screen does), and that error is a
+ * consequence of the missing permission, not a camera failure — shown, it
+ * replaces the ask with a Retry that cannot succeed. RequestPermission stands
+ * as the last probe left it; only a probe that finds the grant moves past it.
+ * Every other state passes through. The ViewModel's collector applies this
+ * instead of hand-rolling the filter.
  */
-fun stickyCameraState(current: CameraState, incoming: CameraState): CameraState =
-    if (incoming is CameraState.Idle) current else incoming
+fun stickyCameraState(current: CameraState, incoming: CameraState): CameraState = when {
+    incoming is CameraState.Idle -> current
+    current is CameraState.RequestPermission && incoming is CameraState.Error -> current
+    else -> incoming
+}
 
 /**
  * The camera-init retry budget: at most [MAX_RETRIES] consecutive

@@ -108,13 +108,6 @@ class CameraViewModel(
     private val _hasAudioPermission = MutableStateFlow(false)
     override val hasAudioPermission: StateFlow<Boolean> = _hasAudioPermission.asStateFlow()
 
-    // The POST_NOTIFICATIONS ask-once budget: the verdict is
-    // NotificationPermissionPolicy's, this state only makes "asked before"
-    // survive recompositions and configuration changes with the screen's
-    // ViewModel (the old home was a process-global var in the screen).
-    private val _notificationPermissionAsked = MutableStateFlow(false)
-    override val notificationPermissionAsked: StateFlow<Boolean> = _notificationPermissionAsked.asStateFlow()
-
     private val _isFrontCamera = MutableStateFlow(false)
     val isFrontCamera: StateFlow<Boolean> = _isFrontCamera.asStateFlow()
 
@@ -323,13 +316,20 @@ class CameraViewModel(
         }
     }
 
-    override fun onPermissionResult(cameraGranted: Boolean, audioGranted: Boolean) {
-        _hasCameraPermission.value = cameraGranted
-        _hasAudioPermission.value = audioGranted
-        if (cameraGranted) {
-            initializeCamera()
-        } else {
+    /**
+     * The permission dialog returned, or the app resumed: the platform is
+     * re-probed — never the dialog's answer — and a camera grant that was
+     * missing a moment ago (a fresh allow, or one made in system Settings)
+     * starts the camera by itself. A resume that changes nothing is a
+     * no-op: a live camera is not re-initialized.
+     */
+    override fun onPermissionResult() {
+        val hadCamera = _hasCameraPermission.value
+        refreshPermissions()
+        if (!_hasCameraPermission.value) {
             _cameraState.value = CameraState.RequestPermission
+        } else if (!hadCamera || _cameraState.value is CameraState.RequestPermission) {
+            initializeCamera()
         }
     }
 
@@ -338,11 +338,6 @@ class CameraViewModel(
         if (granted && _streamStatus.value.isActive && streamAudioEnabled.value) {
             streamingManager.setStreamAudioEnabled(true)
         }
-    }
-
-    /** Consumes the notification ask-once budget (the screen marks on its first composition, before any verdict). */
-    override fun markNotificationPermissionAsked() {
-        _notificationPermissionAsked.value = true
     }
 
     private fun initializeCamera() {
