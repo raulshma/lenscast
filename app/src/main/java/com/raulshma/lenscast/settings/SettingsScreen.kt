@@ -634,6 +634,7 @@ fun SwitchSetting(
     onCheckedChange: (Boolean) -> Unit,
     description: String? = null,
     enabled: Boolean = true,
+    titleStyle: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.bodyMedium,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -643,7 +644,7 @@ fun SwitchSetting(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyMedium,
+                style = titleStyle,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             if (description != null) {

@@ -289,12 +289,18 @@ internal fun SetupStatusLine(
  * action button.
  */
 @Composable
-internal fun ResumeOnBootCard(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
+internal fun ResumeOnBootCard(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    @StringRes descriptionRes: Int = R.string.setup_resume_on_boot_description,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
+    titleStyle: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.bodyMedium,
+) {
     val scheme = MaterialTheme.colorScheme
     Card(
         modifier = Modifier.fillMaxWidth().testTag(RESUME_ON_BOOT_TAG),
         shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainer),
+        colors = CardDefaults.cardColors(containerColor = containerColor),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
     ) {
         Row(
@@ -319,9 +325,10 @@ internal fun ResumeOnBootCard(checked: Boolean, onCheckedChange: (Boolean) -> Un
             Column(modifier = Modifier.weight(1f)) {
                 SwitchSetting(
                     title = stringResource(R.string.settings_resume_on_boot),
-                    description = stringResource(R.string.setup_resume_on_boot_description),
+                    description = stringResource(descriptionRes),
                     checked = checked,
                     onCheckedChange = onCheckedChange,
+                    titleStyle = titleStyle,
                 )
             }
         }

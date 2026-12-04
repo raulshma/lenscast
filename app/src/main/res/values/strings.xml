@@ -1061,6 +1061,7 @@
     <string name="onboarding_required">Required</string>
     <string name="onboarding_step_counter">Step %1$d of %2$d</string>
     <string name="onboarding_highlights_title">What you can do</string>
+    <string name="onboarding_highlights_subtitle">Remote viewing, capture, and monitoring over Wi-Fi.</string>
     <string name="onboarding_welcome_title">Turn your phone into a camera station</string>
     <string name="onboarding_welcome_body">LensCast streams your camera\'s live view to any browser on your Wi-Fi, with pro controls, remote capture and alerts.</string>
     <string name="onboarding_how_title">How it works</string>
@@ -1069,13 +1070,13 @@
     <string name="onboarding_how_control">You watch live, adjust the camera, record and capture from anywhere in range.</string>
     <string name="onboarding_privacy_note">Streams stay on your Wi-Fi unless you add an external destination.</string>
     <string name="onboarding_feature_stream_title">Stream to any browser</string>
-    <string name="onboarding_feature_stream_body">Low-latency live video and audio over Wi-Fi, plus RTSP, RTMP, WHIP and SRT when you need them.</string>
+    <string name="onboarding_feature_stream_body">Live Wi-Fi video &amp; audio, plus RTSP, RTMP, WHIP and SRT.</string>
     <string name="onboarding_feature_capture_title">Capture like a pro</string>
-    <string name="onboarding_feature_capture_body">Manual controls, RAW and JPEG photos, interval and scheduled capture, video recording and time-lapses.</string>
+    <string name="onboarding_feature_capture_body">Manual controls, RAW &amp; JPEG photos, recording and time-lapses.</string>
     <string name="onboarding_feature_monitor_title">Keep watch</string>
-    <string name="onboarding_feature_monitor_body">Motion and sound detection with alerts, schedules and automation rules, and a second phone as a live viewer.</string>
+    <string name="onboarding_feature_monitor_body">Motion and sound alerts, automation rules and viewer mode.</string>
     <string name="onboarding_feature_configure_title">Make it yours</string>
-    <string name="onboarding_feature_configure_body">Ports, passwords, HTTPS, stream targets and schedules — all in Settings, all under your control.</string>
+    <string name="onboarding_feature_configure_body">Passwords, HTTPS, custom ports and schedules in Settings.</string>
     <string name="onboarding_camera_title">Allow camera access</string>
     <string name="onboarding_camera_body">The viewfinder, photos, recordings and streams all come from this phone\'s camera.</string>
     <string name="onboarding_allow_camera">Allow camera</string>
@@ -1096,20 +1097,19 @@
     <string name="onboarding_continue_without_local_network">Continue without it</string>
     <string name="onboarding_optional_title">Optional features</string>
     <string name="onboarding_optional_body">Enable only what you plan to use. You can change any of these later in Settings.</string>
+    <string name="onboarding_resume_on_boot_body">Restart LensCast and resume active streams after a reboot.</string>
     <string name="setup_resume_on_boot_description">Start LensCast and its web interface in the background after a restart, and resume the streams that were running. Off: the app starts only when you open it.</string>
     <string name="onboarding_all_set_title">You\'re all set</string>
-    <string name="onboarding_all_set_tip_title">Quick start</string>
-    <string name="onboarding_all_set_body">To go live, tap the Wi-Fi button at the left of the camera screen\'s bottom row. Your dashboard address and a QR code are under the Connect button in the top bar.</string>
+    <string name="onboarding_all_set_body">Tap the Wi-Fi button on the camera screen to go live, or open Connect in the top bar for a QR code.</string>
     <string name="onboarding_dashboard_address_label">Your dashboard address</string>
     <string name="onboarding_copy_address">Copy address</string>
     <string name="onboarding_address_copied">Address copied</string>
     <string name="onboarding_dashboard_offline_note">Connect to Wi-Fi to get your local dashboard address. You can always view it under Connect in the top bar.</string>
-    <string name="onboarding_summary_title">Setup summary</string>
     <string name="onboarding_summary_required_ready">Core camera setup is ready.</string>
     <string name="onboarding_summary_camera_pending">Camera access is still needed before streaming or recording.</string>
     <string name="onboarding_summary_optional_count" tools:ignore="PluralsCandidate">%1$d of %2$d optional features enabled</string>
     <string name="onboarding_dashboard_security_note">Anyone on this network can open the dashboard. To limit access, add a password or API token under Settings › Security.</string>
-    <string name="onboarding_optional_later">Optional steps — notifications, microphone and background streaming — wait on the camera screen and in Settings.</string>
+    <string name="onboarding_optional_later">You can adjust permissions and settings anytime in Settings.</string>
     <string name="onboarding_start">Start using LensCast</string>
 
     <!-- ── Setup & permissions: the checklist screen, its rows, and the Finish-setup card ── -->

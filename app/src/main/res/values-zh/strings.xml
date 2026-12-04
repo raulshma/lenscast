@@ -1043,6 +1043,7 @@
     <string name="onboarding_required">必需</string>
     <string name="onboarding_step_counter">第 %1$d 步，共 %2$d 步</string>
     <string name="onboarding_highlights_title">你能做什么</string>
+    <string name="onboarding_highlights_subtitle">通过 Wi-Fi 实现远程观看、拍摄与监控。</string>
     <string name="onboarding_welcome_title">把手机变成摄像机工作站</string>
     <string name="onboarding_welcome_body">LensCast 可将相机的实时画面直播到同一 Wi-Fi 下的任意浏览器，并具备专业控制、远程拍摄和提醒功能。</string>
     <string name="onboarding_how_title">工作原理</string>
@@ -1051,13 +1052,13 @@
     <string name="onboarding_how_control">在信号覆盖范围内的任何地方，你都能观看直播、调整相机、录像和拍摄。</string>
     <string name="onboarding_privacy_note">除非你添加外部目标，否则直播只停留在你的 Wi-Fi 内。</string>
     <string name="onboarding_feature_stream_title">直播到任意浏览器</string>
-    <string name="onboarding_feature_stream_body">通过 Wi-Fi 传输低延迟的实时视频和音频，另有 RTSP、RTMP、WHIP 和 SRT 供按需使用。</string>
+    <string name="onboarding_feature_stream_body">Wi-Fi 实时音视频传输，以及 RTSP、RTMP、WHIP 和 SRT。</string>
     <string name="onboarding_feature_capture_title">专业级拍摄</string>
-    <string name="onboarding_feature_capture_body">手动控制、RAW 和 JPEG 照片、间隔拍摄和定时拍摄、视频录制和延时摄影。</string>
+    <string name="onboarding_feature_capture_body">手动控制、RAW 与 JPEG 照片、录像和延时摄影。</string>
     <string name="onboarding_feature_monitor_title">持续守护</string>
-    <string name="onboarding_feature_monitor_body">移动和声音检测，配合提醒、时间计划和自动化规则，还可用另一部手机作为实时查看器。</string>
+    <string name="onboarding_feature_monitor_body">移动与声音提醒、自动化规则和实时查看器模式。</string>
     <string name="onboarding_feature_configure_title">随心定制</string>
-    <string name="onboarding_feature_configure_body">端口、密码、HTTPS、直播目标和时间计划 — 全部在设置中，全部由你掌控。</string>
+    <string name="onboarding_feature_configure_body">在设置中管理密码、HTTPS、端口和时间计划。</string>
     <string name="onboarding_camera_title">允许使用相机</string>
     <string name="onboarding_camera_body">取景器、照片、录像和直播的画面都来自这台手机的相机。</string>
     <string name="onboarding_allow_camera">允许使用相机</string>
@@ -1078,20 +1079,19 @@
     <string name="onboarding_continue_without_local_network">暂不开启，继续</string>
     <string name="onboarding_optional_title">可选功能</string>
     <string name="onboarding_optional_body">仅开启你计划使用的功能。之后你随时可以在设置中更改这些选项。</string>
+    <string name="onboarding_resume_on_boot_body">设备重启后自动启动 LensCast 并恢复运行中的直播。</string>
     <string name="setup_resume_on_boot_description">设备重启后在后台启动 LensCast 及其网页界面，并恢复之前正在运行的直播。关闭时：只有在你打开应用时它才会启动。</string>
     <string name="onboarding_all_set_title">一切就绪</string>
-    <string name="onboarding_all_set_tip_title">快速开始</string>
-    <string name="onboarding_all_set_body">开始直播时，请点按相机界面底部一行左侧的 Wi-Fi 按钮。顶部栏的连接按钮下会显示你的仪表盘地址和二维码。</string>
+    <string name="onboarding_all_set_body">点按相机界面中的 Wi-Fi 按钮即可开播，或在顶部“连接”中查看二维码。</string>
     <string name="onboarding_dashboard_address_label">你的仪表盘地址</string>
     <string name="onboarding_copy_address">复制地址</string>
     <string name="onboarding_address_copied">已复制地址</string>
     <string name="onboarding_dashboard_offline_note">连接到 Wi-Fi 即可获取本地仪表盘地址。你随时可以在顶部栏的“连接”中查看。</string>
-    <string name="onboarding_summary_title">设置摘要</string>
     <string name="onboarding_summary_required_ready">核心相机设置已就绪。</string>
     <string name="onboarding_summary_camera_pending">在直播或录制之前，仍需授予相机权限。</string>
     <string name="onboarding_summary_optional_count">已开启 %1$d / %2$d 项可选功能</string>
     <string name="onboarding_dashboard_security_note">此网络中的任何人都能打开仪表盘。如需限制访问，请在设置 › 安全中添加密码或 API 令牌。</string>
-    <string name="onboarding_optional_later">可选步骤 — 通知、麦克风和后台直播 — 可在相机界面和设置中完成。</string>
+    <string name="onboarding_optional_later">你随时可以在设置中调整权限与各项配置。</string>
     <string name="onboarding_start">开始使用 LensCast</string>
 
     <!-- ── 初始设置与权限：核对清单、各条目以及“完成初始设置”卡片 ── -->

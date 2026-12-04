@@ -1,11 +1,12 @@
 package com.raulshma.lenscast.onboarding
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,10 +29,11 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Wifi
-import androidx.compose.material.icons.filled.WifiTethering
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -66,20 +68,16 @@ internal fun WelcomePage(onNext: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     OnboardingPageScaffold(
         title = stringResource(R.string.onboarding_welcome_title),
-        hero = { HeroIcon(Icons.Default.PhotoCamera) },
+        subtitle = stringResource(R.string.onboarding_welcome_body),
+        emblem = { StepEmblem(Icons.Default.PhotoCamera) },
         primaryButton = {
             WideButton(stringResource(R.string.onboarding_get_started), onNext)
         },
     ) {
-        Text(
-            text = stringResource(R.string.onboarding_welcome_body),
-            style = MaterialTheme.typography.bodyLarge,
-            color = scheme.onSurfaceVariant,
-        )
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.large,
-            colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainer),
+            colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainerLow),
             elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         ) {
             Column(
@@ -88,18 +86,31 @@ internal fun WelcomePage(onNext: () -> Unit) {
             ) {
                 Text(
                     text = stringResource(R.string.onboarding_how_title),
-                    style = MaterialTheme.typography.titleMediumEmphasized,
-                    color = scheme.onSurface,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = scheme.onSurfaceVariant,
                 )
                 HowStep(1, stringResource(R.string.onboarding_how_server))
                 HowStep(2, stringResource(R.string.onboarding_how_browser))
                 HowStep(3, stringResource(R.string.onboarding_how_control))
             }
         }
-        InfoCalloutCard(
-            icon = Icons.Default.Lock,
-            text = stringResource(R.string.onboarding_privacy_note),
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Default.Lock,
+                contentDescription = null,
+                tint = scheme.primary,
+                modifier = Modifier.size(16.dp),
+            )
+            Text(
+                text = stringResource(R.string.onboarding_privacy_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
@@ -121,31 +132,38 @@ internal fun HighlightsPage(onNext: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     OnboardingPageScaffold(
         title = stringResource(R.string.onboarding_highlights_title),
+        subtitle = stringResource(R.string.onboarding_highlights_subtitle),
         primaryButton = {
             WideButton(stringResource(R.string.onboarding_continue), onNext)
         },
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            HighlightCard.entries.forEach { card ->
-                val (iconBg, iconTint) = when {
-                    card.useSecondaryTone -> scheme.secondaryContainer to scheme.onSecondaryContainer
-                    card.useTertiaryTone -> scheme.tertiaryContainer to scheme.onTertiaryContainer
-                    else -> scheme.primaryContainer to scheme.onPrimaryContainer
-                }
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.large,
-                    colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainer),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-                ) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.large,
+            colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainerLow),
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                HighlightCard.entries.forEachIndexed { index, card ->
+                    if (index > 0) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(start = 70.dp, end = 16.dp),
+                            color = scheme.outlineVariant.copy(alpha = 0.45f),
+                        )
+                    }
+                    val (iconBg, iconTint) = when {
+                        card.useSecondaryTone -> scheme.secondaryContainer to scheme.onSecondaryContainer
+                        card.useTertiaryTone -> scheme.tertiaryContainer to scheme.onTertiaryContainer
+                        else -> scheme.primaryContainer to scheme.onPrimaryContainer
+                    }
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(14.dp),
-                        verticalAlignment = Alignment.Top,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         Surface(
-                            modifier = Modifier.size(44.dp),
-                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.size(40.dp),
+                            shape = RoundedCornerShape(12.dp),
                             color = iconBg,
                             contentColor = iconTint,
                         ) {
@@ -153,7 +171,7 @@ internal fun HighlightsPage(onNext: () -> Unit) {
                                 Icon(
                                     imageVector = card.icon,
                                     contentDescription = null,
-                                    modifier = Modifier.size(22.dp),
+                                    modifier = Modifier.size(20.dp),
                                 )
                             }
                         }
@@ -163,12 +181,12 @@ internal fun HighlightsPage(onNext: () -> Unit) {
                         ) {
                             Text(
                                 text = stringResource(card.titleRes),
-                                style = MaterialTheme.typography.titleMediumEmphasized,
+                                style = MaterialTheme.typography.titleSmall,
                                 color = scheme.onSurface,
                             )
                             Text(
                                 text = stringResource(card.bodyRes),
-                                style = MaterialTheme.typography.bodyMedium,
+                                style = MaterialTheme.typography.bodySmall,
                                 color = scheme.onSurfaceVariant,
                             )
                         }
@@ -191,6 +209,7 @@ internal fun CameraPage(
     cameraPreview: CameraPreviewSlot,
     onSwitchCamera: (() -> Unit)? = null,
 ) {
+    val scheme = MaterialTheme.colorScheme
     val verdict = items?.firstOrNull { it.access == SetupAccess.CAMERA }?.verdict ?: SetupVerdict.NOT_ASKED
     val deniedText = when (verdict) {
         SetupVerdict.DENIED -> stringResource(R.string.onboarding_camera_denied)
@@ -199,12 +218,8 @@ internal fun CameraPage(
     }
     OnboardingPageScaffold(
         title = stringResource(R.string.onboarding_camera_title),
+        subtitle = stringResource(R.string.onboarding_camera_body),
         badge = { RequiredBadge() },
-        hero = if (validation == CameraValidation.Idle) {
-            { HeroIcon(Icons.Default.PhotoCamera) }
-        } else {
-            null
-        },
         primaryButton = {
             when (validation) {
                 CameraValidation.Idle -> AskButton(verdict, stringResource(R.string.onboarding_allow_camera), onAllow, onOpenSettings)
@@ -222,7 +237,33 @@ internal fun CameraPage(
             }
         },
     ) {
-        if (validation != CameraValidation.Idle) {
+        // Anchored 16:9 stage: swapping from the idle placeholder into the live
+        // viewfinder keeps the title and buttons in place without a jump.
+        if (validation == CameraValidation.Idle) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f),
+                shape = RoundedCornerShape(20.dp),
+                color = scheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, scheme.outlineVariant.copy(alpha = 0.6f)),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Surface(
+                        modifier = Modifier.size(56.dp),
+                        shape = CircleShape,
+                        color = scheme.primaryContainer,
+                        contentColor = scheme.onPrimaryContainer,
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.PhotoCamera,
+                                contentDescription = null,
+                                modifier = Modifier.size(26.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -294,15 +335,13 @@ internal fun CameraPage(
                     else -> Unit
                 }
             }
-            CameraValidationLine(validation)
         }
-        Text(
-            text = stringResource(R.string.onboarding_camera_body),
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        deniedText?.let {
-            SetupStatusLine(text = it, icon = Icons.Default.ErrorOutline, tint = MaterialTheme.colorScheme.error)
+        if (validation != CameraValidation.Idle) {
+            CameraValidationLine(validation)
+        } else {
+            deniedText?.let {
+                SetupStatusLine(text = it, icon = Icons.Default.ErrorOutline, tint = scheme.error)
+            }
         }
     }
 }
@@ -338,8 +377,9 @@ internal fun LocalNetworkPage(
     val scheme = MaterialTheme.colorScheme
     OnboardingPageScaffold(
         title = stringResource(R.string.onboarding_local_network_title),
+        subtitle = stringResource(R.string.onboarding_local_network_body),
         badge = { RequiredBadge() },
-        hero = { HeroIcon(Icons.Default.Wifi) },
+        emblem = { StepEmblem(Icons.Default.Wifi) },
         primaryButton = {
             if (granted) {
                 WideButton(stringResource(R.string.onboarding_continue), onNext)
@@ -353,11 +393,6 @@ internal fun LocalNetworkPage(
             }
         },
     ) {
-        Text(
-            text = stringResource(R.string.onboarding_local_network_body),
-            style = MaterialTheme.typography.bodyLarge,
-            color = scheme.onSurfaceVariant,
-        )
         when (verdict) {
             SetupVerdict.GRANTED ->
                 SetupStatusLine(stringResource(R.string.onboarding_local_network_ready), Icons.Default.CheckCircle, scheme.primary)
@@ -378,30 +413,139 @@ internal fun OptionalPermissionsPage(
     onResumeStreamsOnBootChange: (Boolean) -> Unit,
     onNext: () -> Unit,
 ) {
+    val scheme = MaterialTheme.colorScheme
     val optionalItems = items?.filterNot { it.required }.orEmpty()
     OnboardingPageScaffold(
         title = stringResource(R.string.onboarding_optional_title),
-        hero = {
-            HeroIcon(
-                icon = Icons.Default.Tune,
-                containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            )
-        },
+        subtitle = stringResource(R.string.onboarding_optional_body),
         primaryButton = {
             WideButton(stringResource(R.string.onboarding_continue), onNext)
         },
     ) {
-        Text(
-            text = stringResource(R.string.onboarding_optional_body),
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            optionalItems.forEach { item ->
-                SetupAccessCard(item = item, onAction = onSetupAction)
+        if (optionalItems.isNotEmpty()) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainerLow),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    optionalItems.forEachIndexed { index, item ->
+                        if (index > 0) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 70.dp, end = 16.dp),
+                                color = scheme.outlineVariant.copy(alpha = 0.45f),
+                            )
+                        }
+                        OptionalAccessRow(item = item, onAction = onSetupAction)
+                    }
+                }
             }
-            ResumeOnBootCard(checked = resumeStreamsOnBoot, onCheckedChange = onResumeStreamsOnBootChange)
+        }
+        ResumeOnBootCard(
+            checked = resumeStreamsOnBoot,
+            onCheckedChange = onResumeStreamsOnBootChange,
+            descriptionRes = R.string.onboarding_resume_on_boot_body,
+            containerColor = scheme.surfaceContainerLow,
+            titleStyle = MaterialTheme.typography.titleSmall,
+        )
+    }
+}
+
+/**
+ * Compact optional-access row for the onboarding tour: single-line action
+ * trailing beside the description, and an inline status hint only when the
+ * permission needs attention rather than stamping every untouched item.
+ */
+@Composable
+private fun OptionalAccessRow(
+    item: SetupItemState,
+    onAction: (SetupItemState) -> Unit,
+) {
+    val visual = item.access.visual()
+    val scheme = MaterialTheme.colorScheme
+    val (iconBg, iconTint) = when (item.verdict) {
+        SetupVerdict.GRANTED -> scheme.secondaryContainer to scheme.onSecondaryContainer
+        SetupVerdict.PERMANENTLY_DENIED, SetupVerdict.DISABLED -> scheme.errorContainer to scheme.onErrorContainer
+        else -> scheme.primaryContainer to scheme.onPrimaryContainer
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Surface(
+            modifier = Modifier.size(40.dp),
+            color = iconBg,
+            contentColor = iconTint,
+            shape = RoundedCornerShape(12.dp),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = visual.icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+        }
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = stringResource(visual.titleRes),
+                style = MaterialTheme.typography.titleSmall,
+                color = scheme.onSurface,
+            )
+            Text(
+                text = stringResource(visual.bodyRes),
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+            if (item.verdict == SetupVerdict.DENIED ||
+                item.verdict == SetupVerdict.PERMANENTLY_DENIED ||
+                item.verdict == SetupVerdict.DISABLED
+            ) {
+                Text(
+                    text = setupStatusLabel(item.verdict),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (item.verdict == SetupVerdict.DENIED) scheme.onSurfaceVariant else scheme.error,
+                )
+            }
+        }
+        if (item.verdict == SetupVerdict.GRANTED) {
+            Surface(
+                color = scheme.secondaryContainer,
+                contentColor = scheme.onSecondaryContainer,
+                shape = CircleShape,
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Check,
+                        contentDescription = null,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = setupStatusLabel(item.verdict),
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+            }
+        } else {
+            setupActionLabel(item.action)?.let { label ->
+                FilledTonalButton(
+                    onClick = { onAction(item) },
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                ) {
+                    Text(label)
+                }
+            }
         }
     }
 }
@@ -425,8 +569,9 @@ internal fun AllSetPage(
 
     OnboardingPageScaffold(
         title = stringResource(R.string.onboarding_all_set_title),
-        hero = {
-            HeroIcon(
+        subtitle = stringResource(R.string.onboarding_all_set_body),
+        emblem = {
+            StepEmblem(
                 icon = Icons.Default.CheckCircle,
                 containerColor = scheme.secondaryContainer,
                 contentColor = scheme.onSecondaryContainer,
@@ -436,45 +581,13 @@ internal fun AllSetPage(
             WideButton(stringResource(R.string.onboarding_start), onStart)
         },
     ) {
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = MaterialTheme.shapes.large,
-            colors = CardDefaults.cardColors(containerColor = scheme.surfaceContainer),
-            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(16.dp),
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Icon(
-                    imageVector = Icons.Default.WifiTethering,
-                    contentDescription = null,
-                    tint = scheme.primary,
-                    modifier = Modifier.size(22.dp),
-                )
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = stringResource(R.string.onboarding_all_set_tip_title),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = scheme.onSurface,
-                    )
-                    Text(
-                        text = stringResource(R.string.onboarding_all_set_body),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = scheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-
         if (dashboardUrl != null) {
             val clipLabel = stringResource(R.string.onboarding_dashboard_address_label)
             val copiedMsg = stringResource(R.string.onboarding_address_copied)
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 color = scheme.surfaceContainerHigh,
-                shape = RoundedCornerShape(16.dp),
+                shape = MaterialTheme.shapes.large,
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(start = 16.dp, top = 12.dp, end = 8.dp, bottom = 12.dp),
@@ -482,7 +595,7 @@ internal fun AllSetPage(
                 ) {
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
                             text = clipLabel,
@@ -528,46 +641,6 @@ internal fun AllSetPage(
             )
         }
 
-        items?.let { probed ->
-            val readiness = SetupPolicy.readiness(probed)
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = scheme.surfaceContainer,
-                shape = RoundedCornerShape(16.dp),
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.onboarding_summary_title),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = scheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = if (readiness.allRequiredGranted) {
-                            stringResource(R.string.onboarding_summary_required_ready)
-                        } else {
-                            stringResource(R.string.onboarding_summary_camera_pending)
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (readiness.allRequiredGranted) scheme.onSurface else scheme.error,
-                    )
-                    if (readiness.optionalTotal > 0) {
-                        Text(
-                            text = stringResource(
-                                R.string.onboarding_summary_optional_count,
-                                readiness.optionalGranted,
-                                readiness.optionalTotal,
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = scheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-        }
-
         if (dashboardUnprotected) {
             InfoCalloutCard(
                 icon = Icons.Default.Security,
@@ -577,6 +650,53 @@ internal fun AllSetPage(
                 containerColor = scheme.tertiaryContainer,
                 iconTint = scheme.onTertiaryContainer,
             )
+        }
+
+        items?.let { probed ->
+            val readiness = SetupPolicy.readiness(probed)
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                color = scheme.surfaceContainerLow,
+                shape = MaterialTheme.shapes.medium,
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Icon(
+                        imageVector = if (readiness.allRequiredGranted) Icons.Default.CheckCircle else Icons.Default.ErrorOutline,
+                        contentDescription = null,
+                        tint = if (readiness.allRequiredGranted) scheme.primary else scheme.error,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = if (readiness.allRequiredGranted) {
+                                stringResource(R.string.onboarding_summary_required_ready)
+                            } else {
+                                stringResource(R.string.onboarding_summary_camera_pending)
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = if (readiness.allRequiredGranted) scheme.onSurface else scheme.error,
+                        )
+                        if (readiness.optionalTotal > 0) {
+                            Text(
+                                text = stringResource(
+                                    R.string.onboarding_summary_optional_count,
+                                    readiness.optionalGranted,
+                                    readiness.optionalTotal,
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         Text(

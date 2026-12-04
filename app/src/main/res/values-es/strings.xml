@@ -1048,6 +1048,7 @@
     <string name="onboarding_required">Obligatorio</string>
     <string name="onboarding_step_counter">Paso %1$d de %2$d</string>
     <string name="onboarding_highlights_title">Lo que puedes hacer</string>
+    <string name="onboarding_highlights_subtitle">Visualización remota, captura y vigilancia por Wi-Fi.</string>
     <string name="onboarding_welcome_title">Convierte tu teléfono en una estación de cámara</string>
     <string name="onboarding_welcome_body">LensCast transmite la vista en vivo de tu cámara a cualquier navegador de tu red Wi-Fi, con controles profesionales, captura remota y alertas.</string>
     <string name="onboarding_how_title">Cómo funciona</string>
@@ -1056,13 +1057,13 @@
     <string name="onboarding_how_control">Ves la imagen en vivo, ajustas la cámara, grabas y capturas desde cualquier punto del alcance.</string>
     <string name="onboarding_privacy_note">Las transmisiones se quedan en tu red Wi-Fi a menos que añadas un destino externo.</string>
     <string name="onboarding_feature_stream_title">Transmite a cualquier navegador</string>
-    <string name="onboarding_feature_stream_body">Video y audio en vivo con baja latencia por Wi-Fi, más RTSP, RTMP, WHIP y SRT cuando los necesites.</string>
+    <string name="onboarding_feature_stream_body">Video y audio en vivo por Wi-Fi, además de RTSP, RTMP, WHIP y SRT.</string>
     <string name="onboarding_feature_capture_title">Captura como un profesional</string>
-    <string name="onboarding_feature_capture_body">Controles manuales, fotos RAW y JPEG, captura por intervalos y programada, grabación de video y timelapses.</string>
+    <string name="onboarding_feature_capture_body">Controles manuales, fotos RAW y JPEG, grabación y timelapses.</string>
     <string name="onboarding_feature_monitor_title">Mantente atento</string>
-    <string name="onboarding_feature_monitor_body">Detección de movimiento y sonido con alertas, horarios y reglas de automatización, y un segundo teléfono como visor en vivo.</string>
+    <string name="onboarding_feature_monitor_body">Alertas de movimiento y sonido, reglas y modo visor.</string>
     <string name="onboarding_feature_configure_title">Hazlo tuyo</string>
-    <string name="onboarding_feature_configure_body">Puertos, contraseñas, HTTPS, destinos de transmisión y horarios: todo en Ajustes, todo bajo tu control.</string>
+    <string name="onboarding_feature_configure_body">Contraseñas, HTTPS, puertos y horarios en Ajustes.</string>
     <string name="onboarding_camera_title">Permitir acceso a la cámara</string>
     <string name="onboarding_camera_body">El visor, las fotos, las grabaciones y las transmisiones salen de la cámara de este teléfono.</string>
     <string name="onboarding_allow_camera">Permitir cámara</string>
@@ -1083,20 +1084,19 @@
     <string name="onboarding_continue_without_local_network">Continuar sin él</string>
     <string name="onboarding_optional_title">Funciones opcionales</string>
     <string name="onboarding_optional_body">Activa solo lo que planees usar. Puedes cambiar cualquiera de estas opciones más tarde en Ajustes.</string>
+    <string name="onboarding_resume_on_boot_body">Reinicia LensCast y reanuda las transmisiones activas tras reiniciar.</string>
     <string name="setup_resume_on_boot_description">Inicia LensCast y su interfaz web en segundo plano tras un reinicio y reanuda las transmisiones que estaban activas. Desactivado: la app solo se inicia cuando la abres.</string>
     <string name="onboarding_all_set_title">Todo listo</string>
-    <string name="onboarding_all_set_tip_title">Inicio rápido</string>
-    <string name="onboarding_all_set_body">Para emitir en vivo, toca el botón de Wi-Fi a la izquierda de la fila inferior de la pantalla de la cámara. Tu dirección de interfaz web y un código QR están bajo el botón Conectar, en la barra superior.</string>
+    <string name="onboarding_all_set_body">Toca el botón de Wi-Fi en la pantalla de la cámara para emitir, o abre Conectar arriba para ver el código QR.</string>
     <string name="onboarding_dashboard_address_label">Tu dirección de interfaz web</string>
     <string name="onboarding_copy_address">Copiar dirección</string>
     <string name="onboarding_address_copied">Dirección copiada</string>
     <string name="onboarding_dashboard_offline_note">Conéctate al Wi-Fi para obtener tu dirección local. Siempre podrás consultarla en Conectar en la barra superior.</string>
-    <string name="onboarding_summary_title">Resumen de configuración</string>
     <string name="onboarding_summary_required_ready">La configuración principal de la cámara está lista.</string>
     <string name="onboarding_summary_camera_pending">Aún se necesita acceso a la cámara antes de transmitir o grabar.</string>
     <string name="onboarding_summary_optional_count">%1$d de %2$d funciones opcionales activadas</string>
     <string name="onboarding_dashboard_security_note">Cualquiera en esta red puede abrir la interfaz web. Para limitar el acceso, añade una contraseña o un Token de API en Ajustes › Seguridad.</string>
-    <string name="onboarding_optional_later">Los pasos opcionales — notificaciones, micrófono y transmisión en segundo plano — te esperan en la pantalla de la cámara y en Ajustes.</string>
+    <string name="onboarding_optional_later">Puedes ajustar permisos y opciones cuando quieras en Ajustes.</string>
     <string name="onboarding_start">Empezar a usar LensCast</string>
 
     <!-- ── Configuración y permisos: la lista de comprobación, sus filas y la tarjeta “Termina la configuración” ── -->

@@ -213,10 +213,11 @@ class OnboardingScreenTest {
     }
 
     @Test
-    fun `the highlights page shows all four capability cards and continues`() {
+    fun `the highlights page shows all four capability rows and continues`() {
         val recorder = Recorder()
         showGuide(GuideState(highlights), recorder)
 
+        composeRule.onNodeWithText("Remote viewing, capture, and monitoring over Wi-Fi.").assertExists()
         highlightTitles.forEach { composeRule.onNodeWithText(it).assertExists() }
         composeRule.onNodeWithText("Continue").assertIsDisplayed()
 
@@ -463,16 +464,33 @@ class OnboardingScreenTest {
         showGuide(GuideState(optional), recorder, itemsWith(today, SetupAccess.CAMERA, SetupVerdict.GRANTED))
 
         composeRule.onNodeWithText("Resume Streams on Boot").assertExists()
-        // A plain preference, not a setup access: its card adds no verdict
-        // chip and no action button — the three chips and three Allow
-        // buttons are the accesses' alone.
-        composeRule.onAllNodesWithText("Not set up").assertCountEquals(3)
+        // Untouched optional accesses omit redundant "Not set up" chips and
+        // let the Allow button speak for itself; the switch adds none either.
+        composeRule.onAllNodesWithText("Not set up").assertCountEquals(0)
         composeRule.onAllNodesWithText("Allow").assertCountEquals(3)
 
         composeRule.onNode(isToggleable() and hasAnyAncestor(hasTestTag(RESUME_ON_BOOT_TAG)))
             .assertIsOff()
             .performClick()
         assertEquals(listOf(true), recorder.resumeOnBoot)
+    }
+
+    @Test
+    fun `the optional page surfaces granted badges and inline remediation hints by verdict`() {
+        val mixedItems = SetupPolicy.items(today, SetupProbeSnapshot(), SetupAskedFlags()).map { item ->
+            when (item.access) {
+                SetupAccess.NOTIFICATIONS -> item.copy(verdict = SetupVerdict.GRANTED)
+                SetupAccess.MICROPHONE -> item.copy(verdict = SetupVerdict.DENIED)
+                SetupAccess.BATTERY_OPTIMIZATION -> item.copy(verdict = SetupVerdict.NOT_ASKED)
+                else -> item
+            }
+        }
+        showGuide(GuideState(optional), items = mixedItems)
+
+        composeRule.onAllNodesWithText("Allowed").assertCountEquals(1)
+        composeRule.onNodeWithText("Declined").assertExists()
+        composeRule.onNodeWithText("Try again").assertExists()
+        composeRule.onAllNodesWithText("Allow").assertCountEquals(1)
     }
 
     @Test
@@ -520,9 +538,9 @@ class OnboardingScreenTest {
         val recorder = Recorder()
         showGuide(GuideState(allSet), recorder)
 
-        composeRule.onNodeWithText("To go live, tap the Wi-Fi button at the left of the camera screen's bottom row. Your dashboard address and a QR code are under the Connect button in the top bar.")
+        composeRule.onNodeWithText("Tap the Wi-Fi button on the camera screen to go live, or open Connect in the top bar for a QR code.")
             .assertExists()
-        composeRule.onNodeWithText("Optional steps — notifications, microphone and background streaming — wait on the camera screen and in Settings.")
+        composeRule.onNodeWithText("You can adjust permissions and settings anytime in Settings.")
             .performScrollTo()
             .assertExists()
 

@@ -3653,15 +3653,17 @@ answer is never the verdict: each launcher result and every ON_RESUME
 re-probes, so a grant made in system Settings after a permanent denial starts
 the camera validation by itself. An ask page offers exactly the one action
 its verdict still allows (Allow, Try again, or Open settings) beside its exit.
-The optional page reuses `SetupAccessCard` and `runSetupItemAction` so
-Notifications, Microphone, and Background streaming can be enabled in place
-or skipped freely. Under those cards it carries the resume-on-boot switch
-(`ResumeOnBootCard`: the Settings row's `SwitchSetting` in the access cards'
-chrome, the store's `resumeStreamsOnBoot` through the ViewModel) — a plain
-preference, not a `SetupAccess`: nothing to probe, no verdict chip, no ask
-count, and it stays out of the readiness counts; `SettingsApplier`'s boot
-receiver gate collector folds the write into the component state exactly as
-a toggle from Settings would.
+The optional page groups Notifications, Microphone, and Background streaming inside
+one card via `OptionalAccessRow` and `runSetupItemAction` (showing an Allowed
+badge once granted and inline status hints only when an item needs attention) so
+they can be enabled in place or skipped freely. Under that card it carries the
+resume-on-boot switch (`ResumeOnBootCard` with concise onboarding copy: the
+Settings row's `SwitchSetting` in the access cards' chrome, the store's
+`resumeStreamsOnBoot` through the ViewModel) — a plain preference, not a
+`SetupAccess`: nothing to probe, no verdict chip, no ask count, and it stays
+out of the readiness counts; `SettingsApplier`'s boot receiver gate collector
+folds the write into the component state exactly as a toggle from Settings
+would.
 
 The camera page validates the grant with a real preview: the page's
 preview slot is bound for exactly as long as it is composed (a

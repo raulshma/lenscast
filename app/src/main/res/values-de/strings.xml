@@ -1048,6 +1048,7 @@
     <string name="onboarding_required">Erforderlich</string>
     <string name="onboarding_step_counter">Schritt %1$d von %2$d</string>
     <string name="onboarding_highlights_title">Was Sie damit tun können</string>
+    <string name="onboarding_highlights_subtitle">Fernansicht, Aufnahme und Überwachung über WLAN.</string>
     <string name="onboarding_welcome_title">Machen Sie aus Ihrem Smartphone eine Kamerastation</string>
     <string name="onboarding_welcome_body">LensCast streamt die Live-Ansicht Ihrer Kamera in jeden Browser in Ihrem WLAN — mit Profi-Steuerung, Fernauslösung und Warnungen.</string>
     <string name="onboarding_how_title">So funktioniert es</string>
@@ -1056,13 +1057,13 @@
     <string name="onboarding_how_control">Sie sehen live mit, stellen die Kamera ein, nehmen auf und lösen aus — von überall in Reichweite.</string>
     <string name="onboarding_privacy_note">Streams bleiben in Ihrem WLAN, sofern Sie kein externes Ziel hinzufügen.</string>
     <string name="onboarding_feature_stream_title">Streaming in jeden Browser</string>
-    <string name="onboarding_feature_stream_body">Live-Video und -Audio mit geringer Latenz über WLAN — dazu RTSP, RTMP, WHIP und SRT, wenn Sie sie brauchen.</string>
+    <string name="onboarding_feature_stream_body">Live-Video &amp; -Audio im WLAN sowie RTSP, RTMP, WHIP und SRT.</string>
     <string name="onboarding_feature_capture_title">Aufnahmen wie ein Profi</string>
-    <string name="onboarding_feature_capture_body">Manuelle Steuerung, RAW- und JPEG-Fotos, Intervall- und geplante Aufnahmen, Videoaufnahmen und Zeitraffer.</string>
+    <string name="onboarding_feature_capture_body">Manuelle Steuerung, RAW- &amp; JPEG-Fotos, Video und Zeitraffer.</string>
     <string name="onboarding_feature_monitor_title">Im Blick behalten</string>
-    <string name="onboarding_feature_monitor_body">Bewegungs- und Geräuscherkennung mit Warnungen, Zeitplänen und Automatisierungsregeln — und ein zweites Smartphone als Live-Betrachter.</string>
+    <string name="onboarding_feature_monitor_body">Bewegungs- &amp; Geräuschwarnungen, Regeln und Viewer-Modus.</string>
     <string name="onboarding_feature_configure_title">Richten Sie es sich ein</string>
-    <string name="onboarding_feature_configure_body">Ports, Passwörter, HTTPS, Stream-Ziele und Zeitpläne — alles in den Einstellungen, alles unter Ihrer Kontrolle.</string>
+    <string name="onboarding_feature_configure_body">Passwörter, HTTPS, Ports und Zeitpläne in den Einstellungen.</string>
     <string name="onboarding_camera_title">Kamerazugriff erlauben</string>
     <string name="onboarding_camera_body">Sucher, Fotos, Aufnahmen und Streams stammen alle von der Kamera dieses Smartphones.</string>
     <string name="onboarding_allow_camera">Kamera erlauben</string>
@@ -1083,20 +1084,19 @@
     <string name="onboarding_continue_without_local_network">Ohne fortfahren</string>
     <string name="onboarding_optional_title">Optionale Funktionen</string>
     <string name="onboarding_optional_body">Aktivieren Sie nur, was Sie nutzen möchten. Sie können dies jederzeit in den Einstellungen ändern.</string>
+    <string name="onboarding_resume_on_boot_body">LensCast nach einem Neustart starten und aktive Streams fortsetzen.</string>
     <string name="setup_resume_on_boot_description">Startet LensCast und seine Weboberfläche im Hintergrund nach einem Neustart und setzt die zuvor laufenden Streams fort. Aus: Die App wird nur gestartet, wenn Sie sie öffnen.</string>
     <string name="onboarding_all_set_title">Alles ist eingerichtet</string>
-    <string name="onboarding_all_set_tip_title">Schnellstart</string>
-    <string name="onboarding_all_set_body">Zum Live-Streaming tippen Sie auf die WLAN-Schaltfläche links in der unteren Reihe des Kamerabildschirms. Ihre Dashboard-Adresse und einen QR-Code finden Sie unter der Connect-Schaltfläche in der oberen Leiste.</string>
+    <string name="onboarding_all_set_body">Tippen Sie auf die WLAN-Schaltfläche auf dem Kamerabildschirm, um live zu gehen, oder öffnen Sie „Connect“ oben für den QR-Code.</string>
     <string name="onboarding_dashboard_address_label">Ihre Dashboard-Adresse</string>
     <string name="onboarding_copy_address">Adresse kopieren</string>
     <string name="onboarding_address_copied">Adresse kopiert</string>
     <string name="onboarding_dashboard_offline_note">Verbinden Sie sich mit dem WLAN, um Ihre lokale Dashboard-Adresse zu erhalten. Sie finden sie jederzeit oben unter „Connect“.</string>
-    <string name="onboarding_summary_title">Einrichtungsübersicht</string>
     <string name="onboarding_summary_required_ready">Die grundlegende Kamera-Einrichtung ist bereit.</string>
     <string name="onboarding_summary_camera_pending">Kamerazugriff wird noch benötigt, bevor gestreamt oder aufgenommen werden kann.</string>
     <string name="onboarding_summary_optional_count">%1$d von %2$d optionalen Funktionen aktiviert</string>
     <string name="onboarding_dashboard_security_note">Jeder in diesem Netzwerk kann das Dashboard öffnen. Um den Zugang einzuschränken, hinterlegen Sie unter Einstellungen › Sicherheit ein Passwort oder ein API-Token.</string>
-    <string name="onboarding_optional_later">Optionale Schritte — Benachrichtigungen, Mikrofon und Streaming im Hintergrund — warten auf dem Kamerabildschirm und in den Einstellungen.</string>
+    <string name="onboarding_optional_later">Berechtigungen und Einstellungen lassen sich jederzeit in den Einstellungen ändern.</string>
     <string name="onboarding_start">LensCast verwenden</string>
 
     <!-- ── Setup und Berechtigungen: die Checkliste mit ihren Einträgen und die Karte „Setup abschließen“ ── -->
