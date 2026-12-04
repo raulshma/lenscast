@@ -16,26 +16,29 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithContentDescription
-import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performTouchInput
-import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.performScrollTo
 import com.raulshma.lenscast.ui.FakeActivityResultRegistry
 import com.raulshma.lenscast.ui.registerHarnessActivity
 import com.raulshma.lenscast.ui.theme.LensCastTheme
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Rule
-import org.junit.rules.RuleChain
 import org.junit.Test
+import org.junit.rules.RuleChain
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -56,7 +59,7 @@ import org.robolectric.annotation.GraphicsMode
  * re-renders the page off the probes, never off the button that was tapped.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [34], qualifiers = "w411dp-h1200dp")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class OnboardingScreenTest {
 
@@ -82,7 +85,10 @@ class OnboardingScreenTest {
         var allowCamera = 0
         var allowLocalNetwork = 0
         var retryCamera = 0
+        var switchCamera = 0
         var openSettings = 0
+        val setupActions = mutableListOf<SetupItemState>()
+        val resumeOnBoot = mutableListOf<Boolean>()
 
         /** The retry keys the preview slot was composed with, in order. */
         val previewKeys = mutableListOf<Any?>()
@@ -93,10 +99,11 @@ class OnboardingScreenTest {
     private val todayPages = CameraValidationPolicy.pages(today)
     private val enforcedPages = CameraValidationPolicy.pages(enforced)
 
-    private val welcome = 0
-    private val highlights = 1
-    private val camera = 2
-    private val localNetwork = 3
+    private val welcome = todayPages.indexOf(OnboardingPage.WELCOME)
+    private val highlights = todayPages.indexOf(OnboardingPage.HIGHLIGHTS)
+    private val camera = todayPages.indexOf(OnboardingPage.CAMERA)
+    private val optional = todayPages.indexOf(OnboardingPage.OPTIONAL)
+    private val localNetwork = enforcedPages.indexOf(OnboardingPage.LOCAL_NETWORK)
     private val allSet = todayPages.lastIndex
 
     private val highlightTitles = listOf("Stream to any browser", "Capture like a pro", "Keep watch", "Make it yours")
@@ -113,6 +120,8 @@ class OnboardingScreenTest {
         pages: List<OnboardingPage> = todayPages,
         dashboardUrl: String? = null,
         dashboardUnprotected: Boolean = false,
+        withSwitchCamera: Boolean = true,
+        resumeStreamsOnBoot: Boolean = false,
     ) {
         composeRule.setContent {
             LensCastTheme {
@@ -123,6 +132,7 @@ class OnboardingScreenTest {
                     cameraValidation = state.validation,
                     dashboardUrl = dashboardUrl,
                     dashboardUnprotected = dashboardUnprotected,
+                    resumeStreamsOnBoot = resumeStreamsOnBoot,
                     onNext = { recorder.next++ },
                     onBack = { recorder.back++ },
                     onSkip = { recorder.skip++ },
@@ -130,6 +140,9 @@ class OnboardingScreenTest {
                     onAllowLocalNetwork = { recorder.allowLocalNetwork++ },
                     onRetryCamera = { recorder.retryCamera++ },
                     onOpenSettings = { recorder.openSettings++ },
+                    onSwitchCamera = if (withSwitchCamera) { { recorder.switchCamera++ } } else null,
+                    onSetupAction = { recorder.setupActions += it },
+                    onResumeStreamsOnBootChange = { recorder.resumeOnBoot += it },
                     cameraRetryKey = state.retryKey,
                     cameraPreview = { retryKey ->
                         SideEffect { recorder.previewKeys += retryKey }
@@ -141,19 +154,25 @@ class OnboardingScreenTest {
     }
 
     @Test
-    fun `skip is on every page and finishes the guide`() {
+    fun `skip is on every page except the last, and finishes the guide`() {
         val state = GuideState(welcome)
         val recorder = Recorder()
         showGuide(state, recorder)
 
-        todayPages.indices.forEach { page ->
+        todayPages.dropLast(1).forEachIndexed { page, _ ->
             state.page = page
             composeRule.waitForIdle()
             composeRule.onNodeWithText("Skip").assertIsDisplayed()
             composeRule.onNodeWithText("Skip").performClick()
         }
 
-        assertEquals(todayPages.size, recorder.skip)
+        // The last page's exit is its Start button — a Skip beside it would
+        // offer the same action twice.
+        state.page = todayPages.lastIndex
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Skip").assertDoesNotExist()
+
+        assertEquals(todayPages.size - 1, recorder.skip)
     }
 
     @Test
@@ -175,7 +194,7 @@ class OnboardingScreenTest {
     @Test
     fun `the step counter reads the page out of the whole walk`() {
         showGuide(GuideState(camera))
-        composeRule.onNodeWithText("Step 3 of 4").assertIsDisplayed()
+        composeRule.onNodeWithText("Step 3 of 5").assertIsDisplayed()
     }
 
     @Test
@@ -194,27 +213,12 @@ class OnboardingScreenTest {
     }
 
     @Test
-    fun `the highlights page shows four cards, swipes through them, and the last one continues`() {
+    fun `the highlights page shows all four capability cards and continues`() {
         val recorder = Recorder()
         showGuide(GuideState(highlights), recorder)
 
-        composeRule.onNodeWithContentDescription("Highlight 1 of 4").assertExists()
         highlightTitles.forEach { composeRule.onNodeWithText(it).assertExists() }
-        composeRule.onNodeWithText("Next").assertIsDisplayed()
-
-        // The pager is the inner of the page's two scrollables.
-        val pager = composeRule.onAllNodes(hasScrollAction()).onLast()
-        repeat(highlightTitles.size - 1) { index ->
-            pager.performTouchInput { swipeLeft() }
-            composeRule.waitUntil(5_000) {
-                composeRule.onAllNodesWithContentDescription("Highlight ${index + 2} of 4")
-                    .fetchSemanticsNodes()
-                    .isNotEmpty()
-            }
-        }
-
         composeRule.onNodeWithText("Continue").assertIsDisplayed()
-        composeRule.onNodeWithText("Next").assertDoesNotExist()
 
         composeRule.onNodeWithText("Continue").performClick()
 
@@ -275,13 +279,17 @@ class OnboardingScreenTest {
     }
 
     @Test
-    fun `a validated camera shows the live view, offers Continue and drops the exit`() {
+    fun `a validated camera shows the live view, live badge, switch camera, Continue, and drops the exit`() {
         val recorder = Recorder()
         val state = GuideState(camera).apply { validation = CameraValidation.Open }
         showGuide(state, recorder, itemsWith(today, SetupAccess.CAMERA, SetupVerdict.GRANTED))
 
         composeRule.onNodeWithText("Camera ready — this is the live view.").assertExists()
+        composeRule.onNodeWithText("LIVE").assertIsDisplayed()
         composeRule.onNodeWithTag(PREVIEW_TAG).assertExists()
+
+        composeRule.onNodeWithContentDescription("Switch camera").performClick()
+        assertEquals(1, recorder.switchCamera)
 
         composeRule.onNodeWithText("Continue").performClick()
 
@@ -364,7 +372,7 @@ class OnboardingScreenTest {
         val recorder = Recorder()
         showGuide(state, recorder, itemsWith(enforced, SetupAccess.LOCAL_NETWORK, SetupVerdict.NOT_ASKED), pages = enforcedPages)
 
-        composeRule.onNodeWithText("Step 4 of 5").assertIsDisplayed()
+        composeRule.onNodeWithText("Step 4 of 6").assertIsDisplayed()
         composeRule.onNodeWithText("Allow local network access").assertExists()
         composeRule.onNodeWithText("Required").assertExists()
         composeRule.onNodeWithText("Continue without it").assertIsDisplayed()
@@ -429,22 +437,82 @@ class OnboardingScreenTest {
     }
 
     @Test
-    fun `the all-set page shows the address it has, and the security note only while the dashboard answers anyone`() {
-        showGuide(GuideState(allSet), dashboardUrl = "http://192.168.1.5:8080/")
+    fun `the optional permissions page shows optional items, dispatches actions, and continues freely`() {
+        val recorder = Recorder()
+        showGuide(
+            GuideState(optional),
+            recorder,
+            itemsWith(today, SetupAccess.CAMERA, SetupVerdict.GRANTED),
+        )
+
+        composeRule.onNodeWithText("Optional features").assertIsDisplayed()
+        composeRule.onNodeWithText("Notifications").assertExists()
+        composeRule.onNodeWithText("Microphone").assertExists()
+        composeRule.onNodeWithText("Background streaming").assertExists()
+
+        composeRule.onAllNodesWithText("Allow").onFirst().performClick()
+        assertEquals(listOf(SetupAccess.NOTIFICATIONS), recorder.setupActions.map { it.access })
+
+        composeRule.onNodeWithText("Continue").performClick()
+        assertEquals(1, recorder.next)
+    }
+
+    @Test
+    fun `the optional page carries the resume-on-boot switch, off by default and dispatching its change`() {
+        val recorder = Recorder()
+        showGuide(GuideState(optional), recorder, itemsWith(today, SetupAccess.CAMERA, SetupVerdict.GRANTED))
+
+        composeRule.onNodeWithText("Resume Streams on Boot").assertExists()
+        // A plain preference, not a setup access: its card adds no verdict
+        // chip and no action button — the three chips and three Allow
+        // buttons are the accesses' alone.
+        composeRule.onAllNodesWithText("Not set up").assertCountEquals(3)
+        composeRule.onAllNodesWithText("Allow").assertCountEquals(3)
+
+        composeRule.onNode(isToggleable() and hasAnyAncestor(hasTestTag(RESUME_ON_BOOT_TAG)))
+            .assertIsOff()
+            .performClick()
+        assertEquals(listOf(true), recorder.resumeOnBoot)
+    }
+
+    @Test
+    fun `the optional page reflects an enabled resume-on-boot switch`() {
+        showGuide(
+            GuideState(optional),
+            items = itemsWith(today, SetupAccess.CAMERA, SetupVerdict.GRANTED),
+            resumeStreamsOnBoot = true,
+        )
+
+        composeRule.onNode(isToggleable() and hasAnyAncestor(hasTestTag(RESUME_ON_BOOT_TAG))).assertIsOn()
+    }
+
+    @Test
+    fun `the all-set page shows the address and copy button, and the security note only while unprotected`() {
+        showGuide(
+            GuideState(allSet),
+            items = itemsWith(today, SetupAccess.CAMERA, SetupVerdict.GRANTED),
+            dashboardUrl = "http://192.168.1.5:8080/",
+        )
 
         composeRule.onNodeWithText("Your dashboard address").assertExists()
         composeRule.onNodeWithText("http://192.168.1.5:8080/").assertExists()
+        composeRule.onNodeWithContentDescription("Copy address").assertExists()
+        composeRule.onNodeWithText("Core camera setup is ready.").assertExists()
+        composeRule.onNodeWithText("0 of 3 optional features enabled").assertExists()
         composeRule.onNodeWithText("Anyone on this network can open the dashboard. To limit access, add a password or API token under Settings › Security.")
             .assertDoesNotExist()
     }
 
     @Test
-    fun `the all-set page warns while the dashboard answers anyone, and prints no address it does not have`() {
+    fun `the all-set page warns while the dashboard answers anyone, and shows offline note without an address`() {
         showGuide(GuideState(allSet), dashboardUnprotected = true)
 
         composeRule.onNodeWithText("Anyone on this network can open the dashboard. To limit access, add a password or API token under Settings › Security.")
+            .performScrollTo()
             .assertExists()
         composeRule.onNodeWithText("Your dashboard address").assertDoesNotExist()
+        composeRule.onNodeWithText("Connect to Wi-Fi to get your local dashboard address. You can always view it under Connect in the top bar.")
+            .assertExists()
     }
 
     @Test
@@ -455,6 +523,7 @@ class OnboardingScreenTest {
         composeRule.onNodeWithText("To go live, tap the Wi-Fi button at the left of the camera screen's bottom row. Your dashboard address and a QR code are under the Connect button in the top bar.")
             .assertExists()
         composeRule.onNodeWithText("Optional steps — notifications, microphone and background streaming — wait on the camera screen and in Settings.")
+            .performScrollTo()
             .assertExists()
 
         composeRule.onNodeWithText("Start using LensCast").performClick()
@@ -474,7 +543,7 @@ class OnboardingScreenTest {
 
         // Walk to the camera page: composing it launched nothing.
         composeRule.onNodeWithText("Get started").performClick()
-        composeRule.onNodeWithText("Next").performClick()
+        composeRule.onNodeWithText("Continue").performClick()
         composeRule.onNodeWithText("Allow camera").assertIsDisplayed()
         assertEquals(emptyList<String>(), registry.launched)
 
@@ -512,7 +581,7 @@ class OnboardingScreenTest {
         }
 
         composeRule.onNodeWithText("Get started").performClick()
-        composeRule.onNodeWithText("Next").performClick()
+        composeRule.onNodeWithText("Continue").performClick()
         composeRule.onNodeWithText("Allow camera").performClick()
         registry.answerLast(granted = true)
         composeRule.waitForIdle()
@@ -590,6 +659,7 @@ class OnboardingScreenTest {
             cameraValidation = validation,
             dashboardUrl = null,
             dashboardUnprotected = false,
+            resumeStreamsOnBoot = false,
             onNext = { page++ },
             onBack = { page-- },
             onSkip = {},

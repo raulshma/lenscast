@@ -3603,13 +3603,22 @@ replay never arms; an empty persisted list is a hydrated verdict; the
 deletion window arms through the disk re-consult).
 
 ### Onboarding
-**`onboarding/` (OnboardingGate, OnboardingViewModel, OnboardingScreen,
+**`onboarding/` (OnboardingGate, OnboardingPolicy, OnboardingViewModel,
+OnboardingScreen, OnboardingComponents, OnboardingPages,
 LocalNetworkPermission)** — the first-run guide: what LensCast is, what it
-can do, and the required permissions asked in context and validated live.
-Every ask follows info → ask → validate, and nothing blocks — Skip on every
-page, Back from the second (the system back on the first leaves too), a
-"continue without" exit under every ask, and the actions pinned below the
-scrolling column so an exit is on screen at any font scale.
+can do, and the required and optional permissions asked in context and
+validated live. Every ask follows info → ask → validate, and nothing blocks —
+Skip on every page except the last (its Start button already is the exit, so
+a Skip beside it would offer the same action twice; the hidden Skip is
+mirrored by a spacer so the step counter stays centered), Back from the
+second (the system back on the first leaves too), a "continue without" exit
+under every required ask, and the actions pinned below a width-bounded
+scrolling column (`widthIn(max = 560.dp)` — the cap must precede
+`fillMaxSize()` in the modifier order or it can never narrow, and the whole
+guide, chrome included, centers inside it) so an exit is on screen at any
+font scale or screen width. Users can also replay
+the guide anytime from Setup & permissions via `Routes.ONBOARDING` without
+altering `OnboardingGate`.
 
 The gate decides once per process. `OnboardingGate.pending` is null while
 the decision is in flight (MainActivity composes the themed surface and
@@ -3626,20 +3635,33 @@ read fails OPEN to the skippable guide. `complete()` flips the surface at
 once and persists second. New installs only: an upgrade gets the
 Finish-setup card and the Settings entry, never the guide.
 
-The walk (`CameraValidationPolicy.pages(env)`) is Welcome → Highlights →
-Camera → Local network → All set, the local-network page only while
-`LocalNetworkPermission.isRequired` holds (API level and targetSdk both
-37 or later — built now and inert until the targetSdk bump).
-`OnboardingScreen` owns the wiring (the launchers, the lifecycle re-probes,
-the ViewModel); `OnboardingContent` is the stateless rendering the tests
-compose. `OnboardingViewModel` owns only the page index, the camera
-validation and the all-set page's address line — every verdict is Setup
-Status's. An ask fires on the user's tap alone (`request` records the asked
-marker, then launches), and the dialog's answer is never the verdict: each
-launcher result and every ON_RESUME re-probes, so a grant made in system
-Settings after a permanent denial starts the camera validation by itself.
-An ask page offers exactly the one action its verdict still allows (Allow,
-Try again, or Open settings) beside its exit.
+The walk (`OnboardingPolicy.kt`'s `CameraValidationPolicy.pages(env)`) is
+Welcome → Highlights → Camera → Local network → Optional → All set, the
+local-network page only while `LocalNetworkPermission.isRequired` holds (API
+level and targetSdk both 37 or later — built now and inert until the
+targetSdk bump), and the optional page whenever `SetupPolicy.optional(env)`
+is non-empty. `OnboardingScreen` owns the wiring (the launchers, the
+lifecycle re-probes, the ViewModel) and respects `rememberReducedMotion()` on
+page transitions; `OnboardingComponents` and `OnboardingPages` hold the
+reusable chrome/scaffold and individual pages; `OnboardingContent` is the
+stateless rendering the tests compose. `OnboardingViewModel` owns only the
+page index, the camera validation, lens-switch availability, and the all-set
+page's address line (refreshed on entry, resume, and when advancing to
+All set) — every verdict is Setup Status's. An ask fires on the user's tap
+alone (`request` records the asked marker, then launches), and the dialog's
+answer is never the verdict: each launcher result and every ON_RESUME
+re-probes, so a grant made in system Settings after a permanent denial starts
+the camera validation by itself. An ask page offers exactly the one action
+its verdict still allows (Allow, Try again, or Open settings) beside its exit.
+The optional page reuses `SetupAccessCard` and `runSetupItemAction` so
+Notifications, Microphone, and Background streaming can be enabled in place
+or skipped freely. Under those cards it carries the resume-on-boot switch
+(`ResumeOnBootCard`: the Settings row's `SwitchSetting` in the access cards'
+chrome, the store's `resumeStreamsOnBoot` through the ViewModel) — a plain
+preference, not a `SetupAccess`: nothing to probe, no verdict chip, no ask
+count, and it stays out of the readiness counts; `SettingsApplier`'s boot
+receiver gate collector folds the write into the component state exactly as
+a toggle from Settings would.
 
 The camera page validates the grant with a real preview: the page's
 preview slot is bound for exactly as long as it is composed (a
@@ -3648,14 +3670,18 @@ preview slot is bound for exactly as long as it is composed (a
 `cameraState` into `CameraValidation`; `releaseCamera` drops the preview
 demand, and only for the binding's own token — a stale release from a
 superseded binding is ignored, so a fast leave-and-return cannot cancel the
-live validation. The grant the guide wins is the camera screen's: nothing
+live validation. While opening, the preview frame shows a progress overlay;
+once `Open`, it displays a `LIVE` badge and an optional camera-switch button
+(`switchCamera()`). The grant the guide wins is the camera screen's: nothing
 asks again. A user who skipped the ask lands on the camera screen's
 `CameraPermissionRequest`, which is verdict-aware off the same Setup Status
 (the rationale + Grant permission, the consequence + Try again, or Open
 settings) and re-probes on resume. The all-set page prints the dashboard
-address (`ConnectInfoPolicy.dashboardUrl`, never a loopback one), warns
-while the dashboard answers anyone (no password and no API token), and
-names where the optional steps wait.
+address (`ConnectInfoPolicy.dashboardUrl`, never a loopback one) with
+one-tap clipboard copy (`UrlClipboard`), shows an offline Wi-Fi hint when no
+address exists, summarizes core/optional readiness via `SetupPolicy.readiness`,
+warns while the dashboard answers anyone (no password and no API token), and
+names where optional steps wait.
 
 Follow-ups, deliberately outside the change that introduced the guide:
 device validation of the local-network page at the targetSdk 37 bump (it
@@ -3721,25 +3747,37 @@ interface (`AndroidSetupProbes` is the app's; the Compose tests inject
 their own facts) and `SetupRemediation` builds the two Settings intents.
 
 The surfaces hold no state of their own. `SetupChecklistScreen`
-(`Routes.SETUP`, local-only) renders the live items — the required rows
-under their header, the optional ones under theirs, an empty group prints
-no header — and runs a row's one action: a Settings intent, the battery
-exemption dialog, or the permission launcher right after `markAsked`. Below
-the accesses, "Make it yours" lists the configuration the guide introduced
-as tap-through rows (`SetupConfigRow`: each app-settings row names the
-section its setting lives in — an `AppSettingsSection`, carried on
+(`Routes.SETUP`, local-only) renders a top `SetupReadinessCard` (progress
+and readiness summary from `SetupPolicy.readiness`), then the guide's
+replay card (`ReplayGuideCard` → `Routes.ONBOARDING`, named "Replay setup
+guide" so it reads as what it does, placed under the summary where it is
+seen without scrolling, and null-gated like the nav graph's entry so a
+paired device's settings render none), followed by the live
+items via shared `SetupAccessCard` — the required rows under their header,
+the optional ones under theirs, an empty group prints no header — then the
+optional group's `ResumeOnBootCard` (the guide's optional page's card,
+`SetupWidgets`: the Settings › Background & display switch in the access
+cards' chrome — a plain preference over the store's `resumeStreamsOnBoot`,
+so no chip, no action and no part in the readiness counts; the screen
+writes the store from a composition scope and the Settings Applier folds
+it into the boot receiver gate), and runs a
+row's one action through shared `runSetupItemAction`: a Settings intent, the
+battery exemption dialog, or the permission launcher right after `markAsked`.
+Below the accesses, "Make it yours" lists the configuration the guide
+introduced as tap-through rows (`SetupConfigRow`: each app-settings row
+names the section its setting lives in — an `AppSettingsSection`, carried on
 `Routes.APP_SETTINGS`' optional `section` query argument — except the geotag
-row, which opens the camera settings). `AppSettingsScreen` lands its list on
-the named section once per visit (saved across recreation, so a rotation
-never lands again over the user's own scrolling): the sections carry their
-enum as the lazy item `key`, and `LazyListLanding`'s `scrollToItemKey` finds
-the item's index by paging — it cannot be known ahead of time, since the
-items above a section come and go with the build flavor and the paired
-device's capabilities. `FinishSetupCard` sits on the
-camera screen under the top overlay, in local mode only, while
-`SetupPolicy.shouldShowCard(items, dismissed)` holds (something pending and
-not dismissed): the count, Review as the way in, and a labelled dismissal
-that persists for good.
+row, which opens the camera settings). `AppSettingsScreen` lands its list on the named
+section once per visit (saved across recreation, so a rotation never lands
+again over the user's own scrolling): the sections carry their enum as the
+lazy item `key`, and `LazyListLanding`'s `scrollToItemKey` finds the item's
+index by paging — it cannot be known ahead of time, since the items above a
+section come and go with the build flavor and the paired device's
+capabilities. `FinishSetupCard` sits on the camera screen under the top
+overlay, in local mode only, while `SetupPolicy.shouldShowCard(items,
+dismissed)` holds (something pending and not dismissed): the count, required-
+pending emphasis (`hasRequiredPending`), Review as the way in, and a
+labelled dismissal that persists for good.
 
 ## State Machines
 

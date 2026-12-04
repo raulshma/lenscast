@@ -84,4 +84,24 @@ class FinishSetupCardTest {
         assertEquals(1, recorder.dismiss)
         assertEquals(0, recorder.review)
     }
+
+    @Test
+    fun `required pending variant still renders count and review control`() {
+        val recorder = Recorder()
+        composeRule.setContent {
+            LensCastTheme {
+                FinishSetupCard(
+                    pendingCount = 1,
+                    onReview = { recorder.review++ },
+                    onDismiss = { recorder.dismiss++ },
+                    hasRequiredPending = true,
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Finish setup").assertIsDisplayed()
+        composeRule.onNodeWithText("1 step left").assertIsDisplayed()
+        composeRule.onNodeWithText("Review").performClick()
+        assertEquals(1, recorder.review)
+    }
 }

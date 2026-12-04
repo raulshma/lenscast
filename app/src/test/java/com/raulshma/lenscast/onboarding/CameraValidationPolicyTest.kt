@@ -21,9 +21,15 @@ class CameraValidationPolicyTest {
         listOf(CameraValidation.Opening, CameraValidation.Open, CameraValidation.Failed, CameraValidation.Unconfirmed)
 
     @Test
-    fun `the walk is welcome, highlights, camera, all set`() {
+    fun `the walk is welcome, highlights, camera, optional, all set`() {
         assertEquals(
-            listOf(OnboardingPage.WELCOME, OnboardingPage.HIGHLIGHTS, OnboardingPage.CAMERA, OnboardingPage.ALL_SET),
+            listOf(
+                OnboardingPage.WELCOME,
+                OnboardingPage.HIGHLIGHTS,
+                OnboardingPage.CAMERA,
+                OnboardingPage.OPTIONAL,
+                OnboardingPage.ALL_SET,
+            ),
             CameraValidationPolicy.pages(today),
         )
     }
@@ -36,6 +42,7 @@ class CameraValidationPolicyTest {
                 OnboardingPage.HIGHLIGHTS,
                 OnboardingPage.CAMERA,
                 OnboardingPage.LOCAL_NETWORK,
+                OnboardingPage.OPTIONAL,
                 OnboardingPage.ALL_SET,
             ),
             CameraValidationPolicy.pages(enforced),

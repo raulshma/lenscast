@@ -184,4 +184,37 @@ class SetupPolicyTest {
         assertEquals(0, asked[SetupAccess.LOCAL_NETWORK])
         assertEquals(0, asked[SetupAccess.BATTERY_OPTIMIZATION])
     }
+
+    @Test
+    fun `readiness summarizes required, optional, and total completion`() {
+        val noneGranted = SetupPolicy.items(today, SetupProbeSnapshot(), SetupAskedFlags())
+        val initial = SetupPolicy.readiness(noneGranted)
+        assertEquals(4, initial.total)
+        assertEquals(0, initial.granted)
+        assertEquals(1, initial.requiredPending)
+        assertEquals(3, initial.optionalPending)
+        assertFalse(initial.allRequiredGranted)
+        assertFalse(initial.allGranted)
+        assertEquals(0f, initial.progress, 0.001f)
+
+        val cameraOnly = SetupPolicy.items(
+            today,
+            SetupProbeSnapshot(granted = setOf(SetupAccess.CAMERA)),
+            SetupAskedFlags(),
+        )
+        val coreReady = SetupPolicy.readiness(cameraOnly)
+        assertEquals(1, coreReady.granted)
+        assertEquals(0, coreReady.requiredPending)
+        assertEquals(3, coreReady.optionalPending)
+        assertTrue(coreReady.allRequiredGranted)
+        assertFalse(coreReady.allGranted)
+        assertEquals(0.25f, coreReady.progress, 0.001f)
+
+        val allGranted = noneGranted.map { it.copy(verdict = SetupVerdict.GRANTED) }
+        val complete = SetupPolicy.readiness(allGranted)
+        assertTrue(complete.allRequiredGranted)
+        assertTrue(complete.allGranted)
+        assertEquals(1f, complete.progress, 0.001f)
+        assertEquals(1f, SetupPolicy.readiness(emptyList()).progress, 0.001f)
+    }
 }

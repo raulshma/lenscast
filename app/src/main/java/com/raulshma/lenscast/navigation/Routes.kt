@@ -159,6 +159,12 @@ object Routes {
      * permissions are its own, so the route carries no `device` argument.
      */
     const val SETUP = "setup"
+
+    /**
+     * Replayable welcome guide — lets any user revisit the onboarding tour
+     * and live camera check from [SETUP] without altering [OnboardingGate].
+     */
+    const val ONBOARDING = "onboarding"
 }
 
 /**

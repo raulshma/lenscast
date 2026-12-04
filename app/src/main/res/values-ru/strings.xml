@@ -1061,13 +1061,11 @@
     <!-- ── Онбординг: настройка при первом запуске (приветствие, возможности, обязательные разрешения, всё готово) ── -->
     <string name="onboarding_skip">Пропустить</string>
     <string name="onboarding_get_started">Начать</string>
-    <string name="onboarding_next">Далее</string>
     <string name="onboarding_continue">Продолжить</string>
     <string name="onboarding_retry">Повторить</string>
     <string name="onboarding_required">Обязательно</string>
     <string name="onboarding_step_counter">Шаг %1$d из %2$d</string>
     <string name="onboarding_highlights_title">Что умеет LensCast</string>
-    <string name="onboarding_highlights_position">Возможность %1$d из %2$d</string>
     <string name="onboarding_welcome_title">Превратите свой телефон в полноценную камеру с трансляцией</string>
     <string name="onboarding_welcome_body">LensCast транслирует изображение с вашей камеры в любой браузер в вашей сети Wi-Fi — с профессиональным управлением, удалённой съёмкой и оповещениями.</string>
     <string name="onboarding_how_title">Как это работает</string>
@@ -1088,6 +1086,8 @@
     <string name="onboarding_allow_camera">Разрешить доступ к камере</string>
     <string name="onboarding_camera_opening">Открытие камеры…</string>
     <string name="onboarding_camera_ready">Камера готова — это прямая трансляция.</string>
+    <string name="onboarding_camera_live_badge">ЭФИР</string>
+    <string name="onboarding_camera_switch">Переключить камеру</string>
     <string name="onboarding_camera_failed">Не удалось запустить камеру. Повторите сейчас или продолжите и исправьте позже на экране камеры.</string>
     <string name="onboarding_camera_unconfirmed">Камера не открылась вовремя. Вы можете продолжить и повторить попытку на экране камеры.</string>
     <string name="onboarding_camera_denied">Доступ к камере отклонён. Без него LensCast не может показать прямую трансляцию, делать фото и вести трансляцию.</string>
@@ -1099,9 +1099,20 @@
     <string name="onboarding_local_network_denied">Доступ к локальной сети отклонён. Веб-интерфейс не откроется в браузерах других устройств, пока вы его не разрешите.</string>
     <string name="onboarding_local_network_blocked">Доступ к локальной сети для LensCast отключён. Включите его в настройках системы, чтобы пользоваться веб-интерфейсом.</string>
     <string name="onboarding_continue_without_local_network">Продолжить без него</string>
+    <string name="onboarding_optional_title">Дополнительные функции</string>
+    <string name="onboarding_optional_body">Включите только то, что планируете использовать. Вы всегда сможете изменить это позже в настройках.</string>
+    <string name="setup_resume_on_boot_description">Запускает LensCast и его веб-интерфейс в фоновом режиме после перезапуска и возобновляет трансляции, которые работали раньше. Выключено: приложение запускается только когда вы его открываете.</string>
     <string name="onboarding_all_set_title">Всё готово</string>
+    <string name="onboarding_all_set_tip_title">Быстрый старт</string>
     <string name="onboarding_all_set_body">Чтобы начать трансляцию, нажмите кнопку Wi-Fi слева в нижнем ряду экрана камеры. Адрес вашего веб-интерфейса и QR-код находятся под кнопкой подключения в верхней панели.</string>
     <string name="onboarding_dashboard_address_label">Адрес вашего веб-интерфейса</string>
+    <string name="onboarding_copy_address">Копировать адрес</string>
+    <string name="onboarding_address_copied">Адрес скопирован</string>
+    <string name="onboarding_dashboard_offline_note">Подключитесь к Wi-Fi, чтобы получить локальный адрес. Вы всегда можете найти его под кнопкой подключения на верхней панели.</string>
+    <string name="onboarding_summary_title">Сводка настройки</string>
+    <string name="onboarding_summary_required_ready">Основная настройка камеры готова.</string>
+    <string name="onboarding_summary_camera_pending">Доступ к камере всё ещё нужен перед началом трансляции или записи.</string>
+    <string name="onboarding_summary_optional_count">Включено %1$d из %2$d дополнительных функций</string>
     <string name="onboarding_dashboard_security_note">Любой в этой сети может открыть веб-интерфейс. Чтобы ограничить доступ, добавьте пароль или API-токен в Настройки › Безопасность.</string>
     <string name="onboarding_optional_later">Необязательные шаги — уведомления, микрофон и фоновая трансляция — ждут вас на экране камеры и в Настройках.</string>
     <string name="onboarding_start">Начать работу с LensCast</string>
@@ -1113,6 +1124,11 @@
     <string name="setup_optional_header">Необязательные</string>
     <string name="setup_config_header">Настройте под себя</string>
     <string name="setup_all_done">Всё настроено.</string>
+    <string name="setup_progress_summary">Готово разрешений: %1$d из %2$d</string>
+    <string name="setup_readiness_required_pending">Нужен обязательный доступ для трансляции</string>
+    <string name="setup_readiness_optional_pending">Готово к трансляции — доступны дополнительные функции</string>
+    <string name="setup_replay_guide_title">Пройти настройку заново</string>
+    <string name="setup_replay_guide_body">Снова пройдите краткий обзор и проверку камеры с самого начала. Настройки, которые вы уже сделали, не изменятся.</string>
     <string name="setup_status_granted">Разрешено</string>
     <string name="setup_status_not_asked">Не настроено</string>
     <string name="setup_status_denied">Отклонено</string>

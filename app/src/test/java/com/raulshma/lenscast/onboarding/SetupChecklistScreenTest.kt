@@ -1,10 +1,18 @@
 package com.raulshma.lenscast.onboarding
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -51,6 +59,7 @@ class SetupChecklistScreenTest {
     private class Recorder {
         val actions = mutableListOf<SetupItemState>()
         val configured = mutableListOf<SetupConfigRow>()
+        val resumeOnBoot = mutableListOf<Boolean>()
         var back = 0
     }
 
@@ -64,7 +73,12 @@ class SetupChecklistScreenTest {
             .map { pinned[it.access]?.let { verdict -> it.copy(verdict = verdict) } ?: it }
     }
 
-    private fun show(items: List<SetupItemState>?, recorder: Recorder = Recorder()) {
+    private fun show(
+        items: List<SetupItemState>?,
+        recorder: Recorder = Recorder(),
+        onOpenWelcomeGuide: (() -> Unit)? = null,
+        resumeStreamsOnBoot: Boolean = false,
+    ) {
         composeRule.setContent {
             LensCastTheme {
                 SetupChecklistContent(
@@ -72,20 +86,27 @@ class SetupChecklistScreenTest {
                     onNavigateBack = { recorder.back++ },
                     onAction = { recorder.actions += it },
                     onConfigure = { recorder.configured += it },
+                    resumeStreamsOnBoot = resumeStreamsOnBoot,
+                    onResumeStreamsOnBootChange = { recorder.resumeOnBoot += it },
+                    onOpenWelcomeGuide = onOpenWelcomeGuide,
                 )
             }
         }
     }
 
-    /** The text of every node matching [matcher], top to bottom on screen — in a lazy list the order is geometry. */
+    /**
+     * The label of every node matching [matcher], top to bottom on screen — in a lazy list the order
+     * is geometry. One label per node: a clickable row merges its title and body into one node, and
+     * an ordering probe wants the title alone.
+     */
     private fun textsTopToBottom(matcher: SemanticsMatcher): List<String> =
         composeRule.onAllNodes(matcher).fetchSemanticsNodes()
             .sortedBy { it.boundsInRoot.top }
-            .flatMap { node ->
+            .mapNotNull { node ->
                 if (node.config.contains(SemanticsProperties.Text)) {
-                    node.config[SemanticsProperties.Text].map { it.text }
+                    node.config[SemanticsProperties.Text].firstOrNull()?.text
                 } else {
-                    emptyList()
+                    null
                 }
             }
 
@@ -145,20 +166,51 @@ class SetupChecklistScreenTest {
 
     @Test
     fun `required rows sit under their header, the optional ones under theirs, and the configuration last`() {
-        show(items(today, SetupAccess.CAMERA to SetupVerdict.NOT_ASKED))
+        show(items(today, SetupAccess.CAMERA to SetupVerdict.NOT_ASKED), onOpenWelcomeGuide = {})
 
         val order = textsTopToBottom(
-            hasText("Required") or hasText("Camera") or hasText("Optional") or
+            hasText("Replay setup guide") or hasText("Required") or hasText("Camera") or hasText("Optional") or
                 hasText("Notifications") or hasText("Microphone") or hasText("Background streaming") or
-                hasText("Make it yours"),
+                hasText("Resume Streams on Boot") or hasText("Make it yours"),
         )
 
+        // The guide's replay leads the list, where it is seen without
+        // scrolling; the resume-on-boot switch closes the optional group —
+        // the guide's optional page carries it in the same place.
         assertEquals(
-            listOf("Required", "Camera", "Optional", "Notifications", "Microphone", "Background streaming", "Make it yours"),
+            listOf(
+                "Replay setup guide",
+                "Required", "Camera", "Optional", "Notifications", "Microphone", "Background streaming",
+                "Resume Streams on Boot", "Make it yours",
+            ),
             order,
         )
         // Nothing the platform does not enforce today.
         composeRule.onNodeWithText("Local network").assertDoesNotExist()
+    }
+
+    @Test
+    fun `the resume-on-boot switch is off unless the store says otherwise, and dispatches its change`() {
+        val recorder = Recorder()
+        show(items(today, SetupAccess.CAMERA to SetupVerdict.GRANTED), recorder)
+
+        // A plain preference, not a setup access: the chips and buttons are
+        // the accesses' alone.
+        composeRule.onAllNodesWithText("Allowed").assertCountEquals(1)
+        composeRule.onAllNodesWithText("Allow").assertCountEquals(3)
+
+        composeRule.onNode(isToggleable() and hasAnyAncestor(hasTestTag(RESUME_ON_BOOT_TAG)))
+            .assertIsOff()
+            .performClick()
+        assertEquals(listOf(true), recorder.resumeOnBoot)
+        assertEquals(emptyList<SetupItemState>(), recorder.actions)
+    }
+
+    @Test
+    fun `the resume-on-boot switch reflects the store's value`() {
+        show(items(today, SetupAccess.CAMERA to SetupVerdict.GRANTED), resumeStreamsOnBoot = true)
+
+        composeRule.onNode(isToggleable() and hasAnyAncestor(hasTestTag(RESUME_ON_BOOT_TAG))).assertIsOn()
     }
 
     @Test
@@ -230,5 +282,58 @@ class SetupChecklistScreenTest {
         composeRule.onNodeWithContentDescription("Back").performClick()
 
         assertEquals(1, recorder.back)
+    }
+
+    @Test
+    fun `readiness card shows required-pending and optional-pending summaries`() {
+        val state = androidx.compose.runtime.mutableStateOf(items(today, SetupAccess.CAMERA to SetupVerdict.NOT_ASKED))
+        composeRule.setContent {
+            LensCastTheme {
+                SetupChecklistContent(
+                    items = state.value,
+                    onNavigateBack = {},
+                    onAction = {},
+                    onConfigure = {},
+                    resumeStreamsOnBoot = false,
+                )
+            }
+        }
+        composeRule.onNodeWithText("Required access needed to stream").assertIsDisplayed()
+        composeRule.onNodeWithText("0 of 4 permissions ready").assertIsDisplayed()
+
+        state.value = items(today, SetupAccess.CAMERA to SetupVerdict.GRANTED)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Ready to stream — optional features available").assertIsDisplayed()
+        composeRule.onNodeWithText("1 of 4 permissions ready").assertIsDisplayed()
+    }
+
+    @Test
+    fun `the replay card restarts the guide, and is absent without the route`() {
+        var opened = 0
+        // Null-gated like the nav graph's entry: a paired device's settings
+        // pass no route, and the card must not render a dead row.
+        var replayRoute by mutableStateOf<(() -> Unit)?>(null)
+        composeRule.setContent {
+            LensCastTheme {
+                SetupChecklistContent(
+                    items = items(today, SetupAccess.CAMERA to SetupVerdict.GRANTED),
+                    onNavigateBack = {},
+                    onAction = {},
+                    onConfigure = {},
+                    resumeStreamsOnBoot = false,
+                    onOpenWelcomeGuide = replayRoute,
+                )
+            }
+        }
+        composeRule.onNodeWithText("Replay setup guide").assertDoesNotExist()
+
+        replayRoute = { opened++ }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Replay setup guide").assertIsDisplayed()
+        composeRule.onNodeWithText("Walk the welcome tour and live camera check again from the start. Nothing you've set up changes.")
+            .assertExists()
+        composeRule.onNodeWithText("Replay setup guide").performClick()
+
+        assertEquals(1, opened)
     }
 }

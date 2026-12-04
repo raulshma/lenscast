@@ -1,4 +1,4 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name" translatable="false">LensCast</string>
     <string name="automation_permission_label">control LensCast</string>
     <string name="automation_permission_description">Allows the app to start or stop LensCast streaming, recording, photo capture, torch, and siren through automation broadcasts.</string>
@@ -1056,13 +1056,11 @@
     <!-- ── Onboarding: the first-run guide (welcome, highlights, required permissions, all set) ── -->
     <string name="onboarding_skip">Skip</string>
     <string name="onboarding_get_started">Get started</string>
-    <string name="onboarding_next">Next</string>
     <string name="onboarding_continue">Continue</string>
     <string name="onboarding_retry">Retry</string>
     <string name="onboarding_required">Required</string>
     <string name="onboarding_step_counter">Step %1$d of %2$d</string>
     <string name="onboarding_highlights_title">What you can do</string>
-    <string name="onboarding_highlights_position">Highlight %1$d of %2$d</string>
     <string name="onboarding_welcome_title">Turn your phone into a camera station</string>
     <string name="onboarding_welcome_body">LensCast streams your camera\'s live view to any browser on your Wi-Fi, with pro controls, remote capture and alerts.</string>
     <string name="onboarding_how_title">How it works</string>
@@ -1083,6 +1081,8 @@
     <string name="onboarding_allow_camera">Allow camera</string>
     <string name="onboarding_camera_opening">Opening the camera…</string>
     <string name="onboarding_camera_ready">Camera ready — this is the live view.</string>
+    <string name="onboarding_camera_live_badge">LIVE</string>
+    <string name="onboarding_camera_switch">Switch camera</string>
     <string name="onboarding_camera_failed">The camera didn\'t start. Retry now, or continue and fix it later from the camera screen.</string>
     <string name="onboarding_camera_unconfirmed">The camera didn\'t open in time. You can continue and retry from the camera screen.</string>
     <string name="onboarding_camera_denied">Camera access was declined. Without it, LensCast can\'t show a live view, take photos or stream.</string>
@@ -1094,9 +1094,20 @@
     <string name="onboarding_local_network_denied">Local network access was declined. The dashboard won\'t load in other devices\' browsers until it\'s allowed.</string>
     <string name="onboarding_local_network_blocked">Local network access is turned off for LensCast. Turn it on in system settings to use the dashboard.</string>
     <string name="onboarding_continue_without_local_network">Continue without it</string>
+    <string name="onboarding_optional_title">Optional features</string>
+    <string name="onboarding_optional_body">Enable only what you plan to use. You can change any of these later in Settings.</string>
+    <string name="setup_resume_on_boot_description">Start LensCast and its web interface in the background after a restart, and resume the streams that were running. Off: the app starts only when you open it.</string>
     <string name="onboarding_all_set_title">You\'re all set</string>
+    <string name="onboarding_all_set_tip_title">Quick start</string>
     <string name="onboarding_all_set_body">To go live, tap the Wi-Fi button at the left of the camera screen\'s bottom row. Your dashboard address and a QR code are under the Connect button in the top bar.</string>
     <string name="onboarding_dashboard_address_label">Your dashboard address</string>
+    <string name="onboarding_copy_address">Copy address</string>
+    <string name="onboarding_address_copied">Address copied</string>
+    <string name="onboarding_dashboard_offline_note">Connect to Wi-Fi to get your local dashboard address. You can always view it under Connect in the top bar.</string>
+    <string name="onboarding_summary_title">Setup summary</string>
+    <string name="onboarding_summary_required_ready">Core camera setup is ready.</string>
+    <string name="onboarding_summary_camera_pending">Camera access is still needed before streaming or recording.</string>
+    <string name="onboarding_summary_optional_count" tools:ignore="PluralsCandidate">%1$d of %2$d optional features enabled</string>
     <string name="onboarding_dashboard_security_note">Anyone on this network can open the dashboard. To limit access, add a password or API token under Settings › Security.</string>
     <string name="onboarding_optional_later">Optional steps — notifications, microphone and background streaming — wait on the camera screen and in Settings.</string>
     <string name="onboarding_start">Start using LensCast</string>
@@ -1108,6 +1119,11 @@
     <string name="setup_optional_header">Optional</string>
     <string name="setup_config_header">Make it yours</string>
     <string name="setup_all_done">Everything is set up.</string>
+    <string name="setup_progress_summary" tools:ignore="PluralsCandidate">%1$d of %2$d permissions ready</string>
+    <string name="setup_readiness_required_pending">Required access needed to stream</string>
+    <string name="setup_readiness_optional_pending">Ready to stream — optional features available</string>
+    <string name="setup_replay_guide_title">Replay setup guide</string>
+    <string name="setup_replay_guide_body">Walk the welcome tour and live camera check again from the start. Nothing you\'ve set up changes.</string>
     <string name="setup_status_granted">Allowed</string>
     <string name="setup_status_not_asked">Not set up</string>
     <string name="setup_status_denied">Declined</string>

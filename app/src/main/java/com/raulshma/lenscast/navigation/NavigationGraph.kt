@@ -39,6 +39,7 @@ import com.raulshma.lenscast.gallery.ViewerSyncEffect
 import com.raulshma.lenscast.gallery.initialIndexFor
 import com.raulshma.lenscast.settings.CameraSettingsScreen
 import com.raulshma.lenscast.settings.AppSettingsScreen
+import com.raulshma.lenscast.onboarding.OnboardingScreen
 import com.raulshma.lenscast.onboarding.SetupChecklistScreen
 import com.raulshma.lenscast.ui.animation.LocalAnimatedVisibilityScope
 import com.raulshma.lenscast.ui.animation.LocalSharedTransitionScope
@@ -180,8 +181,13 @@ fun NavigationGraph() {
                                 navController.navigate(Routes.appSettings(section = section))
                             },
                             onOpenCameraSettings = { navController.navigate(Routes.settings()) },
+                            onOpenWelcomeGuide = { navController.navigate(Routes.ONBOARDING) },
                         )
                     }
+                }
+
+                composable(Routes.ONBOARDING) {
+                    OnboardingScreen(onFinished = { navController.popBackStack() })
                 }
 
                 composable(Routes.DEVICES) {

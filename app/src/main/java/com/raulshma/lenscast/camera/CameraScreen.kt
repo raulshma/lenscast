@@ -385,6 +385,7 @@ fun CameraScreen(
                     onReview = onNavigateToSetup,
                     onDismiss = { app.setupStatus.dismissCard() },
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                    hasRequiredPending = setupItems?.any { it.required && it.pending } == true,
                 )
             }
         } else {

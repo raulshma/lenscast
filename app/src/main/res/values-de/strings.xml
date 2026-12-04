@@ -1043,13 +1043,11 @@
     <!-- ── Onboarding: die Einrichtung beim ersten Start (Willkommen, Funktionen, erforderliche Berechtigungen, fertig) ── -->
     <string name="onboarding_skip">Überspringen</string>
     <string name="onboarding_get_started">Los geht\'s</string>
-    <string name="onboarding_next">Weiter</string>
     <string name="onboarding_continue">Fortfahren</string>
     <string name="onboarding_retry">Erneut versuchen</string>
     <string name="onboarding_required">Erforderlich</string>
     <string name="onboarding_step_counter">Schritt %1$d von %2$d</string>
     <string name="onboarding_highlights_title">Was Sie damit tun können</string>
-    <string name="onboarding_highlights_position">Highlight %1$d von %2$d</string>
     <string name="onboarding_welcome_title">Machen Sie aus Ihrem Smartphone eine Kamerastation</string>
     <string name="onboarding_welcome_body">LensCast streamt die Live-Ansicht Ihrer Kamera in jeden Browser in Ihrem WLAN — mit Profi-Steuerung, Fernauslösung und Warnungen.</string>
     <string name="onboarding_how_title">So funktioniert es</string>
@@ -1070,6 +1068,8 @@
     <string name="onboarding_allow_camera">Kamera erlauben</string>
     <string name="onboarding_camera_opening">Kamera wird geöffnet…</string>
     <string name="onboarding_camera_ready">Kamera bereit — dies ist die Live-Ansicht.</string>
+    <string name="onboarding_camera_live_badge">LIVE</string>
+    <string name="onboarding_camera_switch">Kamera wechseln</string>
     <string name="onboarding_camera_failed">Die Kamera hat nicht gestartet. Versuchen Sie es jetzt erneut, oder fahren Sie fort und beheben Sie es später auf dem Kamerabildschirm.</string>
     <string name="onboarding_camera_unconfirmed">Die Kamera hat sich nicht rechtzeitig geöffnet. Sie können fortfahren und es später auf dem Kamerabildschirm erneut versuchen.</string>
     <string name="onboarding_camera_denied">Der Kamerazugriff wurde abgelehnt. Ohne ihn kann LensCast keine Live-Ansicht zeigen, keine Fotos aufnehmen und nichts streamen.</string>
@@ -1081,9 +1081,20 @@
     <string name="onboarding_local_network_denied">Der Zugriff auf das lokale Netzwerk wurde abgelehnt. Das Dashboard lädt in Browsern anderer Geräte erst, wenn Sie ihn erlauben.</string>
     <string name="onboarding_local_network_blocked">Der Zugriff auf das lokale Netzwerk ist für LensCast deaktiviert. Aktivieren Sie ihn in den Systemeinstellungen, um das Dashboard zu verwenden.</string>
     <string name="onboarding_continue_without_local_network">Ohne fortfahren</string>
+    <string name="onboarding_optional_title">Optionale Funktionen</string>
+    <string name="onboarding_optional_body">Aktivieren Sie nur, was Sie nutzen möchten. Sie können dies jederzeit in den Einstellungen ändern.</string>
+    <string name="setup_resume_on_boot_description">Startet LensCast und seine Weboberfläche im Hintergrund nach einem Neustart und setzt die zuvor laufenden Streams fort. Aus: Die App wird nur gestartet, wenn Sie sie öffnen.</string>
     <string name="onboarding_all_set_title">Alles ist eingerichtet</string>
+    <string name="onboarding_all_set_tip_title">Schnellstart</string>
     <string name="onboarding_all_set_body">Zum Live-Streaming tippen Sie auf die WLAN-Schaltfläche links in der unteren Reihe des Kamerabildschirms. Ihre Dashboard-Adresse und einen QR-Code finden Sie unter der Connect-Schaltfläche in der oberen Leiste.</string>
     <string name="onboarding_dashboard_address_label">Ihre Dashboard-Adresse</string>
+    <string name="onboarding_copy_address">Adresse kopieren</string>
+    <string name="onboarding_address_copied">Adresse kopiert</string>
+    <string name="onboarding_dashboard_offline_note">Verbinden Sie sich mit dem WLAN, um Ihre lokale Dashboard-Adresse zu erhalten. Sie finden sie jederzeit oben unter „Connect“.</string>
+    <string name="onboarding_summary_title">Einrichtungsübersicht</string>
+    <string name="onboarding_summary_required_ready">Die grundlegende Kamera-Einrichtung ist bereit.</string>
+    <string name="onboarding_summary_camera_pending">Kamerazugriff wird noch benötigt, bevor gestreamt oder aufgenommen werden kann.</string>
+    <string name="onboarding_summary_optional_count">%1$d von %2$d optionalen Funktionen aktiviert</string>
     <string name="onboarding_dashboard_security_note">Jeder in diesem Netzwerk kann das Dashboard öffnen. Um den Zugang einzuschränken, hinterlegen Sie unter Einstellungen › Sicherheit ein Passwort oder ein API-Token.</string>
     <string name="onboarding_optional_later">Optionale Schritte — Benachrichtigungen, Mikrofon und Streaming im Hintergrund — warten auf dem Kamerabildschirm und in den Einstellungen.</string>
     <string name="onboarding_start">LensCast verwenden</string>
@@ -1095,6 +1106,11 @@
     <string name="setup_optional_header">Optional</string>
     <string name="setup_config_header">Richten Sie es sich ein</string>
     <string name="setup_all_done">Alles ist eingerichtet.</string>
+    <string name="setup_progress_summary">%1$d von %2$d Berechtigungen bereit</string>
+    <string name="setup_readiness_required_pending">Erforderlicher Zugriff zum Streamen nötig</string>
+    <string name="setup_readiness_optional_pending">Bereit zum Streamen — optionale Funktionen verfügbar</string>
+    <string name="setup_replay_guide_title">Einführung erneut abspielen</string>
+    <string name="setup_replay_guide_body">Durchlaufen Sie die kurze Einführung und den Live-Kameratest noch einmal von Anfang an. Was Sie bereits eingerichtet haben, bleibt unverändert.</string>
     <string name="setup_status_granted">Erlaubt</string>
     <string name="setup_status_not_asked">Nicht eingerichtet</string>
     <string name="setup_status_denied">Abgelehnt</string>

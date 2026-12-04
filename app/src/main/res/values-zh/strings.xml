@@ -1038,13 +1038,11 @@
     <!-- ── 新手引导：首次启动的设置（欢迎、功能亮点、必需权限、准备就绪） ── -->
     <string name="onboarding_skip">跳过</string>
     <string name="onboarding_get_started">开始使用</string>
-    <string name="onboarding_next">下一步</string>
     <string name="onboarding_continue">继续</string>
     <string name="onboarding_retry">重试</string>
     <string name="onboarding_required">必需</string>
     <string name="onboarding_step_counter">第 %1$d 步，共 %2$d 步</string>
     <string name="onboarding_highlights_title">你能做什么</string>
-    <string name="onboarding_highlights_position">第 %1$d 项功能，共 %2$d 项</string>
     <string name="onboarding_welcome_title">把手机变成摄像机工作站</string>
     <string name="onboarding_welcome_body">LensCast 可将相机的实时画面直播到同一 Wi-Fi 下的任意浏览器，并具备专业控制、远程拍摄和提醒功能。</string>
     <string name="onboarding_how_title">工作原理</string>
@@ -1065,6 +1063,8 @@
     <string name="onboarding_allow_camera">允许使用相机</string>
     <string name="onboarding_camera_opening">正在打开相机…</string>
     <string name="onboarding_camera_ready">相机已就绪 — 这就是实时画面。</string>
+    <string name="onboarding_camera_live_badge">实时</string>
+    <string name="onboarding_camera_switch">切换相机</string>
     <string name="onboarding_camera_failed">相机未能启动。现在重试，或继续并稍后在相机界面解决。</string>
     <string name="onboarding_camera_unconfirmed">相机未能在规定时间内打开。你可以继续，稍后在相机界面重试。</string>
     <string name="onboarding_camera_denied">相机权限已被拒绝。没有它，LensCast 无法显示实时画面、拍照或直播。</string>
@@ -1076,9 +1076,20 @@
     <string name="onboarding_local_network_denied">本地网络权限已被拒绝。除非允许，否则其他设备的浏览器将无法加载仪表盘。</string>
     <string name="onboarding_local_network_blocked">LensCast 的本地网络权限已被关闭。请在系统设置中开启，才能使用仪表盘。</string>
     <string name="onboarding_continue_without_local_network">暂不开启，继续</string>
+    <string name="onboarding_optional_title">可选功能</string>
+    <string name="onboarding_optional_body">仅开启你计划使用的功能。之后你随时可以在设置中更改这些选项。</string>
+    <string name="setup_resume_on_boot_description">设备重启后在后台启动 LensCast 及其网页界面，并恢复之前正在运行的直播。关闭时：只有在你打开应用时它才会启动。</string>
     <string name="onboarding_all_set_title">一切就绪</string>
+    <string name="onboarding_all_set_tip_title">快速开始</string>
     <string name="onboarding_all_set_body">开始直播时，请点按相机界面底部一行左侧的 Wi-Fi 按钮。顶部栏的连接按钮下会显示你的仪表盘地址和二维码。</string>
     <string name="onboarding_dashboard_address_label">你的仪表盘地址</string>
+    <string name="onboarding_copy_address">复制地址</string>
+    <string name="onboarding_address_copied">已复制地址</string>
+    <string name="onboarding_dashboard_offline_note">连接到 Wi-Fi 即可获取本地仪表盘地址。你随时可以在顶部栏的“连接”中查看。</string>
+    <string name="onboarding_summary_title">设置摘要</string>
+    <string name="onboarding_summary_required_ready">核心相机设置已就绪。</string>
+    <string name="onboarding_summary_camera_pending">在直播或录制之前，仍需授予相机权限。</string>
+    <string name="onboarding_summary_optional_count">已开启 %1$d / %2$d 项可选功能</string>
     <string name="onboarding_dashboard_security_note">此网络中的任何人都能打开仪表盘。如需限制访问，请在设置 › 安全中添加密码或 API 令牌。</string>
     <string name="onboarding_optional_later">可选步骤 — 通知、麦克风和后台直播 — 可在相机界面和设置中完成。</string>
     <string name="onboarding_start">开始使用 LensCast</string>
@@ -1090,6 +1101,11 @@
     <string name="setup_optional_header">可选</string>
     <string name="setup_config_header">随心定制</string>
     <string name="setup_all_done">一切设置完毕。</string>
+    <string name="setup_progress_summary">已就绪 %1$d / %2$d 项权限</string>
+    <string name="setup_readiness_required_pending">直播需要必需权限</string>
+    <string name="setup_readiness_optional_pending">已准备好直播 — 可选功能可用</string>
+    <string name="setup_replay_guide_title">重新播放设置指南</string>
+    <string name="setup_replay_guide_body">从头再走一遍欢迎导览和实时相机检查。你已完成的设置不会改变。</string>
     <string name="setup_status_granted">已允许</string>
     <string name="setup_status_not_asked">未设置</string>
     <string name="setup_status_denied">已拒绝</string>

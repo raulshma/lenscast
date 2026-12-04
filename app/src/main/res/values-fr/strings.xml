@@ -1046,13 +1046,11 @@
     <!-- ── Onboarding : le parcours du premier lancement (bienvenue, fonctions, autorisations obligatoires, prêt) ── -->
     <string name="onboarding_skip">Passer</string>
     <string name="onboarding_get_started">Commencer</string>
-    <string name="onboarding_next">Suivant</string>
     <string name="onboarding_continue">Continuer</string>
     <string name="onboarding_retry">Réessayer</string>
     <string name="onboarding_required">Obligatoire</string>
     <string name="onboarding_step_counter">Étape %1$d sur %2$d</string>
     <string name="onboarding_highlights_title">Ce que vous pouvez faire</string>
-    <string name="onboarding_highlights_position">Fonction %1$d sur %2$d</string>
     <string name="onboarding_welcome_title">Transformez votre téléphone en station caméra</string>
     <string name="onboarding_welcome_body">LensCast diffuse le direct de votre caméra vers n\'importe quel navigateur de votre réseau Wi-Fi, avec des réglages avancés, une capture à distance et des alertes.</string>
     <string name="onboarding_how_title">Comment ça marche</string>
@@ -1073,6 +1071,8 @@
     <string name="onboarding_allow_camera">Autoriser la caméra</string>
     <string name="onboarding_camera_opening">Ouverture de la caméra…</string>
     <string name="onboarding_camera_ready">Caméra prête — ceci est le direct.</string>
+    <string name="onboarding_camera_live_badge">DIRECT</string>
+    <string name="onboarding_camera_switch">Changer de caméra</string>
     <string name="onboarding_camera_failed">La caméra n\'a pas démarré. Réessayez maintenant, ou continuez et corrigez-le plus tard depuis l\'écran de la caméra.</string>
     <string name="onboarding_camera_unconfirmed">La caméra ne s\'est pas ouverte à temps. Vous pouvez continuer et réessayer depuis l\'écran de la caméra.</string>
     <string name="onboarding_camera_denied">L\'accès à la caméra a été refusé. Sans lui, LensCast ne peut ni afficher le direct, ni prendre de photos, ni diffuser.</string>
@@ -1084,9 +1084,20 @@
     <string name="onboarding_local_network_denied">L\'accès au réseau local a été refusé. L\'interface web ne se chargera dans le navigateur d\'autres appareils qu\'une fois l\'autorisation accordée.</string>
     <string name="onboarding_local_network_blocked">L\'accès au réseau local est désactivé pour LensCast. Activez-le dans les paramètres système pour utiliser l\'interface web.</string>
     <string name="onboarding_continue_without_local_network">Continuer sans</string>
+    <string name="onboarding_optional_title">Fonctionnalités optionnelles</string>
+    <string name="onboarding_optional_body">Activez uniquement ce que vous prévoyez d\'utiliser. Vous pourrez modifier ces options plus tard dans les Paramètres.</string>
+    <string name="setup_resume_on_boot_description">Démarre LensCast et son interface web en arrière-plan après un redémarrage et reprend les flux qui étaient en marche. Désactivé : l\'application ne démarre que lorsque vous l\'ouvrez.</string>
     <string name="onboarding_all_set_title">Tout est prêt</string>
+    <string name="onboarding_all_set_tip_title">Démarrage rapide</string>
     <string name="onboarding_all_set_body">Pour diffuser, touchez le bouton Wi-Fi à gauche de la rangée du bas de l\'écran de la caméra. Votre adresse d\'interface web et un code QR se trouvent sous le bouton Connecter, dans la barre du haut.</string>
     <string name="onboarding_dashboard_address_label">Votre adresse d\'interface web</string>
+    <string name="onboarding_copy_address">Copier l\'adresse</string>
+    <string name="onboarding_address_copied">Adresse copiée</string>
+    <string name="onboarding_dashboard_offline_note">Connectez-vous au Wi-Fi pour obtenir votre adresse locale. Vous pouvez toujours la consulter sous Connecter dans la barre du haut.</string>
+    <string name="onboarding_summary_title">Résumé de la configuration</string>
+    <string name="onboarding_summary_required_ready">La configuration principale de la caméra est prête.</string>
+    <string name="onboarding_summary_camera_pending">L\'accès à la caméra reste nécessaire avant de diffuser ou d\'enregistrer.</string>
+    <string name="onboarding_summary_optional_count">%1$d sur %2$d fonctionnalités optionnelles activées</string>
     <string name="onboarding_dashboard_security_note">N\'importe qui sur ce réseau peut ouvrir l\'interface web. Pour limiter l\'accès, ajoutez un mot de passe ou un Jeton d\'API dans Paramètres › Sécurité.</string>
     <string name="onboarding_optional_later">Les étapes facultatives — notifications, microphone et diffusion en arrière-plan — vous attendent sur l\'écran de la caméra et dans Paramètres.</string>
     <string name="onboarding_start">Commencer à utiliser LensCast</string>
@@ -1098,6 +1109,11 @@
     <string name="setup_optional_header">Facultatifs</string>
     <string name="setup_config_header">Faites-le vôtre</string>
     <string name="setup_all_done">Tout est configuré.</string>
+    <string name="setup_progress_summary">%1$d sur %2$d autorisations prêtes</string>
+    <string name="setup_readiness_required_pending">Accès obligatoire nécessaire pour diffuser</string>
+    <string name="setup_readiness_optional_pending">Prêt à diffuser — options supplémentaires disponibles</string>
+    <string name="setup_replay_guide_title">Revoir le guide de configuration</string>
+    <string name="setup_replay_guide_body">Parcourez à nouveau la présentation et le test caméra en direct, depuis le début. Rien de ce que vous avez configuré ne change.</string>
     <string name="setup_status_granted">Autorisé</string>
     <string name="setup_status_not_asked">Non configuré</string>
     <string name="setup_status_denied">Refusé</string>

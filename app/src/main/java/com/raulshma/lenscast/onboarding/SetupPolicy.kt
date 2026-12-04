@@ -49,6 +49,23 @@ data class SetupItemState(
     val pending: Boolean get() = SetupPolicy.isPending(verdict)
 }
 
+/** Aggregated readiness counts derived from the current [SetupItemState] list. */
+data class SetupReadiness(
+    val total: Int,
+    val granted: Int,
+    val requiredTotal: Int,
+    val requiredGranted: Int,
+    val optionalTotal: Int,
+    val optionalGranted: Int,
+) {
+    val pending: Int get() = total - granted
+    val requiredPending: Int get() = requiredTotal - requiredGranted
+    val optionalPending: Int get() = optionalTotal - optionalGranted
+    val allRequiredGranted: Boolean get() = requiredPending == 0
+    val allGranted: Boolean get() = pending == 0
+    val progress: Float get() = if (total == 0) 1f else granted.toFloat() / total.toFloat()
+}
+
 /** The platform facts the item lists depend on. */
 data class SetupEnv(val sdkInt: Int, val targetSdk: Int) {
     val localNetworkRequired: Boolean
@@ -174,6 +191,22 @@ object SetupPolicy {
     fun isPending(verdict: SetupVerdict): Boolean = verdict != SetupVerdict.GRANTED
 
     fun pending(items: List<SetupItemState>): List<SetupItemState> = items.filter { it.pending }
+
+    /** Summarizes overall, required, and optional completion across [items]. */
+    fun readiness(items: List<SetupItemState>): SetupReadiness {
+        val required = items.filter { it.required }
+        val optional = items.filterNot { it.required }
+        val requiredGranted = required.count { !it.pending }
+        val optionalGranted = optional.count { !it.pending }
+        return SetupReadiness(
+            total = items.size,
+            granted = requiredGranted + optionalGranted,
+            requiredTotal = required.size,
+            requiredGranted = requiredGranted,
+            optionalTotal = optional.size,
+            optionalGranted = optionalGranted,
+        )
+    }
 
     /** The card shows while something is pending and the user hasn't dismissed it — dismissal is final. */
     fun shouldShowCard(items: List<SetupItemState>, dismissed: Boolean): Boolean =
