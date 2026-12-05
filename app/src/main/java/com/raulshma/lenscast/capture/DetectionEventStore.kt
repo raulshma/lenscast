@@ -56,6 +56,27 @@ data class DetectionEvent(
     val clipFileName: String? = null,
     /** Every clip of the event, oldest first; empty until they finalize — and on events recorded before the list existed. */
     val clips: List<DetectionEventClip> = emptyList(),
+    /**
+     * Motion diagnostics, for motion events only: null on the other kinds, and
+     * on events recorded before them existed. [changedCells] and [threshold]
+     * are the detector's verdict at the trigger — the cells that changed
+     * inside the zones, and the luma distance a cell had to move to count.
+     * [durationMs] (first motion to last) and [peakChangedCells] (the most it
+     * showed at once) describe the whole session, and land when it closes.
+     */
+    val changedCells: Int? = null,
+    val threshold: Float? = null,
+    val durationMs: Long? = null,
+    val peakChangedCells: Int? = null,
+    /**
+     * How the ML gate ruled on the event: `passed` (an allowed class seen),
+     * `no_verdict` (no model, a failed inference, or no frame), or `off`.
+     * [gateReason] says which frame passed, or why there was no verdict, and
+     * [labelScores] the score each label was seen at. Null on the other kinds.
+     */
+    val gateOutcome: String? = null,
+    val gateReason: String? = null,
+    val labelScores: Map<String, Float>? = null,
 ) {
 
     /** The event with [clip] listed — once per clip. The first one also fills the two original fields. */
@@ -132,6 +153,16 @@ class DetectionEventStore private constructor(
     /** Every recorded or updated event, live. No replay: SSE clients read the backlog through [events]. */
     val eventsFlow: SharedFlow<DetectionEvent> = _eventsFlow
 
+    /**
+     * Updates that arrived before their event, by id: applied when the event
+     * is recorded. The log write comes last in an event's dispatch — after
+     * the alert fan-out, which a retrying webhook can hold for longer than a
+     * motion session lasts — so the session's closing facts, and even a
+     * short clip's link, would otherwise land on an event that is not there
+     * yet and be lost.
+     */
+    private val parked = LinkedHashMap<String, MutableList<(DetectionEvent) -> DetectionEvent>>()
+
     init {
         // The open-time sweep: entries the window already aged out never
         // reach the feed.
@@ -146,18 +177,23 @@ class DetectionEventStore private constructor(
 
     /** Append one event (newest first), evict the oldest past the cap and the window, persist, publish. */
     fun record(event: DetectionEvent) {
+        var recorded = event
         synchronized(lock) {
-            events = DetectionEventLogPolicy.append(events, event)
+            // Whatever landed for this event while it was on its way.
+            parked.remove(event.id)?.forEach { recorded = it(recorded) }
+            events = DetectionEventLogPolicy.append(events, recorded)
             pruneRetentionLocked()
             persistLocked()
         }
-        _eventsFlow.tryEmit(event)
+        _eventsFlow.tryEmit(recorded)
     }
 
     /**
-     * The post-event update path (the event→clip linkage): applies
-     * [transform] to the event with [id] under the lock, persists, and
-     * publishes the updated event. No-op when no event carries that id.
+     * The post-event update path (the event→clip linkage, and a motion
+     * session's closing facts): applies [transform] to the event with [id]
+     * under the lock, persists, and publishes the updated event. An event
+     * not recorded yet — its alert fan-out is still running — parks the
+     * update for its arrival instead of losing it.
      */
     fun updateEvent(id: String, transform: (DetectionEvent) -> DetectionEvent) {
         var updated: DetectionEvent? = null
@@ -168,6 +204,16 @@ class DetectionEventStore private constructor(
                 events = events.toMutableList().also { it[index] = newEvent }
                 persistLocked()
                 updated = newEvent
+            } else {
+                // Bounded: an id that never records (the dispatch gave up)
+                // must not hold its transforms for the life of the process.
+                val waiting = parked[id]
+                if (waiting == null) {
+                    if (parked.size >= PARKED_MAX) parked.keys.firstOrNull()?.let { parked.remove(it) }
+                    parked[id] = mutableListOf(transform)
+                } else {
+                    waiting.add(transform)
+                }
             }
         }
         // Same publish-outside-the-lock shape as [record] — tryEmit never
@@ -239,6 +285,9 @@ class DetectionEventStore private constructor(
 
         @Volatile
         private var instance: DetectionEventStore? = null
+
+        /** The most events whose early updates are kept; one dispatch is in flight at a time, as a rule. */
+        private const val PARKED_MAX = 8
 
         fun get(context: Context, retentionDays: () -> Int = { StreamDefaults.RETENTION_DAYS_DISABLED }): DetectionEventStore =
             instance ?: synchronized(this) {

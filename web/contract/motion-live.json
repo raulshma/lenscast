@@ -1,0 +1,23 @@
+{
+  "stale": false,
+  "cols": 8,
+  "rows": 4,
+  "changed": "PH48AA==",
+  "changedCells": 14,
+  "threshold": 13.5,
+  "minAreaCells": 6,
+  "hit": true,
+  "active": true,
+  "detections": [
+    {
+      "label": "person",
+      "score": 0.91,
+      "box": {
+        "left": 0.31,
+        "top": 0.22,
+        "right": 0.52,
+        "bottom": 0.88
+      }
+    }
+  ]
+}

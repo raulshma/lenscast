@@ -104,6 +104,39 @@ class DetectionEventWireTest {
     }
 
     @Test
+    fun `motion diagnostics ride the payload, and their absence keeps the documented field set`() {
+        val alert = DetectionAlert(
+            kind = EventKind.MOTION,
+            value = 1.0,
+            timestampMs = 0,
+            changedCells = 14,
+            threshold = 13.5f,
+            gateOutcome = "passed",
+            gateReason = "second_frame",
+            labelScores = mapOf("person" to 0.91f),
+        )
+        val json = encodeToJson(alert)
+        assertTrue(json.contains("\"changedCells\":14"))
+        assertTrue(json.contains("\"threshold\":13.5"))
+        assertTrue(json.contains("\"gateOutcome\":\"passed\""))
+        assertTrue(json.contains("\"gateReason\":\"second_frame\""))
+        assertTrue(json.contains("\"labelScores\":{\"person\":0.91}"))
+        assertEquals(
+            setOf(
+                "type", "value", "timestampMs", "source", "zones", "labels",
+                "changedCells", "threshold", "gateOutcome", "gateReason", "labelScores",
+            ),
+            AppJson.moshi.adapter(Map::class.java).fromJson(json)!!.keys,
+        )
+
+        // A pass with no verdict has no labels to score: the empty map is
+        // omitted like any null, never an empty object on the wire.
+        val unlabelled = encodeToJson(alert.copy(labelScores = emptyMap()))
+        assertFalse(unlabelled.contains("\"labelScores\""))
+        assertTrue(unlabelled.contains("\"gateOutcome\":\"passed\""))
+    }
+
+    @Test
     fun `wire names decode to their kinds and unknown blank or cased names yield null`() {
         // The event feed's ?type= filter decodes through this mapper — an
         // unknown name must read as unknown (handler error), never silently

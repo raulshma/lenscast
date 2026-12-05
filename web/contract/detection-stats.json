@@ -39,5 +39,14 @@
       "label": "car",
       "count": 4
     }
-  ]
+  ],
+  "motion": {
+    "sinceMs": 1788825600000,
+    "episodes": 14,
+    "gatePassed": 6,
+    "gateSuppressed": 5,
+    "gateNoVerdict": 1,
+    "sessions": 4,
+    "rebaselines": 2
+  }
 }

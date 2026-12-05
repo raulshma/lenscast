@@ -7,6 +7,8 @@ import com.raulshma.lenscast.camera.model.CameraState
 import com.raulshma.lenscast.camera.model.OutputRotationPolicy
 import com.raulshma.lenscast.camera.model.OverlaySettings
 import com.raulshma.lenscast.AppGraph
+import com.raulshma.lenscast.capture.motion.MotionEpisodeFacts
+import com.raulshma.lenscast.capture.motion.MotionSampleView
 import com.raulshma.lenscast.core.NetworkQualityMonitor
 import com.raulshma.lenscast.core.NetworkUtils
 import com.raulshma.lenscast.core.EcoIdlePolicy
@@ -853,12 +855,12 @@ class StreamingManager(
 
     // ── Detection events: each detector hands its event to its typed listener ──
     private val motionDetector = com.raulshma.lenscast.capture.MotionDetector(
-        onMotion = { delta, zones -> motionListener?.invoke(delta, zones) },
+        onMotion = { delta, zones, facts -> motionListener?.invoke(delta, zones, facts) },
     )
     private val soundDetector = com.raulshma.lenscast.capture.SoundDetector(
         listener = { rms -> soundListener?.invoke(rms) },
     )
-    @Volatile private var motionListener: ((delta: Double, zones: List<String>) -> Unit)? = null
+    @Volatile private var motionListener: ((delta: Double, zones: List<String>, facts: MotionEpisodeFacts) -> Unit)? = null
     @Volatile private var soundListener: ((rmsPercent: Double) -> Unit)? = null
 
     /**
@@ -879,6 +881,15 @@ class StreamingManager(
 
     /** Whether a motion episode is open and still being sampled — the ML gate's condition for a re-check. */
     fun motionEpisodeActive(): Boolean = motionDetector.episodeActive
+
+    /** The detector's latest sample — what the live overlay draws; null until the camera has fed one frame. */
+    fun latestMotionSample(): MotionSampleView? = motionDetector.latestSample()
+
+    /** How long ago the detector's latest sample landed; null until the first one. */
+    fun motionSampleAgeMs(): Long? = motionDetector.sampleAgeMs()
+
+    /** Samples so far that re-seeded the detector's backgrounds: the detection stats read it. */
+    fun motionRebaseCount(): Long = motionDetector.rebaseCount()
 
     /** Application context for app-scoped collaborators resolved through the manager. */
     fun appContext(): android.content.Context = context.applicationContext
@@ -975,7 +986,7 @@ class StreamingManager(
     }
 
     /** The detector seams; wired once at the composition root. */
-    fun setMotionListener(listener: ((delta: Double, zones: List<String>) -> Unit)?) {
+    fun setMotionListener(listener: ((delta: Double, zones: List<String>, facts: MotionEpisodeFacts) -> Unit)?) {
         motionListener = listener
     }
 

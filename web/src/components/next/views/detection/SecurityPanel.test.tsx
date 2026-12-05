@@ -1,8 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
+import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { createSignal } from 'solid-js'
+import detectionStatsFixture from '../../../../../contract/detection-stats.json'
 import settingsFixture from '../../../../../contract/settings.json'
+import suppressedEpisodesFixture from '../../../../../contract/suppressed-episodes.json'
 import { en } from '../../../../i18n/en'
+import { getDetectionStats, getSuppressedEpisodes, getSuppressedSnapshot } from '../../../../api/client'
 import {
   maskEditActive,
   resetMaskEditStoreForTests,
@@ -12,10 +16,23 @@ import {
 } from '../../../../lib/maskEditStore'
 import { motionZoneEditKind } from '../../../../lib/zoneEditKind'
 import { hashRouter } from '../../../../lib/router'
-import type { AllSettings, DeviceStatus, MotionZone } from '../../../../types'
+import type { AllSettings, DetectionStats, DeviceStatus, MotionZone, SuppressedEpisodesResponse } from '../../../../types'
 import { describeAddZoneOverInsecureOrigin } from '../../../../testing/addZone'
 import { InspectorSectionContext } from '../../ui/SettingItem'
 import SecurityPanel from './SecurityPanel'
+
+// The form's own calls go unmocked where they are never made; the motion
+// diagnostics block polls the device on mount, so its three reads are the
+// ones answered here.
+vi.mock('../../../../api/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../../api/client')>()),
+  getDetectionStats: vi.fn(),
+  getSuppressedEpisodes: vi.fn(),
+  getSuppressedSnapshot: vi.fn(),
+}))
+
+const readStats = vi.mocked(getDetectionStats)
+const readRecord = vi.mocked(getSuppressedEpisodes)
 
 afterEach(() => {
   cleanup()
@@ -23,7 +40,7 @@ afterEach(() => {
   resetMaskEditStoreForTests()
 })
 
-function settings(motionZones: MotionZone[] = []): AllSettings {
+function settings(motionZones: MotionZone[] = [], streaming: Partial<AllSettings['streaming']> = {}): AllSettings {
   return {
     ...settingsFixture,
     streaming: {
@@ -31,6 +48,7 @@ function settings(motionZones: MotionZone[] = []): AllSettings {
       motionDetectionEnabled: true,
       motionSensitivityPercent: 50,
       motionZones,
+      ...streaming,
     },
   } as unknown as AllSettings
 }
@@ -45,21 +63,24 @@ function mount(
   hiddenItems: readonly string[] = [],
   status: DeviceStatus | null = null,
   motionZones: MotionZone[] = [],
+  streaming: Partial<AllSettings['streaming']> = {},
 ) {
   const updateStreamingAndSave = vi.fn()
   const updateStreamingDebounced = vi.fn()
-  const state = settings(motionZones)
+  // The form's settings live behind an accessor, as the app's do: a test
+  // replaces them the way a saved change arrives.
+  const [state, setState] = createSignal(settings(motionZones, streaming))
   render(() => (
     <InspectorSectionContext.Provider value={{ hiddenItems: () => hiddenItems, readOnly: () => readOnly }}>
       <SecurityPanel
-        settings={() => state}
+        settings={state}
         status={() => status}
         updateStreamingAndSave={updateStreamingAndSave}
         updateStreamingDebounced={updateStreamingDebounced}
       />
     </InspectorSectionContext.Provider>
   ))
-  return { updateStreamingAndSave, updateStreamingDebounced }
+  return { updateStreamingAndSave, updateStreamingDebounced, setState }
 }
 
 describe('SecurityPanel inspector bindings', () => {
@@ -88,6 +109,62 @@ describe('SecurityPanel inspector bindings', () => {
     mount(false, ['security.motion', 'security.motionSensitivity'])
     expect(screen.queryByRole('checkbox', { name: en['security.motion'] })).toBeNull()
     expect(screen.queryByRole('slider', { name: en['security.sensitivity'] })).toBeNull()
+  })
+})
+
+// The motion diagnostics stand under the object-detection controls and read
+// the device while the form is open. The block's own wording, snapshots and
+// clear are MotionDiagnostics's (MotionDiagnostics.test.tsx); what this file
+// owns is when it stands, and that it reads against this form's settings.
+describe('SecurityPanel — motion diagnostics', () => {
+  const block = () => document.querySelector<HTMLElement>('.nx-motion-diag')
+  const whyLines = () => [...document.querySelectorAll<HTMLElement>('.nx-diag-why')].map((line) => line.textContent)
+  const gateOn: Partial<AllSettings['streaming']> = { mlDetectionEnabled: true }
+  /** An en string with its placeholders filled, the way t() fills them. */
+  const text = (key: string, params: Record<string, string | number> = {}): string =>
+    Object.entries(params).reduce((out, [name, value]) => out.replace(`{${name}}`, String(value)), en[key])
+
+  beforeEach(() => {
+    readStats.mockReset().mockResolvedValue(detectionStatsFixture as DetectionStats)
+    // The fixture's first entry: a cat at 44%.
+    readRecord.mockReset().mockResolvedValue(suppressedEpisodesFixture as SuppressedEpisodesResponse)
+    vi.mocked(getSuppressedSnapshot).mockReset().mockResolvedValue({ snapshotJpegBase64: null })
+  })
+
+  it('stands while object detection is on, and not with it off', async () => {
+    const { setState } = mount()
+    expect(block()).toBeNull()
+    expect(readStats).not.toHaveBeenCalled()
+
+    setState(settings([], gateOn))
+    await waitFor(() => expect(block()).not.toBeNull())
+    expect(readStats).toHaveBeenCalledTimes(1)
+    expect(readRecord).toHaveBeenCalledTimes(1)
+    // Its own section: under the object-detection controls, above continuous recording.
+    const section = block()!.closest('.nx-security-section')!
+    expect(section.previousElementSibling!.textContent).toContain(en['security.model'])
+    expect(section.nextElementSibling!.textContent).toContain(en['security.continuous'])
+  })
+
+  it('reads the record against the form’s settings as they are saved', async () => {
+    const { setState } = mount(false, [], null, [], gateOn)
+    await waitFor(() => expect(whyLines()).toHaveLength(2))
+    expect(whyLines()[0]).toBe(text('security.diag.whyBelowFloor', { label: 'cat', pct: 44, floor: 60 }))
+
+    // The floor drops below the cat's score: it would alert now.
+    const current = settings([], gateOn)
+    setState({ ...current, streaming: { ...current.streaming, mlMinScorePercent: 40 } })
+    expect(whyLines()[0]).toBe(text('security.diag.whyPassesNow', { label: 'cat', pct: 44, floor: 40 }))
+
+    // Pets switched off instead.
+    const lowered = settings([], gateOn)
+    setState({ ...lowered, streaming: { ...lowered.streaming, mlIncludePets: false } })
+    expect(whyLines()[0]).toBe(text('security.diag.whyClassOff', { label: 'cat', pct: 44 }))
+  })
+
+  it('hides with its inspector item', () => {
+    mount(false, ['security.diag'], null, [], gateOn)
+    expect(block()).toBeNull()
   })
 })
 

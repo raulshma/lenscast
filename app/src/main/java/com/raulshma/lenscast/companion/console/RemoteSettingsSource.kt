@@ -11,9 +11,11 @@ import com.raulshma.lenscast.camera.model.QuickSettingType
 import com.raulshma.lenscast.camera.model.SelfTimerMode
 import com.raulshma.lenscast.capture.ml.AudioModelStore
 import com.raulshma.lenscast.capture.ml.DetectionModelStore
+import com.raulshma.lenscast.capture.motion.MotionCounters
 import com.raulshma.lenscast.companion.client.LenscastApiClient
 import com.raulshma.lenscast.companion.client.dto.AllSettings
 import com.raulshma.lenscast.companion.client.dto.AuthConfigInfo
+import com.raulshma.lenscast.companion.client.dto.MotionCounters as MotionCountersDto
 import com.raulshma.lenscast.companion.client.dto.RemoteCameraSettings
 import com.raulshma.lenscast.companion.client.dto.SettingsUpdate
 import com.raulshma.lenscast.companion.client.dto.StreamingSettings
@@ -78,6 +80,9 @@ import java.util.concurrent.CopyOnWriteArrayList
  *   answer), the battery-optimization state pins false with a no-op request
  *   (the row is capability-hidden), and the photo-capture knob writes
  *   (quality/aspect/RAW/geotag — no wire carrier) are gated no-ops.
+ * - **The motion counters** ride `GET /api/detection/stats` (`motion`) on
+ *   their own WhileSubscribed beat: only the object-detection row subscribes,
+ *   so the other settings screens never ask for it.
  *
  * Write shape: an edit re-fetches the document, applies its transform onto
  * the FRESH section, PUTs the whole section, and adopts the merged answer as
@@ -446,6 +451,34 @@ class RemoteSettingsSource(
     // No audio-model carrier on the wire: the null-means-no-carrier degrade.
     override val audioModelState: StateFlow<AudioModelStore.State?> =
         MutableStateFlow(null)
+
+    /**
+     * The stats route's `motion` block, for the object-detection row's read
+     * of the gate. A failed read keeps the last counters — a read must never
+     * blank what the row is showing — while a device whose stats carry no
+     * `motion` (an older build) reads as null, and the row stays off.
+     */
+    override val motionCounters: StateFlow<MotionCounters?> = flow {
+        var last: MotionCounters? = null
+        while (true) {
+            last = fetchMotionCounters(last)
+            emit(last)
+            delay(timings.settingsPollMs)
+        }
+    }.stateIn(scope, SharingStarted.WhileSubscribed(SUBSCRIBE_GRACE_MS), null)
+
+    /** One beat's read; [last] is what the row keeps when the read fails. */
+    private suspend fun fetchMotionCounters(last: MotionCounters?): MotionCounters? {
+        val client = api ?: return last
+        val stats = try {
+            client.getDetectionStats()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return last // a read: transient failure keeps the last counters
+        }
+        return RemoteSettingsMap.toMotionCounters(stats.motion)
+    }
 
     override val storageQuotaMb: StateFlow<Int> =
         streaming.map { it.storageQuotaMb }
@@ -1082,4 +1115,21 @@ object RemoteSettingsMap {
             "failed" -> DetectionModelStore.State.Failed(error)
             else -> DetectionModelStore.State.NotDownloaded
         }
+
+    /**
+     * The stats wire's `motion` block → the counters the object-detection row
+     * reads. Absent on a device that predates them, and then there is
+     * nothing to say.
+     */
+    fun toMotionCounters(dto: MotionCountersDto?): MotionCounters? = dto?.let {
+        MotionCounters(
+            sinceMs = it.sinceMs,
+            episodes = it.episodes,
+            gatePassed = it.gatePassed,
+            gateSuppressed = it.gateSuppressed,
+            gateNoVerdict = it.gateNoVerdict,
+            sessions = it.sessions,
+            rebaselines = it.rebaselines,
+        )
+    }
 }

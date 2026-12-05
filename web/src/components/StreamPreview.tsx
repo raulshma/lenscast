@@ -25,6 +25,7 @@ import { createWhepPlayer } from '../lib/whepClient'
 import { canShareFiles, shareSnapshotImage, snapshotFileName } from '../lib/share'
 import { PttFallbackUplink, floatChunkToPcm16 } from '../lib/pttFallback'
 import { previewActionsModeStore } from '../lib/previewActionsMode'
+import { motionOverlayHeld, motionOverlayRequested, motionOverlayShown, setMotionOverlay } from '../lib/motionOverlayStore'
 import { t } from '../lib/i18n'
 import type Hls from 'hls.js'
 
@@ -231,6 +232,18 @@ export default function StreamPreview(props: Props) {
   const isCompactActions = () => !!props.compactActions && actionsMode.mode() === 'compact'
   const tipAttr = (text: string) => (props.compactActions ? text : undefined)
   const titleAttr = (text: string) => (props.compactActions ? undefined : text)
+
+  // The motion overlay's switch (motionOverlayStore). Its label and tip
+  // say whether the overlay is drawn and what the click does; a motion-zone
+  // edit holds it on, and says so, for the edit's length.
+  const motionLabel = () =>
+    motionOverlayHeld()
+      ? t('motion.overlay.label')
+      : t('motion.overlay.labelState', { state: t(motionOverlayShown() ? 'motion.overlay.stateOn' : 'motion.overlay.stateOff') })
+  const motionTitle = () =>
+    motionOverlayHeld()
+      ? t('motion.overlay.titleHeld')
+      : t(motionOverlayShown() ? 'motion.overlay.titleOn' : 'motion.overlay.titleOff')
 
   const [focusIndicator, setFocusIndicator] = createSignal<{ x: number; y: number; visible: boolean }>({
     x: 0,
@@ -1002,6 +1015,31 @@ export default function StreamPreview(props: Props) {
               <line x1="6" y1="20" x2="6" y2="14" />
             </svg>
             <span>{t('preview.statsLabel', { state: statsLabel().state })}</span>
+          </button>
+          {/* The motion overlay's switch: what the detector sees, drawn over
+              the picture (motionOverlayStore — the stream host owns the
+              picture and reads it there). A motion-zone edit has the overlay
+              on its own, so the switch stands down until the edit ends: a
+              click that could change nothing is no click to offer. */}
+          <button
+            type="button"
+            class="action-btn action-btn-ghost action-btn-icon"
+            classList={{ 'action-btn-cool': motionOverlayShown() }}
+            onClick={() => setMotionOverlay(!motionOverlayRequested())}
+            disabled={motionOverlayHeld()}
+            aria-pressed={motionOverlayShown()}
+            data-tooltip={tipAttr(motionTitle())}
+            data-tooltip-edge={tipAttr('left')}
+            aria-label={tipAttr(motionTitle())}
+            title={titleAttr(motionTitle())}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="3" width="8" height="8" rx="1" />
+              <rect x="13" y="3" width="8" height="8" rx="1" fill="currentColor" />
+              <rect x="3" y="13" width="8" height="8" rx="1" />
+              <rect x="13" y="13" width="8" height="8" rx="1" />
+            </svg>
+            <span>{motionLabel()}</span>
           </button>
           <button
             type="button"

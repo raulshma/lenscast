@@ -24,6 +24,8 @@ class ApiRouter(
     private val gallery: GalleryWebHandler,
     private val deterrence: DeterrenceWebHandler,
     private val detectionEvents: DetectionEventsWebHandler,
+    /** The motion diagnostics reads (/api/detection/motion/live, /api/detection/suppressed). */
+    private val motionDiagnostics: MotionDiagnosticsWebHandler,
     private val auth: AuthWebHandler,
     private val audit: AuditWebHandler,
     private val detectionTest: DetectionTestWebHandler,
@@ -87,6 +89,8 @@ class ApiRouter(
         )
         "/api/detection/events/export" -> detectionEvents.export(r.query["format"], r.query["type"])
         "/api/detection/stats" -> ApiResponse.ok(detectionEvents.stats())
+        "/api/detection/motion/live" -> ApiResponse.ok(motionDiagnostics.live())
+        "/api/detection/suppressed" -> ApiResponse.ok(motionDiagnostics.suppressed())
         "/api/system" -> ApiResponse.ok(system.get())
         "/api/audit" -> ApiResponse.ok(audit.list(r.query["limit"]?.toIntOrNull()))
         "/api/openapi.json" -> ApiResponse(200, "application/json", OpenApiSpec.json())
@@ -97,7 +101,16 @@ class ApiRouter(
         "/api/push/vapid-public" -> ApiResponse.ok(push.vapidPublicKey())
         "/api/push/subscriptions" -> ApiResponse.ok(push.list())
         "/api/push/unifiedpush" -> ApiResponse.ok(unifiedPush.list())
-        else -> null
+        // The one GET matched by prefix: a suppressed episode's snapshot. The
+        // id is the segment between the prefix and the `/snapshot` suffix;
+        // anything else under the prefix is not a route.
+        else -> r.path.takeIf { it.startsWith(SUPPRESSED_SNAPSHOT_PREFIX) && it.endsWith(SUPPRESSED_SNAPSHOT_SUFFIX) }?.let {
+            ApiResponse.ok(
+                motionDiagnostics.suppressedSnapshot(
+                    it.removePrefix(SUPPRESSED_SNAPSHOT_PREFIX).removeSuffix(SUPPRESSED_SNAPSHOT_SUFFIX),
+                ),
+            )
+        }
     }
 
     private suspend fun routeWrite(r: ApiRequest): ApiResponse? = when (r.path) {
@@ -160,6 +173,8 @@ class ApiRouter(
             ApiResponse.ok(uiLayout.reset())
         r.path == "/api/detection/events" ->
             ApiResponse.ok(detectionEvents.clear())
+        r.path == "/api/detection/suppressed" ->
+            ApiResponse.ok(motionDiagnostics.clearSuppressed())
         r.path == "/api/audit" -> ApiResponse.ok(audit.clear())
         r.path == "/api/push/subscriptions" ->
             ApiResponse.ok(push.unsubscribe(r.query["endpoint"]))
@@ -193,6 +208,13 @@ class ApiRouter(
 
     companion object {
         private const val TAG = "ApiRouter"
+
+        /** The suppressed record's snapshot routes, of which the router matches any entry id. */
+        private const val SUPPRESSED_SNAPSHOT_PREFIX = "/api/detection/suppressed/"
+        private const val SUPPRESSED_SNAPSHOT_SUFFIX = "/snapshot"
+
+        /** One entry's snapshot route: the shape the router answers, and the one the record's entries name. */
+        fun suppressedSnapshotRoute(id: String): String = "$SUPPRESSED_SNAPSHOT_PREFIX$id$SUPPRESSED_SNAPSHOT_SUFFIX"
 
         /**
          * One registered route as data: [method] and the literal [path] the
@@ -228,6 +250,9 @@ class ApiRouter(
             Route(ApiMethod.GET, "/api/detection/events"),
             Route(ApiMethod.GET, "/api/detection/events/export"),
             Route(ApiMethod.GET, "/api/detection/stats"),
+            Route(ApiMethod.GET, "/api/detection/motion/live"),
+            Route(ApiMethod.GET, "/api/detection/suppressed"),
+            Route(ApiMethod.GET, SUPPRESSED_SNAPSHOT_PREFIX, "/api/detection/suppressed/{id}/snapshot"),
             Route(ApiMethod.GET, "/api/system"),
             Route(ApiMethod.GET, "/api/audit"),
             Route(ApiMethod.GET, "/api/openapi.json"),
@@ -285,6 +310,7 @@ class ApiRouter(
             // Deletes
             Route(ApiMethod.DELETE, "/api/ui/layout"),
             Route(ApiMethod.DELETE, "/api/detection/events"),
+            Route(ApiMethod.DELETE, "/api/detection/suppressed"),
             Route(ApiMethod.DELETE, "/api/audit"),
             Route(ApiMethod.DELETE, "/api/push/subscriptions"),
             Route(ApiMethod.DELETE, "/api/stream/clients/", "/api/stream/clients/{clientId}"),

@@ -1,8 +1,11 @@
 package com.raulshma.lenscast.capture.model
 
+import com.raulshma.lenscast.core.AppJson
+import com.squareup.moshi.Types
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 /**
  * Threshold, allow-list, ordering, and dedupe verdicts of the ML gate's class
@@ -183,6 +186,28 @@ class DetectionClassPolicyTest {
                 allowedClasses = DetectionClassPolicy.allowList(includePerson = true, includePets = false, includeVehicles = true),
             ),
         )
+    }
+
+    @Test
+    fun `class groups match the contract fixture the dashboard reads`() {
+        // The dashboard reads a recorded suppression back against these groups
+        // ("cat at 44% — a class that is switched off"): it takes them from
+        // web/contract/ml-classes.json, so a label moved between groups here
+        // fails this test until the file moves with it.
+        val stringList = Types.newParameterizedType(List::class.java, String::class.java)
+        val adapter = AppJson.moshi.adapter<Map<String, List<String>>>(
+            Types.newParameterizedType(Map::class.java, String::class.java, stringList),
+        )
+        val fixture = listOf(File("../web/contract/ml-classes.json"), File("web/contract/ml-classes.json"))
+            .firstOrNull { it.exists() }
+            ?: error("Contract fixture ml-classes.json not found; tried ../web/contract and web/contract")
+        val groups = requireNotNull(adapter.fromJson(fixture.readText()))
+
+        assertEquals(groups["person"], DetectionClassPolicy.allowList(includePerson = true, includePets = false, includeVehicles = false))
+        assertEquals(groups["pets"], DetectionClassPolicy.allowList(includePerson = false, includePets = true, includeVehicles = false))
+        assertEquals(groups["vehicles"], DetectionClassPolicy.allowList(includePerson = false, includePets = false, includeVehicles = true))
+        // The groups, in the file's order, are the whole allow-list.
+        assertEquals(groups.values.flatten(), DetectionClassPolicy.ALLOWED_CLASSES)
     }
 
     @Test

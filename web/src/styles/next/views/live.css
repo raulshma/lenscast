@@ -390,6 +390,21 @@
   color: var(--color-accent-on-soft);
 }
 
+/* Latched on, in the instrument's voice: the motion overlay is a reading
+   of what the detector sees, not an act of the operator's, so its on state
+   takes the cool plate where the toggled keys take the amber one. */
+[data-ui='next'] .action-btn-cool {
+  background: var(--color-cool-soft);
+  border-color: color-mix(in oklab, var(--color-cool) 40%, transparent);
+  color: var(--color-cool);
+}
+
+[data-ui='next'] .action-btn-cool:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--color-cool) 12%, var(--color-cool-soft));
+  border-color: color-mix(in oklab, var(--color-cool) 55%, transparent);
+  color: var(--color-cool);
+}
+
 /* Subdued (explicitly off, e.g. Stats: OFF). */
 [data-ui='next'] .action-btn-muted {
   border-color: var(--color-rule);

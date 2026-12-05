@@ -16,6 +16,9 @@ import com.raulshma.lenscast.camera.CameraService
 import com.raulshma.lenscast.capture.model.DetectionEventDeepLink
 import com.raulshma.lenscast.capture.model.MotionGateTracker
 import com.raulshma.lenscast.capture.model.MotionSessionTracker
+import com.raulshma.lenscast.capture.motion.MotionCounters
+import com.raulshma.lenscast.capture.motion.MotionEpisodeFacts
+import com.raulshma.lenscast.capture.motion.MotionLiveView
 import com.raulshma.lenscast.core.DetectionAlert
 import com.raulshma.lenscast.core.EventKind
 import com.raulshma.lenscast.core.JpegDownscaler
@@ -41,6 +44,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.UUID
 
 /**
@@ -77,6 +81,16 @@ import java.util.UUID
  * look an open session gets at its quiet deadline runs the same gate ladder
  * as an episode's.
  *
+ * All of it leaves a trail for the user who is missing events, or getting
+ * too many. A motion event says what the detector judged it by (the changed
+ * cells and the threshold) and how the gate ruled, and once its session
+ * closes, how long the motion lasted and how much of the frame it moved.
+ * The episodes the gate suppressed go to a rolling record of their own
+ * ([SuppressedEpisodeStore]) — what the gate saw, and a snapshot — never to
+ * the event log. The counters behind both ([motionCounters]) and the
+ * detector's latest sample ([motionLive]) feed the detection stats and the
+ * live overlay.
+ *
  * Sound events ride the same `labels` field through YAMNet classification
  * when `soundClassificationEnabled` is on — annotate-only by design: the
  * same PCM the RMS detector consumes feeds the classifier off-path, its
@@ -103,6 +117,11 @@ class DetectionCoordinator(
     private val eventStore: DetectionEventStore,
     /** The capture history, consulted when a bounded motion recording finalizes so the event can link its clip. */
     private val captureHistoryStore: CaptureHistoryStore? = null,
+    /**
+     * The rolling record of episodes the ML gate suppressed, for the tuning
+     * panel. Unspecified, suppressions are counted and not recorded.
+     */
+    private val suppressedStore: SuppressedEpisodeStore? = null,
     /**
      * Application context for the ML engine — MediaPipe's task factory is
      * context-based (unlike the old TFLite task library's file-based one).
@@ -169,6 +188,19 @@ class DetectionCoordinator(
      * the streaming manager's detector; tests inject a switch.
      */
     private val motionEpisodeActive: () -> Boolean = { streamingManager()?.motionEpisodeActive() ?: false },
+    /**
+     * What the detector and the gate see right now: the episode heartbeat
+     * reads the running peak of the latest episode off it, and the live
+     * overlay reads everything. Defaults to the streaming manager's detector;
+     * tests inject one.
+     */
+    private val motionOverlay: () -> MotionLiveView = {
+        MotionLiveView(
+            sample = streamingManager()?.latestMotionSample(),
+            ageMs = streamingManager()?.motionSampleAgeMs(),
+            detections = emptyList(),
+        )
+    },
     /**
      * Runs an action after a delay, for the gate's second frame and its
      * re-check. Unspecified, a delayed launch on [scope]; tests inject a fake
@@ -255,6 +287,10 @@ class DetectionCoordinator(
     @Volatile
     private var lastGateDetections: List<DetectionClassPolicy.Detection> = emptyList()
 
+    /** Everything that same frame found, whatever its score: what a suppression records; see [gateFrameResult]. */
+    @Volatile
+    private var lastGateSaw: List<DetectionClassPolicy.Detection> = emptyList()
+
     // ── Motion sessions ──
     // Recurring motion is one event. A session opens on the first episode
     // that becomes an event and alerts once; the episodes inside it are its
@@ -300,6 +336,9 @@ class DetectionCoordinator(
      */
     private var episodeTickerOn = false
 
+    /** The motion counters behind the detection stats, since this coordinator was built. */
+    private val motionStats = MotionStats(nowMs())
+
     init {
         // Motion detection switched off ends an open session at once — MQTT
         // OFF, its clip with it — rather than at its next timer: the detector
@@ -313,8 +352,12 @@ class DetectionCoordinator(
         }
     }
 
-    /** Motion event entry point (wired from StreamingManager's detector). */
-    fun onMotion(delta: Double, zones: List<String> = emptyList()) {
+    /** Motion event entry point (wired from StreamingManager's detector). [facts] is the episode as the detector saw it open. */
+    fun onMotion(delta: Double, zones: List<String> = emptyList(), facts: MotionEpisodeFacts? = null) {
+        motionStats.episodes.incrementAndGet()
+        // Stamped here, on this clock: the episode is reported as it opens,
+        // so for a session that forms around it this is when its motion began.
+        val episode = MotionGateTracker.Episode(delta, zones, facts, arrivedAtMs = nowMs())
         // Motion that cannot alert ends an open session — MQTT OFF, clip
         // stopped — and opens none. A disarmed schedule costs no inference.
         if (!sessionAllowed()) {
@@ -322,7 +365,7 @@ class DetectionCoordinator(
             return
         }
         val held = sessionStep {
-            sessions.onMotion(nowMs(), sessionTiming(), gateAppliesNow(), MotionGateTracker.Episode(delta, zones))
+            sessions.onMotion(nowMs(), sessionTiming(), gateAppliesNow(), episode)
         }
         if (held is MotionSessionTracker.Step.Held) return
         if (!motionCooldownAllows(nowMs())) return
@@ -330,7 +373,7 @@ class DetectionCoordinator(
             // Gate off: the episode is an event at once — the session it
             // opens alerts, and the next episodes inside the quiet time are
             // its own.
-            openSession(delta, zones, labels = emptyList())
+            openSession(episode, MotionEventFacts.ungated(episode))
             return
         }
         // The model ships outside the APK: the first gated event after the
@@ -338,7 +381,7 @@ class DetectionCoordinator(
         // the store — no-op while Ready or already downloading — and the gate
         // fail-opens until the model is in place.
         detectionModelStore.requestDownload()
-        gateStep { gate.onEpisode(delta, zones) }
+        gateStep { gate.onEpisode(episode) }
     }
 
     /**
@@ -382,13 +425,13 @@ class DetectionCoordinator(
     )
 
     /**
-     * Motion became an event — the gate passed an episode, or the gate is
-     * off — and no session is open: one opens on it. [labels] are the class
-     * names the gate attached, empty when it never ruled on the episode.
+     * Motion became an event — the gate passed an episode, or the gate is off
+     * — and no session is open: one opens on it. [facts] is what the alert
+     * says about the trigger and the gate.
      */
-    private fun openSession(delta: Double, zones: List<String>, labels: List<String>) {
-        sessionStep(labels) {
-            sessions.onPassed(nowMs(), sessionTiming(), EventKind.MOTION, MotionGateTracker.Episode(delta, zones))
+    private fun openSession(episode: MotionGateTracker.Episode, facts: MotionEventFacts) {
+        sessionStep(facts) {
+            sessions.onPassed(nowMs(), sessionTiming(), EventKind.MOTION, episode)
         }
     }
 
@@ -398,11 +441,12 @@ class DetectionCoordinator(
      * started, extended, or stopped before the lock opens, so an episode
      * arriving on another thread finds the clip already there. Everything
      * slower — the alert, the sensor state, the look, the timers — runs
-     * after it. Returns the step, for a caller that needs to know what the
+     * after it. [facts] goes to the alert, when the transition opens a
+     * session. Returns the step, for a caller that needs to know what the
      * transition said.
      */
     private fun sessionStep(
-        labels: List<String> = emptyList(),
+        facts: MotionEventFacts? = null,
         transition: MotionSessionTracker.() -> MotionSessionTracker.Step,
     ): MotionSessionTracker.Step {
         val step = synchronized(sessionLock) {
@@ -415,9 +459,15 @@ class DetectionCoordinator(
             }
         }
         when (step) {
-            is MotionSessionTracker.Step.Opened -> dispatchSessionEvent(step, labels)
+            is MotionSessionTracker.Step.Opened -> {
+                motionStats.sessions.incrementAndGet()
+                dispatchSessionEvent(step, facts)
+            }
 
-            is MotionSessionTracker.Step.Closed -> mqttPublisher()?.notifyState(step.kind, on = false)
+            is MotionSessionTracker.Step.Closed -> {
+                mqttPublisher()?.notifyState(step.kind, on = false)
+                closeEventDiagnostics(step)
+            }
 
             is MotionSessionTracker.Step.Check -> checkSession(step.episode)
 
@@ -506,8 +556,8 @@ class DetectionCoordinator(
         }
     }
 
-    /** The session's alert, sent once — when it opens — with the clip it has, if it has one. */
-    private fun dispatchSessionEvent(step: MotionSessionTracker.Step.Opened, labels: List<String>) {
+    /** The session's alert, sent once — when it opens — with the clip it has, if it has one, and what [facts] says about its trigger. */
+    private fun dispatchSessionEvent(step: MotionSessionTracker.Step.Opened, facts: MotionEventFacts?) {
         val store = settingsDataStore
         val armed = motionArmedNow()
         val dispatchedActions = mutableListOf<DetectionEventAction>()
@@ -531,9 +581,29 @@ class DetectionCoordinator(
             value = step.episode.delta,
             zones = step.episode.zones,
             armed = armed,
-            labels = labels,
+            labels = facts?.labels ?: emptyList(),
             dispatchedActions = dispatchedActions,
+            motion = facts,
         )
+    }
+
+    /**
+     * The session's event learns how long its motion lasted and how much of
+     * the frame it moved, now that both are known. Off the caller's thread:
+     * that may be the frame path, and the write is the whole log. An event
+     * still on its way to the log keeps the update waiting for it
+     * ([DetectionEventStore.updateEvent]).
+     */
+    private fun closeEventDiagnostics(step: MotionSessionTracker.Step.Closed) {
+        val durationMs = step.durationMs
+        val peakChangedCells = step.peakChangedCells
+        scope.launch {
+            runCatching {
+                eventStore.updateEvent(step.eventId) {
+                    it.copy(durationMs = durationMs, peakChangedCells = peakChangedCells)
+                }
+            }.onFailure { Log.w(TAG, "Event close update failed: ${it.message}") }
+        }
     }
 
     private fun sessionClipClaimed(eventId: String): Boolean = synchronized(sessionLock) {
@@ -594,20 +664,29 @@ class DetectionCoordinator(
     /**
      * One heartbeat tick. The episode is asked first, under the lock and
      * before anything else: over, and the heartbeat ends without touching the
-     * session — the last tick already set its clip and deadline. Still
-     * running, the next tick is booked and the session hears the motion.
+     * session — the last tick already set its clip and deadline. Its peak is
+     * booked either way, before the question: the tick that finds the
+     * episode over is the last to see what it showed. Still running, the
+     * next tick is booked and the session hears the motion.
      */
     private fun onEpisodeTick() {
         synchronized(sessionLock) {
             if (!episodeTickerOn) return
-            if (!sessions.isOpen || !motionEpisodeActive()) {
+            if (!sessions.isOpen) {
+                episodeTickerOn = false
+                return
+            }
+            sessions.notePeak(motionOverlay().sample?.episodePeakCells)
+            if (!motionEpisodeActive()) {
                 episodeTickerOn = false
                 return
             }
             scheduleSession(EPISODE_TICK_MS) { onEpisodeTick() }
         }
         if (sessionEndedMeanwhile()) return
-        sessionStep { sessions.onOngoing(nowMs(), sessionTiming(), gateAppliesNow()) }
+        sessionStep {
+            sessions.onOngoing(nowMs(), sessionTiming(), gateAppliesNow(), motionOverlay().sample?.episodePeakCells)
+        }
     }
 
     /** Serializes the decide-and-claim step of [runAutoDeterrence]. */
@@ -791,6 +870,28 @@ class DetectionCoordinator(
     fun latestGateDetections(): List<DetectionClassPolicy.Detection> = lastGateDetections
 
     /**
+     * What the detector and the gate see right now — the live overlay's read.
+     * Null-sampled until the camera has fed the detector one frame.
+     */
+    fun motionLive(): MotionLiveView = motionOverlay().copy(detections = lastGateDetections)
+
+    /** The motion counters behind the detection stats: episodes, the gate's outcomes, sessions, and re-baselines. */
+    fun motionCounters(): MotionCounters = with(motionStats) {
+        MotionCounters(
+            sinceMs = sinceMs,
+            episodes = episodes.get(),
+            gatePassed = gatePassed.get(),
+            gateSuppressed = gateSuppressed.get(),
+            gateNoVerdict = gateNoVerdict.get(),
+            sessions = sessions.get(),
+            rebaselines = streamingManager()?.motionRebaseCount() ?: 0L,
+        )
+    }
+
+    /** The rolling record of suppressed episodes, for the tuning panel; null when none is kept. */
+    fun suppressedEpisodes(): SuppressedEpisodeStore? = suppressedStore
+
+    /**
      * One transition of the gate under [mlLock], and the step it returns run
      * outside it: a step may dispatch an event, book a timer, or hand a frame
      * to the ML worker, and none of that may hold the lock. The step comes
@@ -808,7 +909,9 @@ class DetectionCoordinator(
             }
 
             is MotionGateTracker.Step.Suppressed -> {
+                motionStats.gateSuppressed.incrementAndGet()
                 Log.d(TAG, "Motion event suppressed by ML gate (two frames, no allowed class at/above threshold)")
+                recordSuppressed(step.episode)
                 // Under an open session this miss is that session's own
                 // check: the session ends here, and the re-check below may
                 // still open a new one.
@@ -821,16 +924,45 @@ class DetectionCoordinator(
             }
 
             is MotionGateTracker.Step.Pass -> {
+                when (step.outcome) {
+                    MotionGateTracker.Outcome.PASSED -> motionStats.gatePassed.incrementAndGet()
+                    MotionGateTracker.Outcome.NO_VERDICT -> motionStats.gateNoVerdict.incrementAndGet()
+                    // Off is no verdict of the gate's: the gate was not in the way.
+                    MotionGateTracker.Outcome.OFF -> Unit
+                }
                 if (step.byRecheck) claimMotionCooldown(nowMs())
                 // A pass is an event unless motion cannot alert right now —
                 // detection switched off, or the schedule ended, while the
                 // look was under way.
-                if (sessionAllowed()) openSession(step.episode.delta, step.episode.zones, step.labels)
+                if (sessionAllowed()) openSession(step.episode, MotionEventFacts.passed(step))
             }
 
             MotionGateTracker.Step.None -> Unit
         }
         return step
+    }
+
+    /**
+     * A suppressed episode goes on the rolling record: when, what the gate
+     * saw in its last frame — every label with its score, whatever the floor
+     * — where, how much of the frame moved, and a snapshot. It is how a
+     * missing event is read back on a day the log says nothing.
+     */
+    private fun recordSuppressed(episode: MotionGateTracker.Episode) {
+        val store = suppressedStore ?: return
+        val entry = SuppressedEpisode(
+            id = UUID.randomUUID().toString(),
+            timestampMs = nowMs(),
+            labels = lastGateSaw.groupBy({ it.label }, { it.score }).mapValues { (_, scores) -> scores.max() },
+            zones = episode.zones,
+            changedCells = episode.facts?.changedCells,
+            threshold = episode.facts?.threshold,
+        )
+        scope.launch {
+            runCatching {
+                store.add(entry, prepareSnapshotBase64(streamingManager()?.latestSnapshotJpeg()))
+            }.onFailure { Log.w(TAG, "Suppressed episode record failed: ${it.message}") }
+        }
     }
 
     /** What the ladder did with a frame the gate asked to have classified. */
@@ -841,8 +973,8 @@ class DetectionCoordinator(
         /** The once-a-second interval is still running: ask again when it has passed. */
         data object Deferred : Submission
 
-        /** No verdict is to be had: another inference is in flight, or there is no frame. */
-        data object Refused : Submission
+        /** No verdict is to be had — and [reason] says why ([NO_VERDICT_BUSY] or [NO_VERDICT_NO_FRAME]). */
+        data class Refused(val reason: String) : Submission
     }
 
     /**
@@ -854,24 +986,29 @@ class DetectionCoordinator(
     private fun classifyForGate(token: Long) {
         when (val submission = claimSubmission()) {
             is Submission.Accepted -> mlExecutor.execute {
+                var noVerdictReason: String? = null
                 val result = try {
                     when (val verdict = mlEngine.classify(submission.frame)) {
                         is ObjectDetectionEngine.Classification.Success -> gateFrameResult(verdict.detections)
-                        ObjectDetectionEngine.Classification.Unavailable -> MotionGateTracker.FrameResult.NoVerdict
+                        ObjectDetectionEngine.Classification.Unavailable -> {
+                            noVerdictReason = NO_VERDICT_MODEL
+                            MotionGateTracker.FrameResult.NoVerdict
+                        }
                     }
                 } catch (e: Exception) {
                     // Fail open, same as Unavailable: a crashed classification
                     // must never eat the motion event on its way through.
                     Log.w(TAG, "ML classification failed; failing open", e)
+                    noVerdictReason = NO_VERDICT_INFERENCE
                     MotionGateTracker.FrameResult.NoVerdict
                 } finally {
                     mlInferring.set(false)
                 }
-                reportGateFrame(token, result)
+                reportGateFrame(token, result, noVerdictReason)
             }
 
             Submission.Deferred -> gateStep { gate.onDeferred(token) }
-            Submission.Refused -> reportGateFrame(token, MotionGateTracker.FrameResult.NoVerdict)
+            is Submission.Refused -> reportGateFrame(token, MotionGateTracker.FrameResult.NoVerdict, submission.reason)
         }
     }
 
@@ -882,8 +1019,8 @@ class DetectionCoordinator(
      * worker owns its bytes outright, whatever the frame path does next.
      */
     private fun claimSubmission(): Submission = synchronized(mlLock) {
-        if (mlInferring.get()) return Submission.Refused
-        val frame = analysisFrameProvider() ?: return Submission.Refused
+        if (mlInferring.get()) return Submission.Refused(NO_VERDICT_BUSY)
+        val frame = analysisFrameProvider() ?: return Submission.Refused(NO_VERDICT_NO_FRAME)
         if (nowMs() - mlLastSubmitMs < ML_MIN_INTERVAL_MS) return Submission.Deferred
         mlLastSubmitMs = nowMs()
         mlInferring.set(true)
@@ -896,8 +1033,8 @@ class DetectionCoordinator(
     }
 
     /** The frame's verdict goes back to the gate, which passes, books, or suppresses on it. */
-    private fun reportGateFrame(token: Long, result: MotionGateTracker.FrameResult) {
-        gateStep { gate.onFrame(token, result) }
+    private fun reportGateFrame(token: Long, result: MotionGateTracker.FrameResult, noVerdictReason: String? = null) {
+        gateStep { gate.onFrame(token, result, noVerdictReason) }
     }
 
     /**
@@ -916,6 +1053,8 @@ class DetectionCoordinator(
             ),
         )
         lastGateDetections = accepted
+        // And everything the frame found, for the record a suppression keeps.
+        lastGateSaw = detections
         // A miss logs what the detector did see, whatever its score: on the
         // device this is how a suppression is read back ("cat 0.44" is a miss
         // at the default 60% floor) and how the boxes are checked upright.
@@ -926,7 +1065,9 @@ class DetectionCoordinator(
         return if (accepted.isEmpty()) {
             MotionGateTracker.FrameResult.Miss
         } else {
-            MotionGateTracker.FrameResult.Hit(accepted.map { it.label })
+            // One detection per allowed class, its best: that is the score the
+            // event's `labelScores` carries for the label.
+            MotionGateTracker.FrameResult.Hit(accepted.map { it.label }, accepted.associate { it.label to it.score })
         }
     }
 
@@ -1095,6 +1236,8 @@ class DetectionCoordinator(
         armed: Boolean,
         labels: List<String>,
         dispatchedActions: MutableList<DetectionEventAction>,
+        /** What a motion session's alert says about its trigger; null for the other kinds. */
+        motion: MotionEventFacts? = null,
     ) {
         Log.d(TAG, "Detection event (${kind.wireName}=${String.format(java.util.Locale.US, "%.1f", value)}, zones=$zones, armed=$armed)")
         if (!armed) return
@@ -1115,6 +1258,11 @@ class DetectionCoordinator(
                 batteryPercent = batteryPercent(),
                 snapshotJpegBase64 = snapshot,
                 timestampMs = eventTimeMs,
+                changedCells = motion?.changedCells,
+                threshold = motion?.threshold,
+                gateOutcome = motion?.gateOutcome,
+                gateReason = motion?.gateReason,
+                labelScores = motion?.takeIf { it.labelScores.isNotEmpty() }?.labelScores,
             )
             // The fan-out: every sink gets the same alert and answers its
             // own go/no-go at dispatch time (the settings can flip while
@@ -1149,6 +1297,11 @@ class DetectionCoordinator(
                         dispatchedActions = dispatchedActions.map { it.wireName },
                         zones = zones,
                         labels = labels,
+                        changedCells = motion?.changedCells,
+                        threshold = motion?.threshold,
+                        gateOutcome = motion?.gateOutcome,
+                        gateReason = motion?.gateReason,
+                        labelScores = motion?.takeIf { it.labelScores.isNotEmpty() }?.labelScores,
                     ),
                 )
             }.onFailure { Log.w(TAG, "Event log write failed: ${it.message}") }
@@ -1373,6 +1526,15 @@ class DetectionCoordinator(
          */
         private const val ML_MIN_INTERVAL_MS = 1_000L
 
+        /**
+         * Why a gate look had no verdict. The wire's `gateReason` on a
+         * `no_verdict` event: which of the ladder's fail-opens let it through.
+         */
+        private const val NO_VERDICT_MODEL = "model_unavailable"
+        private const val NO_VERDICT_INFERENCE = "inference_failed"
+        private const val NO_VERDICT_NO_FRAME = "no_frame"
+        private const val NO_VERDICT_BUSY = "busy"
+
         /** Audio-model auto-request throttle; manual retries bypass it. */
         private const val AUDIO_MODEL_REQUEST_INTERVAL_MS = 60_000L
 
@@ -1412,4 +1574,53 @@ class DetectionCoordinator(
         private fun isoDayIndexFrom(nowMsValue: Long): Int =
             LocalWallClock.isoDayIndex(java.util.Calendar.getInstance().apply { timeInMillis = nowMsValue })
     }
+}
+
+/**
+ * What a motion session's alert says about its trigger, fixed when the
+ * session opens: the detector's verdict on the episode that became the
+ * event, and how the gate ruled — `off` when it was never in the way.
+ */
+private data class MotionEventFacts(
+    val changedCells: Int?,
+    val threshold: Float?,
+    /** The gate outcome's wire name: `passed`, `no_verdict`, or `off`. */
+    val gateOutcome: String,
+    val gateReason: String?,
+    val labels: List<String>,
+    val labelScores: Map<String, Float>,
+) {
+    companion object {
+        /** The gate was off: the episode is the event, and nobody ruled on it. */
+        fun ungated(episode: MotionGateTracker.Episode) = MotionEventFacts(
+            changedCells = episode.facts?.changedCells,
+            threshold = episode.facts?.threshold,
+            gateOutcome = MotionGateTracker.Outcome.OFF.wireName,
+            gateReason = null,
+            labels = emptyList(),
+            labelScores = emptyMap(),
+        )
+
+        /** The gate passed [pass] — on a class it saw, or for want of a verdict. */
+        fun passed(pass: MotionGateTracker.Step.Pass) = MotionEventFacts(
+            changedCells = pass.episode.facts?.changedCells,
+            threshold = pass.episode.facts?.threshold,
+            gateOutcome = pass.outcome.wireName,
+            gateReason = pass.reason,
+            labels = pass.labels,
+            labelScores = pass.scores,
+        )
+    }
+}
+
+/**
+ * The Detection Coordinator's motion counters, for the detection stats. Each
+ * is bumped from its own thread — the frame path, the ML worker, the timers.
+ */
+private class MotionStats(val sinceMs: Long) {
+    val episodes = AtomicLong()
+    val gatePassed = AtomicLong()
+    val gateSuppressed = AtomicLong()
+    val gateNoVerdict = AtomicLong()
+    val sessions = AtomicLong()
 }

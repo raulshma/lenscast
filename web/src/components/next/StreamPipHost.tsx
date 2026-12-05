@@ -1,12 +1,15 @@
-import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
+import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
 import { streamPreviewProps, type NextState } from './NextState'
 import { hashRouter, isNextRoute, type RouteName } from '../../lib/router'
 import { API_DEFAULTS } from '../../api/defaults'
 import { t } from '../../lib/i18n'
+import { createMotionLivePoll } from '../../hooks/useMotionLive'
+import { motionOverlayShown } from '../../lib/motionOverlayStore'
 import { Led } from './ui'
 import { IconClose, IconExpand, IconStop } from '../icons'
 import CameraStrip from './views/live/CameraStrip'
 import MaskEditLayer from './views/live/masking/MaskEditLayer'
+import MotionOverlayLayer from './views/live/motion/MotionOverlayLayer'
 import StreamPreview from '../StreamPreview'
 import { zoneEditActive } from '../../lib/maskEditStore'
 import {
@@ -173,6 +176,11 @@ export default function StreamPipHost(props: { state: NextState }) {
   const canStop = () => !state.isViewer() && !state.streamActionLoading()
   const expandToLive = () => router.navigate({ name: 'live' })
 
+  // The motion overlay (motionOverlayStore), on the live stage only — and
+  // its poll for as long as it is up, and no longer.
+  const motionOnStage = createMemo(() => view() === 'live' && motionOverlayShown())
+  const motionPoll = createMotionLivePoll(motionOnStage)
+
   return (
     <>
       {/* The holding pen: a parked host stays alive (players keep running)
@@ -243,7 +251,9 @@ export default function StreamPipHost(props: { state: NextState }) {
           rides the pictureOverlay slot, the preview's own gestures are
           locked, and the camera strip — which sits on the same bottom edge
           and the same pointer — stands down (an absent slot is how the strip
-          is hidden). */}
+          is hidden). The motion overlay rides the same slot under the zone
+          layer, on the live stage only: the dock's picture is too small to
+          read, and away from Live the poll asks nothing. */}
       <div class="nx-stream-host" ref={setHostEl}>
         <StreamPreview
           {...streamPreviewProps(state)}
@@ -251,7 +261,14 @@ export default function StreamPipHost(props: { state: NextState }) {
           interactionVisible={interactionVisible}
           stripOverlay={zoneEditActive() ? undefined : () => <CameraStrip state={state} />}
           gesturesLocked={zoneEditActive}
-          pictureOverlay={(media) => <MaskEditLayer state={state} media={media} />}
+          pictureOverlay={(media) => (
+            <>
+              <Show when={motionOnStage()}>
+                <MotionOverlayLayer media={media} sample={motionPoll.sample} failing={motionPoll.failing} />
+              </Show>
+              <MaskEditLayer state={state} media={media} />
+            </>
+          )}
         />
       </div>
     </>

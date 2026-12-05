@@ -1,7 +1,9 @@
 // Minimal mock of the LensCast device HTTP API, enough for the beta
 // (next) web UI to boot into the Live view with the Streaming & Links
-// inspector preset. No dependencies — plain node:http. Unknown routes 404
-// loudly (`{"error":"not mocked: …"}`) so a boot gap is visible, not silent.
+// inspector preset, and for the Detection view's Security form to stand
+// up its motion diagnostics. No dependencies — plain node:http. Unknown
+// routes 404 loudly (`{"error":"not mocked: …"}`) so a boot gap is visible,
+// not silent.
 //
 //   node mock-api.cjs                 # :8099
 //   MOCK_PORT=8091 node mock-api.cjs  # any port
@@ -11,8 +13,20 @@
 // process can never be mistaken for this mock (a deleted-source mock once
 // squatted on :8080 for days).
 const http = require('node:http')
+const path = require('node:path')
 
 const SECTION_IDS = ['channels', 'web-stream', 'audio', 'rtsp', 'whip', 'rtmp', 'clients', 'share']
+
+// The motion diagnostics the Security form polls, served straight from the
+// contract fixtures that the DTO, web and Kotlin tests pin: the mock shows
+// the wire's own shapes, with no hand copy to rot.
+const contract = (name) => require(path.join(__dirname, '..', '..', 'web', 'contract', `${name}.json`))
+const detectionStats = contract('detection-stats')
+const motionLive = contract('motion-live')
+// The record is the one read with state: DELETE empties it, as on the device.
+// Only the first entry carries a picture, so both kinds of row are on show.
+const snapshotFixture = contract('suppressed-snapshot').snapshotJpegBase64
+let suppressed = contract('suppressed-episodes')
 
 const layoutMemo = { widthPx: 340 }
 
@@ -56,7 +70,9 @@ const status = {
   lightSensorAvailable: true,
 }
 
-const settings = { camera: {}, streaming: { showIlluminance: false } }
+// Object detection on: with it off, the Security form stands up no
+// motion diagnostics — there is nothing to read into.
+const settings = { camera: {}, streaming: { showIlluminance: false, mlDetectionEnabled: true } }
 
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost')
@@ -98,6 +114,25 @@ const server = http.createServer((req, res) => {
     return
   }
   if (req.method === 'GET' && path === '/api/camera/lenses') return json({ lenses: [] })
+
+  // ── Motion diagnostics (the Detection view's Security form) ──
+  if (req.method === 'GET' && path === '/api/detection/stats') return json(detectionStats)
+  if (req.method === 'GET' && path === '/api/detection/motion/live') return json(motionLive)
+  if (path === '/api/detection/suppressed') {
+    if (req.method === 'GET') return json(suppressed)
+    if (req.method === 'DELETE') {
+      suppressed = { ...suppressed, entries: [] }
+      return json({ success: true })
+    }
+  }
+  const snapshot = path.match(/^\/api\/detection\/suppressed\/([^/]+)\/snapshot$/)
+  if (req.method === 'GET' && snapshot) {
+    // As on the device: an entry with no picture, or one no longer on
+    // record, answers with none rather than an error.
+    const index = suppressed.entries.findIndex((entry) => entry.id === decodeURIComponent(snapshot[1]))
+    return json({ snapshotJpegBase64: index === 0 ? snapshotFixture : null })
+  }
+
   if (req.method === 'POST' || req.method === 'PUT' || req.method === 'DELETE') {
     return json({ success: true })
   }

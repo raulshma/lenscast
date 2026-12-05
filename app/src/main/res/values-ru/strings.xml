@@ -534,6 +534,16 @@
     <string name="detection_ml_model_failed">Не удалось скачать модель детекции: %1$s</string>
     <string name="detection_model_download">Скачать модель</string>
     <string name="detection_model_retry">Повторить скачивание</string>
+    <string name="detection_gate_no_verdict">Детекция объектов не дала вердикта на %1$s: движение без вердикта уходит в оповещение без проверки. Проверьте, что модель готова.</string>
+    <string name="detection_gate_suppressed">Детекция объектов подавила %1$s: ничего из того, на что приходит оповещение, не набрало достаточной достоверности. Если одно из них должно было оповестить, снизьте минимальную достоверность или включите класс.</string>
+    <string name="detection_gate_healthy">Детекция объектов пропустила %1$s. Менять нечего.</string>
+    <string name="detection_gate_quiet">Детекция объектов ещё не оценила ни одного эпизода.</string>
+    <plurals name="detection_gate_episodes">
+        <item quantity="one">%d эпизод</item>
+        <item quantity="few">%d эпизода</item>
+        <item quantity="many">%d эпизодов</item>
+        <item quantity="other">%d эпизода</item>
+    </plurals>
 
     <!-- ── Настройки наблюдателя ── -->
     <string name="settings_section_watchdog">Контроль потока</string>

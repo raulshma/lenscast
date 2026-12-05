@@ -1,7 +1,9 @@
 package com.raulshma.lenscast.companion.console
 
 import com.raulshma.lenscast.capture.ml.DetectionModelStore
+import com.raulshma.lenscast.capture.motion.MotionCounters
 import com.raulshma.lenscast.companion.client.dto.AuthConfigInfo
+import com.raulshma.lenscast.companion.client.dto.MotionCounters as MotionCountersDto
 import com.raulshma.lenscast.data.StreamAuthSettings
 import com.raulshma.lenscast.settings.SettingsCapabilities
 import org.junit.Assert.assertEquals
@@ -54,6 +56,36 @@ class RemoteSettingsMappingTest {
             DetectionModelStore.State.NotDownloaded,
             RemoteSettingsMap.toDetectionModelState("archived_on_the_moon", -1.0, ""),
         )
+    }
+
+    // ── the motion counters decode ──
+
+    @Test
+    fun `the stats wire's motion block maps onto the counters, field for field`() {
+        assertEquals(
+            MotionCounters(
+                sinceMs = 1788825600000L,
+                episodes = 14L,
+                gatePassed = 6L,
+                gateSuppressed = 5L,
+                gateNoVerdict = 1L,
+                sessions = 4L,
+                rebaselines = 2L,
+            ),
+            RemoteSettingsMap.toMotionCounters(
+                MotionCountersDto(
+                    sinceMs = 1788825600000L,
+                    episodes = 14L,
+                    gatePassed = 6L,
+                    gateSuppressed = 5L,
+                    gateNoVerdict = 1L,
+                    sessions = 4L,
+                    rebaselines = 2L,
+                ),
+            ),
+        )
+        // Absent on a device that predates the counters: nothing to say.
+        assertNull(RemoteSettingsMap.toMotionCounters(null))
     }
 
     // ── the redacted auth mapping ──

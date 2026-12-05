@@ -6,16 +6,15 @@ import type { AnyZoneEditSession } from '../../../../../lib/maskEditStore'
 import {
   RESIZE_HANDLES,
   clampPoint,
-  containRect,
   sameRect,
   type EditableZone,
-  type PixelRect,
   type PixelSize,
   type ResizeHandle,
   type ZonePoint,
   type ZoneRect,
 } from '../../../../../lib/maskingZonePolicy'
 import { t } from '../../../../../lib/i18n'
+import { intrinsicSize, isMjpegImage, measurePicture, type ClientBox, type Measurement } from '../pictureMeasure'
 
 /**
  * The zone editor's picture layer: the surface the zones are drawn, moved
@@ -67,41 +66,8 @@ export default function MaskEditLayer(props: MaskEditLayerProps) {
 }
 
 // ── The picture, on screen ───────────────────────────────────────────
-
-/** A box in viewport pixels — the coordinates pointer positions come in. */
-type ClientBox = Pick<DOMRect, 'left' | 'top' | 'width' | 'height'>
-
-/**
- * One measurement of the picture — the contain-fit rectangle of the frame
- * inside the media element's box — in the two coordinate spaces the layer
- * works in: `rect` is where the picture is drawn (offset from the layer's
- * top-left, what zones are positioned against) and `client` is where the
- * pointer meets it (viewport pixels, what pointer positions map through).
- */
-interface Measurement {
-  rect: PixelRect
-  client: ClientBox
-}
-
-/** The frame's own size as the element reports it: an image's natural size, a video's decoded size, a canvas's pixel size. */
-function intrinsicSize(el: PreviewMedia): PixelSize {
-  if ('naturalWidth' in el) return { width: el.naturalWidth, height: el.naturalHeight }
-  if ('videoWidth' in el) return { width: el.videoWidth, height: el.videoHeight }
-  return { width: el.width, height: el.height }
-}
-
-/**
- * The one measuring surface: the MJPEG rung's `<img>`. The session switches
- * the stage's feed to MJPEG for the edit; if that rung exhausts its retries
- * mid-edit, StreamPreview's ladder falls to HLS — a centre-cropped `<video>`
- * whose frame the device does not mask, so zones measured against it would
- * sit wrong on the stream. Every other rung is a video (whep, hls) or a
- * canvas (h264): none of them is the picture the device masks, so none of
- * them measures — they are the no-media case, waiting chip and all.
- */
-function isMjpegImage(el: PreviewMedia): el is HTMLImageElement {
-  return el instanceof HTMLImageElement
-}
+// Measured by pictureMeasure.ts, which the motion overlay shares: the
+// MJPEG rung's <img> is the one measuring surface, and no other rung is.
 
 const isHandle = (value: string | undefined): value is ResizeHandle =>
   value !== undefined && (RESIZE_HANDLES as readonly string[]).includes(value)
@@ -150,23 +116,7 @@ function MaskEditPicture(props: {
    * the layer works in (see Measurement).
    */
   function measure(): Measurement | null {
-    const el = props.media()
-    const host = layerEl()
-    if (!el || !host || !isMjpegImage(el)) return null
-    const box = el.getBoundingClientRect()
-    // Not laid out (hidden, or jsdom).
-    if (box.width === 0 || box.height === 0) return null
-    // No frame yet: an <img> has no natural size before its first load.
-    const size = intrinsicSize(el)
-    if (size.width === 0 || size.height === 0) return null
-    const fit = containRect({ width: box.width, height: box.height }, size)
-    const left = box.left + fit.x
-    const top = box.top + fit.y
-    const origin = host.getBoundingClientRect()
-    return {
-      client: { left, top, width: fit.width, height: fit.height },
-      rect: { x: left - origin.left, y: top - origin.top, width: fit.width, height: fit.height },
-    }
+    return measurePicture(props.media(), layerEl())
   }
 
   /** Publishes a measurement, keeping the previous one when the picture has not moved. */

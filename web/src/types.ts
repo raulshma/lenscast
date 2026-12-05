@@ -740,6 +740,104 @@ export interface DetectionEvent {
    * the MQTT/webhook bodies carry.
    */
   url?: string | null
+  /** Changed cells inside the zones when the episode opened; absent when the detector reported none. */
+  changedCells?: number | null
+  /** The luma distance a cell had to move to count as changed, as it was at the trigger. */
+  threshold?: number | null
+  /** How long the motion session ran, first motion to last; written when it closes. */
+  durationMs?: number | null
+  /** The most changed cells one sample had during the session. */
+  peakChangedCells?: number | null
+  /** How the object-detection gate ruled: a pass, a pass with no verdict (no model or no frame), or no gate at all. */
+  gateOutcome?: 'passed' | 'no_verdict' | 'off' | null
+  /** Why it ruled so: `first_frame` | `second_frame` | `recheck` on a pass; `model_unavailable` | `inference_failed` | `no_frame` | `busy` with no verdict. */
+  gateReason?: string | null
+  /** Every class the gate accepted, with its confidence. */
+  labelScores?: Record<string, number> | null
+}
+
+/** What the detector and the gate have done since `sinceMs`; see DetectionStats. */
+export interface MotionCounters {
+  /** When the counting started: the app process's start, in wall-clock ms. */
+  sinceMs: number
+  /** Motion episodes the detector reported. */
+  episodes: number
+  /** Episodes the gate let through on a class at or above the floor. */
+  gatePassed: number
+  /** Episodes the gate suppressed: two frames with nothing allowed. */
+  gateSuppressed: number
+  /** Episodes that passed with no verdict — no model, a failed inference, no frame. */
+  gateNoVerdict: number
+  /** Motion sessions that opened: one event each. */
+  sessions: number
+  /** Samples that re-seeded both backgrounds because most of the grid changed at once. */
+  rebaselines: number
+}
+
+/** One box the gate accepted on the scene. */
+export interface MotionDetection {
+  label: string
+  score: number
+  /** Where it sits in the upright picture, as fractions of its width and height from the top-left; absent when the model gave no box. */
+  box?: MotionBox
+}
+
+export interface MotionBox {
+  left: number
+  top: number
+  right: number
+  bottom: number
+}
+
+/**
+ * GET /api/detection/motion/live — the detector's latest sample, for the Live
+ * overlay. `changed` is the changed cells bit-packed row-major from the
+ * upright picture's top-left (MSB first, base64): a set bit is a changed cell.
+ * `stale` is true when no sample landed in the last two seconds; then nothing
+ * but `detections` is current.
+ */
+export interface MotionLive {
+  stale: boolean
+  cols?: number
+  rows?: number
+  changed?: string
+  /** Changed cells inside the zones: the count an episode is judged by. */
+  changedCells?: number
+  /** The luma distance a cell had to move to count as changed. */
+  threshold?: number
+  /** Changed cells an episode needs at the current sensitivity. */
+  minAreaCells?: number
+  /** Whether this sample alone cleared the minimum area. */
+  hit?: boolean
+  /** Whether a motion episode is open. */
+  active?: boolean
+  detections: MotionDetection[]
+}
+
+/** One entry of the record of episodes the gate suppressed. */
+export interface SuppressedEpisode {
+  id: string
+  timestampMs: number
+  /** Every label the gate's last frame found, with its score — whatever the confidence floor. */
+  labels: Record<string, number>
+  zones: string[]
+  /** Changed cells inside the zones when the episode opened; absent when the detector did not report them. */
+  changedCells?: number
+  threshold?: number
+  /** GET route of the snapshot: `/api/detection/suppressed/{id}/snapshot`. */
+  snapshotUrl: string
+}
+
+/** GET /api/detection/suppressed — the rolling record, newest first. */
+export interface SuppressedEpisodesResponse {
+  entries: SuppressedEpisode[]
+  /** How many the record keeps at most. */
+  cap: number
+}
+
+/** GET /api/detection/suppressed/{id}/snapshot — the entry's snapshot, or none. */
+export interface SuppressedSnapshotResponse {
+  snapshotJpegBase64?: string | null
 }
 
 /** One recorded clip attached to a detection event. */
@@ -905,6 +1003,12 @@ export interface DetectionStats {
   totalEvents: number
   topZones: LabeledCount[]
   topLabels: LabeledCount[]
+  /**
+   * The motion pipeline's own counters. Unlike the windows above, which read
+   * the log, these count since the app process started and include what never
+   * became an event. Absent on a device without them.
+   */
+  motion?: MotionCounters
 }
 
 /** The recording-session trigger wire names on GET /api/recordings/sessions. */

@@ -1,7 +1,9 @@
 package com.raulshma.lenscast.capture.model
 
+import com.raulshma.lenscast.capture.motion.MotionEpisodeFacts
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -26,7 +28,7 @@ class MotionGateTrackerTest {
 
     /** An episode the cooldown admitted: it books a look. Anything else fails the test. */
     private fun admitted(delta: Double = 42.0): MotionGateTracker.Step.Classify {
-        val step = gate.onEpisode(delta, listOf("Doorway"))
+        val step = gate.onEpisode(MotionGateTracker.Episode(delta, listOf("Doorway")))
         assertTrue("a fresh episode books a look, got $step", step is MotionGateTracker.Step.Classify)
         return step as MotionGateTracker.Step.Classify
     }
@@ -169,7 +171,7 @@ class MotionGateTrackerTest {
     fun `the newest episode takes an in-flight look over as its own first frame`() {
         val first = admitted()
 
-        assertEquals(MotionGateTracker.Step.None, gate.onEpisode(7.0, listOf("Porch")))
+        assertEquals(MotionGateTracker.Step.None, gate.onEpisode(MotionGateTracker.Episode(7.0, listOf("Porch"))))
 
         // The frame already in flight answers for the newcomer, not the episode that booked it.
         val passed = passed(gate.onFrame(first.token, hit("person")))
@@ -181,7 +183,7 @@ class MotionGateTrackerTest {
     @Test
     fun `an in-flight frame that misses after a takeover is only the newcomer's first strike`() {
         val first = admitted()
-        gate.onEpisode(7.0, emptyList())
+        gate.onEpisode(MotionGateTracker.Episode(7.0, emptyList()))
 
         assertEquals(MotionGateTracker.Step.SubmitLater(first.token), gate.onFrame(first.token, miss))
         secondFrameDue(first.token)
@@ -200,7 +202,7 @@ class MotionGateTrackerTest {
         val token = firstMiss()
 
         // The second frame was booked for the first episode; a new one arrives before it is due.
-        assertEquals(MotionGateTracker.Step.None, gate.onEpisode(7.0, emptyList()))
+        assertEquals(MotionGateTracker.Step.None, gate.onEpisode(MotionGateTracker.Episode(7.0, emptyList())))
         secondFrameDue(token)
 
         // That frame is the newcomer's first now: a miss books another, it does not suppress.
@@ -283,5 +285,121 @@ class MotionGateTrackerTest {
 
         val passed = passed(gate.onFrame(look.token, hit("person")))
         assertFalse(passed.byRecheck)
+    }
+
+    // ── what a step says about itself: the gate outcome, the reason, the label scores ──
+
+    /** An episode as the coordinator hands it over: what it opened with, and when it arrived. */
+    private val scene = MotionGateTracker.Episode(
+        42.0,
+        listOf("Doorway"),
+        facts = MotionEpisodeFacts(changedCells = 31, threshold = 13.5f),
+        arrivedAtMs = 1_000L,
+    )
+
+    @Test
+    fun `a ruled pass says which frame ruled, with the labels' scores and the episode as it arrived`() {
+        val scores = mapOf("person" to 0.91f, "dog" to 0.4f)
+        val look = gate.onEpisode(scene) as MotionGateTracker.Step.Classify
+
+        val passed = passed(gate.onFrame(look.token, MotionGateTracker.FrameResult.Hit(listOf("person", "dog"), scores)))
+
+        assertEquals(MotionGateTracker.Outcome.PASSED, passed.outcome)
+        assertEquals(MotionGateTracker.REASON_FIRST_FRAME, passed.reason)
+        assertEquals(scores, passed.scores)
+        assertEquals(scene, passed.episode)
+    }
+
+    @Test
+    fun `a pass on the second frame, a re-check, or a session's check says so`() {
+        val token = firstMiss()
+        secondFrameDue(token)
+        val second = passed(gate.onFrame(token, hit("cat")))
+        assertEquals(MotionGateTracker.Outcome.PASSED, second.outcome)
+        assertEquals(MotionGateTracker.REASON_SECOND_FRAME, second.reason)
+        // A hit that carries no scores passes none.
+        assertTrue(second.scores.isEmpty())
+
+        val recheck = suppressed()
+        assertEquals(MotionGateTracker.Step.Classify(recheck), gate.onRecheckDue(recheck, motionUnderWay = true))
+        assertEquals(MotionGateTracker.REASON_RECHECK, passed(gate.onFrame(recheck, hit("person"))).reason)
+
+        val check = gate.onCheck(scene) as MotionGateTracker.Step.Classify
+        assertEquals(MotionGateTracker.REASON_RECHECK, passed(gate.onFrame(check.token, hit("person"))).reason)
+    }
+
+    @Test
+    fun `a pass with no verdict carries the ladder's word for why, from either frame`() {
+        val look = admitted()
+        val first = passed(gate.onFrame(look.token, noVerdict, noVerdictReason = "model_unavailable"))
+        assertEquals(MotionGateTracker.Outcome.NO_VERDICT, first.outcome)
+        assertEquals("model_unavailable", first.reason)
+        assertTrue(first.scores.isEmpty())
+
+        // The second frame's no-verdict is the ladder's word too — not a pass on that frame.
+        val token = firstMiss()
+        secondFrameDue(token)
+        val second = passed(gate.onFrame(token, noVerdict, noVerdictReason = "inference_failed"))
+        assertEquals(MotionGateTracker.Outcome.NO_VERDICT, second.outcome)
+        assertEquals("inference_failed", second.reason)
+
+        // No word from the ladder: the outcome alone says the gate never ruled.
+        assertNull(passed(gate.onEpisode(scene).let { gate.onFrame((it as MotionGateTracker.Step.Classify).token, noVerdict) }).reason)
+
+        val recheck = suppressed()
+        gate.onRecheckDue(recheck, motionUnderWay = true)
+        val late = passed(gate.onFrame(recheck, noVerdict, noVerdictReason = "no_frame"))
+        assertTrue(late.byRecheck)
+        assertEquals(MotionGateTracker.Outcome.NO_VERDICT, late.outcome)
+        assertEquals("no_frame", late.reason)
+    }
+
+    @Test
+    fun `a release passes the episode as ungated`() {
+        val midLook = firstMiss()
+        val passed = passed(gate.release(midLook))
+        assertEquals(MotionGateTracker.Outcome.OFF, passed.outcome)
+        assertNull(passed.reason)
+        assertTrue(passed.scores.isEmpty())
+
+        val recheck = suppressed()
+        val late = passed(gate.release(recheck))
+        assertEquals(MotionGateTracker.Outcome.OFF, late.outcome)
+        assertNull(late.reason)
+        assertTrue(late.scores.isEmpty())
+    }
+
+    @Test
+    fun `a suppression hands back the episode it suppressed, as it arrived`() {
+        val look = gate.onEpisode(scene) as MotionGateTracker.Step.Classify
+        gate.onFrame(look.token, miss)
+        secondFrameDue(look.token)
+
+        val step = gate.onFrame(look.token, miss) as MotionGateTracker.Step.Suppressed
+
+        assertEquals(scene, step.episode)
+
+        // After a takeover it is the newcomer that was suppressed.
+        val held = admitted()
+        val newcomer = scene.copy(delta = 7.0, zones = listOf("Porch"), arrivedAtMs = 2_000L)
+        assertEquals(MotionGateTracker.Step.None, gate.onEpisode(newcomer))
+        assertEquals(MotionGateTracker.Step.SubmitLater(held.token), gate.onFrame(held.token, miss))
+        secondFrameDue(held.token)
+        assertEquals(newcomer, (gate.onFrame(held.token, miss) as MotionGateTracker.Step.Suppressed).episode)
+    }
+
+    @Test
+    fun `the outcomes and the pass reasons keep their wire names`() {
+        // On the wire in the event feed, the webhook and the MQTT payload;
+        // docs/nvr-integration.md names them.
+        assertEquals(
+            listOf("passed", "no_verdict", "off"),
+            MotionGateTracker.Outcome.entries.map { it.wireName },
+        )
+        assertEquals(listOf("first_frame", "second_frame", "recheck"), listOf(
+            MotionGateTracker.REASON_FIRST_FRAME,
+            MotionGateTracker.REASON_SECOND_FRAME,
+            MotionGateTracker.REASON_RECHECK,
+        ))
     }
 }

@@ -24,6 +24,11 @@ const CATALOGS: Record<string, Partial<Record<string, string>>> = { de, es, fr, 
 // silently missing (or wrongly interpolated) in six catalogs.
 const STREAM_STATS_PREFIXES = ['preview.stats', 'stats.state.', 'shortcuts.action.stats', 'cq.']
 
+// The motion diagnostics: the Live stage's overlay (its switch, its readout,
+// and why there are no cells to draw) and the Security panel's record of the
+// gate's suppressed episodes. The same two guards as the stream-stats keys.
+const MOTION_PREFIXES = ['motion.', 'security.diag.', 'security.suggest.']
+
 const ILLUMINANCE_KEYS = [
   'overlay.illuminance',
   'overlay.illuminanceUnavailable',
@@ -47,6 +52,10 @@ const ILLUMINANCE_KEYS = [
 
 function isStreamStatsKey(key: string): boolean {
   return STREAM_STATS_PREFIXES.some((prefix) => key.startsWith(prefix))
+}
+
+function isMotionKey(key: string): boolean {
+  return MOTION_PREFIXES.some((prefix) => key.startsWith(prefix))
 }
 
 function isInspectorKey(key: string): boolean {
@@ -148,6 +157,20 @@ describe('catalog integrity', () => {
     for (const [name, catalog] of Object.entries(CATALOGS)) {
       for (const key of statsKeys) {
         expect(key in catalog, `${name} is missing stream-stats key '${key}'`).toBe(true)
+        expect(
+          placeholders(catalog[key] ?? ''),
+          `${name}['${key}'] placeholders differ from en`,
+          ).toBe(placeholders(en[key]))
+      }
+    }
+  })
+
+  it('motion diagnostics keys exist in every locale with en-identical placeholders', () => {
+    const motionKeys = Object.keys(en).filter(isMotionKey)
+    expect(motionKeys.length, 'the motion prefix list matched nothing').toBeGreaterThanOrEqual(15)
+    for (const [name, catalog] of Object.entries(CATALOGS)) {
+      for (const key of motionKeys) {
+        expect(key in catalog, `${name} is missing motion key '${key}'`).toBe(true)
         expect(
           placeholders(catalog[key] ?? ''),
           `${name}['${key}'] placeholders differ from en`,

@@ -404,6 +404,29 @@ export async function getDetectionStats(): Promise<import('../types').DetectionS
 }
 
 /**
+ * GET /api/detection/motion/live — the detector's latest sample, for the Live
+ * overlay. Polled only while Live is open; `stale` marks a sample older than
+ * the detector's two-second gap.
+ */
+export async function getMotionLive(): Promise<import('../types').MotionLive> {
+  return requestJson('/api/detection/motion/live')
+}
+
+/** GET /api/detection/suppressed — the rolling record of episodes the gate suppressed, newest first. */
+export async function getSuppressedEpisodes(): Promise<import('../types').SuppressedEpisodesResponse> {
+  return requestJson('/api/detection/suppressed')
+}
+
+/** GET /api/detection/suppressed/{id}/snapshot — the entry's snapshot, or none. */
+export async function getSuppressedSnapshot(id: string): Promise<import('../types').SuppressedSnapshotResponse> {
+  return requestJson(`/api/detection/suppressed/${encodeURIComponent(id)}/snapshot`)
+}
+
+export async function clearSuppressedEpisodes(): Promise<{ success: boolean }> {
+  return requestJson('/api/detection/suppressed', { method: 'DELETE' })
+}
+
+/**
  * GET /api/recordings/sessions?day=YYYY-MM-DD — the NVR day timeline. The
  * Android endpoint lands separately, so callers must tolerate failures
  * (404 today) and degrade to an empty "no session data" state.

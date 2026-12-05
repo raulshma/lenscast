@@ -138,6 +138,14 @@ class CoreDtosFixtureTest {
             event.clips,
         )
         assertEquals("#/gallery/123456", event.url)
+        // The detector's verdict at the trigger, the session's whole run, and the gate's ruling.
+        assertEquals(14, event.changedCells)
+        assertEquals(13.5f, event.threshold ?: 0f, 0.0f)
+        assertEquals(42_000L, event.durationMs)
+        assertEquals(63, event.peakChangedCells)
+        assertEquals("passed", event.gateOutcome)
+        assertEquals("first_frame", event.gateReason)
+        assertEquals(0.91f, event.labelScores?.get("person") ?: 0f, 0.0f)
     }
 
     @Test
@@ -153,6 +161,8 @@ class CoreDtosFixtureTest {
         assertEquals("Driveway", stats.topZones.single().label)
         assertEquals(12, stats.topZones.single().count)
         assertEquals(listOf("person", "car"), stats.topLabels.map { it.label })
+        // The motion pipeline's own counters, beside the log's.
+        assertEquals(MotionCounters(1_788_825_600_000L, 14, 6, 5, 1, 4, 2), stats.motion)
     }
 
     @Test

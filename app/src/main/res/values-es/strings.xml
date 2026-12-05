@@ -516,6 +516,14 @@
     <string name="detection_ml_model_failed">Error al descargar el modelo de detección: %1$s</string>
     <string name="detection_model_download">Descargar modelo</string>
     <string name="detection_model_retry">Reintentar descarga</string>
+    <string name="detection_gate_no_verdict">La detección de objetos no tuvo veredicto sobre %1$s: el movimiento sin veredicto sale como alerta sin comprobarse. Comprueba que el modelo está listo.</string>
+    <string name="detection_gate_suppressed">La detección de objetos suprimió %1$s: nada de lo que alerta puntúo lo bastante alto. Si alguno debería haber alertado, baja la confianza mínima o activa una clase.</string>
+    <string name="detection_gate_healthy">La detección de objetos dejó pasar %1$s. Nada que cambiar.</string>
+    <string name="detection_gate_quiet">La detección de objetos aún no ha juzgado ningún episodio.</string>
+    <plurals name="detection_gate_episodes">
+        <item quantity="one">%d episodio</item>
+        <item quantity="other">%d episodios</item>
+    </plurals>
 
     <!-- ── Watchdog settings ── -->
     <string name="settings_section_watchdog">Vigilancia de stream</string>

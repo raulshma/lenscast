@@ -331,8 +331,14 @@ the tests fire by hand, and a switch for whether motion is under way — and
 the session choreography the same way, with a second queue for the session's
 own timers, a fake recorder, and a fake MQTT publisher.
 `latestGateDetections()` is the last classified frame as the gate accepted
-it — labels with boxes in upright picture fractions (see Motion Zone Space) —
-kept for the live overlay, which does not draw them yet.
+it — labels with boxes in upright picture fractions (see Motion Zone
+Space) — kept for the live overlay, which draws them beside the detector's
+cells (see Motion Overlay).
+It also keeps what the detector saw for the diagnostics: the latest sample
+(`motionLive()`, the live overlay's read) and the pipeline's counters
+(`motionCounters()`, atomics its own threads bump — polled by the settings
+row and the stats route), and it records every suppression on the
+Suppressed Episode Store (see Motion Diagnostics).
 
 ### Motion Zone Space
 **`camera/model/MotionZone.kt` + `capture/motion/MotionZoneMask.kt`** — the
@@ -591,6 +597,87 @@ motion is still being seen) and never makes one shorter than `MIN_CLIP_MS`
 after it was superseded does nothing. Pinned transition by transition by
 `MotionSessionTrackerTest`, and through the coordinator's real choreography
 by `DetectionCoordinatorTest`.
+
+### Motion Diagnostics
+**`capture/motion/MotionDiagnostics.kt`** — what the detector saw, kept
+for everything that reads it after the frame thread has moved on: pure
+data with no Android imports, like the rest of the package.
+`MotionSampleView` is the latest sample as the live overlay draws it — the
+upright grid, a private copy of the changed-cell mask (the pipeline's own
+mask is borrowed and lives only until the next sample), the counts an
+episode is judged by (`changedCells` inside the zones,
+`totalChangedCells` on the whole grid), the threshold and minimum area it
+was judged against, and whether an episode is open after it.
+`MotionEpisodeFacts` is what an episode was as it opened (`changedCells`,
+`threshold`): the detector reports it with the episode, the gate's own
+episode carries it, and every event the episode becomes is tagged with it.
+`MotionCounters` is the pipeline's tally since the process started —
+episodes, the gate's three outcomes (passed, suppressed, no verdict),
+sessions and re-baselines — "what never became an event" included, where
+the event log counts only events. `MotionLiveView` is the live overlay's
+read: the sample beside the gate's last accepted detections. The Detection
+Coordinator owns the live ones — the latest sample and the counters'
+atomics (`motionLive()`, `motionCounters()`) — `MotionDiagnosticsWebHandler`
+puts them on the wire, and the settings row's `MotionSuggestionPolicy`
+reads the counters.
+
+### Motion Suggestion Policy
+**`capture/motion/MotionSuggestionPolicy.kt`** — the rule over
+`MotionCounters` that says what is worth acting on, worst first: episodes
+the gate passed with no verdict (motion went out as an alert unchecked —
+check the model is ready), then episodes it suppressed (the gate is
+rejecting the motion; what it saw is in the suppressed record), and only
+with neither, a pass count that says there is nothing to change. A
+pipeline that has judged nothing says that and no more. It is the device
+twin of the web dashboard's `motionSuggestion.ts` — one rule written
+twice, neither reading the other, so a change to one is a change to both.
+It feeds the one-line read under the object-detection settings
+(`DetectionSettingsSection.MotionSuggestionRow`) through
+`SettingsSource.motionCounters`, polled only while the row's screen is
+subscribed: the local backend reads the coordinator's counters once a
+second; the remote backend polls `GET /api/detection/stats` on its own
+WhileSubscribed beat and keeps the last counters across a failed read.
+Null is "no answer to give" — until the first read lands, and on a device
+whose build predates the counters — and keeps the row off.
+
+### Suppressed Episode Store
+**`capture/SuppressedEpisodeStore.kt`** — the rolling record of episodes
+the ML gate suppressed (`SuppressedEpisode`): the answer to "why did
+nothing fire", on a day the event log says nothing. A suppression never
+alerts and never reaches the event log, so without it a user cannot tell
+a deaf detector from a gate doing its job on the wrong things. It lives in
+the cache directory, never the event log's home: `MAX_ENTRIES` (50) at
+most, one JSON index newest first (`suppressed_episodes.json`) and one
+JPEG snapshot beside it per entry, and the system may reclaim the lot. A
+corrupt or missing index starts the record clean, and a snapshot the index
+no longer names (a crashed prune, an older cap) is deleted at start. The
+Detection Coordinator records one on every suppression
+(`recordSuppressed`): when, every label the gate's last frame found with
+its score whatever the confidence floor, the zones, how much of the frame
+moved, and a snapshot — the streaming manager's latest frame, downscaled.
+`MotionDiagnosticsWebHandler` serves it: the list, each entry's snapshot,
+and DELETE to clear.
+
+### Motion Diagnostics Web Handler
+**`streaming/web/MotionDiagnosticsWebHandler.kt`** — the reads behind the
+tuning panel: `GET /api/detection/motion/live` (what the detector and the
+gate see right now), `GET /api/detection/suppressed` and
+`/api/detection/suppressed/{id}/snapshot` (the suppressed record, read on
+IO), and `DELETE /api/detection/suppressed`. The live read is cheap by
+construction — a sample the detector already keeps, no work on the frame
+path — because it is meant to be polled about five times a second for as
+long as the Live stage is open. A sample older than the detector's own
+gap (`MotionDetectorPolicy.GAP_RESEED_MS`: a stopped camera, detection
+off) is stale, and answers `stale` with nothing of the sample, so no
+overlay draws motion that is no longer there. The changed-cell mask rides
+`MotionLiveMask` — bit-packed, row-major from the upright picture's
+top-left, the leftmost cell of each byte in its highest bit, base64;
+1,800 bytes for a 160×90 grid — which the web's `motionLiveMask.ts`
+decodes. The counters' wire home is the stats route's `motion` block (see
+Detection Stats Policy). Pinned in lockstep by the contract fixtures
+`web/contract/motion-live.json`, `suppressed-episodes.json` and
+`suppressed-snapshot.json` (`DtoContractFixtureTest`,
+`web/src/contract.test.ts`).
 
 ### Object Detection Engine
 **`capture/ml/ObjectDetectionEngine.kt`**,
@@ -1059,7 +1146,9 @@ replaces a running capture and answers at once with `started`, `stop` answers
 `stopped` with the file that landed or why none did — or the last capture,
 when none is running; both routes take one lock, and the sink comes off
 before any start so a capture's start, end, and sink each belong to one
-call), and
+call), `MotionDiagnosticsWebHandler` (the tuning panel's motion reads — the
+live sample, the suppressed record and its snapshots; see Motion
+Diagnostics Web Handler), and
 `AuthWebHandler` (the config/session-management JSON), and
 `PushWebHandler` (the browser `/api/push` trio — the public VAPID key,
 the session-cookie-only endpoint list with `p256dh`/`auth` redacted, and
@@ -1336,7 +1425,8 @@ the classic `PrivacyMaskingCard.tsx` keeps its percent sliders). While it
 runs, the stage's persistent `StreamPreview` is switched to the MJPEG feed —
 the exact frame the device paints masks on — and a zone layer maps gestures
 onto the picture with a contain-fit rect computed from the media element's
-own box, so coordinates are normalized to the PICTURE, never the letterboxed
+own box (`pictureMeasure.ts`, the measuring surface the motion overlay
+shares too — see Picture Measure), so coordinates are normalized to the PICTURE, never the letterboxed
 container. The split: `maskingZonePolicy.ts` is the pure geometry (frame
 rule, drag/resize/move verdicts, vitest-pinned), `web/src/lib/
 maskEditStore.ts` is the module-level "an edit is running" shared state
@@ -1403,6 +1493,88 @@ tooltip) and for a viewer, since the Detection view hands the panel its
 read-only verdict through the inspector-section context the way the Live
 view does for its decks. The zones block keeps its place under the motion
 detection switch, as the Privacy panel's keeps its under the masking switch.
+
+### Picture Measure
+**`web/src/components/next/views/live/pictureMeasure.ts`** — the one
+measuring surface every layer that draws on the Live stage's picture
+shares: the masking zone editor's layer and the motion overlay.
+`measurePicture` anchors to the contain-fit rectangle of the frame inside
+the media element's box, so a mark at 50% of the picture is at 50% of the
+device's own frame, letterboxing or not. It measures the MJPEG rung's
+`<img>` only (`isMjpegImage`, `intrinsicSize`) — the one rung that paints
+the whole frame the device sees; the videos (whep, hls) and the canvas
+(h264) centre-crop it, so anything measured against them would sit wrong
+on the stream. A layer on another rung is the no-picture case, waiting
+chip and all.
+
+### Motion Overlay
+**`web/src/components/next/views/live/motion/MotionOverlayLayer.tsx`**,
+**`web/src/lib/motionOverlayStore.ts`**,
+**`web/src/hooks/useMotionLive.ts`**, **`web/src/lib/motionLiveMask.ts`** —
+the Live stage's picture of what the motion detector sees right now: every
+changed cell of its latest sample, the gate's boxes, and a readout of the
+sample's own numbers (the cells it counts, the minimum they are judged by,
+the threshold). It is the tuning panel's eye: whether a zone takes the
+motion it was drawn for, where the minimum area is clearing, how noisy the
+sensor is tonight. `createMotionLivePoll` polls `GET
+/api/detection/motion/live` at a fixed `MOTION_LIVE_POLL_MS` (200 ms — the
+rate the read is built for) for exactly as long as it is active, and no
+longer: an overlay turned off, or a stage not on screen, asks nothing. A
+tick never stacks on a read still in flight, a hidden tab skips its ticks,
+and a failed read clears the sample rather than leave the last thing it
+happened to see. `decodeMotionMask` unpacks the device's bit-packed mask
+(`MotionLiveMask.encode`) and `paintMotionMask` paints it onto a canvas of
+exactly one pixel a cell, which CSS scales pixelated to the picture — the
+colour and the opacity are the stylesheet's. `motionOverlayStore` is the
+module store the stream host reads instead of props (the pipStore and
+maskEditStore pattern), and two hands ask for the overlay: the user's
+switch on the stage bar, which stays until turned off
+(`motionOverlayRequested`), and a motion-zone edit, which holds it on for
+its own length (`motionOverlayHeld`) because the cells are what the zones
+are drawn against — whether the minimum area clears inside them is the
+question that edit asks — so the editor needs no switch.
+`motionOverlayShown` is either. The layer rides the `pictureOverlay` slot
+beside the zone editor's layer, takes no pointer (the picture's own
+gestures go on underneath), says so on another rung instead of drawing
+cells in the wrong place, and draws no cell of a sample the device marks
+stale (see Motion Diagnostics Web Handler).
+
+### Motion Suggestion
+**`web/src/lib/motionSuggestion.ts`** — what the object-detection gate has
+been doing with the motion it saw, and what to do about it, read from the
+device's two diagnostics: the pipeline's counters (the stats route's
+`motion` block) and the suppressed record. Pure arithmetic over the wire
+shapes and no DOM, so the rules are tested without a panel. It is the web
+twin of the device's `MotionSuggestionPolicy` (see Motion Suggestion
+Policy): `motionSuggestions` is the same rule, worst first, so a change to
+one is a change to both. `suppressedWhy` reads one recorded episode off
+the log against the settings as they stand now — the entry does not carry
+the floor or the groups it was judged by — and answers `unknown`,
+`unclassed`, `classOff`, `belowFloor`, or `passesNow` (the settings have
+moved since, and this one would now alert). The gate's own classes come
+first: of the labels in a group the best scoring one explains the entry,
+whatever else the frame held — a chair at 90% does not explain a miss
+when a cat sits under the floor. The class groups are the checked-in
+`web/contract/ml-classes.json`, which the app's `DetectionClassPolicyTest`
+pins to the real groups, so the dashboard judges by the gate's own list
+with no hand copy to rot; `scorePercent` floors a confidence, so a reading
+never shows a score at the floor it fell under.
+
+### Motion Diagnostics Panel
+**`web/src/components/next/views/detection/MotionDiagnostics.tsx`** — the
+Security panel's read of what object detection has done with the motion it
+saw: a banner saying the one thing worth acting on (the rule above; amber
+for the state that lets alerts out unchecked, cool for the gate at work),
+the six counters under it — the tally, the gate's verdicts, the pipeline —
+and the record of what was kept back, `ROWS_SHOWN` (5) rows before "Show
+All", each with its why, its snapshot and its time. One read for both
+diagnostics, since they explain each other (a suppression count over an
+empty record would read as a fault of the panel, not of the gate); it
+rides the visible poll (`POLL_MS`, a minute), a failed read leaves the
+last good reading standing under a notice, and only the newest read may
+land, so a poll in flight across a clear cannot refill the record.
+Snapshots are read per entry — cached by id, a UUID, and only for the rows
+on screen. Clear is behind a confirm and closed to a viewer.
 
 ### Gallery Page
 **`streaming/web/GalleryPage.kt`** — the pure `/api/gallery` pagination:
@@ -2967,6 +3139,13 @@ segments joined by `; `, where the JSON carries them as `clips`. CSV cells that 
 with a formula trigger (`=`, `+`, `-`, `@`, TAB) carry an apostrophe guard,
 so a user-authored zone or label like `=SUM(A1)` never executes as a
 formula when the export opens in a spreadsheet app.
+The same route carries the motion pipeline's own counters in a `motion`
+block (`MotionCounters` — see Motion Diagnostics): episodes, the gate's
+three outcomes, sessions and re-baselines since the app process started.
+They are not derived from the event log — they count what never became an
+event — so the handler takes them from a caller-supplied read (the stack
+builder hands it the coordinator's atomics) rather than from the policy,
+and omits the block when there is none to give.
 
 ### System Info Endpoint
 **`streaming/web/SystemWebHandler.kt`** — the read-only GET `/api/system`
@@ -3121,7 +3300,8 @@ backends: `RemoteGallerySource` (`/api/gallery` paging + wire delete),
 `RemoteEventsSource` (the device's detection feed), `RemoteCaptureSource`
 (interval/scheduled capture routes), `RemoteAutomationSource`
 (`GET/PUT /api/automation`), `RemoteSettingsSource` (the settings document
-on a WhileSubscribed poll beat) and `RemoteDiagnosticsSource` (the folded
+on a WhileSubscribed poll beat, and the motion counters on a beat of their
+own — see Motion Suggestion Policy) and `RemoteDiagnosticsSource` (the folded
 App-settings diagnostics: `/api/system` + lenses + stream clients + kick,
 restart/reset-camera maintenance, settings export/import, and the paged
 `AuditBlock` audit trail — re-homed from the retired System tab with the

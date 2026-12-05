@@ -73,8 +73,20 @@ internal class MotionSessionTracker(private val newEventId: () -> String) {
         /** Motion inside the open session: nothing to alert. [clip] keeps the clip running, or starts one it lost. */
         data class Held(val clip: ClipCommand?) : Step
 
-        /** The session on [eventId] ended. [stopClip] when it must not run out its post-roll. */
-        data class Closed(val eventId: String, val kind: EventKind, val stopClip: Boolean) : Step
+        /**
+         * The session on [eventId] ended. [stopClip] when it must not run out
+         * its post-roll. [durationMs] is first motion to last, and
+         * [peakChangedCells] the most changed cells any of its episodes showed
+         * (null when none reported a count): what the event says about itself
+         * once it is over.
+         */
+        data class Closed(
+            val eventId: String,
+            val kind: EventKind,
+            val stopClip: Boolean,
+            val durationMs: Long,
+            val peakChangedCells: Int?,
+        ) : Step
 
         /** Unverified motion kept the session past its quiet time: the scene gets one look for [episode]. */
         data class Check(val episode: MotionGateTracker.Episode) : Step
@@ -89,6 +101,8 @@ internal class MotionSessionTracker(private val newEventId: () -> String) {
     private class Session(
         val eventId: String,
         val kind: EventKind,
+        /** When the motion that opened it began, as the coordinator heard it: the session's duration counts from here. */
+        val openedAtMs: Long,
         /** The last motion the gate passed; with the gate off, every arrival counts as passed. */
         var lastPassedMs: Long,
         /** The last motion episode, verified or not. */
@@ -98,6 +112,8 @@ internal class MotionSessionTracker(private val newEventId: () -> String) {
         var close: Due,
         /** Whether the look the close deadline asked for is still under way: the deadline is handed over once. */
         var checkOutstanding: Boolean = false,
+        /** The most changed cells an episode of this session showed, when any reported a count. */
+        var peakChangedCells: Int? = null,
     )
 
     private class Clip(
@@ -135,6 +151,7 @@ internal class MotionSessionTracker(private val newEventId: () -> String) {
         val open = session ?: return Step.None
         open.lastArrivalMs = nowMs
         open.episode = episode
+        notePeak(episode.facts?.changedCells)
         if (!gateOn) {
             open.lastPassedMs = nowMs
             open.close = due(nowMs + timing.quietMs)
@@ -148,10 +165,12 @@ internal class MotionSessionTracker(private val newEventId: () -> String) {
      * trusted while no episode came in since the last pass (the one running
      * is the passed one), which holds the session as well as the clip; an
      * episode the gate has not verified moves the clip only, as its arrival
-     * did. [Step.None] with no session open.
+     * did. [peakChangedCells] is the running peak of that episode, when the
+     * detector reports one. [Step.None] with no session open.
      */
-    fun onOngoing(nowMs: Long, timing: Timing, gateOn: Boolean): Step {
+    fun onOngoing(nowMs: Long, timing: Timing, gateOn: Boolean, peakChangedCells: Int? = null): Step {
         val open = session ?: return Step.None
+        notePeak(peakChangedCells)
         val verified = open.lastArrivalMs <= open.lastPassedMs
         open.lastArrivalMs = nowMs
         if (!gateOn || verified) {
@@ -159,6 +178,17 @@ internal class MotionSessionTracker(private val newEventId: () -> String) {
             open.close = due(nowMs + timing.quietMs)
         }
         return Step.Held(touchClip(nowMs, timing, open.eventId))
+    }
+
+    /**
+     * An episode showed this many changed cells at its most: the session's
+     * event says so once it is over. For the heartbeat's last tick, the one
+     * that finds the episode over — [onOngoing] never hears from it.
+     */
+    fun notePeak(peakChangedCells: Int?) {
+        if (peakChangedCells == null) return
+        val open = session ?: return
+        open.peakChangedCells = maxOf(open.peakChangedCells ?: 0, peakChangedCells)
     }
 
     /**
@@ -170,13 +200,18 @@ internal class MotionSessionTracker(private val newEventId: () -> String) {
         val open = session
         if (open != null) {
             open.episode = episode
+            notePeak(episode.facts?.changedCells)
             return onChecked(nowMs, timing, passed = true)
         }
         val fresh = Session(
             eventId = newEventId(),
             kind = kind,
+            // The episode's own arrival when it is known: with the gate on,
+            // the motion began before the pass that reports it.
+            openedAtMs = episode.arrivedAtMs?.coerceAtMost(nowMs) ?: nowMs,
             lastPassedMs = nowMs,
             lastArrivalMs = nowMs,
+            peakChangedCells = episode.facts?.changedCells,
             episode = episode,
             close = due(nowMs + timing.quietMs),
         )
@@ -279,7 +314,13 @@ internal class MotionSessionTracker(private val newEventId: () -> String) {
         // A clip the session leaves behind is still its event's: it ends at
         // its own deadline, the post-roll after the last motion.
         if (stopClip) clip = null
-        return Step.Closed(open.eventId, open.kind, stopClip)
+        return Step.Closed(
+            eventId = open.eventId,
+            kind = open.kind,
+            stopClip = stopClip,
+            durationMs = (open.lastArrivalMs - open.openedAtMs).coerceAtLeast(0L),
+            peakChangedCells = open.peakChangedCells,
+        )
     }
 
     private fun due(atMs: Long) = Due(atMs, ++generation)

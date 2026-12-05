@@ -14,10 +14,13 @@ import {
   type IntervalCaptureStatus,
   type LensesResponse,
   type MotionCaptureResponse,
+  type MotionLive,
   type RecordingSessionsResponse,
   type RecordingStatus,
   type SessionRole,
   type SettingsExport,
+  type SuppressedEpisodesResponse,
+  type SuppressedSnapshotResponse,
   type SystemInfo,
   type WebUiLayoutDto,
   FRAME_RATE_OPTIONS,
@@ -31,6 +34,7 @@ import recordingStatusFixture from '../contract/recording-status.json'
 import recordingSessionsFixture from '../contract/recording-sessions.json'
 import lensesFixture from '../contract/lenses.json'
 import motionCaptureFixture from '../contract/motion-capture.json'
+import motionLiveFixture from '../contract/motion-live.json'
 import intervalCaptureStatusFixture from '../contract/interval-capture-status.json'
 import detectionEventsFixture from '../contract/detection-events.json'
 import detectionTestFixture from '../contract/detection-test.json'
@@ -38,6 +42,8 @@ import auditLogFixture from '../contract/audit-log.json'
 import authConfigFixture from '../contract/auth-config.json'
 import systemFixture from '../contract/system.json'
 import detectionStatsFixture from '../contract/detection-stats.json'
+import suppressedEpisodesFixture from '../contract/suppressed-episodes.json'
+import suppressedSnapshotFixture from '../contract/suppressed-snapshot.json'
 import automationFixture from '../contract/automation.json'
 import uiLayoutFixture from '../contract/ui-layout.json'
 import { AUTOMATION_ACTION_TYPES } from './lib/automation'
@@ -340,6 +346,33 @@ describe('DTO contract fixtures', () => {
       expectKeys(event as unknown as Record<string, unknown>, eventKeys)
       expect(Array.isArray(event.dispatchedActions)).toBe(true)
       expect(Array.isArray(event.zones)).toBe(true)
+    }
+  })
+
+  it('a detection event without motion diagnostics assigns to DetectionEvent', () => {
+    // The diagnostics are additive: an older device's event, with none of the
+    // motion keys, is still a valid event.
+    const bare = {
+      id: '3f2b8c4e-1a5d-4e6f-9a7b-2c8d0e1f2a3b',
+      type: 'motion',
+      source: 'lenscast',
+      timestampMs: 1788825600000,
+      dispatchedActions: [],
+      zones: [],
+    }
+    const event = bare as DetectionEventsResponse['events'][number]
+    expectKeys(event as unknown as Record<string, unknown>, keysOf(bare))
+    expect(event.gateOutcome).toBeUndefined()
+  })
+
+  it('the motion event diagnostics carry the wire vocabulary', () => {
+    const event = detectionEventsFixture.events[0]
+    expect(['passed', 'no_verdict', 'off']).toContain(event.gateOutcome)
+    expect(['first_frame', 'second_frame', 'recheck']).toContain(event.gateReason)
+    expect(event.peakChangedCells).toBeGreaterThanOrEqual(event.changedCells ?? 0)
+    for (const score of Object.values(event.labelScores ?? {})) {
+      expect(score).toBeGreaterThanOrEqual(0)
+      expect(score).toBeLessThanOrEqual(1)
     }
   })
 
@@ -759,6 +792,52 @@ describe('API_DEFAULTS lockstep with the fixtures', () => {
     for (const day of stats.perDay) {
       expectKeys(day as unknown as Record<string, unknown>, ['day', 'count'])
     }
+    // The motion block is optional on the wire; when it is there it is whole.
+    expectKeys(stats.motion as unknown as Record<string, unknown>, [
+      'sinceMs', 'episodes', 'gatePassed', 'gateSuppressed', 'gateNoVerdict', 'sessions', 'rebaselines',
+    ])
+  })
+
+  it('detection stats without the motion block still assign to DetectionStats', () => {
+    const { motion: _motion, ...withoutMotion } = detectionStatsFixture
+    const stats: DetectionStats = withoutMotion as DetectionStats
+    expectKeys(stats as unknown as Record<string, unknown>, ['last24h', 'last7d', 'allTime', 'perDay', 'totalEvents', 'topZones', 'topLabels'])
+    expect(stats.motion).toBeUndefined()
+  })
+
+  it('motion live fixture assigns to MotionLive', () => {
+    const live: MotionLive = motionLiveFixture as MotionLive
+    expectKeys(live as unknown as Record<string, unknown>, keysOf(motionLiveFixture))
+    expect(Array.isArray(live.detections)).toBe(true)
+    for (const detection of live.detections) {
+      expectKeys(detection as unknown as Record<string, unknown>, ['label', 'score', 'box'])
+    }
+  })
+
+  it('a stale motion live sample carries nothing but the verdict and the detections', () => {
+    const stale = { stale: true, detections: [] } as MotionLive
+    expectKeys(stale as unknown as Record<string, unknown>, ['stale', 'detections'])
+  })
+
+  it('suppressed episodes fixture assigns to SuppressedEpisodesResponse', () => {
+    const record: SuppressedEpisodesResponse = suppressedEpisodesFixture as SuppressedEpisodesResponse
+    expectKeys(record as unknown as Record<string, unknown>, keysOf(suppressedEpisodesFixture))
+    expect(record.entries.length).toBeGreaterThan(0)
+    for (const entry of record.entries) {
+      expectKeys(
+        entry as unknown as Record<string, unknown>,
+        ['id', 'timestampMs', 'labels', 'zones', 'snapshotUrl'],
+        ['changedCells', 'threshold'],
+      )
+      // The route a client derives from the id is the one the entry names.
+      expect(entry.snapshotUrl).toBe(`/api/detection/suppressed/${entry.id}/snapshot`)
+    }
+  })
+
+  it('suppressed snapshot fixture assigns to SuppressedSnapshotResponse', () => {
+    const snapshot: SuppressedSnapshotResponse = suppressedSnapshotFixture as SuppressedSnapshotResponse
+    expectKeys(snapshot as unknown as Record<string, unknown>, keysOf(suppressedSnapshotFixture))
+    expect(snapshot.snapshotJpegBase64?.startsWith('/9j/')).toBe(true)
   })
 
   it('retention inputs share the 0–365 bound and contain their defaults', () => {

@@ -1,6 +1,7 @@
 package com.raulshma.lenscast.streaming.web
 
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -31,6 +32,7 @@ class ApiRouterTest {
     private val gallery = mockk<GalleryWebHandler>(relaxed = true)
     private val deterrence = mockk<DeterrenceWebHandler>(relaxed = true)
     private val detectionEvents = mockk<DetectionEventsWebHandler>(relaxed = true)
+    private val motionDiagnostics = mockk<MotionDiagnosticsWebHandler>(relaxed = true)
     private val auth = mockk<AuthWebHandler>(relaxed = true)
     private val audit = mockk<AuditWebHandler>(relaxed = true)
     private val detectionTest = mockk<DetectionTestWebHandler>(relaxed = true)
@@ -55,6 +57,7 @@ class ApiRouterTest {
         gallery = gallery,
         deterrence = deterrence,
         detectionEvents = detectionEvents,
+        motionDiagnostics = motionDiagnostics,
         auth = auth,
         audit = audit,
         detectionTest = detectionTest,
@@ -129,6 +132,29 @@ class ApiRouterTest {
             dispatch(ApiRequest(ApiMethod.GET, "/api/detection/events", query = mapOf("limit" to "abc"))).body,
         )
         assertEquals("""{"stats":true}""", dispatch(ApiRequest(ApiMethod.GET, "/api/detection/stats")).body)
+    }
+
+    @Test
+    fun `the motion diagnostics reads dispatch and the snapshot id is the segment before the suffix`() {
+        coEvery { motionDiagnostics.live() } returns """{"live":true}"""
+        coEvery { motionDiagnostics.suppressed() } returns """{"entries":[]}"""
+        coEvery { motionDiagnostics.suppressedSnapshot("abc-123") } returns """{"snapshot":true}"""
+
+        assertEquals("""{"live":true}""", dispatch(ApiRequest(ApiMethod.GET, "/api/detection/motion/live")).body)
+        assertEquals("""{"entries":[]}""", dispatch(ApiRequest(ApiMethod.GET, "/api/detection/suppressed")).body)
+        assertEquals(
+            """{"snapshot":true}""",
+            dispatch(ApiRequest(ApiMethod.GET, "/api/detection/suppressed/abc-123/snapshot")).body,
+        )
+        // The id is the segment between the prefix and the suffix — never the
+        // suffix itself, which no entry's id ends in: a lookup that kept it
+        // would miss every entry.
+        coVerify(exactly = 1) { motionDiagnostics.suppressedSnapshot("abc-123") }
+
+        // Anything else under the prefix is not a route.
+        assertEquals(404, dispatch(ApiRequest(ApiMethod.GET, "/api/detection/suppressed/abc-123")).httpStatus)
+        assertEquals(404, dispatch(ApiRequest(ApiMethod.GET, "/api/detection/suppressed/abc-123/other")).httpStatus)
+        assertEquals(404, dispatch(ApiRequest(ApiMethod.GET, "/api/detection/suppressed/")).httpStatus)
     }
 
     @Test
@@ -325,9 +351,11 @@ class ApiRouterTest {
     fun `the clear deletes dispatch to their handlers`() {
         coEvery { detectionEvents.clear() } returns """{"cleared":true}"""
         coEvery { audit.clear() } returns """{"cleared":true}"""
+        coEvery { motionDiagnostics.clearSuppressed() } returns """{"cleared":true}"""
 
         assertEquals("""{"cleared":true}""", dispatch(ApiRequest(ApiMethod.DELETE, "/api/detection/events")).body)
         assertEquals("""{"cleared":true}""", dispatch(ApiRequest(ApiMethod.DELETE, "/api/audit")).body)
+        assertEquals("""{"cleared":true}""", dispatch(ApiRequest(ApiMethod.DELETE, "/api/detection/suppressed")).body)
     }
 
     // ── unknown routes and method mismatches ──

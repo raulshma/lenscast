@@ -593,8 +593,41 @@ object OpenApiSpec {
             "/api/detection/stats",
             "get" to operation(
                 listOf("detection"),
-                "Aggregate event counts (windows, per-day series, top zones/labels)",
+                "Aggregate event counts (windows, per-day series, top zones/labels) and the motion pipeline's own counters",
                 mapOf("200" to ok("DetectionStatsResponseDto")),
+            ),
+        )
+        path(
+            "/api/detection/motion/live",
+            "get" to operation(
+                listOf("detection"),
+                "What the motion detector and the ML gate see right now: the changed cells, the level against the " +
+                    "minimum area, the threshold, and the gate's boxes. Cheap, and meant to be polled (about 5 Hz) " +
+                    "only while someone is watching the live view",
+                mapOf("200" to ok("MotionLiveDto")),
+            ),
+        )
+        path(
+            "/api/detection/suppressed",
+            "get" to operation(
+                listOf("detection"),
+                "The rolling record of episodes the ML gate suppressed — what the gate saw, and a snapshot each; " +
+                    "newest first, at most 50. Never part of the event log, and not exported",
+                mapOf("200" to ok("SuppressedEpisodesResponseDto")),
+            ),
+            "delete" to operation(
+                listOf("detection"),
+                "Clear the suppressed-episode record, snapshots included",
+                mapOf("200" to ok("SuccessResponse")),
+            ),
+        )
+        path(
+            "/api/detection/suppressed/{id}/snapshot",
+            "get" to operation(
+                listOf("detection"),
+                "One suppressed episode's snapshot (an empty object when it has none)",
+                mapOf("200" to ok("SuppressedSnapshotResponseDto")),
+                parameters = listOf(pathParam("id", "The entry's id on the suppressed record")),
             ),
         )
         path(
@@ -1338,7 +1371,26 @@ object OpenApiSpec {
             "clipFileName" to stringSchema(),
             "clips" to arrayOf(ref("DetectionEventClipDto")),
             "url" to stringSchema("Dashboard deep link: `#/gallery/<clipMediaId>` or `#/events`"),
+            "changedCells" to (intSchema("Motion only: the cells that changed inside the zones in the sample that triggered the event") +
+                mapOf("nullable" to true)),
+            "threshold" to (mapOf("type" to "number", "nullable" to true, "description" to "Motion only: the luma distance a cell had to move to count as changed, at the trigger")),
+            "durationMs" to (intSchema("Motion only: the session's span, first motion to last; written when the session closes") +
+                mapOf("nullable" to true)),
+            "peakChangedCells" to (intSchema("Motion only: the most changed cells any of the session's episodes showed at once") +
+                mapOf("nullable" to true)),
+            "gateOutcome" to (stringSchema("Motion only: `passed` | `no_verdict` | `off`") + mapOf("nullable" to true)),
+            "gateReason" to (stringSchema(
+                "Which frame passed (`first_frame`, `second_frame`, `recheck`), or why there was no verdict " +
+                    "(`model_unavailable`, `inference_failed`, `no_frame`, `busy`)",
+            ) + mapOf("nullable" to true)),
+            "labelScores" to (mapOf(
+                "type" to "object",
+                "additionalProperties" to mapOf("type" to "number"),
+                "nullable" to true,
+                "description" to "Motion only: the score each label was seen at, by label",
+            )),
             required = listOf("id", "type", "source", "timestampMs", "dispatchedActions", "zones"),
+            fixture = "detection-events.json#/events/0",
         ),
         "DetectionEventClipDto" to schema(
             "clipMediaId" to intSchema("MediaStore id of the clip"),
@@ -1353,8 +1405,72 @@ object OpenApiSpec {
             "totalEvents" to intSchema(),
             "topZones" to arrayOf(ref("LabeledCountDto")),
             "topLabels" to arrayOf(ref("LabeledCountDto")),
+            "motion" to (ref("MotionCountersDto") + mapOf("nullable" to true, "description" to
+                "The motion pipeline's own counters, since the app process started; absent on a device without them")),
             required = listOf("last24h", "last7d", "allTime", "perDay", "totalEvents", "topZones", "topLabels"),
             fixture = "detection-stats.json",
+        ),
+        "MotionCountersDto" to schema(
+            "sinceMs" to intSchema("When the counting started (the app process's start), wall-clock ms"),
+            "episodes" to intSchema("Motion episodes the detector reported"),
+            "gatePassed" to intSchema("Episodes the gate let through on a class at or above the floor"),
+            "gateSuppressed" to intSchema("Episodes the gate suppressed: two frames with nothing allowed"),
+            "gateNoVerdict" to intSchema("Episodes that passed with no verdict: no model, a failed inference, or no frame"),
+            "sessions" to intSchema("Motion sessions that opened — one event each"),
+            "rebaselines" to intSchema("Samples that re-seeded both backgrounds because most of the grid changed at once"),
+            required = listOf("sinceMs", "episodes", "gatePassed", "gateSuppressed", "gateNoVerdict", "sessions", "rebaselines"),
+        ),
+        "MotionLiveDto" to schema(
+            "stale" to boolSchema("No sample in the last two seconds (camera off, detection idle): nothing below is current"),
+            "cols" to (intSchema("The upright grid's columns") + mapOf("nullable" to true)),
+            "rows" to (intSchema("The upright grid's rows") + mapOf("nullable" to true)),
+            "changed" to (stringSchema(
+                "The changed cells, bit-packed row-major from the upright picture's top-left (MSB first), base64",
+            ) + mapOf("nullable" to true)),
+            "changedCells" to (intSchema("Changed cells inside the zones: the count an episode is judged by") + mapOf("nullable" to true)),
+            "threshold" to (mapOf("type" to "number", "nullable" to true, "description" to "The luma distance a cell had to move to count as changed")),
+            "minAreaCells" to (intSchema("Changed cells an episode needs at the current sensitivity") + mapOf("nullable" to true)),
+            "hit" to (boolSchema("Whether this sample alone cleared the minimum area") + mapOf("nullable" to true)),
+            "active" to (boolSchema("Whether a motion episode is open") + mapOf("nullable" to true)),
+            "detections" to arrayOf(ref("MotionDetectionDto")),
+            required = listOf("stale", "detections"),
+            fixture = "motion-live.json",
+        ),
+        "MotionDetectionDto" to schema(
+            "label" to stringSchema(),
+            "score" to mapOf("type" to "number"),
+            "box" to (ref("MotionBoxDto") + mapOf("nullable" to true)),
+            required = listOf("label", "score"),
+        ),
+        "MotionBoxDto" to schema(
+            "left" to mapOf("type" to "number"),
+            "top" to mapOf("type" to "number"),
+            "right" to mapOf("type" to "number"),
+            "bottom" to mapOf("type" to "number", "description" to "Each edge a 0..1 fraction of the upright picture, from its top-left"),
+            required = listOf("left", "top", "right", "bottom"),
+        ),
+        "SuppressedEpisodesResponseDto" to schema(
+            "entries" to arrayOf(ref("SuppressedEpisodeDto")),
+            "cap" to intSchema("How many entries the record keeps at most"),
+            required = listOf("entries", "cap"),
+            fixture = "suppressed-episodes.json",
+        ),
+        "SuppressedEpisodeDto" to schema(
+            "id" to stringSchema(),
+            "timestampMs" to intSchema(),
+            "labels" to mapOf(
+                "type" to "object",
+                "additionalProperties" to mapOf("type" to "number"),
+                "description" to "Every label the gate's last frame found, with its score — whatever the confidence floor",
+            ),
+            "zones" to arrayOf(stringSchema()),
+            "changedCells" to (intSchema("Changed cells inside the zones when the episode opened") + mapOf("nullable" to true)),
+            "threshold" to (mapOf("type" to "number", "nullable" to true, "description" to "The luma threshold the episode was judged by")),
+            "snapshotUrl" to stringSchema("GET route of the snapshot: `/api/detection/suppressed/{id}/snapshot`"),
+            required = listOf("id", "timestampMs", "labels", "zones", "snapshotUrl"),
+        ),
+        "SuppressedSnapshotResponseDto" to schema(
+            "snapshotJpegBase64" to (stringSchema("Downscaled frame at the time of the suppression") + mapOf("nullable" to true)),
         ),
         "DailyCountDto" to schema(
             "day" to stringSchema("`YYYY-MM-DD`, UTC"),

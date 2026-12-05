@@ -62,6 +62,18 @@ data class DetectionAlert(
     val batteryPercent: Int? = null,
     val snapshotJpegBase64: String? = null,
     val timestampMs: Long,
+    /**
+     * Motion diagnostics a motion event carries at dispatch: the changed cells
+     * and the luma threshold the detector judged the triggering episode by,
+     * how the ML gate ruled (`passed`, `no_verdict`, or `off`) and why, and
+     * the score each label was seen at. Null on the other kinds and on
+     * callers that predate them.
+     */
+    val changedCells: Int? = null,
+    val threshold: Float? = null,
+    val gateOutcome: String? = null,
+    val gateReason: String? = null,
+    val labelScores: Map<String, Float>? = null,
 )
 
 /**
@@ -88,6 +100,15 @@ data class DetectionEventWire(
      * the historical shape exactly.
      */
     val url: String? = null,
+    /**
+     * The motion diagnostics of [DetectionAlert], same rule: null never
+     * serializes, so a payload without them keeps its shape exactly.
+     */
+    val changedCells: Int? = null,
+    val threshold: Float? = null,
+    val gateOutcome: String? = null,
+    val gateReason: String? = null,
+    val labelScores: Map<String, Float>? = null,
 ) {
     companion object {
         /** The `source` stamp every event carries. */
@@ -107,6 +128,13 @@ data class DetectionEventWire(
                 batteryPercent = alert.batteryPercent,
                 snapshotJpeg = alert.snapshotJpegBase64,
                 url = deepLink,
+                changedCells = alert.changedCells,
+                threshold = alert.threshold,
+                gateOutcome = alert.gateOutcome,
+                gateReason = alert.gateReason,
+                // No label, no scores: an empty map is left off the wire like a
+                // null, so the key is never an empty object.
+                labelScores = alert.labelScores?.takeIf { it.isNotEmpty() },
             )
 
         /**

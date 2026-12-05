@@ -521,6 +521,16 @@
     <string name="detection_model_download">Download model</string>
     <string name="detection_model_retry">Retry download</string>
 
+    <!-- What the object-detection gate did with the motion it saw (the counters behind the web dashboard's diagnostics) -->
+    <string name="detection_gate_no_verdict">Object detection had no verdict on %1$s: motion without a verdict goes out as an alert unchecked. Check the model is ready.</string>
+    <string name="detection_gate_suppressed">Object detection suppressed %1$s: nothing it alerts on scored high enough. If one of them should have alerted, lower the minimum confidence or switch a class on.</string>
+    <string name="detection_gate_healthy">Object detection let %1$s through. Nothing to change.</string>
+    <string name="detection_gate_quiet">Object detection has not judged an episode yet.</string>
+    <plurals name="detection_gate_episodes">
+        <item quantity="one">%d episode</item>
+        <item quantity="other">%d episodes</item>
+    </plurals>
+
     <!-- ── Watchdog settings ── -->
     <string name="settings_section_watchdog">Stream Watchdog</string>
     <string name="settings_watchdog_enable">Enable Watchdog</string>

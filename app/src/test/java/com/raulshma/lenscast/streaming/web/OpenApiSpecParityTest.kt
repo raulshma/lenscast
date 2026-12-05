@@ -66,11 +66,10 @@ class OpenApiSpecParityTest {
     fun `every declared route answers non-404 on the real router`() {
         val router = stubbedRouter()
         for (route in ApiRouter.ROUTE_TABLE) {
-            val probePath = if (route.path.endsWith("/")) {
-                route.path + "probe-id"
-            } else {
-                route.path
-            }
+            // A templated route is probed at its spec template, the parameter
+            // filled in: the router matches the route's whole shape, not only
+            // the prefix before the id (a snapshot route wants its suffix too).
+            val probePath = route.specPath.replace(Regex("\\{[^}]+}"), "probe-id")
             val response = runBlocking { router.dispatch(ApiRequest(route.method, probePath, body = "{}")) }
             assertEquals(
                 "Declared route ${route.method} $probePath answered 404 — the dispatch `when` lost its branch",
@@ -195,6 +194,7 @@ class OpenApiSpecParityTest {
         gallery = mockk(relaxed = true),
         deterrence = mockk(relaxed = true),
         detectionEvents = mockk(relaxed = true),
+        motionDiagnostics = mockk(relaxed = true),
         auth = mockk(relaxed = true),
         audit = mockk(relaxed = true),
         detectionTest = mockk(relaxed = true),

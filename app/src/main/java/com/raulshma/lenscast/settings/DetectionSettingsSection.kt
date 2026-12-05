@@ -19,6 +19,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -27,6 +28,9 @@ import com.raulshma.lenscast.R
 import com.raulshma.lenscast.capture.MotionArmingPolicy
 import com.raulshma.lenscast.capture.ml.AudioModelStore
 import com.raulshma.lenscast.capture.ml.DetectionModelStore
+import com.raulshma.lenscast.capture.motion.MotionCounters
+import com.raulshma.lenscast.capture.motion.MotionSuggestion
+import com.raulshma.lenscast.capture.motion.MotionSuggestionPolicy
 import com.raulshma.lenscast.capture.model.SoundClassPolicy
 import com.raulshma.lenscast.core.StreamDefaults
 import com.raulshma.lenscast.core.push.VapidSubjectPolicy
@@ -66,6 +70,7 @@ fun DetectionSettingsSection(viewModel: SettingsViewModel, onOpenEventLog: (() -
     val mlPets by viewModel.mlIncludePets.collectAsState()
     val mlVehicles by viewModel.mlIncludeVehicles.collectAsState()
     val modelState by viewModel.detectionModelState.collectAsState()
+    val motionCounters by viewModel.motionCounters.collectAsState()
     val notificationEnabled by viewModel.detectionNotificationsEnabled.collectAsState()
     val quietHoursEnabled by viewModel.alertQuietHoursEnabled.collectAsState()
     val quietHoursStart by viewModel.alertQuietHoursStartMinute.collectAsState()
@@ -411,7 +416,56 @@ fun DetectionSettingsSection(viewModel: SettingsViewModel, onOpenEventLog: (() -
                 state = modelState,
                 onDownload = { viewModel.downloadDetectionModel() },
             )
+            // What the gate has done with the motion it saw, for the settings
+            // that decide it — the same read the web dashboard gives.
+            MotionSuggestionRow(counters = motionCounters)
         }
+    }
+}
+
+/**
+ * What the gate has done with the motion it saw since the app started — one
+ * short line per thing the counters say, worst first
+ * ([MotionSuggestionPolicy]); nothing until the counters land, or on a
+ * device whose build predates them.
+ */
+@Composable
+private fun MotionSuggestionRow(counters: MotionCounters?) {
+    if (counters == null) return
+    val said = MotionSuggestionPolicy.suggest(counters)
+    if (said.isEmpty()) {
+        Text(
+            text = stringResource(R.string.detection_gate_quiet),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        return
+    }
+    for (suggestion in said) {
+        val episodes = pluralStringResource(
+            R.plurals.detection_gate_episodes,
+            suggestion.count.toInt(),
+            suggestion.count.toInt(),
+        )
+        val unchecked = suggestion is MotionSuggestion.NoVerdict
+        Text(
+            text = stringResource(
+                when (suggestion) {
+                    is MotionSuggestion.NoVerdict -> R.string.detection_gate_no_verdict
+                    is MotionSuggestion.Suppressed -> R.string.detection_gate_suppressed
+                    is MotionSuggestion.Healthy -> R.string.detection_gate_healthy
+                },
+                episodes,
+            ),
+            // A missing verdict lets alerts out unchecked — the one of the
+            // three that is a fault, and coloured like a failed download.
+            color = if (unchecked) {
+                MaterialTheme.colorScheme.error
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            style = MaterialTheme.typography.bodySmall,
+        )
     }
 }
 

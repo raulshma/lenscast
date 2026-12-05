@@ -310,6 +310,11 @@ Payload shape (current fields):
   "zones": ["Doorway"],
   "labels": ["person"],
   "batteryPercent": 87,
+  "changedCells": 31,
+  "threshold": 13.5,
+  "gateOutcome": "passed",
+  "gateReason": "second_frame",
+  "labelScores": {"person": 0.91, "cat": 0.44},
   "snapshotJpeg": "<base64 JPEG, when the base64 text fits the 40,000-character cap (~30 KB of JPEG)>"
 }
 ```
@@ -332,6 +337,19 @@ Payload shape (current fields):
   (`person`, `dog`, `car`, …) when `mlDetectionEnabled` is on and the motion
   event passed the gate; `[]` when the gate is off, unavailable, or the
   event never went through it (sound and tamper are never classified).
+- `changedCells`, `threshold`, `gateOutcome`, `gateReason`, `labelScores` —
+  motion diagnostics, on motion events only, and each omitted when there is
+  nothing to report (always, on sound and tamper). `changedCells` and
+  `threshold` are the detector's verdict at the trigger: the cells that
+  changed inside the zones in that sample, and the luma distance a cell had
+  to move to count — what a `value` is read against.
+  `gateOutcome` is how the object-detection gate ruled — `passed`,
+  `no_verdict`, or `off` — and `gateReason` which frame passed
+  (`first_frame`, `second_frame`, `recheck`) or why there was no verdict
+  (`model_unavailable`, `inference_failed`, `no_frame`, `busy`). A
+  `no_verdict` motion event went out as an alert unchecked.
+  `labelScores` is the score each label was seen at, by label
+  ([Motion detection](motion-detection.md)).
 - `batteryPercent` — device battery level at trigger time (omitted when
   unknown).
 - `snapshotJpeg` — base64-encoded downscaled JPEG (long edge ~640 px, quality 60)

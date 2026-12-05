@@ -97,6 +97,13 @@ class RemoteSourceMappersTest {
                 RemoteDetectionEventClip(918_274L, "clip-0043.mp4"),
             ),
             url = "#/gallery/918273",
+            changedCells = 14,
+            threshold = 13.5f,
+            durationMs = 42_000L,
+            peakChangedCells = 63,
+            gateOutcome = "passed",
+            gateReason = "second_frame",
+            labelScores = mapOf("person" to 0.91f),
         )
         val mapped = remote.toDetectionEvent()
 
@@ -114,6 +121,14 @@ class RemoteSourceMappersTest {
             listOf(DetectionEventClip(918_273L, "clip-0042.mp4"), DetectionEventClip(918_274L, "clip-0043.mp4")),
             mapped.clips,
         )
+        // The motion diagnostics ride along: the episode's verdict, the session's run, the gate's ruling.
+        assertEquals(14, mapped.changedCells)
+        assertEquals(13.5f, mapped.threshold ?: 0f, 0.0f)
+        assertEquals(42_000L, mapped.durationMs)
+        assertEquals(63, mapped.peakChangedCells)
+        assertEquals("passed", mapped.gateOutcome)
+        assertEquals("second_frame", mapped.gateReason)
+        assertEquals(mapOf("person" to 0.91f), mapped.labelScores)
     }
 
     @Test
@@ -132,6 +147,14 @@ class RemoteSourceMappersTest {
         assertEquals(emptyList<String>(), mapped.dispatchedActions)
         assertEquals(emptyList<String>(), mapped.zones)
         assertEquals(emptyList<String>(), mapped.labels)
+        // No motion diagnostics on a non-motion event, nor from a device that predates them.
+        assertNull(mapped.changedCells)
+        assertNull(mapped.threshold)
+        assertNull(mapped.durationMs)
+        assertNull(mapped.peakChangedCells)
+        assertNull(mapped.gateOutcome)
+        assertNull(mapped.gateReason)
+        assertNull(mapped.labelScores)
     }
 
     // ── the newest-first seam sort ──

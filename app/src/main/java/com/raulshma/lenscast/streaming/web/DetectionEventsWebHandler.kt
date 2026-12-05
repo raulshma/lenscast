@@ -5,6 +5,7 @@ import com.raulshma.lenscast.capture.DetectionEventLogPolicy
 import com.raulshma.lenscast.capture.DetectionEventStore
 import com.raulshma.lenscast.capture.DetectionStatsPolicy
 import com.raulshma.lenscast.capture.model.DetectionEventDeepLink
+import com.raulshma.lenscast.capture.motion.MotionCounters
 import com.raulshma.lenscast.core.AppJson
 import com.raulshma.lenscast.core.EventKind
 import com.raulshma.lenscast.streaming.model.DailyCountDto
@@ -13,6 +14,7 @@ import com.raulshma.lenscast.streaming.model.DetectionEventDto
 import com.raulshma.lenscast.streaming.model.DetectionEventsResponseDto
 import com.raulshma.lenscast.streaming.model.DetectionStatsResponseDto
 import com.raulshma.lenscast.streaming.model.LabeledCountDto
+import com.raulshma.lenscast.streaming.model.MotionCountersDto
 import com.raulshma.lenscast.streaming.model.SuccessResponse
 import kotlinx.coroutines.flow.SharedFlow
 import java.text.SimpleDateFormat
@@ -37,6 +39,8 @@ import java.util.TimeZone
 class DetectionEventsWebHandler(
     private val eventStore: DetectionEventStore,
     private val nowMs: () -> Long = System::currentTimeMillis,
+    /** The motion pipeline's counters, for the stats' `motion` block; absent when there is no coordinator to ask. */
+    private val motionCounters: () -> MotionCounters? = { null },
 ) {
 
     private val responseAdapter by lazy { AppJson.moshi.adapter(DetectionEventsResponseDto::class.java) }
@@ -106,9 +110,20 @@ class DetectionEventsWebHandler(
         }
     }
 
-    /** GET /api/detection/stats — the log's aggregate counts. */
+    /** GET /api/detection/stats — the log's aggregate counts, and the motion pipeline's own counters. */
     fun stats(): String {
         val stats = DetectionStatsPolicy.build(eventStore.events(), nowMs())
+        val motion = motionCounters()?.let {
+            MotionCountersDto(
+                sinceMs = it.sinceMs,
+                episodes = it.episodes,
+                gatePassed = it.gatePassed,
+                gateSuppressed = it.gateSuppressed,
+                gateNoVerdict = it.gateNoVerdict,
+                sessions = it.sessions,
+                rebaselines = it.rebaselines,
+            )
+        }
         return statsAdapter.toJson(
             DetectionStatsResponseDto(
                 last24h = stats.last24h,
@@ -118,6 +133,7 @@ class DetectionEventsWebHandler(
                 totalEvents = stats.totalEvents,
                 topZones = stats.topZones.map { (label, count) -> LabeledCountDto(label, count) },
                 topLabels = stats.topLabels.map { (label, count) -> LabeledCountDto(label, count) },
+                motion = motion,
             ),
         )
     }
@@ -182,6 +198,13 @@ class DetectionEventsWebHandler(
         clipFileName = event.clipFileName,
         clips = event.everyClip().map { DetectionEventClipDto(it.clipMediaId, it.clipFileName) },
         url = DetectionEventDeepLink.forClip(event.clipMediaId),
+        changedCells = event.changedCells,
+        threshold = event.threshold,
+        durationMs = event.durationMs,
+        peakChangedCells = event.peakChangedCells,
+        gateOutcome = event.gateOutcome,
+        gateReason = event.gateReason,
+        labelScores = event.labelScores,
     )
 }
 

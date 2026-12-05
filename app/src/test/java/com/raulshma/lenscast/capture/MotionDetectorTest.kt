@@ -3,8 +3,11 @@ package com.raulshma.lenscast.capture
 import com.raulshma.lenscast.camera.model.MotionZone
 import com.raulshma.lenscast.capture.motion.MotionCaptureFrame
 import com.raulshma.lenscast.capture.motion.MotionDetectorPolicy
+import com.raulshma.lenscast.capture.motion.MotionEpisodeFacts
+import com.raulshma.lenscast.capture.motion.MotionSampleView
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Collections
@@ -65,6 +68,9 @@ class MotionDetectorTest {
     private class Rig {
         val events: MutableList<Pair<Double, List<String>>> = Collections.synchronizedList(mutableListOf())
 
+        /** Each reported episode's facts, beside [events]: the cells it opened with, and the threshold it was judged by. */
+        val facts: MutableList<MotionEpisodeFacts?> = Collections.synchronizedList(mutableListOf())
+
         /** Runs after [events], on the frame thread, for a test that wants to look at the detector mid-report. */
         var onReported: ((MotionDetector) -> Unit)? = null
 
@@ -76,8 +82,9 @@ class MotionDetectorTest {
 
         init {
             detector = MotionDetector(
-                onMotion = { delta, zones ->
+                onMotion = { delta, zones, episodeFacts ->
                     events.add(delta to zones)
+                    facts.add(episodeFacts)
                     onReported?.invoke(detector)
                 },
                 elapsedMs = { now },
@@ -234,6 +241,175 @@ class MotionDetectorTest {
         assertEquals(HAND.toFloat(), last.grid.cells[40], 0f)
         assertTrue(last.sample.started)
         assertEquals(60f, last.sample.peakDelta, 0f)
+    }
+
+    // ── the diagnostics reads: the latest sample, its age, the re-baseline count ──
+
+    @Test
+    fun `the latest sample is nothing until the first one, and its age is kept on the detector's clock`() {
+        val rig = Rig()
+        rig.detector.enabled = true
+        assertNull(rig.detector.latestSample())
+        assertNull(rig.detector.sampleAgeMs())
+
+        val at = rig.feed(frame())
+        val sample = rig.detector.latestSample()!!
+        assertEquals(at, sample.atMs)
+        assertEquals(WIDTH, sample.cols)
+        assertEquals(HEIGHT, sample.rows)
+        assertEquals(WIDTH * HEIGHT, sample.changed.size)
+        assertEquals(0L, rig.detector.sampleAgeMs())
+
+        // Time passing with no frame ages the sample, whatever the wall clock does.
+        rig.stall(1_500)
+        assertEquals(1_500L, rig.detector.sampleAgeMs())
+    }
+
+    @Test
+    fun `the mask is the upright picture, and a private copy a reader may hold`() {
+        val rig = Rig()
+        rig.detector.enabled = true
+        rig.warm()
+        rig.openEpisode()
+
+        val held = rig.detector.latestSample()!!
+        // The hands sat in the picture's rows 0–11; nothing below them moved.
+        for (row in 12 until HEIGHT) {
+            for (col in 0 until WIDTH) assertEquals("cell ($row, $col)", 0, held.changed[row * WIDTH + col].toInt())
+        }
+        // The hand that opened the episode is the fresh one, top right.
+        for (row in 0 until 12) {
+            for (col in 32 until WIDTH) assertEquals("cell ($row, $col)", 1, held.changed[row * WIDTH + col].toInt())
+        }
+        // With no zone, the count is the whole grid's.
+        assertEquals(held.changed.count { it.toInt() != 0 }, held.changedCells)
+        assertEquals(held.changedCells, held.totalChangedCells)
+
+        // A reader keeps its sample as long as it likes: later samples are
+        // other objects, and this mask does not move under it.
+        val before = held.changed.copyOf()
+        repeat(5) { rig.feed(frame()) }
+        assertTrue(rig.detector.latestSample() !== held)
+        assertTrue(before.contentEquals(held.changed))
+    }
+
+    @Test
+    fun `an episode reports the cells it opened with and the threshold it was judged by - the sample's own`() {
+        val rig = Rig()
+        rig.detector.enabled = true
+        var atReport: MotionSampleView? = null
+        rig.onReported = { atReport = it.latestSample() }
+        rig.warm()
+        rig.openEpisode()
+
+        assertEquals(1, rig.facts.size)
+        val facts = rig.facts.single()!!
+        // Published before the episode is reported: a listener that asks
+        // reads the very sample it was just told about.
+        val sample = atReport!!
+        assertEquals(rig.now, sample.atMs)
+        assertEquals(facts.changedCells, sample.changedCells)
+        assertEquals(facts.threshold, sample.threshold, 0f)
+        assertEquals("the episode's peak opens on its own sample", facts.changedCells, sample.episodePeakCells)
+        assertTrue(facts.changedCells >= sample.minAreaCells)
+        assertTrue(facts.threshold > 0f)
+        assertEquals(MotionDetectorPolicy.minAreaCells(rig.detector.sensitivity), sample.minAreaCells)
+        assertEquals(facts.changedCells, sample.changed.count { it.toInt() != 0 })
+    }
+
+    @Test
+    fun `a zone's count is the zone's own - motion outside it moves the grid, not the count`() {
+        val rig = Rig()
+        rig.detector.enabled = true
+        rig.detector.zones = doorway()
+        rig.detector.rotation = 90
+        rig.warm()
+
+        // Top-left of the sensor, which the turned picture's zone does not cover.
+        rig.feed(topLeftHand())
+        rig.feed(topRightHand())
+
+        val sample = rig.detector.latestSample()!!
+        assertEquals(0, sample.changedCells)
+        assertTrue(sample.totalChangedCells > 0)
+        assertFalse(sample.hit)
+        assertFalse(sample.active)
+        assertTrue(rig.facts.isEmpty())
+    }
+
+    @Test
+    fun `the episode's peak runs with it, stays with it once it is over, and starts over with the next`() {
+        val rig = Rig()
+        rig.detector.enabled = true
+        rig.warm()
+        assertEquals("no episode yet, no peak", 0, rig.detector.latestSample()!!.episodePeakCells)
+
+        rig.openEpisode()
+        val sample = rig.detector.latestSample()!!
+        assertEquals("the peak opens on the opening sample", sample.changedCells, sample.episodePeakCells)
+
+        // A busier sample inside the episode raises it; a reset forgets the
+        // episode, and the peak stays with it — final, not cleared.
+        rig.feed(frame(x = 0, y = 0, w = WIDTH, h = 14))
+        val peak = rig.detector.latestSample()!!.episodePeakCells
+        assertTrue("a wider hand inside the episode raised the peak", peak > sample.changedCells)
+
+        // A quieter sample after it does not bring the peak back down.
+        rig.feed(frame())
+        assertTrue(rig.detector.latestSample()!!.changedCells < peak)
+        assertEquals(peak, rig.detector.latestSample()!!.episodePeakCells)
+
+        rig.detector.reset()
+        rig.warm()
+        assertEquals("final once the episode is over", peak, rig.detector.latestSample()!!.episodePeakCells)
+
+        // The next episode starts its own.
+        rig.feed(midLeftHand())
+        rig.feed(bottomEdgeHand())
+        val next = rig.detector.latestSample()!!
+        assertEquals(2, rig.events.size)
+        assertEquals(next.changedCells, next.episodePeakCells)
+        assertTrue("a smaller episode, a smaller peak", next.episodePeakCells < peak)
+    }
+
+    @Test
+    fun `the re-baseline count is the samples that re-seeded both backgrounds`() {
+        val rig = Rig()
+        val frames = mutableListOf<MotionCaptureFrame>()
+        rig.detector.captureSink = { frames.add(it) }
+        rig.warm()
+        assertEquals("the first sample seeds the backgrounds", 1L, rig.detector.rebaseCount())
+
+        // A hand is a quarter of the grid: the scene it left is still the scene.
+        rig.feed(topLeftHand())
+        rig.feed(topRightHand())
+        assertEquals(1L, rig.detector.rebaseCount())
+
+        // Most of the grid changes at once: a new scene. It takes more than
+        // one luma step — the whole frame moving together is an exposure
+        // change, which the detector absorbs — so three bands, the outer two
+        // out-weighing the middle one, and each a good step from it: a wide
+        // split lifts the noise floor to its cap (40), which a small step
+        // would fall under.
+        val scene = ByteArray(WIDTH * HEIGHT) { STILL.toByte() }
+        for (row in 0 until HEIGHT) {
+            val luma = when (row) {
+                in 0..9 -> 0
+                in 10..21 -> 50
+                else -> 170
+            }
+            for (col in 0 until WIDTH) scene[row * WIDTH + col] = luma.toByte()
+        }
+        rig.feed(scene)
+        assertTrue(frames.last().sample.rebaselined)
+        assertEquals(2L, rig.detector.rebaseCount())
+
+        rig.detector.reset()
+        rig.feed(frame())
+        assertTrue(frames.last().sample.rebaselined)
+        assertEquals(3L, rig.detector.rebaseCount())
+        // The count is what the samples themselves say, sample for sample.
+        assertEquals(frames.count { it.sample.rebaselined }.toLong(), rig.detector.rebaseCount())
     }
 
     @Test

@@ -515,6 +515,14 @@
     <string name="detection_ml_model_failed">Laden des Erkennungsmodells fehlgeschlagen: %1$s</string>
     <string name="detection_model_download">Modell laden</string>
     <string name="detection_model_retry">Laden wiederholen</string>
+    <string name="detection_gate_no_verdict">Die Objekterkennung hatte kein Urteil über %1$s: Bewegung ohne Urteil geht ungeprüft als Alarm heraus. Prüfen, ob das Modell bereit ist.</string>
+    <string name="detection_gate_suppressed">Die Objekterkennung hat %1$s unterdrückt: Nichts, worauf sie Alarm schlägt, war hoch genug. Hätte eines davon alarmieren sollen, die Mindestkonfidenz senken oder eine Klasse einschalten.</string>
+    <string name="detection_gate_healthy">Die Objekterkennung hat %1$s durchgelassen. Nichts zu ändern.</string>
+    <string name="detection_gate_quiet">Die Objekterkennung hat noch keine Episode beurteilt.</string>
+    <plurals name="detection_gate_episodes">
+        <item quantity="one">%d Episode</item>
+        <item quantity="other">%d Episoden</item>
+    </plurals>
 
     <!-- ── Watchdog settings ── -->
     <string name="settings_section_watchdog">Stream-Watchdog</string>

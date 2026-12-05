@@ -17,6 +17,7 @@ import com.raulshma.lenscast.streaming.web.PushWebHandler
 import com.raulshma.lenscast.streaming.web.IntervalCaptureWebHandler
 import com.raulshma.lenscast.streaming.web.LensWebHandler
 import com.raulshma.lenscast.streaming.web.MotionCaptureWebHandler
+import com.raulshma.lenscast.streaming.web.MotionDiagnosticsWebHandler
 import com.raulshma.lenscast.streaming.web.RecordingWebHandler
 import com.raulshma.lenscast.streaming.web.SettingsWebHandler
 import com.raulshma.lenscast.streaming.web.StatusWebHandler
@@ -49,6 +50,11 @@ internal fun buildWebApiStack(
     val deterrence = DeterrenceWebHandler(manager.sirenPlayer)
     val detectionEvents = DetectionEventsWebHandler(
         app.detectionEventStore,
+        motionCounters = { app.detectionCoordinator.motionCounters() },
+    )
+    val motionDiagnostics = MotionDiagnosticsWebHandler(
+        coordinator = { app.detectionCoordinator },
+        suppressedStore = { app.detectionCoordinator.suppressedEpisodes() },
     )
     val authHandler = AuthWebHandler(app.settingsDataStore, manager.webAuthGate)
     val auditLog = AuditLog(
@@ -146,6 +152,7 @@ internal fun buildWebApiStack(
             gallery = gallery,
             deterrence = deterrence,
             detectionEvents = detectionEvents,
+            motionDiagnostics = motionDiagnostics,
             auth = authHandler,
             audit = auditHandler,
             detectionTest = detectionTest,

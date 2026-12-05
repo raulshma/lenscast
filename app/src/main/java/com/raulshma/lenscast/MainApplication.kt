@@ -29,6 +29,7 @@ import com.raulshma.lenscast.capture.EventsSource
 import com.raulshma.lenscast.capture.LocalEventsSource
 import com.raulshma.lenscast.capture.PhotoCaptureManager
 import com.raulshma.lenscast.capture.RecordingController
+import com.raulshma.lenscast.capture.SuppressedEpisodeStore
 import com.raulshma.lenscast.capture.TamperMonitor
 import com.raulshma.lenscast.capture.TamperResponsePolicy
 import com.raulshma.lenscast.capture.TimelapseComposer
@@ -224,6 +225,7 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
             powerManager = powerManager,
             detectionModelStore = detectionModelStore,
             audioModelStore = audioModelStore,
+            readMotionCounters = { detectionCoordinator.motionCounters() },
             webAuthGate = streamingManager.webAuthGate,
             scope = appScope,
         )
@@ -575,6 +577,7 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
             webhookNotifier = webhookNotifier,
             eventStore = detectionEventStore,
             captureHistoryStore = captureHistoryStore,
+            suppressedStore = SuppressedEpisodeStore(java.io.File(cacheDir, "suppressed")),
             detectionModelStore = detectionModelStore,
             audioModelStore = audioModelStore,
             streamingManager = { streamingManager },
@@ -1016,7 +1019,9 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
         // schedule arming, bounded motion recording or the legacy auto-photo,
         // and the alert fan-out (webhook, MQTT, Web Push, local notification)
         // — never a screen's lifetime.
-        streamingManager.setMotionListener { delta, zones -> detectionCoordinator.onMotion(delta, zones) }
+        streamingManager.setMotionListener { delta, zones, facts ->
+            detectionCoordinator.onMotion(delta, zones, facts)
+        }
         streamingManager.setSoundListener { rms -> detectionCoordinator.onSound(rms) }
         // Sound classification rides the same audio chunks: the coordinator
         // gates the feed on its own settings (feature + sound detection on)

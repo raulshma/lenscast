@@ -510,6 +510,13 @@
     <string name="detection_ml_model_failed">检测模型下载失败：%1$s</string>
     <string name="detection_model_download">下载模型</string>
     <string name="detection_model_retry">重试下载</string>
+    <string name="detection_gate_no_verdict">物体检测对%1$s没有判定：没有判定的移动会未经核实就作为警报发出。请检查模型是否就绪。</string>
+    <string name="detection_gate_suppressed">物体检测抑制了%1$s：没有可报警的类别达到足够的置信度。如果其中本应触发警报，请降低最低置信度或开启某个类别。</string>
+    <string name="detection_gate_healthy">物体检测放行了%1$s。无需更改。</string>
+    <string name="detection_gate_quiet">物体检测尚未判定任何移动片段。</string>
+    <plurals name="detection_gate_episodes">
+        <item quantity="other">%d 个移动片段</item>
+    </plurals>
 
     <!-- ── 看门狗设置 ── -->
     <string name="settings_section_watchdog">视频流看门狗</string>

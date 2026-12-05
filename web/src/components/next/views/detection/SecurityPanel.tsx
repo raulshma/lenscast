@@ -11,6 +11,8 @@ import { motionZoneEditKind } from '../../../../lib/zoneEditKind'
 import { webStreamActive } from '../live/masking/webStreamActive'
 import { Panel, ToggleField, SliderField, FieldRow, TextInput, Button, Empty } from '../../ui'
 import { SettingItem, useInspectorSection } from '../../ui/SettingItem'
+import type { MlGate } from '../../../../lib/motionSuggestion'
+import MotionDiagnostics from './MotionDiagnostics'
 
 interface Props {
   settings: () => AllSettings | null
@@ -136,6 +138,12 @@ export default function SecurityPanel(props: Props) {
   const mlPersonOn = () => stream()?.mlIncludePerson ?? API_DEFAULTS.mlIncludePerson
   const mlPetsOn = () => stream()?.mlIncludePets ?? API_DEFAULTS.mlIncludePets
   const mlVehiclesOn = () => stream()?.mlIncludeVehicles ?? API_DEFAULTS.mlIncludeVehicles
+  // The gate as the form leaves it — what the diagnostics read each recorded
+  // suppression against.
+  const mlGate = (): MlGate => ({
+    minScorePercent: stream()?.mlMinScorePercent ?? API_DEFAULTS.mlMinScorePercent,
+    classes: { person: mlPersonOn(), pets: mlPetsOn(), vehicles: mlVehiclesOn() },
+  })
   const soundRecordingOn = () => stream()?.soundRecordingEnabled ?? API_DEFAULTS.soundRecordingEnabled
   const continuousOn = () => stream()?.continuousRecording ?? API_DEFAULTS.continuousRecording
   // The detection model ships outside the APK; these read the server's
@@ -547,6 +555,17 @@ export default function SecurityPanel(props: Props) {
           )}
         </Show>
       </div>
+
+      {/* Motion diagnostics: what object detection has done, and the record
+          of what it kept back. Only while the gate is on — there is nothing
+          to read into, or tune, with it off. */}
+      <Show when={mlOn()}>
+        <div class="nx-security-section">
+          <SettingItem id="security.diag">
+            <MotionDiagnostics gate={mlGate} />
+          </SettingItem>
+        </div>
+      </Show>
 
       {/* Continuous recording */}
       <div class="nx-security-section">

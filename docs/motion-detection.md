@@ -166,6 +166,96 @@ standing at the left of the streamed picture should report a box whose
 side, or sits where the picture's opposite corner is, means the rotation
 handed to the gate is wrong.
 
+## Seeing what the detector sees
+
+The log is not the only way in. Three surfaces show the same detector and
+the same gate from outside the phone.
+
+### The live overlay
+
+The dashboard's **Live** stage has a **Motion** button in its bar. On, it
+draws what the detector sees right now over the picture: every changed cell
+of its latest sample, the gate's boxes when it has ruled on a frame, and a
+readout of the sample's own numbers — the cells it counts, the minimum they
+are judged by, and the threshold. It is the tuning panel's eye: whether a
+zone takes the motion it was drawn for, where the minimum area is clearing,
+how noisy the sensor is tonight. A **motion-zone** edit has the overlay on
+by itself for as long as it runs, because the cells are what the zones are
+drawn against — the zone editor needs no switch.
+
+It reads `GET /api/detection/motion/live` five times a second, and only
+while it is on: the read is a sample the detector already keeps, with no
+work on its frame path. The changed cells come bit-packed and base64
+(1,800 bytes for a 160 × 90 grid, row-major from the upright picture's
+top-left). The overlay lines up with the picture only on the **MJPEG** rung
+— the one player that paints the whole frame the detector's grid covers,
+where WebRTC, HLS, and WebCodecs centre-crop it — and on another rung it
+says so rather than drawing cells in the wrong place. A sample older than
+two seconds (motion detection off, the camera stopped) is marked `stale`:
+nothing of it is drawn and the overlay reports no recent sample, so it
+never shows motion that is no longer there.
+
+### The Security panel's diagnostics
+
+On the dashboard's **Security** panel, under the object-detection settings,
+**Motion Diagnostics** says what object detection has done with the motion
+it saw since the app started. A banner leads with the one thing worth acting
+on, worst first:
+
+- **No verdict** — episodes went out as alerts with no verdict of the
+  gate's (no model, a failed inference, no frame): unchecked. Check the
+  model is ready.
+- **Suppressed** — the gate kept episodes off the log: two frames in a row
+  held nothing it alerts on at or above the minimum confidence. If one of
+  them should have alerted, lower the minimum confidence or switch a class
+  on.
+- **Let through** — the gate ruled and passed episodes. Nothing to change.
+
+The first two are independent and both are said when both happened; with
+neither, a pass is good news; and until the gate has ruled on anything —
+motion off, or a quiet scene — there is nothing to say.
+
+Six counters stand under the banner, from the `motion` block of `GET
+/api/detection/stats`. They count since the app process started, so they
+include motion that never became an event:
+
+| Counter | What it counts |
+|---|---|
+| Motion episodes | Episodes the detector reported |
+| Let through | Episodes the gate passed on an allowed class at or above the floor |
+| Suppressed | Episodes the gate kept back — two frames with nothing allowed |
+| No verdict | Episodes that passed with no verdict from the gate |
+| Sessions | Motion sessions that opened — one event each |
+| Re-baselines | Samples that re-seeded both backgrounds because most of the grid changed at once |
+
+**Suppressed by Object Detection** lists the record the phone keeps of
+those episodes, newest first — up to 50, each with every label and score of
+the gate's last frame, the zones, the changed cells and threshold at the
+trigger, and a snapshot (`GET /api/detection/suppressed`). A suppressed
+episode never alerts and never reaches the event log, so without the record
+a deaf detector and a gate doing its job on the wrong things look the same.
+Each entry is read against the settings **as they stand now**, so a miss the
+form has since fixed says so instead of explaining one that is no longer
+being made: nothing recognised, a label object detection does not alert on,
+a class that is switched off, a score under the minimum confidence, or one
+that would alert now. **Clear the Record** empties it, snapshots included.
+
+### On the phone
+
+Under **Object Detection (ML)** in the camera's own settings, one line
+gives the banner's read over the same counters — a missing verdict in the
+error colour. A paired camera's console shows the same line, read from the
+stats route.
+
+### What an event carries
+
+A motion event carries its diagnosis with it, into the event log and the
+webhook and MQTT payloads: `changedCells` and `threshold` at the trigger,
+how the gate ruled (`gateOutcome`: `passed`, `no_verdict`, or `off`) and why
+(`gateReason`), and the score of each label (`labelScores`). When its
+session closes, the log's entry gains the session's `durationMs` and
+`peakChangedCells` — see [NVR integration](nvr-integration.md).
+
 ## Capturing a scene from the phone
 
 The capture route records what the detector sees — every sampled grid and,

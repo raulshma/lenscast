@@ -1,5 +1,6 @@
 package com.raulshma.lenscast.capture.model
 
+import com.raulshma.lenscast.capture.motion.MotionEpisodeFacts
 import com.raulshma.lenscast.core.EventKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -330,5 +331,97 @@ class MotionSessionTrackerTest {
         // A start confirmed after its session closed is nobody's clip.
         tracker.onClipStarted(0L, 5_000L)
         assertTrue(tracker.clipEventIds().isEmpty())
+    }
+
+    // ── what a closed session says about itself: how long, and how much moved ──
+
+    /** An episode that opened on [cells] changed cells, arrived when the coordinator says. */
+    private fun seen(cells: Int, arrivedAtMs: Long? = null) =
+        MotionGateTracker.Episode(42.0, listOf("Doorway"), facts = MotionEpisodeFacts(cells, 13.5f), arrivedAtMs = arrivedAtMs)
+
+    @Test
+    fun `a closed session says how long its motion lasted - first motion to last`() {
+        opened(tracker.onPassed(0L, timing, EventKind.MOTION, seen(31)))
+        tracker.onMotion(3_000L, timing, gateOn = false, later)
+        tracker.onMotion(12_000L, timing, gateOn = false, later)
+
+        val closed = closed(tracker.onDeadline(tracker.closeDue!!, 22_000L, timing, gateOn = false))
+
+        assertEquals(12_000L, closed.durationMs)
+    }
+
+    @Test
+    fun `with the gate on the duration counts from the motion's arrival, not from the pass that reported it`() {
+        // The episode arrived at 1 s; the gate's look passed it at 3 s. The motion began at 1 s.
+        opened(tracker.onPassed(3_000L, timing, EventKind.MOTION, seen(31, arrivedAtMs = 1_000L)))
+
+        val closed = closed(tracker.onDeadline(tracker.closeDue!!, 13_000L, timing, gateOn = true))
+
+        assertEquals(2_000L, closed.durationMs)
+    }
+
+    @Test
+    fun `an arrival later than its pass, or none on record, starts the count at the pass`() {
+        // Two clocks: the coordinator never lets the session's own count go negative.
+        opened(tracker.onPassed(3_000L, timing, EventKind.MOTION, seen(31, arrivedAtMs = 5_000L)))
+        assertEquals(0L, closed(tracker.onDeadline(tracker.closeDue!!, 13_000L, timing, gateOn = true)).durationMs)
+
+        // The gate off: the episode is its own pass, and the duration starts there.
+        opened(tracker.onPassed(20_000L, timing, EventKind.MOTION, seen(31)))
+        assertEquals(0L, closed(tracker.onDeadline(tracker.closeDue!!, 30_000L, timing, gateOn = false)).durationMs)
+    }
+
+    @Test
+    fun `a closed session says how much moved - the most changed cells any of its episodes showed`() {
+        opened(tracker.onPassed(0L, timing, EventKind.MOTION, seen(31)))
+
+        // A busier episode inside it raises the peak; a quieter one does not lower it.
+        tracker.onMotion(1_000L, timing, gateOn = false, seen(48))
+        tracker.onMotion(2_000L, timing, gateOn = false, seen(20))
+        // An episode with no count to report changes nothing, nor does a tick with none.
+        tracker.onMotion(3_000L, timing, gateOn = false, later)
+        tracker.onOngoing(4_000L, timing, gateOn = false, peakChangedCells = null)
+        // The running episode's own count, while it is still being sampled.
+        tracker.onOngoing(5_000L, timing, gateOn = false, peakChangedCells = 60)
+        // A pass inside the session — the look its quiet deadline asked for — counts like an arrival.
+        tracker.onMotion(6_000L, timing, gateOn = true, later)
+        assertEquals(MotionSessionTracker.Step.Check(later), tracker.onDeadline(tracker.closeDue!!, 15_000L, timing, gateOn = true))
+        held(tracker.onPassed(16_000L, timing, EventKind.MOTION, seen(90)))
+
+        val closed = closed(tracker.onDeadline(tracker.closeDue!!, 26_000L, timing, gateOn = true))
+
+        assertEquals(90, closed.peakChangedCells)
+        // Last motion is the arrival at 6 s, not the pass at 16 s that answered for it.
+        assertEquals(6_000L, closed.durationMs)
+
+        // The next session keeps its own count.
+        opened(tracker.onPassed(30_000L, timing, EventKind.MOTION, seen(9)))
+        assertEquals(9, closed(tracker.onDeadline(tracker.closeDue!!, 40_000L, timing, gateOn = false)).peakChangedCells)
+    }
+
+    @Test
+    fun `a session none of whose episodes reported a count says none, not zero`() {
+        // A count noted with no session open is nobody's.
+        tracker.notePeak(70)
+        opened(tracker.onPassed(0L, timing, EventKind.MOTION, episode))
+        tracker.onMotion(1_000L, timing, gateOn = false, later)
+        tracker.onOngoing(2_000L, timing, gateOn = false)
+
+        assertNull(closed(tracker.onDeadline(tracker.closeDue!!, 12_000L, timing, gateOn = false)).peakChangedCells)
+    }
+
+    @Test
+    fun `a forced close reports the session's duration and peak like any other`() {
+        opened(tracker.onPassed(0L, timing, EventKind.MOTION, seen(31)))
+        tracker.onOngoing(4_000L, timing, gateOn = false, peakChangedCells = 55)
+        // The heartbeat's last tick, the one that finds the episode over.
+        tracker.notePeak(61)
+        tracker.notePeak(null)
+
+        val closed = closed(tracker.closeNow())
+
+        assertTrue(closed.stopClip)
+        assertEquals(4_000L, closed.durationMs)
+        assertEquals(61, closed.peakChangedCells)
     }
 }

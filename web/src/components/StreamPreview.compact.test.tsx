@@ -5,6 +5,8 @@ import { createSignal } from 'solid-js'
 import StreamPreview from './StreamPreview'
 import { previewActionsModeStore } from '../lib/previewActionsMode'
 import { streamStatsOverlayStore } from '../lib/streamStatsOverlay'
+import { endZoneEdit, resetMaskEditStoreForTests, startMotionEdit } from '../lib/maskEditStore'
+import { motionOverlayRequested, resetMotionOverlayStoreForTests } from '../lib/motionOverlayStore'
 import { en } from '../i18n/en'
 import type { PlayerMode } from '../video/playerLadder'
 
@@ -47,10 +49,14 @@ describe('StreamPreview compact action bar (beta UI)', () => {
     localStorage.removeItem('lenscast.previewActions')
     previewActionsModeStore().set('compact')
     streamStatsOverlayStore().set('auto')
+    resetMotionOverlayStoreForTests()
+    resetMaskEditStoreForTests()
   })
 
   afterEach(() => {
     cleanup()
+    resetMotionOverlayStoreForTests()
+    resetMaskEditStoreForTests()
   })
 
   it('defaults to compact mode with icon buttons for secondary controls and full text for important actions', () => {
@@ -60,11 +66,11 @@ describe('StreamPreview compact action bar (beta UI)', () => {
     expect(bar.classList.contains('preview-actions-full')).toBe(false)
 
     const leftButtons = [...document.querySelectorAll('.preview-actions-left .action-btn')]
-    expect(leftButtons).toHaveLength(9)
+    expect(leftButtons).toHaveLength(10)
 
     // Secondary actions carry .action-btn-icon (collapsed to 32px icons via CSS).
     const iconButtons = leftButtons.filter((b) => b.classList.contains('action-btn-icon'))
-    expect(iconButtons).toHaveLength(6)
+    expect(iconButtons).toHaveLength(7)
 
     // Important actions (Capture, Web Stream, RTSP Stream) remain full-text buttons.
     const fullTextButtons = leftButtons.filter((b) => !b.classList.contains('action-btn-icon'))
@@ -78,7 +84,7 @@ describe('StreamPreview compact action bar (beta UI)', () => {
   it('attaches data-tooltip and aria-label instead of native title on all controls', () => {
     renderCompactPreview({ webActive: false, rtspActive: true })
     const controls = [...document.querySelectorAll('.preview-actions .action-btn')]
-    expect(controls).toHaveLength(10) // 9 action buttons + 1 label toggle
+    expect(controls).toHaveLength(11) // 10 action buttons + 1 label toggle
 
     for (const el of controls) {
       expect(el.getAttribute('data-tooltip')).toBeTruthy()
@@ -141,6 +147,47 @@ describe('StreamPreview compact action bar (beta UI)', () => {
     fireEvent.click(statsBtn) // on -> off
     expect(statsBtn.classList.contains('action-btn-toggled')).toBe(false)
     expect(statsBtn.classList.contains('action-btn-muted')).toBe(true)
+  })
+
+  it("switches the motion overlay on and off from its key, latched in the instrument's cool", () => {
+    renderCompactPreview()
+    const motionBtn = document.querySelectorAll('.preview-actions-left .action-btn')[2]
+
+    expect(motionBtn.getAttribute('aria-pressed')).toBe('false')
+    expect(motionBtn.getAttribute('data-tooltip')).toBe(en['motion.overlay.titleOff'])
+    expect(motionBtn.classList.contains('action-btn-cool')).toBe(false)
+
+    fireEvent.click(motionBtn)
+    expect(motionOverlayRequested()).toBe(true)
+    expect(motionBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(motionBtn.getAttribute('data-tooltip')).toBe(en['motion.overlay.titleOn'])
+    // A reading of the detector, not an act of the operator's: the cool
+    // plate, never the latched keys' amber one.
+    expect(motionBtn.classList.contains('action-btn-cool')).toBe(true)
+    expect(motionBtn.classList.contains('action-btn-toggled')).toBe(false)
+
+    fireEvent.click(motionBtn)
+    expect(motionOverlayRequested()).toBe(false)
+    expect(motionBtn.getAttribute('aria-pressed')).toBe('false')
+    expect(motionBtn.classList.contains('action-btn-cool')).toBe(false)
+  })
+
+  it('stands the motion key down while a motion-zone edit holds the overlay on', () => {
+    startMotionEdit()
+    renderCompactPreview()
+    const motionBtn = document.querySelectorAll('.preview-actions-left .action-btn')[2]
+
+    // The editor has the overlay on its own: the key says so, reads as
+    // pressed, and takes no click that could change nothing.
+    expect(motionBtn.hasAttribute('disabled')).toBe(true)
+    expect(motionBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(motionBtn.getAttribute('data-tooltip')).toBe(en['motion.overlay.titleHeld'])
+    expect(motionBtn.textContent?.trim()).toBe(en['motion.overlay.label'])
+
+    endZoneEdit()
+    expect(motionBtn.hasAttribute('disabled')).toBe(false)
+    expect(motionBtn.getAttribute('aria-pressed')).toBe('false')
+    expect(motionOverlayRequested()).toBe(false)
   })
 
   it('leaves classic StreamPreview (without compactActions) untouched', () => {

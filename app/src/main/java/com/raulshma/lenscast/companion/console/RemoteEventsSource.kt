@@ -137,6 +137,13 @@ internal fun RemoteDetectionEvent.toDetectionEvent(): DetectionEvent = Detection
     clipMediaId = clipMediaId,
     clipFileName = clipFileName,
     clips = clips.map { DetectionEventClip(it.clipMediaId, it.clipFileName) },
+    changedCells = changedCells,
+    threshold = threshold,
+    durationMs = durationMs,
+    peakChangedCells = peakChangedCells,
+    gateOutcome = gateOutcome,
+    gateReason = gateReason,
+    labelScores = labelScores,
 )
 
 /**

@@ -18,6 +18,7 @@ import com.raulshma.lenscast.core.StreamAuthCrypto
 import com.raulshma.lenscast.core.parseEnum
 import com.raulshma.lenscast.capture.ml.AudioModelStore
 import com.raulshma.lenscast.capture.ml.DetectionModelStore
+import com.raulshma.lenscast.capture.motion.MotionCounters
 import com.raulshma.lenscast.data.SettingsDataStore
 import com.raulshma.lenscast.data.StreamAuthSettings
 import com.raulshma.lenscast.streaming.WebAuthGate
@@ -26,7 +27,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -199,6 +203,15 @@ interface SettingsSource {
      * precedent. Null hides the model row; the download write still exists.
      */
     val audioModelState: StateFlow<AudioModelStore.State?>
+
+    /**
+     * The motion pipeline's counters, for the read the object-detection row
+     * gives of the gate
+     * ([com.raulshma.lenscast.capture.motion.MotionSuggestionPolicy]). Null
+     * while there is no answer to give: until the first read lands, and on a
+     * remote device whose build predates the counters. Null keeps the row off.
+     */
+    val motionCounters: StateFlow<MotionCounters?>
 
     // ── Device-side: storage, recording, reliability, integrations ──
 
@@ -542,6 +555,10 @@ class LocalSettingsSource(
     private val detectionModelStore: DetectionModelStore,
     /** The on-demand YAMNet model store; same one non-setting write. */
     private val audioModelStore: AudioModelStore,
+    /** The detection coordinator's counter read — a lambda, so the graph can resolve it lazily. */
+    private val readMotionCounters: () -> MotionCounters? = { null },
+    /** The counters' poll beat while a screen is subscribed. */
+    private val motionCountersPollMs: Long = 1_000L,
     /** Optional: revokes live web sessions when credentials rotate in-app. */
     private val webAuthGate: WebAuthGate? = null,
     /** The scope the writes launch on (the graph's app scope). */
@@ -643,6 +660,18 @@ class LocalSettingsSource(
 
     override val detectionModelState: StateFlow<DetectionModelStore.State> = detectionModelStore.state
     override val audioModelState: StateFlow<AudioModelStore.State?> = audioModelStore.state
+
+    // The one read here that is not a setting's: the motion counters are
+    // atomics the detection coordinator bumps on its own threads, with no
+    // flow to read straight through, so they are polled — one cheap read a
+    // second, and only while a screen is subscribed.
+    override val motionCounters: StateFlow<MotionCounters?> =
+        flow {
+            while (true) {
+                emit(readMotionCounters())
+                delay(motionCountersPollMs)
+            }
+        }.stateIn(scope, SharingStarted.WhileSubscribed(5_000), null)
 
     override val storageQuotaMb: StateFlow<Int> = settingsDataStore.storageQuotaMb
     override val mediaEncryptionEnabled: StateFlow<Boolean> = settingsDataStore.mediaEncryptionEnabled

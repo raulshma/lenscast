@@ -28,7 +28,16 @@
           "clipFileName": "VID_20260908_10153800.mp4"
         }
       ],
-      "url": "#/gallery/123456"
+      "url": "#/gallery/123456",
+      "changedCells": 14,
+      "threshold": 13.5,
+      "durationMs": 42000,
+      "peakChangedCells": 63,
+      "gateOutcome": "passed",
+      "gateReason": "first_frame",
+      "labelScores": {
+        "person": 0.91
+      }
     }
   ],
   "total": 1

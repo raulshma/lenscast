@@ -1,0 +1,111 @@
+/* ══════════════════════════════════════════════════════════════════
+   NEXT UI — THE MOTION OVERLAY (a picture layer)
+   What the motion detector sees, drawn over the Live stage's picture: the
+   changed cells of its latest sample, the gate's boxes, and a readout of
+   the sample's own numbers. The layer fills the preview container and never
+   takes the pointer. Cool is the instrument's here as everywhere — these
+   are readings, not the operator's act (amber, which stays the zone
+   editor's). The plates are paper with ink, legible in both colourways.
+   Nothing moves: it is read, not watched.
+   ══════════════════════════════════════════════════════════════════ */
+
+/* ── The layer ─────────────────────────────────────────────────────── */
+/* Above the stats indicator (10) and the camera strip (12); below the
+   focus ring (15) and the zone editor's layer (16), so zones draw over the
+   cells and keep the picture's gestures. The ladder is the container's own
+   (live.css, masking.css). */
+[data-ui='next'] .nx-motion-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 14;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* The picture: the contain-fit rectangle of the frame, where the grid lies. */
+[data-ui='next'] .nx-motion-picture {
+  position: absolute;
+}
+
+/* ── The cells ─────────────────────────────────────────────────────── */
+/* One canvas pixel a cell, at the grid's own size, scaled to the picture
+   and kept square: the cells read as the grid they are, at any size. The
+   canvas paints in its own `color`; how see-through the cells are is the
+   element's opacity — enough to see through them to what moved. */
+[data-ui='next'] .nx-motion-cells {
+  display: block;
+  width: 100%;
+  height: 100%;
+  color: var(--color-cool);
+  opacity: 0.45;
+  image-rendering: pixelated;
+}
+
+[data-ui='next'] .nx-motion-cells[hidden] {
+  display: none;
+}
+
+/* ── The gate's boxes ──────────────────────────────────────────────── */
+/* A thin rule a side, and the label on a plate below the box's corner. */
+[data-ui='next'] .nx-motion-box {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1px solid var(--color-cool);
+  border-radius: var(--radius-field);
+}
+
+[data-ui='next'] .nx-motion-box-label {
+  position: absolute;
+  left: -1px;
+  top: calc(100% + var(--space-3xs));
+  height: 20px;
+  padding: 0 var(--space-2xs);
+  border: 1px solid var(--color-cool);
+  border-radius: var(--radius-field);
+  background: var(--color-paper-2);
+  color: var(--color-ink);
+  font-size: var(--text-2xs);
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+/* ── The readout ───────────────────────────────────────────────────── */
+/* The sample's numbers, on a plate at the picture's top-left corner. */
+[data-ui='next'] .nx-motion-readout {
+  position: absolute;
+  top: var(--space-xs);
+  left: var(--space-xs);
+  height: 24px;
+  padding: 0 var(--space-xs);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-pill);
+  background: var(--color-paper-2);
+  color: var(--color-ink);
+  font-size: var(--text-xs);
+  line-height: 22px;
+  white-space: nowrap;
+}
+
+[data-ui='next'] .nx-motion-hidden {
+  display: none;
+}
+
+/* ── Nothing to draw ───────────────────────────────────────────────── */
+/* Why there are no cells — waiting for the picture, another rung on
+   stage, no recent sample — on a quiet chip, centred like the editor's. */
+[data-ui='next'] .nx-motion-note {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  max-width: calc(100% - var(--space-xl));
+  padding: var(--space-2xs) var(--space-sm);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-pill);
+  background: var(--color-paper-2);
+  color: var(--color-ink-2);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  text-align: center;
+}

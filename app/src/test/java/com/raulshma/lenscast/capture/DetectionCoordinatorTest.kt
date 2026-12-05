@@ -13,6 +13,10 @@ import com.raulshma.lenscast.capture.model.DetectionClassPolicy
 import com.raulshma.lenscast.capture.model.RecordingConfig
 import com.raulshma.lenscast.capture.model.RecordingTrigger
 import com.raulshma.lenscast.camera.CameraService
+import com.raulshma.lenscast.capture.motion.MotionCounters
+import com.raulshma.lenscast.capture.motion.MotionEpisodeFacts
+import com.raulshma.lenscast.capture.motion.MotionLiveView
+import com.raulshma.lenscast.capture.motion.MotionSampleView
 import com.raulshma.lenscast.core.DetectionAlert
 import com.raulshma.lenscast.core.EventKind
 import com.raulshma.lenscast.core.LocalWallClock
@@ -22,6 +26,7 @@ import com.raulshma.lenscast.core.WebhookNotifier
 import com.raulshma.lenscast.core.mqtt.MqttAlertPublisher
 import com.raulshma.lenscast.data.CaptureHistoryStore
 import com.raulshma.lenscast.data.SettingsDataStore
+import com.raulshma.lenscast.streaming.StreamingManager
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -591,6 +596,8 @@ class DetectionCoordinatorTest {
         awaitUntil { mqtt.states == listOf(false) }
         assertEquals("two frames, and no more", 3, classifier.classifyCalls.get())
         assertEquals(1, eventStore.count())
+        // The close publishes first; the gate books its re-check after it.
+        awaitGateTimer()
         assertEquals("suppressed, with a re-check a quiet time out", listOf(COOLDOWN_MS), gateTimers.delays())
 
         // The admission stamp moved with the close: an episode inside the
@@ -1248,6 +1255,370 @@ class DetectionCoordinatorTest {
         assertEquals(1, soundClassifier.feeds.single().third)
     }
 
+    // ── what an event says about itself ──
+    // Every motion event carries the episode as the detector opened it and
+    // the gate's word on it, in the log and in the alert alike. A session's
+    // event learns its duration and its peak once it is over; a suppression
+    // leaves a record; and the stats count it all.
+
+    /** An episode that opened on 31 changed cells at a luma threshold of 13.5. */
+    private val episodeFacts = MotionEpisodeFacts(changedCells = 31, threshold = 13.5f)
+
+    /** What the detector shows while an episode is still being sampled: a latest episode that peaked at [peakCells]. */
+    private fun overlaySample(peakCells: Int) = MotionSampleView(
+        atMs = nowMsValue,
+        cols = 8,
+        rows = 4,
+        changed = ByteArray(32),
+        changedCells = 0,
+        totalChangedCells = 0,
+        threshold = 12f,
+        minAreaCells = 6,
+        hit = false,
+        active = false,
+        episodePeakCells = peakCells,
+    )
+
+    /** The gate on and motion recording on, as every gate-on test here has it. */
+    private fun gateOnWithRecording() {
+        enableMlGate()
+        setFlag(store.motionRecordingEnabled) { store.saveMotionRecordingEnabled(true) }
+    }
+
+    @Test
+    fun `with the gate off an event carries the episode as the detector opened it, and says that no gate ruled`() {
+        val webhook = FakeSink(DetectionEventAction.WEBHOOK)
+        val coordinator = coordinator(sinks = listOf(webhook), analysisFrame = testFrame())
+
+        coordinator.onMotion(42.0, listOf("Porch"), episodeFacts)
+
+        awaitUntil { eventStore.count() == 1 }
+        val entry = eventStore.events().single()
+        assertEquals(31, entry.changedCells)
+        assertEquals(13.5f, entry.threshold)
+        assertEquals("off", entry.gateOutcome)
+        assertNull("nobody ruled, so there is no reason to give", entry.gateReason)
+        assertNull(entry.labelScores)
+        // The alert says the same: one shape feeds every sink and the log.
+        val alert = webhook.dispatched.single().alert
+        assertEquals(31, alert.changedCells)
+        assertEquals(13.5f, alert.threshold)
+        assertEquals("off", alert.gateOutcome)
+        assertNull(alert.gateReason)
+    }
+
+    @Test
+    fun `an episode the detector reported no facts for still says the gate was off`() {
+        val coordinator = coordinator(sinks = emptyList(), analysisFrame = testFrame())
+
+        coordinator.onMotion(7.0)
+
+        awaitUntil { eventStore.count() == 1 }
+        val entry = eventStore.events().single()
+        assertNull(entry.changedCells)
+        assertNull(entry.threshold)
+        assertEquals("off", entry.gateOutcome)
+        assertNull(entry.gateReason)
+    }
+
+    @Test
+    fun `a pass on the first frame says so, with each label's score`() {
+        val classifier = FakeObjectClassifier {
+            ObjectDetectionEngine.Classification.Success(
+                listOf(
+                    DetectionClassPolicy.Detection("person", 0.9f, DetectionClassPolicy.Box(0.3f, 0.2f, 0.5f, 0.9f)),
+                    DetectionClassPolicy.Detection("car", 0.95f),
+                ),
+            )
+        }
+        val webhook = FakeSink(DetectionEventAction.WEBHOOK)
+        val coordinator = coordinator(sinks = listOf(webhook), objectClassifier = classifier, analysisFrame = testFrame())
+        gateOnWithRecording()
+
+        coordinator.onMotion(42.0, listOf("Porch"), episodeFacts)
+
+        awaitUntil { eventStore.count() == 1 }
+        val entry = eventStore.events().single()
+        assertEquals(listOf("person", "car"), entry.labels)
+        assertEquals("passed", entry.gateOutcome)
+        assertEquals("first_frame", entry.gateReason)
+        assertEquals(mapOf("person" to 0.9f, "car" to 0.95f), entry.labelScores)
+        assertEquals("the episode's own facts ride the pass", 31, entry.changedCells)
+        assertEquals(13.5f, entry.threshold)
+        val alert = webhook.dispatched.single().alert
+        assertEquals("passed", alert.gateOutcome)
+        assertEquals("first_frame", alert.gateReason)
+        assertEquals(mapOf("person" to 0.9f, "car" to 0.95f), alert.labelScores)
+    }
+
+    @Test
+    fun `a pass on the second frame says so`() {
+        val seen = AtomicInteger()
+        val classifier = FakeObjectClassifier {
+            ObjectDetectionEngine.Classification.Success(
+                if (seen.incrementAndGet() == 1) emptyList() else listOf(DetectionClassPolicy.Detection("person", 0.8f)),
+            )
+        }
+        val coordinator = coordinator(sinks = emptyList(), objectClassifier = classifier, analysisFrame = testFrame())
+        gateOnWithRecording()
+
+        coordinator.onMotion(42.0, listOf("Porch"), episodeFacts)
+        awaitGateTimer()
+        fireGateTimer()
+
+        awaitUntil { eventStore.count() == 1 }
+        val entry = eventStore.events().single()
+        assertEquals(listOf("person"), entry.labels)
+        assertEquals("passed", entry.gateOutcome)
+        assertEquals("second_frame", entry.gateReason)
+        assertEquals(mapOf("person" to 0.8f), entry.labelScores)
+    }
+
+    @Test
+    fun `a re-check's pass says it came from a re-check, and answers for the episode it looked at`() {
+        val seen = AtomicInteger()
+        val classifier = FakeObjectClassifier {
+            ObjectDetectionEngine.Classification.Success(
+                if (seen.incrementAndGet() <= 2) emptyList() else listOf(DetectionClassPolicy.Detection("person", 0.9f)),
+            )
+        }
+        val coordinator = coordinator(
+            sinks = emptyList(),
+            objectClassifier = classifier,
+            analysisFrame = testFrame(),
+            motionCooldownMs = { COOLDOWN_MS },
+        )
+        gateOnWithRecording()
+        motionUnderWay = true
+
+        coordinator.onMotion(42.0, listOf("Porch"), episodeFacts)
+        awaitUntil { classifier.classifyCalls.get() == 1 }
+        fireGateTimer()
+        awaitUntil { classifier.classifyCalls.get() == 2 }
+        awaitGateTimer()
+        fireGateTimer()
+
+        awaitUntil { eventStore.count() == 1 }
+        val entry = eventStore.events().single()
+        assertEquals("passed", entry.gateOutcome)
+        assertEquals("recheck", entry.gateReason)
+        assertEquals(listOf("Porch"), entry.zones)
+        assertEquals(31, entry.changedCells)
+    }
+
+    @Test
+    fun `a pass with no verdict says which fail-open let it through`() {
+        // The model never loads: Unavailable, from the engine itself.
+        val noModel = coordinator(
+            sinks = emptyList(),
+            objectClassifier = FakeObjectClassifier { ObjectDetectionEngine.Classification.Unavailable },
+            analysisFrame = testFrame(),
+        )
+        gateOnWithRecording()
+        noModel.onMotion(42.0, listOf("Porch"), episodeFacts)
+        awaitUntil { eventStore.count() == 1 }
+        val missing = eventStore.events().single()
+        assertEquals("no_verdict", missing.gateOutcome)
+        assertEquals("model_unavailable", missing.gateReason)
+        assertTrue(missing.labels.isEmpty())
+        assertNull("no labels, so no scores", missing.labelScores)
+        assertEquals("the detector's facts still ride it", 31, missing.changedCells)
+        assertEquals(MotionCounters(BASE_NOW_MS, 1, 0, 0, 1, 1, 0), noModel.motionCounters())
+
+        // An inference that throws.
+        eventStore.clear()
+        val crashed = coordinator(
+            sinks = emptyList(),
+            objectClassifier = FakeObjectClassifier { throw IllegalStateException("inference boom") },
+            analysisFrame = testFrame(),
+        )
+        crashed.onMotion(7.0)
+        awaitUntil { eventStore.count() == 1 }
+        assertEquals("inference_failed", eventStore.events().single().gateReason)
+
+        // No frame to classify: the camera has fed nothing.
+        eventStore.clear()
+        val frameless = coordinator(sinks = emptyList(), analysisFrame = null)
+        frameless.onMotion(7.0)
+        awaitUntil { eventStore.count() == 1 }
+        val blind = eventStore.events().single()
+        assertEquals("no_verdict", blind.gateOutcome)
+        assertEquals("no_frame", blind.gateReason)
+    }
+
+    @Test
+    fun `an episode the gate lets go as it is switched off passes ungated, with its facts`() {
+        val classifier = FakeObjectClassifier { ObjectDetectionEngine.Classification.Success(emptyList()) }
+        val coordinator = coordinator(sinks = emptyList(), objectClassifier = classifier, analysisFrame = testFrame())
+        gateOnWithRecording()
+
+        coordinator.onMotion(42.0, listOf("Porch"), episodeFacts)
+        awaitGateTimer() // held for its second frame
+
+        setFlag(store.mlDetectionEnabled, expected = false) { store.saveMlDetectionEnabled(false) }
+        fireGateTimer()
+
+        awaitUntil { eventStore.count() == 1 }
+        val entry = eventStore.events().single()
+        assertEquals("off", entry.gateOutcome)
+        assertNull(entry.gateReason)
+        assertTrue(entry.labels.isEmpty())
+        assertEquals(31, entry.changedCells)
+        assertEquals(13.5f, entry.threshold)
+        // The gate was not in the episode's way: none of its verdicts counts it.
+        assertEquals(MotionCounters(BASE_NOW_MS, 1, 0, 0, 0, 1, 0), coordinator.motionCounters())
+    }
+
+    @Test
+    fun `the stats count episodes, the gate's outcomes, sessions and re-baselines since the coordinator was built`() {
+        val streaming = mockk<StreamingManager>()
+        every { streaming.motionRebaseCount() } returns 7L
+        every { streaming.latestSnapshotJpeg() } returns null
+        val seen = AtomicInteger()
+        val classifier = FakeObjectClassifier {
+            ObjectDetectionEngine.Classification.Success(
+                if (seen.incrementAndGet() <= 2) emptyList() else listOf(DetectionClassPolicy.Detection("person", 0.9f)),
+            )
+        }
+        val coordinator = coordinator(
+            sinks = emptyList(),
+            objectClassifier = classifier,
+            analysisFrame = testFrame(),
+            motionCooldownMs = { COOLDOWN_MS },
+            streamingManager = streaming,
+        )
+        gateOnWithRecording()
+        assertNull("no record unless one is kept", coordinator.suppressedEpisodes())
+        assertEquals(MotionCounters(BASE_NOW_MS, 0, 0, 0, 0, 0, 7), coordinator.motionCounters())
+
+        // Two empty looks: the episode is suppressed — counted, with no record to go to.
+        motionUnderWay = true
+        coordinator.onMotion(42.0, listOf("Porch"), episodeFacts)
+        awaitUntil { classifier.classifyCalls.get() == 1 }
+        fireGateTimer()
+        awaitUntil { classifier.classifyCalls.get() == 2 }
+        awaitGateTimer()
+        assertEquals(MotionCounters(BASE_NOW_MS, 1, 0, 1, 0, 0, 7), coordinator.motionCounters())
+
+        // The re-check a cooldown later passes: an event, and the session it opens.
+        fireGateTimer()
+        awaitUntil { eventStore.count() == 1 }
+        assertEquals(MotionCounters(BASE_NOW_MS, 1, 1, 1, 0, 1, 7), coordinator.motionCounters())
+    }
+
+    @Test
+    fun `a suppression goes on the record with what the gate's last frame saw`() {
+        val record = SuppressedEpisodeStore(File(context.cacheDir, "test-suppressed-record"))
+        val streaming = mockk<StreamingManager>()
+        every { streaming.latestSnapshotJpeg() } returns null
+        val classifier = FakeObjectClassifier {
+            // A cat on the couch, in two boxes, and someone far off: nothing near the floor.
+            ObjectDetectionEngine.Classification.Success(
+                listOf(
+                    DetectionClassPolicy.Detection("cat", 0.44f),
+                    DetectionClassPolicy.Detection("cat", 0.31f),
+                    DetectionClassPolicy.Detection("person", 0.2f),
+                ),
+            )
+        }
+        val coordinator = coordinator(
+            sinks = emptyList(),
+            objectClassifier = classifier,
+            analysisFrame = testFrame(),
+            motionCooldownMs = { COOLDOWN_MS },
+            suppressedStore = record,
+            streamingManager = streaming,
+        )
+        gateOnWithRecording()
+        assertTrue(coordinator.suppressedEpisodes() === record)
+
+        coordinator.onMotion(42.0, listOf("Porch"), episodeFacts)
+        awaitUntil { classifier.classifyCalls.get() == 1 }
+        fireGateTimer()
+        awaitUntil { record.count() == 1 }
+
+        val entry = record.entries().single()
+        assertEquals(
+            SuppressedEpisode(entry.id, BASE_NOW_MS + SECOND_FRAME_MS, mapOf("cat" to 0.44f, "person" to 0.2f), listOf("Porch"), 31, 13.5f),
+            entry,
+        )
+        // The camera fed no frame, so there is no snapshot; and still no event.
+        assertNull(record.snapshot(entry.id))
+        assertEquals(0, eventStore.count())
+    }
+
+    @Test
+    fun `a session's event learns how long its motion lasted and its peak once the session is over`() {
+        val mqtt = FakeMqtt()
+        val coordinator = coordinator(
+            sinks = emptyList(),
+            analysisFrame = testFrame(),
+            motionCooldownMs = { 10_000L },
+            mqtt = mqtt.publisher,
+            // A running episode that never showed more than the arrivals did.
+            motionOverlay = { MotionLiveView(sample = overlaySample(peakCells = 20), ageMs = 0L, detections = emptyList()) },
+        )
+
+        coordinator.onMotion(1.0, listOf("Porch"), episodeFacts)
+        awaitUntil { eventStore.count() == 1 }
+        val eventId = eventStore.events().single().id
+        assertNull("how long it lasted is not known while it lasts", eventStore.events().single().durationMs)
+        assertNull(eventStore.events().single().peakChangedCells)
+
+        nowMsValue += 5_000
+        coordinator.onMotion(2.0, listOf("Step"), episodeFacts.copy(changedCells = 48))
+
+        assertEquals("a quiet time after the last episode", BASE_NOW_MS + 15_000L, fireUntilClosed(mqtt))
+
+        val entry = eventStore.events().single()
+        assertEquals(eventId, entry.id)
+        assertEquals(5_000L, entry.durationMs)
+        assertEquals(48, entry.peakChangedCells)
+        assertEquals("the event keeps the episode that opened it", 31, entry.changedCells)
+    }
+
+    @Test
+    fun `an update that arrives before its event waits for it - a slow sink holds the log write back`() {
+        // Motion recording on, so the session takes no auto-photo: that path
+        // hops to the main looper, which never answers the dispatch's own
+        // thread below, there being no main thread but this one. The recorder
+        // is the fake: the session claims its clip, and no real one rolls on
+        // into the next test.
+        setFlag(store.motionRecordingEnabled) { store.saveMotionRecordingEnabled(true) }
+        val mqtt = FakeMqtt()
+        val sink = HoldingSink()
+        val coordinator = coordinator(
+            sinks = listOf(sink),
+            analysisFrame = testFrame(),
+            motionCooldownMs = { 10_000L },
+            mqtt = mqtt.publisher,
+            recorder = FakeClipRecorder(),
+            motionOverlay = { MotionLiveView(sample = overlaySample(peakCells = 70), ageMs = 0L, detections = emptyList()) },
+        )
+
+        // The dispatch runs on its caller up to the sink, and the sink holds it there.
+        val dispatch = Thread { coordinator.onMotion(1.0, listOf("Porch"), episodeFacts) }
+        dispatch.start()
+        awaitUntil("the sink never saw the alert") { sink.dispatched.isNotEmpty() }
+
+        // Meanwhile the visit goes on and its session ends: the log write is
+        // still behind the sink.
+        nowMsValue += 4_000
+        coordinator.onMotion(2.0, listOf("Step"), episodeFacts.copy(changedCells = 48))
+        assertEquals(BASE_NOW_MS + 14_000L, fireUntilClosed(mqtt))
+        assertEquals("the log write is the dispatch's last act", 0, eventStore.count())
+
+        sink.release()
+        dispatch.join(30_000)
+
+        awaitUntil { eventStore.count() == 1 }
+        val entry = eventStore.events().single()
+        assertEquals(4_000L, entry.durationMs)
+        assertEquals("the heartbeat's last tick saw more than either arrival did", 70, entry.peakChangedCells)
+        // The session's clip, then the sink that held the write.
+        assertEquals(listOf("recording", "webhook"), entry.dispatchedActions)
+    }
+
     // ── harness ──
 
     private fun coordinator(
@@ -1260,6 +1631,9 @@ class DetectionCoordinatorTest {
         recorder: ClipRecorder? = null,
         motionPostRollMs: (() -> Long)? = null,
         mqtt: MqttAlertPublisher? = null,
+        suppressedStore: SuppressedEpisodeStore? = null,
+        motionOverlay: (() -> MotionLiveView)? = null,
+        streamingManager: StreamingManager? = null,
     ): DetectionCoordinator {
         val handler = CoroutineExceptionHandler { _, throwable -> uncaught?.add(throwable) }
         // The real stores with an offline connection factory: the gated
@@ -1279,6 +1653,7 @@ class DetectionCoordinatorTest {
             webhookNotifier = WebhookNotifier({ false to "" }),
             eventStore = eventStore,
             appContext = context,
+            suppressedStore = suppressedStore,
             detectionModelStore = DetectionModelStore(
                 modelsDir = File(context.filesDir, "test-detection-models"),
                 connectionFactory = offline,
@@ -1287,7 +1662,7 @@ class DetectionCoordinatorTest {
                 modelsDir = File(context.filesDir, "test-audio-models"),
                 connectionFactory = offline,
             ),
-            streamingManager = { null },
+            streamingManager = { streamingManager },
             mqttPublisher = { mqtt },
             cameraService = { null },
             batteryPercent = { null },
@@ -1299,6 +1674,10 @@ class DetectionCoordinatorTest {
             // The gate's seams: whether the motion is still under way when a
             // re-check comes due, and a timer queue the tests fire by hand.
             motionEpisodeActive = { motionUnderWay },
+            // No sample unless a test brings one: the coordinator's own
+            // default would ask a streaming manager mock for what it never
+            // stubbed.
+            motionOverlay = motionOverlay ?: { MotionLiveView(sample = null, ageMs = null, detections = emptyList()) },
             gateScheduler = { delayMs, action -> gateTimers.book(delayMs, action) },
             // The session's timers go to a fake of their own, always: a real
             // delayed launch would close sessions on the wall clock, mid-test.
@@ -1572,6 +1951,31 @@ class DetectionCoordinatorTest {
             throwable?.let { throw it }
             return verdict
         }
+    }
+
+    /**
+     * A sink that records its dispatch and then holds it until released — a
+     * webhook that takes its time. The dispatch it holds is the one that
+     * writes the event to the log, so the event is not in the log until it
+     * lets go.
+     */
+    private class HoldingSink : DetectionSink {
+        override val action = DetectionEventAction.WEBHOOK
+
+        private val lock = Any()
+        private val release = CountDownLatch(1)
+        private var held = mutableListOf<FakeSink.Dispatch>()
+
+        val dispatched: List<FakeSink.Dispatch> get() = synchronized(lock) { held.toList() }
+
+        override suspend fun dispatch(alert: DetectionAlert, eventId: String, clipAvailable: Boolean): Boolean {
+            synchronized(lock) { held += FakeSink.Dispatch(alert, eventId, clipAvailable) }
+            release.await()
+            return true
+        }
+
+        /** Lets the held dispatch run on. */
+        fun release() = release.countDown()
     }
 
     /**

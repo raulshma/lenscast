@@ -4,6 +4,7 @@ import com.raulshma.lenscast.camera.CameraService
 import com.raulshma.lenscast.camera.model.CameraSettings
 import com.raulshma.lenscast.capture.ml.AudioModelStore
 import com.raulshma.lenscast.capture.ml.DetectionModelStore
+import com.raulshma.lenscast.capture.motion.MotionCounters
 import com.raulshma.lenscast.data.SettingsDataStore
 import com.raulshma.lenscast.data.StreamAuthSettings
 import com.raulshma.lenscast.streaming.WebAuthGate
@@ -11,7 +12,10 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.coVerifyOrder
 import io.mockk.mockk
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
@@ -25,7 +29,8 @@ import java.io.IOException
  * submission-order fold (reset included — a Reset is the last-submitted
  * edit, not a racing bare write), the same-username auth edit's no-op (the
  * RTSP digest survives), and the auth drain's failure recovery (restore +
- * retry, revocation only on the committed save).
+ * retry, revocation only on the committed save). The motion counters' read
+ * is the one lane this source polls, so its beat is pinned here too.
  */
 class LocalSettingsSourceTest {
 
@@ -41,7 +46,12 @@ class LocalSettingsSourceTest {
     private var authSaveAttempts = 0
     private var failNextAuthSave = false
 
-    private fun TestScope.launchSource(): LocalSettingsSource {
+    /** The motion-counter reads the source has been given (the counters' beat test). */
+    private var counterReads = 0
+
+    private fun TestScope.launchSource(
+        readMotionCounters: () -> MotionCounters? = { null },
+    ): LocalSettingsSource {
         coEvery { settingsDataStore.settingsFromDisk() } answers { cameraOnDisk }
         coEvery { settingsDataStore.saveSettings(any()) } answers {
             savedCameraDocs.add(firstArg())
@@ -65,15 +75,36 @@ class LocalSettingsSourceTest {
             powerManager = null,
             detectionModelStore = mockk(relaxed = true),
             audioModelStore = mockk(relaxed = true),
+            readMotionCounters = readMotionCounters,
             webAuthGate = webAuthGate,
             scope = this,
         )
     }
 
-    @Test
-    fun `camera edits and reset fold in submission order into one write`() = runTest {
-        val source = launchSource()
+    /**
+     * The test, on [runTest], with the source built on the test scope. The
+     * motion counters' while-subscribed beat is the one child construction
+     * starts, and it waits for a subscriber forever — so it is ended when
+     * the body returns, or runTest would wait out its whole timeout for it
+     * and fail the test. Only that child: the drains start with the body's
+     * edits, after the snapshot, so a drain that never completes still
+     * fails the test that left it hanging.
+     */
+    private fun sourceTest(
+        readMotionCounters: () -> MotionCounters? = { null },
+        body: suspend TestScope.(LocalSettingsSource) -> Unit,
+    ) = runTest {
+        val before = coroutineContext.job.children.toSet()
+        val source = launchSource(readMotionCounters)
+        try {
+            body(source)
+        } finally {
+            coroutineContext.job.children.filter { it !in before }.forEach { it.cancel() }
+        }
+    }
 
+    @Test
+    fun `camera edits and reset fold in submission order into one write`() = sourceTest { source ->
         // Neither drain has run yet — both transforms land in the pending
         // chain, and the fold must apply them in call order.
         source.updateFocusDistance(2f)
@@ -89,9 +120,7 @@ class LocalSettingsSourceTest {
     }
 
     @Test
-    fun `reset then edit lands the edit on the defaults`() = runTest {
-        val source = launchSource()
-
+    fun `reset then edit lands the edit on the defaults`() = sourceTest { source ->
         source.resetToDefaults()
         source.updateFocusDistance(2f)
         advanceUntilIdle()
@@ -101,9 +130,7 @@ class LocalSettingsSourceTest {
     }
 
     @Test
-    fun `last submitted camera edit wins the folded write`() = runTest {
-        val source = launchSource()
-
+    fun `last submitted camera edit wins the folded write`() = sourceTest { source ->
         source.updateFocusDistance(1f)
         source.updateFocusDistance(2f)
         advanceUntilIdle()
@@ -115,14 +142,13 @@ class LocalSettingsSourceTest {
     }
 
     @Test
-    fun `resubmitting the current username keeps the settings and the RTSP digest`() = runTest {
+    fun `resubmitting the current username keeps the settings and the RTSP digest`() = sourceTest { source ->
         authOnDisk = StreamAuthSettings(
             enabled = true,
             username = "admin",
             passwordHash = "hash",
             rtspDigestHa1 = "ha1",
         )
-        val source = launchSource()
 
         source.updateAuthUsername("admin")
         advanceUntilIdle()
@@ -134,14 +160,13 @@ class LocalSettingsSourceTest {
     }
 
     @Test
-    fun `renaming the username drops the RTSP digest and revokes after the commit`() = runTest {
+    fun `renaming the username drops the RTSP digest and revokes after the commit`() = sourceTest { source ->
         authOnDisk = StreamAuthSettings(
             enabled = true,
             username = "admin",
             passwordHash = "hash",
             rtspDigestHa1 = "ha1",
         )
-        val source = launchSource()
 
         source.updateAuthUsername("root")
         advanceUntilIdle()
@@ -156,12 +181,11 @@ class LocalSettingsSourceTest {
     }
 
     @Test
-    fun `failed auth save is restored and retried without crashing the scope`() = runTest {
+    fun `failed auth save is restored and retried without crashing the scope`() = sourceTest { source ->
         // A test that completes with an uncaught drain exception fails in
         // runTest — the pass below doubles as the no-app-scope-crash pin.
         authOnDisk = StreamAuthSettings(enabled = true, username = "admin", rtspDigestHa1 = "ha1")
         failNextAuthSave = true
-        val source = launchSource()
 
         source.updateAuthUsername("root")
         advanceUntilIdle()
@@ -173,5 +197,37 @@ class LocalSettingsSourceTest {
         // Revocation fired once — for the committed save, never for the
         // failed attempt (a failed save must not lock browsers out).
         coVerify(exactly = 1) { webAuthGate.revokeAllSessions() }
+    }
+
+    @Test
+    fun `the motion counters are read once a second, and only while a screen is subscribed`() = sourceTest(
+        readMotionCounters = {
+            counterReads += 1
+            null
+        },
+    ) { source ->
+        // No screen is on the row: the beat has not started, so nothing is
+        // read for a counter nobody is looking at.
+        advanceUntilIdle()
+        check(counterReads == 0)
+
+        // A screen subscribes: the first read is at once, then one a second.
+        // The clock is moved by hand from here — the beat reschedules itself
+        // forever, so "until idle" would never come back.
+        val screen = launch { source.motionCounters.collect { } }
+        // Half a second past the third read: a task due at the target instant
+        // itself is not run.
+        advanceTimeBy(2_500)
+        check(counterReads == 3) { "expected a read at 0s, 1s and 2s; saw $counterReads" }
+
+        // The screen is gone: the beat outlives it by the subscribe grace,
+        // then stops — no read goes on for a row nobody is looking at.
+        screen.cancel()
+        advanceTimeBy(5_500)
+        val afterTheScreen = counterReads
+        advanceTimeBy(60_000)
+        check(counterReads == afterTheScreen) {
+            "the reads went on after the last screen left: $afterTheScreen -> $counterReads"
+        }
     }
 }

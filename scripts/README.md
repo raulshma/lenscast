@@ -41,3 +41,10 @@ The boot surface the mock serves (auth, settings, status, ui/layout,
 lenses, SSE events) is what the app needs to reach the Live view with the
 Streaming & Links preset; unknown routes 404 loudly, so extend it when the
 app grows new boot reads.
+
+The mock also serves the reads behind the Detection view's motion
+diagnostics — the detector's live sample, the detection stats with the
+gate's counters, the record of suppressed episodes (DELETE empties it) and
+each entry's snapshot — straight from `web/contract/*.json`, the fixtures
+the Kotlin, DTO and web tests pin, and with object detection switched on
+in its settings so the Security form stands the diagnostics up.

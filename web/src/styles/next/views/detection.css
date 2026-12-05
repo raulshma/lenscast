@@ -237,9 +237,18 @@
   gap: var(--space-3xs);
 }
 
+/* A zone's name is the user's to choose, and one can outrun its row: the
+   chip yields to the line and cuts the name with an ellipsis. A plain
+   block box, not the kit's flex chip — the ellipsis needs the text in
+   the box it cuts. */
 [data-ui='next'] .nx-log-chips .nx-chip {
+  display: inline-block;
   height: 20px;
+  line-height: 18px;
   font-size: var(--text-2xs);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* ML labels on a row are readings, not selections — the instrument's
@@ -452,6 +461,103 @@
 
 [data-ui='next'] .nx-security-actions .nx-banner {
   min-width: 0;
+}
+
+/* ── Motion diagnostics — the gate's tally, then its record ──────────
+   What object detection did with the motion it saw. A banner says the
+   one thing worth acting on; under it six counters stand in the stats'
+   voice (a cool tabular numeral over a muted caption), three to a row;
+   the record of suppressed episodes reuses the journal's row — thumbnail,
+   time, then the line that says why the gate kept the episode back. */
+[data-ui='next'] .nx-motion-diag {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+
+[data-ui='next'] .nx-diag-counters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-sm) var(--space-md);
+  min-width: 0;
+}
+
+[data-ui='next'] .nx-diag-counter {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+[data-ui='next'] .nx-diag-count {
+  font-size: var(--text-lg);
+  line-height: 1.2;
+  color: var(--color-cool);
+}
+
+[data-ui='next'] .nx-diag-label {
+  font-family: var(--font-body);
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+}
+
+[data-ui='next'] .nx-diag-since {
+  font-size: var(--text-2xs);
+  color: var(--color-cool);
+}
+
+/* The record: its caption with its clear verb on one line, the rows under.
+   A phone column has no room for both, so the verb wraps to a line of its
+   own rather than run past the form's edge — still at the end. */
+[data-ui='next'] .nx-diag-record {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+  min-width: 0;
+}
+
+[data-ui='next'] .nx-diag-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs) var(--space-sm);
+  min-width: 0;
+}
+
+[data-ui='next'] .nx-diag-head > .nx-btn {
+  margin-left: auto;
+}
+
+/* The show-all verb under the rows hugs its text, and its text sits flush
+   with the rows' hairlines — the button's own padding is given back. */
+[data-ui='next'] .nx-diag-record > .nx-btn {
+  align-self: flex-start;
+  margin-left: calc(var(--space-sm) * -1);
+}
+
+/* The why-line is the row's reading; the cell count under it is chrome. */
+[data-ui='next'] .nx-diag-why {
+  font-size: var(--text-sm);
+  color: var(--color-ink);
+}
+
+[data-ui='next'] .nx-diag-meta {
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+}
+
+/* An entry whose snapshot is gone says so inside the thumb's frame. */
+[data-ui='next'] .nx-diag-thumb-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 2px;
+  text-align: center;
+  font-family: var(--font-body);
+  font-size: var(--text-2xs);
+  line-height: 1.15;
+  color: var(--color-muted);
 }
 
 /* Region loading state (settings still arriving): a quiet plate with

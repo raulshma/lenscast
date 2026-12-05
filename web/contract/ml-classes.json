@@ -1,0 +1,5 @@
+{
+  "person": ["person"],
+  "pets": ["cat", "dog", "bird", "horse", "sheep", "cow"],
+  "vehicles": ["bicycle", "car", "motorcycle", "bus", "truck"]
+}

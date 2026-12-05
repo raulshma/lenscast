@@ -10,6 +10,7 @@ import com.raulshma.lenscast.camera.model.QuickSettingType
 import com.raulshma.lenscast.camera.model.SelfTimerMode
 import com.raulshma.lenscast.capture.ml.AudioModelStore
 import com.raulshma.lenscast.capture.ml.DetectionModelStore
+import com.raulshma.lenscast.capture.motion.MotionCounters
 import com.raulshma.lenscast.data.StreamAuthSettings
 import com.raulshma.lenscast.streaming.rtsp.RtspInputFormat
 import kotlinx.coroutines.flow.StateFlow
@@ -111,6 +112,7 @@ class SettingsViewModel(
     val pushVapidSubject: StateFlow<String> = source.pushVapidSubject
     val detectionModelState: StateFlow<DetectionModelStore.State> = source.detectionModelState
     val audioModelState: StateFlow<AudioModelStore.State?> = source.audioModelState
+    val motionCounters: StateFlow<MotionCounters?> = source.motionCounters
 
     // ── Storage / recording / reliability / integrations ──
     val storageQuotaMb: StateFlow<Int> = source.storageQuotaMb

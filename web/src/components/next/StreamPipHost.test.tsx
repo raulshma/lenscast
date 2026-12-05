@@ -5,7 +5,11 @@ import { createSignal } from 'solid-js'
 import StreamPipHost from './StreamPipHost'
 import { hashRouter } from '../../lib/router'
 import { registerStageSlot, resetPipStoreForTests } from '../../lib/pipStore'
-import { resetMaskEditStoreForTests, setMaskEditSession, startMaskEdit } from '../../lib/maskEditStore'
+import { endZoneEdit, resetMaskEditStoreForTests, setMaskEditSession, startMaskEdit, startMotionEdit } from '../../lib/maskEditStore'
+import { motionOverlayRequested, resetMotionOverlayStoreForTests, setMotionOverlay } from '../../lib/motionOverlayStore'
+import { MOTION_LIVE_POLL_MS } from '../../hooks/useMotionLive'
+import { getMotionLive } from '../../api/client'
+import { en } from '../../i18n/en'
 import { createMaskEditSession, type MaskEditState } from './views/live/masking/maskEditSession'
 import type { NextState } from './NextState'
 import type { PlayerMode } from '../../video/playerLadder'
@@ -16,7 +20,13 @@ import type { PlayerMode } from '../../video/playerLadder'
 // buttons hit exactly the actions they claim (stop, expand, dismiss-only).
 // The masking-zone edit rides the same host: its layer is the preview's
 // picture slot, and while it runs the strip stands down and the preview's
-// own gestures are locked.
+// own gestures are locked. The motion overlay rides that slot too, on the
+// live stage only; its poll of the detector is the one client call mocked.
+
+vi.mock('../../api/client', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../api/client')>()),
+  getMotionLive: vi.fn(),
+}))
 
 function fixtureState(opts: { streamOn?: boolean } = {}) {
   const [status, setStatus] = createSignal<unknown>(
@@ -65,6 +75,9 @@ describe('StreamPipHost', () => {
   beforeEach(() => {
     resetPipStoreForTests()
     resetMaskEditStoreForTests()
+    resetMotionOverlayStoreForTests()
+    vi.mocked(getMotionLive).mockReset()
+    vi.mocked(getMotionLive).mockResolvedValue({ stale: true, detections: [] })
     document.body.innerHTML = ''
     stage = document.createElement('div')
     document.body.appendChild(stage)
@@ -76,6 +89,7 @@ describe('StreamPipHost', () => {
   afterEach(() => {
     cleanup()
     resetMaskEditStoreForTests()
+    resetMotionOverlayStoreForTests()
   })
 
   function host() {
@@ -228,5 +242,83 @@ describe('StreamPipHost', () => {
     // stage already stands aside for it, the moment the edit is armed.
     await waitFor(() => expect(document.querySelector('.cam-strip-host')).toBeNull())
     expect(document.querySelector('.nx-mask-layer')).toBeNull()
+  })
+
+  // ── The motion overlay ──
+  // The stage bar's switch (StreamPreview) writes the store; the host, which
+  // owns the picture, reads it and polls the detector for as long as it draws.
+
+  it('is on the live stage only: nothing in the dock, no reads away from Live, and none once left', async () => {
+    const { state } = fixtureState()
+    setMotionOverlay(true)
+    render(() => <StreamPipHost state={state} />)
+    await waitFor(() => expect(host().parentElement).toBe(document.querySelector('.nx-pip-slot')))
+    // Docked: the picture is too small to read, so no layer and no reads.
+    expect(document.querySelector('.nx-motion-layer')).toBeNull()
+    expect(getMotionLive).not.toHaveBeenCalled()
+
+    hashRouter().navigate({ name: 'live' })
+    await waitFor(() => expect(document.querySelector('.nx-motion-layer')).not.toBeNull())
+    await waitFor(() => expect(getMotionLive).toHaveBeenCalled())
+
+    vi.mocked(getMotionLive).mockClear()
+    hashRouter().navigate({ name: 'media' })
+    await waitFor(() => expect(host().parentElement).toBe(document.querySelector('.nx-pip-slot')))
+    expect(document.querySelector('.nx-motion-layer')).toBeNull()
+    await new Promise((done) => setTimeout(done, MOTION_LIVE_POLL_MS * 3))
+    expect(getMotionLive).not.toHaveBeenCalled()
+  })
+
+  it('the stage bar’s switch turns it on and off on the stage', async () => {
+    const { state } = fixtureState()
+    render(() => <StreamPipHost state={state} />)
+    hashRouter().navigate({ name: 'live' })
+    await waitFor(() => expect(host().parentElement).toBe(stage))
+    expect(document.querySelector('.nx-motion-layer')).toBeNull()
+
+    const key = () => host().querySelectorAll<HTMLButtonElement>('.preview-actions-left .action-btn')[2]
+    fireEvent.click(key())
+    await waitFor(() => expect(document.querySelector('.nx-motion-layer')).not.toBeNull())
+    expect(key()!.getAttribute('aria-pressed')).toBe('true')
+
+    fireEvent.click(key())
+    await waitFor(() => expect(document.querySelector('.nx-motion-layer')).toBeNull())
+    expect(motionOverlayRequested()).toBe(false)
+  })
+
+  it('sits under the zone editor in the slot, so the zones draw over the cells', async () => {
+    const { state } = fixtureState()
+    setMotionOverlay(true)
+    render(() => <StreamPipHost state={state} />)
+    hashRouter().navigate({ name: 'live' })
+    await waitFor(() => expect(document.querySelector('.nx-motion-layer')).not.toBeNull())
+
+    openEdit(state)
+    await waitFor(() => expect(document.querySelector('.nx-mask-layer')).not.toBeNull())
+    const box = host().querySelector('.preview-container') as HTMLElement
+    expect(box.lastElementChild).toBe(document.querySelector('.nx-mask-layer'))
+    expect(box.lastElementChild!.previousElementSibling).toBe(document.querySelector('.nx-motion-layer'))
+  })
+
+  it('a motion-zone edit has the overlay on without the switch, and gives it back when the edit ends', async () => {
+    const { state } = fixtureState()
+    render(() => <StreamPipHost state={state} />)
+    hashRouter().navigate({ name: 'live' })
+    await waitFor(() => expect(host().parentElement).toBe(stage))
+    expect(document.querySelector('.nx-motion-layer')).toBeNull()
+    expect(getMotionLive).not.toHaveBeenCalled()
+
+    // Armed, and not yet answered by an editor: the overlay is already the
+    // edit's, and the switch stands down while it is.
+    startMotionEdit()
+    await waitFor(() => expect(document.querySelector('.nx-motion-layer')).not.toBeNull())
+    await waitFor(() => expect(getMotionLive).toHaveBeenCalled())
+    const key = host().querySelectorAll<HTMLButtonElement>('.preview-actions-left .action-btn')[2]
+    expect(key.disabled).toBe(true)
+    expect(key.textContent?.trim()).toBe(en['motion.overlay.label'])
+
+    endZoneEdit()
+    await waitFor(() => expect(document.querySelector('.nx-motion-layer')).toBeNull())
+    expect(motionOverlayRequested()).toBe(false)
   })
 })

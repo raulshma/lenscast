@@ -1,0 +1,25 @@
+{
+  "entries": [
+    {
+      "id": "9d4c1b7a-2e3f-4a5b-8c6d-7e8f9a0b1c2d",
+      "timestampMs": 1788825600000,
+      "labels": {
+        "cat": 0.44
+      },
+      "zones": [
+        "Porch"
+      ],
+      "changedCells": 31,
+      "threshold": 13.5,
+      "snapshotUrl": "/api/detection/suppressed/9d4c1b7a-2e3f-4a5b-8c6d-7e8f9a0b1c2d/snapshot"
+    },
+    {
+      "id": "5b0e7f21-9c4d-4e8a-a1b2-c3d4e5f60718",
+      "timestampMs": 1788825540000,
+      "labels": {},
+      "zones": [],
+      "snapshotUrl": "/api/detection/suppressed/5b0e7f21-9c4d-4e8a-a1b2-c3d4e5f60718/snapshot"
+    }
+  ],
+  "cap": 50
+}

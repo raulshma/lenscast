@@ -6,7 +6,9 @@ import com.raulshma.lenscast.capture.motion.LumaGrid
 import com.raulshma.lenscast.capture.motion.LumaGridSampler
 import com.raulshma.lenscast.capture.motion.MotionCaptureFrame
 import com.raulshma.lenscast.capture.motion.MotionDetectorPolicy
+import com.raulshma.lenscast.capture.motion.MotionEpisodeFacts
 import com.raulshma.lenscast.capture.motion.MotionGridPipeline
+import com.raulshma.lenscast.capture.motion.MotionSampleView
 import java.util.Locale
 
 /**
@@ -15,8 +17,13 @@ import java.util.Locale
  * stream fps, into an upright [LumaGrid] and hands each sample to a
  * [MotionGridPipeline] — the pure decision code the JVM replay harness drives.
  * Calls [onMotion] when an episode opens, synchronously on the frame thread
- * (the caller dispatches), with the strongest changed cell's luma distance and
- * the zones the episode started in. Disabled by default.
+ * (the caller dispatches), with the strongest changed cell's luma distance,
+ * the zones the episode started in, and the episode's facts as it opened.
+ * Disabled by default.
+ *
+ * The diagnostics read back through [latestSample], [sampleAgeMs] and
+ * [rebaseCount]: what the latest sample showed, for the live overlay and the
+ * session that times itself on it, and the process's re-baseline count.
  *
  * [zones] are picture-space and address the upright grid directly, so nothing
  * is remapped: the frame thread notices a new list or a new [rotation] on its
@@ -29,7 +36,7 @@ import java.util.Locale
  * the cross-thread read — whether an episode is open right now.
  */
 class MotionDetector(
-    private val onMotion: (delta: Double, zones: List<String>) -> Unit,
+    private val onMotion: (delta: Double, zones: List<String>, facts: MotionEpisodeFacts) -> Unit,
     private val elapsedMs: () -> Long = { System.nanoTime() / 1_000_000L },
 ) {
 
@@ -93,11 +100,20 @@ class MotionDetector(
     @Volatile private var episodeOpen = false
     @Volatile private var lastSampleMs: Long = NO_SAMPLE
 
+    /** The latest sample as the diagnostics read it; null until the first one. */
+    @Volatile private var latest: MotionSampleView? = null
+
+    /** Samples so far that re-seeded both backgrounds; read from other threads. */
+    @Volatile private var rebaselines = 0L
+
     // Frame-thread state.
     private var grid: LumaGrid? = null
     private var gridWidth = 0
     private var gridHeight = 0
     private var gridRotation = 0
+
+    /** The running peak of the latest episode's changed cells; see [MotionSampleView.episodePeakCells]. */
+    private var episodePeakCells = 0
 
     fun feed(yuv: ByteArray, width: Int, height: Int, nowMs: Long = elapsedMs()) {
         val sink = captureSink
@@ -129,13 +145,41 @@ class MotionDetector(
             // asks (the ML gate) finds the episode it was just told about.
             episodeOpen = enabled && pipeline.active
             sink?.invoke(MotionCaptureFrame(yuv, width, height, rotation, target, sample, nowMs))
+            if (sample.rebaselined) rebaselines++
+            // The episode's peak runs while the episode is sampled and stays
+            // with it once it is over; the next episode starts its own.
+            if (sample.started) {
+                episodePeakCells = sample.changedCells
+            } else if (sample.active || sample.ended) {
+                episodePeakCells = maxOf(episodePeakCells, sample.changedCells)
+            }
+            // A copy of the mask: the pipeline's is borrowed, and this one is read after the fact.
+            latest = MotionSampleView(
+                atMs = nowMs,
+                cols = target.cols,
+                rows = target.rows,
+                changed = sample.changed.copyOf(),
+                changedCells = sample.changedCells,
+                totalChangedCells = sample.totalChangedCells,
+                threshold = sample.threshold,
+                minAreaCells = pipeline.minAreaCells(),
+                hit = sample.hit,
+                active = pipeline.active,
+                episodePeakCells = episodePeakCells,
+            )
             if (sample.started) {
                 Log.d(
                     TAG,
                     "Motion episode started (changed=${sample.changedCells}/${pipeline.minAreaCells()}, " +
                         "threshold=${format(sample.threshold)}, peak=${format(sample.peakDelta)}, zones=${sample.zones})",
                 )
-                if (enabled) onMotion(sample.peakDelta.toDouble(), sample.zones)
+                if (enabled) {
+                    onMotion(
+                        sample.peakDelta.toDouble(),
+                        sample.zones,
+                        MotionEpisodeFacts(sample.changedCells, sample.threshold),
+                    )
+                }
             } else if (sample.ended) {
                 Log.d(TAG, "Motion episode ended")
             }
@@ -143,6 +187,18 @@ class MotionDetector(
             Log.w(TAG, "Motion feed failed", e)
         }
     }
+
+    /** The latest sample, for the live overlay and the session that times itself on it; null until the first one. */
+    fun latestSample(): MotionSampleView? = latest
+
+    /**
+     * How long ago the latest sample landed, on the detector's clock — the
+     * overlay's staleness verdict. Null until the first sample.
+     */
+    fun sampleAgeMs(): Long? = latest?.let { elapsedMs() - it.atMs }
+
+    /** Samples so far that re-seeded both backgrounds: most of the grid changed at once. */
+    fun rebaseCount(): Long = rebaselines
 
     /** Forgets the backgrounds and any open episode; the next sample re-seeds. */
     fun reset() {

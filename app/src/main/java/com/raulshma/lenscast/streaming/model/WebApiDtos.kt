@@ -936,6 +936,24 @@ data class DetectionEventDto(
      * never serializes, so the field is absent on error payloads.
      */
     val url: String? = null,
+    /**
+     * Motion diagnostics, on motion events only; null — and so absent — on
+     * the other kinds and on events logged before they existed. The first two
+     * are the detector's verdict at the trigger: the cells that changed inside
+     * the zones, and the luma distance a cell had to move to count.
+     */
+    val changedCells: Int? = null,
+    val threshold: Float? = null,
+    /** The session's, first motion to last — written when it closes. */
+    val durationMs: Long? = null,
+    /** The most changed cells any of the session's episodes showed at once. */
+    val peakChangedCells: Int? = null,
+    /** `passed` | `no_verdict` | `off`. */
+    val gateOutcome: String? = null,
+    /** Which frame passed (`first_frame`, `second_frame`, `recheck`), or why there was no verdict. */
+    val gateReason: String? = null,
+    /** The score each label was seen at, by label. */
+    val labelScores: Map<String, Float>? = null,
 )
 
 @JsonClass(generateAdapter = true)
@@ -1299,6 +1317,31 @@ data class DetectionStatsResponseDto(
     val topZones: List<LabeledCountDto>,
     /** The most-seen ML class labels, most first. */
     val topLabels: List<LabeledCountDto>,
+    /**
+     * The motion pipeline's own counters. Unlike the windows above, which
+     * read the log, these count since the app process started, and they
+     * include what never became an event. Absent on a device without them.
+     */
+    val motion: MotionCountersDto? = null,
+)
+
+/** What the motion detector and the gate have done since [sinceMs]; see [DetectionStatsResponseDto.motion]. */
+@JsonClass(generateAdapter = true)
+data class MotionCountersDto(
+    /** When the counting started: the app process's start, in wall-clock ms. */
+    val sinceMs: Long,
+    /** Motion episodes the detector reported. */
+    val episodes: Long,
+    /** Episodes the gate let through on a class at or above the floor. */
+    val gatePassed: Long,
+    /** Episodes the gate suppressed: two frames with nothing allowed. */
+    val gateSuppressed: Long,
+    /** Episodes that passed with no verdict — no model, a failed inference, no frame. */
+    val gateNoVerdict: Long,
+    /** Motion sessions that opened: one event each. */
+    val sessions: Long,
+    /** Samples that re-seeded both backgrounds because most of the grid changed at once. */
+    val rebaselines: Long,
 )
 
 @JsonClass(generateAdapter = true)
@@ -1312,6 +1355,90 @@ data class DailyCountDto(
 data class LabeledCountDto(
     val label: String,
     val count: Int,
+)
+
+// ── Motion diagnostics DTOs ──
+
+/**
+ * GET /api/detection/motion/live — what the motion detector and the ML gate
+ * see right now, for the Live stage's overlay: the cells that changed on the
+ * latest sample, the level against the minimum area, the threshold, and the
+ * gate's boxes when it has ruled. Meant to be polled, about five times a
+ * second, and only while someone is watching.
+ */
+@JsonClass(generateAdapter = true)
+data class MotionLiveDto(
+    /**
+     * True when no sample landed in the last two seconds — the camera is
+     * off, or detection is idle — and nothing below is current. Only
+     * [detections] may still be present then.
+     */
+    val stale: Boolean,
+    val cols: Int? = null,
+    val rows: Int? = null,
+    /** The changed cells, bit-packed row-major from the upright picture's top-left, MSB first, base64: a set bit is a changed cell. */
+    val changed: String? = null,
+    /** Changed cells inside the zones: the count an episode is judged by. */
+    val changedCells: Int? = null,
+    /** The luma distance a cell had to move to count as changed. */
+    val threshold: Float? = null,
+    /** Changed cells an episode needs at the current sensitivity. */
+    val minAreaCells: Int? = null,
+    /** Whether this sample alone cleared the minimum area. */
+    val hit: Boolean? = null,
+    /** Whether a motion episode is open. */
+    val active: Boolean? = null,
+    /** The gate's last accepted detections, in upright picture fractions; empty until it rules on a frame. */
+    val detections: List<MotionDetectionDto> = emptyList(),
+)
+
+/** One box the gate accepted on the scene. */
+@JsonClass(generateAdapter = true)
+data class MotionDetectionDto(
+    val label: String,
+    val score: Float,
+    /** Where it sits in the upright picture, as fractions of its width and height from the top-left; null when the model gave no box. */
+    val box: MotionBoxDto? = null,
+)
+
+@JsonClass(generateAdapter = true)
+data class MotionBoxDto(
+    val left: Float,
+    val top: Float,
+    val right: Float,
+    val bottom: Float,
+)
+
+/**
+ * GET /api/detection/suppressed — the rolling record of episodes the ML gate
+ * suppressed, newest first: what a user who is missing events reads to tell
+ * the detector from the gate. Never part of the event log, and not exported.
+ */
+@JsonClass(generateAdapter = true)
+data class SuppressedEpisodesResponseDto(
+    val entries: List<SuppressedEpisodeDto>,
+    /** How many the record keeps at most. */
+    val cap: Int,
+)
+
+@JsonClass(generateAdapter = true)
+data class SuppressedEpisodeDto(
+    val id: String,
+    val timestampMs: Long,
+    /** Every label the gate's last frame found, with its score — whatever the confidence floor. */
+    val labels: Map<String, Float>,
+    val zones: List<String>,
+    /** Changed cells inside the zones when the episode opened; absent when the detector did not report them. */
+    val changedCells: Int? = null,
+    val threshold: Float? = null,
+    /** GET route of the snapshot, `/api/detection/suppressed/{id}/snapshot`. */
+    val snapshotUrl: String,
+)
+
+/** GET /api/detection/suppressed/{id}/snapshot — the entry's snapshot, or none. */
+@JsonClass(generateAdapter = true)
+data class SuppressedSnapshotResponseDto(
+    val snapshotJpegBase64: String? = null,
 )
 
 // ── Automation DTOs ──

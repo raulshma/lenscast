@@ -47,6 +47,9 @@ The mechanism's full story lives in
 | `POST /api/system/reset-camera` | unbind + rebind; the lever for "what does a fresh session bake" questions |
 | `POST /api/system/restart?mode=soft` | in-process soft-restart ladder, keeps the foreground camera standing; no/other `mode` is the deep restart (Android 11+ blocks background camera until the app is foregrounded) |
 | `POST /api/detection/capture?seconds=20` / `…/capture/stop` | record what the motion detector sees, for an off-phone replay — [Capturing what the detector sees](#capturing-what-the-detector-sees) |
+| `GET /api/detection/motion/live` | the detector's latest sample, for the live overlay: the changed-cell mask (bit-packed, base64), the counts and the threshold it was judged by — `stale` when no sample landed within two seconds |
+| `GET /api/detection/stats` | the event log's aggregates plus the motion pipeline's own counters (`motion`): episodes, the gate's three outcomes, sessions and re-baselines since the app started |
+| `GET /api/detection/suppressed` | the rolling record of episodes the ML gate suppressed, newest first — what each one's last frame saw, and a snapshot at `/{id}/snapshot`; `DELETE` clears it |
 
 Streams to watch on the wire:
 
@@ -82,6 +85,14 @@ adb logcat -d | grep -E 'AndroidRuntime|FATAL'   # crash sweep at the end
 - **Motion episodes**: `adb logcat -s MotionDetector` — one line when an
   episode opens (changed cells against the minimum area, the threshold, the
   peak, the zones) and one when it closes.
+- **The ML gate**: `adb logcat -s DetectionCoordinator` — one
+  `ML gate look: person 0.91 [0.31,0.20,0.55,0.88]` line per classified
+  frame (label, confidence, and the box in upright picture fractions — how
+  the boxes are checked upright), and `Motion event suppressed by ML gate`
+  when a look ends in a suppression. The verdicts are counted in
+  `GET /api/detection/stats` and each suppression is on
+  `GET /api/detection/suppressed` — see
+  [Seeing what the detector sees](motion-detection.md#seeing-what-the-detector-sees).
 - **Restore state when done**: snapshot `/api/settings` before mutating,
   PUT it back, and stop lanes you started — device-testing sessions share
   the phone with its owner.

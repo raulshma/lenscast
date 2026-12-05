@@ -373,6 +373,13 @@ class DtoContractFixtureTest {
                         DetectionEventClipDto(123_457L, "VID_20260908_10153800.mp4"),
                     ),
                     url = DetectionEventDeepLink.forClip(123_456L),
+                    changedCells = 14,
+                    threshold = 13.5f,
+                    durationMs = 42_000L,
+                    peakChangedCells = 63,
+                    gateOutcome = "passed",
+                    gateReason = "first_frame",
+                    labelScores = mapOf("person" to 0.91f),
                 ),
             ),
             total = 1,
@@ -380,6 +387,79 @@ class DtoContractFixtureTest {
         assertMatchesFixture(
             "detection-events.json",
             moshi.adapter(DetectionEventsResponseDto::class.java).toJson(events),
+        )
+    }
+
+    @Test
+    fun `a motion event without diagnostics keeps the historical payload shape`() {
+        // Diagnostics are additive: an event from before they existed, or one
+        // the detector reported no facts for, serializes without the keys.
+        val event = DetectionEventDto(
+            id = "3f2b8c4e-1a5d-4e6f-9a7b-2c8d0e1f2a3b",
+            type = "motion",
+            source = "lenscast",
+            timestampMs = 1L,
+            labels = emptyList(),
+        )
+        val json = moshi.adapter(DetectionEventDto::class.java).toJson(event)
+
+        assertFalse(json.contains("changedCells"))
+        assertFalse(json.contains("threshold"))
+        assertFalse(json.contains("durationMs"))
+        assertFalse(json.contains("peakChangedCells"))
+        assertFalse(json.contains("gateOutcome"))
+        assertFalse(json.contains("gateReason"))
+        assertFalse(json.contains("labelScores"))
+    }
+
+    @Test
+    fun `motion live response matches the motion live fixture`() {
+        val live = MotionLiveDto(
+            stale = false,
+            cols = 8,
+            rows = 4,
+            changed = "PH48AA==",
+            changedCells = 14,
+            threshold = 13.5f,
+            minAreaCells = 6,
+            hit = true,
+            active = true,
+            detections = listOf(
+                MotionDetectionDto("person", 0.91f, MotionBoxDto(0.31f, 0.22f, 0.52f, 0.88f)),
+            ),
+        )
+        assertMatchesFixture(
+            "motion-live.json",
+            moshi.adapter(MotionLiveDto::class.java).toJson(live),
+        )
+    }
+
+    @Test
+    fun `suppressed episodes response matches the suppressed episodes fixture`() {
+        val record = SuppressedEpisodesResponseDto(
+            entries = listOf(
+                SuppressedEpisodeDto(
+                    id = "9d4c1b7a-2e3f-4a5b-8c6d-7e8f9a0b1c2d",
+                    timestampMs = 1_788_825_600_000,
+                    labels = mapOf("cat" to 0.44f),
+                    zones = listOf("Porch"),
+                    changedCells = 31,
+                    threshold = 13.5f,
+                    snapshotUrl = "/api/detection/suppressed/9d4c1b7a-2e3f-4a5b-8c6d-7e8f9a0b1c2d/snapshot",
+                ),
+                SuppressedEpisodeDto(
+                    id = "5b0e7f21-9c4d-4e8a-a1b2-c3d4e5f60718",
+                    timestampMs = 1_788_825_540_000,
+                    labels = emptyMap(),
+                    zones = emptyList(),
+                    snapshotUrl = "/api/detection/suppressed/5b0e7f21-9c4d-4e8a-a1b2-c3d4e5f60718/snapshot",
+                ),
+            ),
+            cap = 50,
+        )
+        assertMatchesFixture(
+            "suppressed-episodes.json",
+            moshi.adapter(SuppressedEpisodesResponseDto::class.java).toJson(record),
         )
     }
 
@@ -603,11 +683,40 @@ class DtoContractFixtureTest {
                 LabeledCountDto("person", 9),
                 LabeledCountDto("car", 4),
             ),
+            motion = MotionCountersDto(
+                sinceMs = 1_788_825_600_000,
+                episodes = 14,
+                gatePassed = 6,
+                gateSuppressed = 5,
+                gateNoVerdict = 1,
+                sessions = 4,
+                rebaselines = 2,
+            ),
         )
         assertMatchesFixture(
             "detection-stats.json",
             moshi.adapter(DetectionStatsResponseDto::class.java).toJson(stats),
         )
+    }
+
+    @Test
+    fun `detection stats without motion counters keep the historical payload shape`() {
+        // The block is optional: absent, the payload is exactly what an app
+        // without the counters always answered — and the per-window `motion`
+        // count key is no substitute for it.
+        val stats = DetectionStatsResponseDto(
+            last24h = mapOf("motion" to 1),
+            last7d = emptyMap(),
+            allTime = emptyMap(),
+            perDay = emptyList(),
+            totalEvents = 1,
+            topZones = emptyList(),
+            topLabels = emptyList(),
+        )
+        val json = moshi.adapter(DetectionStatsResponseDto::class.java).toJson(stats)
+
+        val shape = mapAdapter.fromJson(json)?.keys
+        assertEquals(setOf("last24h", "last7d", "allTime", "perDay", "totalEvents", "topZones", "topLabels"), shape)
     }
 
     @Test

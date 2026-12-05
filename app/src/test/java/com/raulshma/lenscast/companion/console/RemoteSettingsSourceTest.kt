@@ -1,6 +1,7 @@
 package com.raulshma.lenscast.companion.console
 
 import com.raulshma.lenscast.camera.model.QuickSettingType
+import com.raulshma.lenscast.capture.motion.MotionCounters
 import com.raulshma.lenscast.companion.client.LenscastApiClient
 import com.raulshma.lenscast.companion.client.dto.AllSettings
 import com.raulshma.lenscast.companion.client.dto.AuthConfigInfo
@@ -19,6 +20,7 @@ import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -88,6 +90,12 @@ class RemoteSettingsSourceTest {
 
     /** The device's redacted auth-config read (accepted auth PUTs merge into it). */
     private val authConfigJson = AtomicReference(authConfigFixtureJson())
+
+    /** The detection stats the object-detection row reads its counters from. */
+    private val statsJson = AtomicReference(detectionStatsJson())
+
+    /** Set to make the stats route fail — a read must never blank a shown value. */
+    private val statsFails = AtomicBoolean(false)
 
     @Before
     fun setUp() {
@@ -164,9 +172,25 @@ class RemoteSettingsSourceTest {
     }
 
     /** The device's auth-config GET answer (the redacted read, the viewer pair on). */
-    private fun authConfigFixtureJson() =
+    private fun authConfigFixtureJson(): String =
         "{\"enabled\":true,\"username\":\"admin\",\"password\":\"\",\"viewerEnabled\":true," +
             "\"viewerUsername\":\"viewer\"}"
+
+    /**
+     * The device's detection stats: empty event aggregates and the motion
+     * counters (the contract fixture's numbers) — or, with [motion] off, no
+     * `motion` block at all, the answer of a device that predates them.
+     */
+    private fun detectionStatsJson(motion: Boolean = true): String = "{" +
+        "\"last24h\":{},\"last7d\":{},\"allTime\":{},\"perDay\":[],\"totalEvents\":0," +
+        "\"topZones\":[],\"topLabels\":[]" +
+        (if (motion) {
+            ",\"motion\":{\"sinceMs\":1788825600000,\"episodes\":14,\"gatePassed\":6," +
+                "\"gateSuppressed\":5,\"gateNoVerdict\":1,\"sessions\":4,\"rebaselines\":2}"
+        } else {
+            ""
+        }) +
+        "}"
 
     /**
      * The device lane: GETs answer the doc; an accepted PUT PERSISTS — the
@@ -189,6 +213,8 @@ class RemoteSettingsSourceTest {
                 request.method == "POST" && path == "/api/camera/zoom" -> ok("""{"success":true}""")
                 request.method == "GET" && path == "/api/status" -> ok(statusJson())
                 request.method == "GET" && path == "/api/auth/config" -> ok(authConfigJson.get())
+                request.method == "GET" && path == "/api/detection/stats" ->
+                    if (statsFails.get()) MockResponse().setResponseCode(500) else ok(statsJson.get())
                 request.method == "PUT" && path == "/api/auth/config" ->
                     ok(persistAuthConfigPut(body))
                 else -> MockResponse().setResponseCode(404)
@@ -631,6 +657,66 @@ class RemoteSettingsSourceTest {
             parent.cancel()
         }
     }
+
+    @Test
+    fun `the motion counters ride the stats route on their own beat`() = runBlocking {
+        val parent = Job()
+        val src = source(parent)
+        try {
+            // The document beat alone never asks for the stats: only the
+            // object-detection row's subscription starts that poll.
+            withTimeout(5_000) { src.jpegQuality.first { it == 88 } }
+            delay(200)
+            assertTrue(
+                "the document beat must not poll the stats route; saw: $requests",
+                requests.none { it.startsWith("GET /api/detection/stats") },
+            )
+            // Subscribing is what starts it, and the counters land field for field.
+            val landed = withTimeout(5_000) { src.motionCounters.first { it != null } }
+            assertEquals(
+                MotionCounters(
+                    sinceMs = 1788825600000L,
+                    episodes = 14L,
+                    gatePassed = 6L,
+                    gateSuppressed = 5L,
+                    gateNoVerdict = 1L,
+                    sessions = 4L,
+                    rebaselines = 2L,
+                ),
+                landed,
+            )
+            awaitRequest("detection stats GET") { it.startsWith("GET /api/detection/stats") }
+            // A test method must be void: the wait's answer is not the test's.
+            Unit
+        } finally {
+            parent.cancel()
+        }
+    }
+
+    @Test
+    fun `a failed stats read keeps the last counters and a device without them reads as null`() =
+        runBlocking {
+            val parent = Job()
+            val src = source(parent)
+            try {
+                val landed = withTimeout(5_000) { src.motionCounters.first { it != null } }
+                assertEquals(5L, landed?.gateSuppressed)
+                // The route fails: the row keeps the counters it is showing…
+                statsFails.set(true)
+                awaitRequest("failed detection stats GET") {
+                    requests.count { it.startsWith("GET /api/detection/stats") } >= 3
+                }
+                assertEquals(landed, src.motionCounters.value)
+                // …until a device that carries none answers: then there is
+                // nothing to say, and the row goes off rather than keep a
+                // verdict that is no longer the device's.
+                statsFails.set(false)
+                statsJson.set(detectionStatsJson(motion = false))
+                assertNull(withTimeout(5_000) { src.motionCounters.first { it == null } })
+            } finally {
+                parent.cancel()
+            }
+        }
 
     @Test
     fun `a roster-lost source settles at the wire defaults and no-ops every write`() = runBlocking {

@@ -1,5 +1,7 @@
 package com.raulshma.lenscast.capture.model
 
+import com.raulshma.lenscast.capture.motion.MotionEpisodeFacts
+
 /**
  * The ML motion gate's decision state, one motion episode at a time. Pure and
  * single-threaded by contract — the Detection Coordinator owns one and runs
@@ -32,13 +34,36 @@ package com.raulshma.lenscast.capture.model
  */
 internal class MotionGateTracker {
 
-    /** The motion episode a look answers for: what the event carries if it passes. */
-    data class Episode(val delta: Double, val zones: List<String>)
+    /**
+     * The motion episode a look answers for: what the event carries if it
+     * passes. [facts] is the episode as the detector saw it open — what it was
+     * judged by — when the detector reported them; [arrivedAtMs] is when the
+     * coordinator heard it, on its own clock, where a session times its
+     * duration from.
+     */
+    data class Episode(
+        val delta: Double,
+        val zones: List<String>,
+        val facts: MotionEpisodeFacts? = null,
+        val arrivedAtMs: Long? = null,
+    )
+
+    /** How a pass came to pass: the gate outcome an event carries, as [wireName]. */
+    enum class Outcome(val wireName: String) {
+        /** The gate ruled, and an allowed class at or above the floor was seen. */
+        PASSED("passed"),
+
+        /** The gate never ruled — no model, a failed inference, no frame — and the episode passed unlabelled. */
+        NO_VERDICT("no_verdict"),
+
+        /** The gate was not in the episode's way: it stopped applying while it held the episode, and let it through ungated. */
+        OFF("off"),
+    }
 
     /** What one classified frame said. */
     sealed interface FrameResult {
-        /** Inference ran and found allowed classes at or above the floor. */
-        data class Hit(val labels: List<String>) : FrameResult
+        /** Inference ran and found allowed classes at or above the floor, each with its score. */
+        data class Hit(val labels: List<String>, val scores: Map<String, Float> = emptyMap()) : FrameResult
 
         /** Inference ran and found nothing allowed at or above the floor — one strike. */
         data object Miss : FrameResult
@@ -60,13 +85,24 @@ internal class MotionGateTracker {
         data class SubmitLater(val token: Long) : Step
 
         /**
-         * Both frames of a look missed — the episode is suppressed. Call
+         * Both frames of a look missed — the [episode] is suppressed. Call
          * [onRecheckDue] with [token] one cooldown from now.
          */
-        data class Suppressed(val token: Long) : Step
+        data class Suppressed(val token: Long, val episode: Episode) : Step
 
-        /** Let the episode through, with its [labels] (empty when the gate never ruled on it). */
-        data class Pass(val episode: Episode, val labels: List<String>, val byRecheck: Boolean) : Step
+        /**
+         * Let the episode through, with its [labels] and their [scores] (both
+         * empty when the gate never ruled on it). [outcome] and [reason] are
+         * what the event says about its gate.
+         */
+        data class Pass(
+            val episode: Episode,
+            val labels: List<String>,
+            val byRecheck: Boolean,
+            val outcome: Outcome,
+            val reason: String?,
+            val scores: Map<String, Float>,
+        ) : Step
 
         /** Nothing to do: a stale token, or a re-check with no motion under way. */
         data object None : Step
@@ -94,18 +130,18 @@ internal class MotionGateTracker {
     private var nextToken = 0L
 
     /** An episode admitted to the gate: book its first frame, or take the look under way over. */
-    fun onEpisode(delta: Double, zones: List<String>): Step {
+    fun onEpisode(episode: Episode): Step {
         // The newest episode is the scene now: a re-check booked for older
         // motion would answer for a moment that has passed.
         recheck = null
         val current = look
         if (current != null) {
-            current.episode = Episode(delta, zones)
+            current.episode = episode
             current.byRecheck = false
             current.strikes = 0
             return Step.None
         }
-        return Step.Classify(open(Episode(delta, zones), byRecheck = false))
+        return Step.Classify(open(episode, byRecheck = false))
     }
 
     /**
@@ -127,14 +163,18 @@ internal class MotionGateTracker {
         return Step.Classify(token)
     }
 
-    /** One frame's verdict for the look [token]. */
-    fun onFrame(token: Long, result: FrameResult): Step {
+    /**
+     * One frame's verdict for the look [token]. [noVerdictReason] is the
+     * ladder's word for why a [FrameResult.NoVerdict] happened, and rides on
+     * to the pass it produces.
+     */
+    fun onFrame(token: Long, result: FrameResult, noVerdictReason: String? = null): Step {
         val current = look ?: return Step.None
         if (current.token != token || current.awaiting != Awaiting.RESULT) return Step.None
         current.awaiting = Awaiting.NOTHING
         return when (result) {
-            is FrameResult.Hit -> settle(current, result.labels)
-            FrameResult.NoVerdict -> settle(current, emptyList())
+            is FrameResult.Hit -> settle(current, result.labels, result.scores, Outcome.PASSED, passedReason(current))
+            FrameResult.NoVerdict -> settle(current, emptyList(), emptyMap(), Outcome.NO_VERDICT, noVerdictReason)
             FrameResult.Miss ->
                 if (current.strikes == 0) {
                     current.strikes = 1
@@ -150,7 +190,7 @@ internal class MotionGateTracker {
                         awaiting = Awaiting.NOTHING,
                     )
                     recheck = armed
-                    Step.Suppressed(armed.token)
+                    Step.Suppressed(armed.token, current.episode)
                 }
         }
     }
@@ -189,11 +229,11 @@ internal class MotionGateTracker {
     fun release(token: Long): Step {
         look?.takeIf { it.token == token }?.let { held ->
             look = null
-            return Step.Pass(held.episode, emptyList(), byRecheck = held.byRecheck)
+            return Step.Pass(held.episode, emptyList(), byRecheck = held.byRecheck, Outcome.OFF, null, emptyMap())
         }
         val armed = recheck?.takeIf { it.token == token } ?: return Step.None
         recheck = null
-        return Step.Pass(armed.episode, emptyList(), byRecheck = true)
+        return Step.Pass(armed.episode, emptyList(), byRecheck = true, Outcome.OFF, null, emptyMap())
     }
 
     /** A look opens on the understanding that the coordinator submits its frame at once. */
@@ -203,8 +243,36 @@ internal class MotionGateTracker {
         return fresh.token
     }
 
-    private fun settle(look: Look, labels: List<String>): Step {
+    /**
+     * Why a look that was ruled on passed: a look a suppression or an open
+     * session asked for says so, whoever's frame did it; its own look says
+     * which frame.
+     */
+    private fun passedReason(look: Look): String = when {
+        look.byRecheck -> REASON_RECHECK
+        look.strikes == 0 -> REASON_FIRST_FRAME
+        else -> REASON_SECOND_FRAME
+    }
+
+    private fun settle(
+        look: Look,
+        labels: List<String>,
+        scores: Map<String, Float>,
+        outcome: Outcome,
+        reason: String?,
+    ): Step {
         this.look = null
-        return Step.Pass(look.episode, labels, byRecheck = look.byRecheck)
+        return Step.Pass(look.episode, labels, byRecheck = look.byRecheck, outcome, reason, scores)
+    }
+
+    companion object {
+        /** A pass on the look's first frame. */
+        const val REASON_FIRST_FRAME = "first_frame"
+
+        /** A pass on the look's second frame: the first missed. */
+        const val REASON_SECOND_FRAME = "second_frame"
+
+        /** A pass on a look a suppression's re-check or an open session's quiet time asked for. */
+        const val REASON_RECHECK = "recheck"
     }
 }

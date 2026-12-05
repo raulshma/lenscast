@@ -284,6 +284,20 @@ data class RemoteDetectionEvent(
     val clips: List<RemoteDetectionEventClip> = emptyList(),
     /** The dashboard deep link for the event: `#/gallery/<clipMediaId>` once linked, else `#/events`. */
     val url: String? = null,
+    /** Changed cells inside the zones when the episode opened; absent when the detector reported none. */
+    val changedCells: Int? = null,
+    /** The luma distance a cell had to move to count as changed, as it was at the trigger. */
+    val threshold: Float? = null,
+    /** How long the motion session ran, first motion to last; written when it closes. */
+    val durationMs: Long? = null,
+    /** The most changed cells one sample had during the session. */
+    val peakChangedCells: Int? = null,
+    /** How the object-detection gate ruled: `passed` | `no_verdict` | `off`. */
+    val gateOutcome: String? = null,
+    /** Which frame passed, or why there was no verdict. */
+    val gateReason: String? = null,
+    /** Every class the gate accepted, with its confidence. */
+    val labelScores: Map<String, Float>? = null,
 )
 
 /** GET /api/detection/events — the event-log page. */
@@ -307,6 +321,25 @@ data class LabeledCount(
     val count: Int,
 )
 
+/** What the detector and the gate have done since [sinceMs]; see [DetectionStats.motion]. */
+@JsonClass(generateAdapter = true)
+data class MotionCounters(
+    /** When the counting started: the app process's start, in wall-clock ms. */
+    val sinceMs: Long,
+    /** Motion episodes the detector reported. */
+    val episodes: Long,
+    /** Episodes the gate let through on a class at or above the floor. */
+    val gatePassed: Long,
+    /** Episodes the gate suppressed: two frames with nothing allowed. */
+    val gateSuppressed: Long,
+    /** Episodes that passed with no verdict — no model, a failed inference, no frame. */
+    val gateNoVerdict: Long,
+    /** Motion sessions that opened: one event each. */
+    val sessions: Long,
+    /** Samples that re-seeded both backgrounds because most of the grid changed at once. */
+    val rebaselines: Long,
+)
+
 /** GET /api/detection/stats — aggregate counts over the persisted event log. */
 @JsonClass(generateAdapter = true)
 data class DetectionStats(
@@ -317,6 +350,8 @@ data class DetectionStats(
     val totalEvents: Int,
     val topZones: List<LabeledCount>,
     val topLabels: List<LabeledCount>,
+    /** The motion pipeline's own counters; absent on devices that predate them. */
+    val motion: MotionCounters? = null,
 )
 
 /** One gallery capture (photo or video) on GET /api/gallery. */
