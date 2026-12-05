@@ -17,6 +17,8 @@ package com.raulshma.lenscast.capture.model
  * later the coordinator asks whether motion is still under way, and a new
  * look answers for the scene as it is then. A pass from a re-check is an
  * alert like any other ([Step.Pass.byRecheck] tells the coordinator so).
+ * An open motion session asks the same way at its quiet deadline
+ * ([onCheck]) when motion arrived that the gate never verified.
  *
  * Episodes are admitted at least a cooldown apart, but a look can still be
  * under way when the next one comes (a slow phone, a one-second cooldown).
@@ -166,6 +168,17 @@ internal class MotionGateTracker {
         armed.awaiting = Awaiting.RESULT
         look = armed
         return Step.Classify(armed.token)
+    }
+
+    /**
+     * An open motion session reached its quiet time on motion the gate has
+     * not verified: the scene gets one look on the session's behalf, ruled
+     * like a re-check — a pass counts as one, a miss arms the next. A look
+     * already under way answers for the scene instead; nothing else starts.
+     */
+    fun onCheck(episode: Episode): Step {
+        if (look != null) return Step.None
+        return Step.Classify(open(episode, byRecheck = true))
     }
 
     /**

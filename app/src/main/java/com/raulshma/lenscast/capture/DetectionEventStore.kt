@@ -14,11 +14,23 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 
+/** One clip of an event: a segment of the recording a motion session ran. */
+@JsonClass(generateAdapter = true)
+data class DetectionEventClip(
+    /** MediaStore numeric id of the clip, once its recording finalized. */
+    val clipMediaId: Long,
+    /** File name of the clip. */
+    val clipFileName: String,
+)
+
 /**
  * One persisted detection event: what fired, when, the snapshot at trigger
  * time, the actions the coordinator dispatched, and — for a motion event that
  * triggered a bounded recording — the resulting clip reference once the
- * recording finalized. Serialized through App Json into
+ * recording finalized. A motion session's clip follows the motion in
+ * segments, and each one is listed in [DetectionEvent.clips]; the two
+ * original clip fields keep naming the first, for readers that predate the
+ * list. Serialized through App Json into
  * `filesDir/detection_events.json`, newest first, capped by
  * [DetectionEventLogPolicy].
  */
@@ -42,7 +54,31 @@ data class DetectionEvent(
     val clipMediaId: Long? = null,
     /** File name of the motion clip, linked together with [clipMediaId]. */
     val clipFileName: String? = null,
+    /** Every clip of the event, oldest first; empty until they finalize — and on events recorded before the list existed. */
+    val clips: List<DetectionEventClip> = emptyList(),
 ) {
+
+    /** The event with [clip] listed — once per clip. The first one also fills the two original fields. */
+    fun withClip(clip: DetectionEventClip): DetectionEvent {
+        if (clips.any { it.clipMediaId == clip.clipMediaId }) return this
+        return copy(
+            clips = clips + clip,
+            clipMediaId = clipMediaId ?: clip.clipMediaId,
+            clipFileName = clipFileName ?: clip.clipFileName,
+        )
+    }
+
+    /**
+     * Every clip of the event. The two original fields name the first one, so
+     * on an event recorded before the list existed they stand in for it.
+     */
+    fun everyClip(): List<DetectionEventClip> {
+        val id = clipMediaId ?: return clips
+        val name = clipFileName ?: return clips
+        val first = DetectionEventClip(id, name)
+        return if (clips.any { it.clipMediaId == id }) clips else clips + first
+    }
+
     companion object {
         /**
          * The MediaStore numeric id behind a content URI (`.../media/<id>`),

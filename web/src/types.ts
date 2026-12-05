@@ -729,11 +729,23 @@ export interface DetectionEvent {
   /** File name of the motion clip, linked together with clipMediaId. */
   clipFileName?: string | null
   /**
+   * Every clip of the event, in order. A motion session that keeps going (or
+   * resumes) records more than one clip, each listed here; the two fields
+   * above keep naming the first one for older consumers.
+   */
+  clips?: DetectionEventClip[]
+  /**
    * The dashboard deep link for the event: `#/gallery/<clipMediaId>` once a
    * clip is linked, else `#/events` — the same value push notifications and
    * the MQTT/webhook bodies carry.
    */
   url?: string | null
+}
+
+/** One recorded clip attached to a detection event. */
+export interface DetectionEventClip {
+  clipMediaId: number
+  clipFileName: string
 }
 
 export interface DetectionEventsResponse {

@@ -145,6 +145,7 @@
     <string name="detection_ml_labels">ML: %1$s</string>
     <string name="detection_actions">操作：%1$s</string>
     <string name="detection_clip">片段：%1$s</string>
+    <string name="detection_clip_n">片段 %1$d：%2$s</string>
 
     <!-- ── 相册界面 ── -->
     <string name="gallery_title">相册</string>
@@ -435,6 +436,8 @@
     <string name="detection_event_cooldown">事件冷却时间（秒）</string>
     <string name="detection_record_on_motion">侦测到移动时录像</string>
     <string name="detection_post_roll">事件后录制（秒）</string>
+    <string name="detection_motion_cooldown_description">无运动持续多久后事件结束——这段时间内的运动属于同一事件</string>
+    <string name="detection_post_roll_description">运动停止后短片继续录制的时间</string>
     <string name="detection_arm_on_schedule">按计划布防</string>
     <string name="detection_arm_from">布防开始（一天中的分钟）</string>
     <string name="detection_arm_until">布防结束（一天中的分钟）</string>

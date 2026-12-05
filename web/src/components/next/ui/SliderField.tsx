@@ -9,6 +9,8 @@ interface Props {
   step?: number
   /** Right-aligned current value; defaults to the raw number. */
   display?: string
+  /** A line under the slider, for a setting whose name alone does not say what it does. */
+  hint?: string
   disabled?: boolean
   onChange: (v: number) => void
 }
@@ -37,6 +39,9 @@ export default function SliderField(props: Props) {
         onChange={props.onChange}
         ariaLabel={props.label}
       />
+      <Show when={props.hint}>
+        <span class="nx-field-hint">{props.hint}</span>
+      </Show>
     </div>
   )
 }

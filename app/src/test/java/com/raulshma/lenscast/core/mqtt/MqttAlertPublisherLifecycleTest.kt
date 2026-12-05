@@ -1,6 +1,9 @@
 package com.raulshma.lenscast.core.mqtt
 
+import com.raulshma.lenscast.core.EventKind
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.InputStream
@@ -8,6 +11,7 @@ import java.io.OutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
 
 /**
  * The publisher's connection lifecycle choreography over a real loopback
@@ -348,6 +352,120 @@ class MqttAlertPublisherLifecycleTest {
                         assertEquals("online", publishPayload(frame.body))
                     }
                 }
+            } finally {
+                publisher.close()
+            }
+        }
+    }
+
+    /**
+     * Connects, CONNACKs and drains the announce: the retained discovery
+     * config per sensor kind, then the retained availability `online`.
+     */
+    private fun Broker.acceptAnnounce() {
+        assertEquals(1, readFrame().type) // CONNECT
+        connack()
+        repeat(MqttTopics.SensorKind.entries.size + 1) {
+            val frame = readFrame()
+            assertEquals(3, frame.type)
+            assertTrue("announce publish must be retained", frame.retained)
+            puback(publishPacketId(frame.body))
+        }
+    }
+
+    /** Reads one QoS 1 publish, PUBACKs it, and returns its topic, payload and retained flag. */
+    private fun Broker.readPublish(): Triple<String, String, Boolean> {
+        val frame = readFrame()
+        assertEquals(3, frame.type)
+        assertEquals(1, frame.qos)
+        puback(publishPacketId(frame.body))
+        return Triple(publishTopic(frame.body), publishPayload(frame.body), frame.retained)
+    }
+
+    @Test
+    fun `a motion session's sensor state is a plain ON, refreshed while it stays open, and OFF at the close`() {
+        ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { server ->
+            val publisher = MqttAlertPublisher(
+                configProvider = {
+                    MqttAlertPublisher.Config(
+                        enabled = true,
+                        broker = MqttAlertPublisher.Broker("127.0.0.1", server.localPort, "", "", false),
+                        discoveryPrefix = "ha",
+                    )
+                },
+                deviceId = "dev1",
+                deviceName = "Test Phone",
+            )
+            publisher.start()
+
+            val broker = Broker(server.accept())
+            try {
+                broker.acceptAnnounce()
+
+                // A session opens, is refreshed inside the off_delay, and
+                // closes: three publishes on the motion sensor's own state
+                // topic, none retained — a session's state is the moment's,
+                // not a truth for a broker restart to replay.
+                publisher.notifyState(EventKind.MOTION, on = true)
+                val opened = broker.readPublish()
+                assertEquals("ha/lenscast/dev1/motion/state", opened.first)
+                assertEquals("ON", opened.second)
+                assertFalse("a session's state must not be retained", opened.third)
+
+                publisher.notifyState(EventKind.MOTION, on = true)
+                assertEquals("ON", broker.readPublish().second)
+
+                publisher.notifyState(EventKind.MOTION, on = false)
+                assertEquals("OFF", broker.readPublish().second)
+            } finally {
+                publisher.close()
+            }
+        }
+    }
+
+    @Test
+    fun `a sensor state nothing can hear is dropped - the test kind has no entity, a disabled publisher no connection`() {
+        ServerSocket(0, 1, InetAddress.getLoopbackAddress()).use { server ->
+            var enabled = false
+            val publisher = MqttAlertPublisher(
+                configProvider = {
+                    MqttAlertPublisher.Config(
+                        enabled = enabled,
+                        broker = MqttAlertPublisher.Broker("127.0.0.1", server.localPort, "", "", false),
+                        discoveryPrefix = "ha",
+                    )
+                },
+                deviceId = "dev1",
+                deviceName = "Test Phone",
+            )
+            try {
+                publisher.notifyState(EventKind.MOTION, on = true) // disabled: no-op
+                publisher.notifyState(EventKind.TEST, on = true) // disabled, and no entity
+
+                enabled = true
+                publisher.notifyState(EventKind.TEST, on = true) // still no entity: no-op
+
+                // Nothing so far was worth a connection: no socket comes up
+                // until a publishable state is queued.
+                server.soTimeout = 300
+                assertThrows(SocketTimeoutException::class.java) { server.accept() }
+                server.soTimeout = 0
+
+                publisher.notifyState(EventKind.MOTION, on = true)
+                val broker = Broker(server.accept())
+                broker.acceptAnnounce()
+                val state = broker.readPublish()
+                assertEquals("ha/lenscast/dev1/motion/state", state.first)
+                assertEquals("ON", state.second)
+                assertFalse("a session's state must not be retained", state.third)
+
+                // The dropped test-kind state never followed it: the next
+                // frame is the close's own retained offline.
+                publisher.close()
+                val offline = broker.readPublish()
+                assertEquals("ha/lenscast/dev1/status", offline.first)
+                assertEquals("offline", offline.second)
+                assertTrue(offline.third)
             } finally {
                 publisher.close()
             }

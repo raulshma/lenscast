@@ -153,6 +153,7 @@
     <string name="detection_ml_labels">ML: %1$s</string>
     <string name="detection_actions">Действия: %1$s</string>
     <string name="detection_clip">Клип: %1$s</string>
+    <string name="detection_clip_n">Клип %1$d: %2$s</string>
 
     <!-- ── Экраны галереи ── -->
     <string name="gallery_title">Галерея</string>
@@ -458,6 +459,8 @@
     <string name="detection_event_cooldown">Пауза между событиями (в секундах)</string>
     <string name="detection_record_on_motion">Записывать при движении</string>
     <string name="detection_post_roll">Пост-ролл (в секундах)</string>
+    <string name="detection_motion_cooldown_description">Сколько времени без движения завершает событие — движение в этот промежуток относится к тому же событию</string>
+    <string name="detection_post_roll_description">Сколько клип продолжается после прекращения движения</string>
     <string name="detection_arm_on_schedule">Охрана по расписанию</string>
     <string name="detection_arm_from">Охрана с (минута дня)</string>
     <string name="detection_arm_until">Охрана до (минута дня)</string>

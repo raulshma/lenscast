@@ -10,6 +10,8 @@ import com.raulshma.lenscast.capture.ml.ObjectClassifier
 import com.raulshma.lenscast.capture.ml.ObjectDetectionEngine
 import com.raulshma.lenscast.capture.ml.SoundClassifier
 import com.raulshma.lenscast.capture.model.DetectionClassPolicy
+import com.raulshma.lenscast.capture.model.RecordingConfig
+import com.raulshma.lenscast.capture.model.RecordingTrigger
 import com.raulshma.lenscast.camera.CameraService
 import com.raulshma.lenscast.core.DetectionAlert
 import com.raulshma.lenscast.core.EventKind
@@ -17,15 +19,20 @@ import com.raulshma.lenscast.core.LocalWallClock
 import com.raulshma.lenscast.core.SirenAutoStop
 import com.raulshma.lenscast.core.StreamDefaults
 import com.raulshma.lenscast.core.WebhookNotifier
+import com.raulshma.lenscast.core.mqtt.MqttAlertPublisher
 import com.raulshma.lenscast.data.CaptureHistoryStore
 import com.raulshma.lenscast.data.SettingsDataStore
+import io.mockk.every
+import io.mockk.mockk
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -40,6 +47,8 @@ import java.io.IOException
 import java.util.Calendar
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.PriorityBlockingQueue
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -57,8 +66,11 @@ import java.util.concurrent.atomic.AtomicInteger
  *   a blind pass), the throttle's wait, the re-check once per cooldown while
  *   motion lasts, the gate letting go when it is switched off mid-look, and
  *   fail-open on a crashed or unavailable engine;
- * - the per-event motion cooldown: a dropped episode costs no inference and
- *   never extends the gap, which follows the persisted setting;
+ * - motion sessions: episodes inside the quiet time are one event (no
+ *   second alert, no inference, a clip that runs on), the session's one look
+ *   at the quiet time, the re-check's new session, the heartbeat that keeps a
+ *   long episode's session alive, the clip's three-minute segments, and the
+ *   sensor's ON/OFF across it all;
  * - the sink fan-out: historical sink order, one alert shape for every
  *   sink, the claimed actions riding the log with the exact strings the
  *   feed has always persisted, and — pinned, not fixed — a sink that
@@ -92,6 +104,9 @@ class DetectionCoordinatorTest {
 
     /** The gate's timers (a second frame, a re-check), each waiting here until a test fires it. */
     private val gateTimers = FakeGateScheduler()
+
+    /** The session's timers (its close deadline, the state refresh, the episode heartbeat), by due time. */
+    private val sessionTimers = FakeSessionScheduler { nowMsValue }
 
     /** What the gate is told when a re-check comes due: is the motion still under way? */
     private var motionUnderWay = false
@@ -132,6 +147,7 @@ class DetectionCoordinatorTest {
     private fun resetDetectionSettings() {
         setFlag(store.motionArmScheduleEnabled, expected = false) { store.saveMotionArmScheduleEnabled(false) }
         setFlag(store.alertQuietHoursEnabled, expected = false) { store.saveAlertQuietHoursEnabled(false) }
+        setFlag(store.motionDetectionEnabled, expected = true) { store.saveMotionDetectionEnabled(true) }
         setFlag(store.mlDetectionEnabled, expected = false) { store.saveMlDetectionEnabled(false) }
         setFlag(store.motionRecordingEnabled, expected = false) { store.saveMotionRecordingEnabled(false) }
         setFlag(store.soundDetectionEnabled, expected = false) { store.saveSoundDetectionEnabled(false) }
@@ -287,6 +303,8 @@ class DetectionCoordinatorTest {
         awaitUntil { eventStore.count() == 1 } // classified event, labeled
         assertEquals(1, classifier.classifyCalls.get())
 
+        fireSessionTimer() // a zero quiet time: the session it opened closes at once
+
         nowMsValue += 500 // < the 1s ML throttle window
         coordinator.onMotion(2.0, listOf("second"))
         // Nothing passes blind: the episode waits out what is left of the interval.
@@ -336,13 +354,23 @@ class DetectionCoordinatorTest {
         assertTrue(gateTimers.isEmpty())
     }
 
-    // ── the per-event motion cooldown ──
-    // The detector reports episode starts; the cooldown is what keeps two
-    // bursts close together from becoming two alerts. It sits in front of the
-    // gate, so a dropped episode costs no inference.
+    // ── motion sessions: recurring motion is one event ──
+    // The detector reports episode starts. A session opens on the first
+    // episode that becomes an event and alerts once; the episodes inside the
+    // quiet time are that event's own motion — they hold the session and run
+    // its clip, and alert nobody. The session's timers (its close deadline,
+    // the state refresh, the heartbeat) are a fake the tests fire by hand.
+    //
+    // Every gate-on test here has motion recording on, as the gate-ladder
+    // tests above do. With it off, a pass on the ML worker takes the auto-photo
+    // path, whose off-Main hop to the main looper never comes back under
+    // Robolectric's paused looper: the single ML worker is parked for good,
+    // and the session's look at the quiet time queues behind it. (The
+    // gate-off tests take the same path on the test thread, which is the main
+    // thread — a direct call, no hop.)
 
     @Test
-    fun `a motion episode inside the cooldown is dropped before the gate`() {
+    fun `an episode inside the quiet time is the session's own motion - no look, no second alert`() {
         val classifier = FakeObjectClassifier {
             ObjectDetectionEngine.Classification.Success(listOf(DetectionClassPolicy.Detection("person", 0.9f)))
         }
@@ -358,50 +386,413 @@ class DetectionCoordinatorTest {
         coordinator.onMotion(1.0)
         awaitUntil { eventStore.count() == 1 }
 
-        nowMsValue += 9_999 // still inside the 10 s gap
+        // Well past the ladder's own one-second interval, twice over.
+        nowMsValue += 3_000
         coordinator.onMotion(2.0)
-        // A drop is a silent non-dispatch: settle, then pin the silence.
+        nowMsValue += 3_000
+        coordinator.onMotion(3.0)
         Thread.sleep(500)
-        assertEquals(1, eventStore.count())
-        assertEquals(1, classifier.classifyCalls.get()) // never reached the engine
+
+        assertEquals("one event for the visit", 1, eventStore.count())
+        assertEquals("the session's own motion never reaches the engine", 1, classifier.classifyCalls.get())
+        assertTrue("and books no look", gateTimers.isEmpty())
     }
 
     @Test
-    fun `the cooldown counts from the episode that was let through, not from a dropped one`() {
+    fun `a visit is one alert, one log entry, and a clip that runs on with every episode`() {
+        val webhook = FakeSink(DetectionEventAction.WEBHOOK)
+        val push = FakeSink(DetectionEventAction.PUSH)
+        val recorder = FakeClipRecorder()
+        val mqtt = FakeMqtt()
+        val coordinator = coordinator(
+            sinks = listOf(MqttDetectionSink { mqtt.publisher }, webhook, push),
+            analysisFrame = testFrame(),
+            motionCooldownMs = { 10_000L },
+            motionPostRollMs = { 5_000L },
+            recorder = recorder,
+            mqtt = mqtt.publisher,
+        )
+        setFlag(store.motionRecordingEnabled) { store.saveMotionRecordingEnabled(true) }
+
+        coordinator.onMotion(1.0, listOf("Porch"))
+        awaitUntil { eventStore.count() == 1 }
+        recorder.confirm()
+
+        // The clip starts with the session, a post-roll long...
+        assertEquals(5L, recorder.starts.single().config.durationSeconds)
+        assertEquals(RecordingTrigger.MOTION, recorder.starts.single().config.trigger)
+        // ...and everything went out the once: recording, then the sinks in order.
+        assertEquals(listOf("recording", "mqtt", "webhook", "push"), eventStore.events().single().dispatchedActions)
+        assertTrue(push.dispatched.single().clipAvailable)
+
+        nowMsValue += 3_000
+        coordinator.onMotion(2.0, listOf("Porch"))
+        nowMsValue += 3_000
+        coordinator.onMotion(3.0, listOf("Step"))
+        // The clip runs on: the post-roll after the latest episode.
+        assertEquals(listOf(BASE_NOW_MS + 8_000L, BASE_NOW_MS + 11_000L), recorder.extends)
+
+        Thread.sleep(300)
+        assertEquals(1, eventStore.count())
+        assertEquals(1, webhook.dispatched.size)
+        assertEquals(1, mqtt.events)
+        assertTrue("no state refresh before 20 s, and no close", mqtt.states.isEmpty())
+    }
+
+    @Test
+    fun `the sensor goes on with the event, is refreshed every 20 seconds while the session stays open, and off at the close`() {
+        val mqtt = FakeMqtt()
+        val coordinator = coordinator(
+            sinks = listOf(MqttDetectionSink { mqtt.publisher }),
+            analysisFrame = testFrame(),
+            // A quiet time long enough for the visit to outlast two refreshes.
+            motionCooldownMs = { 60_000L },
+            mqtt = mqtt.publisher,
+        )
+
+        coordinator.onMotion(1.0)
+        awaitUntil { eventStore.count() == 1 }
+        // The event's own dispatch is the ON.
+        assertEquals(1, mqtt.events)
+        assertTrue(mqtt.states.isEmpty())
+
+        fireSessionTimer() // the heartbeat's first tick: no episode is under way, it ends there
+        assertEquals(BASE_NOW_MS + 1_000L, nowMsValue)
+
+        fireSessionTimer()
+        assertEquals(BASE_NOW_MS + 20_000L, nowMsValue)
+        assertEquals(listOf(true), mqtt.states)
+
+        fireSessionTimer()
+        assertEquals(BASE_NOW_MS + 40_000L, nowMsValue)
+        assertEquals(listOf(true, true), mqtt.states)
+
+        fireSessionTimer()
+        assertEquals("the close, a quiet time after the event", BASE_NOW_MS + 60_000L, nowMsValue)
+        assertEquals(listOf(true, true, false), mqtt.states)
+    }
+
+    @Test
+    fun `the quiet time starts over at every episode inside the session, and a second event follows only a quiet time without motion`() {
+        val mqtt = FakeMqtt()
         val coordinator = coordinator(
             sinks = emptyList(),
             analysisFrame = testFrame(),
             motionCooldownMs = { 10_000L },
+            mqtt = mqtt.publisher,
         )
 
         coordinator.onMotion(1.0, listOf("first"))
         awaitUntil { eventStore.count() == 1 }
+        val firstId = eventStore.events().single().id
 
         nowMsValue += 5_000
-        coordinator.onMotion(2.0, listOf("dropped")) // dropped: 5 s after the first
-        nowMsValue += 5_000 // 10 s after the first, exactly the gap's end
+        coordinator.onMotion(2.0, listOf("held"))
+
+        // The first deadline comes and goes with the session still open.
+        fireSessionTimersUntil(BASE_NOW_MS + 10_000L)
+        assertTrue("the held episode's arrival started the quiet time over", mqtt.states.isEmpty())
+
+        val closedAt = fireUntilClosed(mqtt)
+        assertEquals("a full quiet time after the last episode", BASE_NOW_MS + 15_000L, closedAt)
+        assertEquals(listOf(false), mqtt.states)
+
         coordinator.onMotion(3.0, listOf("second"))
         awaitUntil { eventStore.count() == 2 }
-
-        assertEquals(listOf("second"), eventStore.events().first().zones)
+        val second = eventStore.events().first()
+        assertNotEquals(firstId, second.id)
+        assertEquals(listOf("second"), second.zones)
     }
 
     @Test
-    fun `the cooldown follows the persisted motion cooldown`() {
-        val coordinator = coordinator(sinks = emptyList(), analysisFrame = testFrame())
+    fun `the quiet time follows the persisted motion cooldown`() {
         setInt(store.motionCooldownSeconds, 2) { store.saveMotionCooldownSeconds(it) }
+        val mqtt = FakeMqtt()
+        val coordinator = coordinator(sinks = emptyList(), analysisFrame = testFrame(), mqtt = mqtt.publisher)
 
         coordinator.onMotion(1.0)
         awaitUntil { eventStore.count() == 1 }
 
         nowMsValue += 1_999
         coordinator.onMotion(2.0)
-        Thread.sleep(500)
-        assertEquals(1, eventStore.count())
 
-        nowMsValue += 1 // the 2 s gap's end
+        fireSessionTimersUntil(BASE_NOW_MS + 2_000L)
+        assertTrue("still open at the first deadline", mqtt.states.isEmpty())
+        assertEquals("the persisted 2 s, from the last episode", BASE_NOW_MS + 3_999L, fireUntilClosed(mqtt))
+    }
+
+    @Test
+    fun `unverified motion at the quiet time gets one look - a pass holds the session, with no second alert`() {
+        val classifier = FakeObjectClassifier {
+            ObjectDetectionEngine.Classification.Success(listOf(DetectionClassPolicy.Detection("person", 0.9f)))
+        }
+        val mqtt = FakeMqtt()
+        val coordinator = coordinator(
+            sinks = emptyList(),
+            objectClassifier = classifier,
+            analysisFrame = testFrame(),
+            motionCooldownMs = { 10_000L },
+            mqtt = mqtt.publisher,
+        )
+        enableMlGate()
+        setFlag(store.motionRecordingEnabled) { store.saveMotionRecordingEnabled(true) }
+
+        coordinator.onMotion(1.0, listOf("Porch"))
+        awaitUntil { eventStore.count() == 1 }
+
+        // A second episode the gate has not verified: it holds the session,
+        // and the close deadline stays with the first pass.
+        nowMsValue += 2_000
+        coordinator.onMotion(2.0, listOf("Porch"))
+        assertEquals(1, classifier.classifyCalls.get())
+
+        fireSessionTimersUntil(BASE_NOW_MS + 10_000L) // the quiet time of that pass runs out
+        awaitUntil { classifier.classifyCalls.get() == 2 }
+        Thread.sleep(300)
+
+        assertTrue("a pass holds the session: no close", mqtt.states.isEmpty())
+        assertEquals(1, eventStore.count())
+        assertTrue("the look passed at once: nothing further booked", gateTimers.isEmpty())
+
+        // Held for another whole quiet time, and then closed like any session.
+        assertEquals(BASE_NOW_MS + 20_000L, fireUntilClosed(mqtt))
+        assertEquals("[refresh at 20 s, close]", listOf(true, false), mqtt.states)
+    }
+
+    @Test
+    fun `a look that misses at the quiet time closes the session, and the next gap counts from that close`() {
+        val seen = AtomicInteger()
+        val classifier = FakeObjectClassifier {
+            // A person walked through (passed at once); what moves now is a tree.
+            ObjectDetectionEngine.Classification.Success(
+                if (seen.incrementAndGet() == 1) listOf(DetectionClassPolicy.Detection("person", 0.9f)) else emptyList(),
+            )
+        }
+        val mqtt = FakeMqtt()
+        val coordinator = coordinator(
+            sinks = emptyList(),
+            objectClassifier = classifier,
+            analysisFrame = testFrame(),
+            motionCooldownMs = { 10_000L },
+            mqtt = mqtt.publisher,
+        )
+        enableMlGate()
+        setFlag(store.motionRecordingEnabled) { store.saveMotionRecordingEnabled(true) }
+
+        coordinator.onMotion(1.0, listOf("Porch"))
+        awaitUntil { eventStore.count() == 1 }
+
+        nowMsValue += 2_000
+        coordinator.onMotion(2.0, listOf("tree"))
+        fireSessionTimersUntil(BASE_NOW_MS + 10_000L)
+        awaitUntil { classifier.classifyCalls.get() == 2 }
+        fireGateTimer() // the look's second frame, a miss too
+
+        awaitUntil { mqtt.states == listOf(false) }
+        assertEquals("two frames, and no more", 3, classifier.classifyCalls.get())
+        assertEquals(1, eventStore.count())
+        assertEquals("suppressed, with a re-check a quiet time out", listOf(COOLDOWN_MS), gateTimers.delays())
+
+        // The admission stamp moved with the close: an episode inside the
+        // quiet time after it is dropped before the gate, and never extends
+        // the gap.
+        nowMsValue += 5_000
         coordinator.onMotion(3.0)
+        Thread.sleep(300)
+        assertEquals(3, classifier.classifyCalls.get())
+
+        nowMsValue += 5_000 // a quiet time on from the look the close came out of
+        coordinator.onMotion(4.0)
+        awaitUntil { classifier.classifyCalls.get() == 4 }
+        assertEquals(SECOND_FRAME_MS, gateTimers.delays().last())
+    }
+
+    @Test
+    fun `a re-check's pass after a closed session opens a new one, with its own alert`() {
+        val seen = AtomicInteger()
+        val classifier = FakeObjectClassifier {
+            // A person walks past the porch (passed at once). A tree on the
+            // step keeps moving after: two empty looks close the session, and
+            // the re-check a quiet time later finds a person there.
+            ObjectDetectionEngine.Classification.Success(
+                if (seen.incrementAndGet() == 1 || seen.get() >= 4) listOf(DetectionClassPolicy.Detection("person", 0.9f)) else emptyList(),
+            )
+        }
+        val mqtt = FakeMqtt()
+        val coordinator = coordinator(
+            sinks = emptyList(),
+            objectClassifier = classifier,
+            analysisFrame = testFrame(),
+            motionCooldownMs = { COOLDOWN_MS },
+            mqtt = mqtt.publisher,
+        )
+        enableMlGate()
+        setFlag(store.motionRecordingEnabled) { store.saveMotionRecordingEnabled(true) }
+
+        coordinator.onMotion(1.0, listOf("Porch"))
+        awaitUntil { eventStore.count() == 1 }
+        nowMsValue += 2_000
+        coordinator.onMotion(2.0, listOf("Step"))
+        fireSessionTimersUntil(BASE_NOW_MS + COOLDOWN_MS)
+        awaitUntil { classifier.classifyCalls.get() == 2 }
+        fireGateTimer()
+        awaitUntil { mqtt.states == listOf(false) } // the session is over; its one look missed twice
+
+        // The motion is still under way a quiet time later: the re-check looks,
+        // and passes — a new session, answering for the episode it looked at.
+        motionUnderWay = true
+        fireGateTimer()
+        motionUnderWay = false
+
         awaitUntil { eventStore.count() == 2 }
+        val second = eventStore.events().first()
+        assertEquals(listOf("person"), second.labels)
+        assertEquals(listOf("Step"), second.zones)
+        assertEquals(4, classifier.classifyCalls.get())
+        // The new session runs its own quiet time from the pass that opened
+        // it; the first session's stale refresh fires on the way and says
+        // nothing.
+        val closedAt = BASE_NOW_MS + COOLDOWN_MS + SECOND_FRAME_MS + COOLDOWN_MS + COOLDOWN_MS
+        assertEquals(closedAt, fireUntilClosed(mqtt, offs = 2))
+        assertEquals(listOf(false, false), mqtt.states)
+    }
+
+    @Test
+    fun `an episode still running keeps the session and its clip alive - thirty seconds of motion, one event`() {
+        val recorder = FakeClipRecorder()
+        val mqtt = FakeMqtt()
+        val coordinator = coordinator(
+            sinks = emptyList(),
+            analysisFrame = testFrame(),
+            motionCooldownMs = { 15_000L },
+            motionPostRollMs = { 5_000L },
+            recorder = recorder,
+            mqtt = mqtt.publisher,
+        )
+        setFlag(store.motionRecordingEnabled) { store.saveMotionRecordingEnabled(true) }
+
+        coordinator.onMotion(1.0)
+        awaitUntil { eventStore.count() == 1 }
+        recorder.confirm()
+        motionUnderWay = true
+
+        // The episode is reported once; thirty seconds of it are thirty ticks.
+        // Every other timer due on the way fires too: the deadlines each tick
+        // supersedes, and the state refresh at 20 s.
+        fireSessionTimersUntil(BASE_NOW_MS + 30_000)
+
+        assertEquals(BASE_NOW_MS + 30_000L, nowMsValue)
+        assertEquals(
+            "a clip that runs on with every tick, a post-roll ahead",
+            (1..30).map { BASE_NOW_MS + it * 1_000L + 5_000L },
+            recorder.extends,
+        )
+        assertEquals(1, recorder.starts.size)
+        assertEquals("one event, two quiet times in", 1, eventStore.count())
+        assertEquals("the sensor state went out again at 20 s, and the session never closed", listOf(true), mqtt.states)
+
+        // The episode ends: the session closes a quiet time after the last
+        // tick, and the clip is left to run out the post-roll it already has.
+        motionUnderWay = false
+        assertEquals(BASE_NOW_MS + 45_000L, fireUntilClosed(mqtt))
+        assertEquals(listOf(true, true, false), mqtt.states)
+        assertEquals(BASE_NOW_MS + 35_000L, recorder.extends.last())
+    }
+
+    @Test
+    fun `a clip runs in segments of three minutes, rolling over while the motion goes on`() {
+        val recorder = FakeClipRecorder()
+        val mqtt = FakeMqtt()
+        val coordinator = coordinator(
+            sinks = emptyList(),
+            analysisFrame = testFrame(),
+            motionCooldownMs = { 10_000L },
+            motionPostRollMs = { 5_000L },
+            recorder = recorder,
+            mqtt = mqtt.publisher,
+        )
+        setFlag(store.motionRecordingEnabled) { store.saveMotionRecordingEnabled(true) }
+
+        coordinator.onMotion(1.0)
+        awaitUntil { eventStore.count() == 1 }
+        recorder.confirm()
+        motionUnderWay = true
+
+        // Three minutes of motion, a tick a second, right up to the cap.
+        val cap = BASE_NOW_MS + 180_000L
+        fireSessionTimersUntil(cap)
+        assertEquals(cap, nowMsValue)
+        assertEquals("no deadline the session moves ever outlives the segment's cap", cap, recorder.extends.last())
+
+        recorder.end() // the first segment finalizes, on time
+        awaitUntil("the session never rolled the clip over") { recorder.starts.size == 2 }
+        assertEquals("rolled over: the post-roll after the last motion", 5L, recorder.starts[1].config.durationSeconds)
+        assertEquals("still the one event", 1, eventStore.count())
+        assertEquals("still the one session", listOf(true, true, true, true, true, true, true, true, true), mqtt.states)
+
+        // The motion ends with the second segment: no third.
+        recorder.confirm()
+        motionUnderWay = false
+        fireSessionTimer() // the tick that finds the episode over
+        nowMsValue = cap + 5_000L
+        recorder.end()
+        Thread.sleep(300)
+        assertEquals(2, recorder.starts.size)
+        assertEquals("and the session closes a quiet time after its last motion", cap + 10_000L, fireUntilClosed(mqtt))
+        assertEquals(false, mqtt.states.last())
+    }
+
+    @Test
+    fun `motion detection switched off ends the session at once, its clip with it`() {
+        val recorder = FakeClipRecorder()
+        val mqtt = FakeMqtt()
+        val coordinator = coordinator(
+            sinks = emptyList(),
+            analysisFrame = testFrame(),
+            motionCooldownMs = { 60_000L },
+            recorder = recorder,
+            mqtt = mqtt.publisher,
+        )
+        setFlag(store.motionRecordingEnabled) { store.saveMotionRecordingEnabled(true) }
+
+        coordinator.onMotion(1.0)
+        awaitUntil { eventStore.count() == 1 }
+        recorder.confirm()
+        assertTrue(mqtt.states.isEmpty())
+
+        setFlag(store.motionDetectionEnabled, expected = false) { store.saveMotionDetectionEnabled(false) }
+
+        awaitUntil { mqtt.states == listOf(false) }
+        assertEquals("the clip is re-aimed to end now, through the policy path", listOf(BASE_NOW_MS), recorder.extends)
+        // And nothing the detector might still report becomes an event.
+        coordinator.onMotion(2.0)
+        Thread.sleep(300)
+        assertEquals(1, eventStore.count())
+    }
+
+    @Test
+    fun `an arm schedule that ends mid-visit closes the session at its next tick, its clip with it`() {
+        val recorder = FakeClipRecorder()
+        val mqtt = FakeMqtt()
+        val coordinator = coordinator(
+            sinks = emptyList(),
+            analysisFrame = testFrame(),
+            motionCooldownMs = { 60_000L },
+            recorder = recorder,
+            mqtt = mqtt.publisher,
+        )
+        setFlag(store.motionRecordingEnabled) { store.saveMotionRecordingEnabled(true) }
+
+        coordinator.onMotion(1.0)
+        awaitUntil { eventStore.count() == 1 }
+        recorder.confirm()
+        motionUnderWay = true // the visit is still under way
+
+        disarmScheduleForNow()
+        fireSessionTimer() // the heartbeat's next tick, a second on
+
+        assertEquals(listOf(false), mqtt.states)
+        assertEquals(listOf(BASE_NOW_MS + 1_000L), recorder.extends)
     }
 
     @Test
@@ -509,12 +900,13 @@ class DetectionCoordinatorTest {
         assertEquals(3, classifier.classifyCalls.get())
         assertTrue(gateTimers.isEmpty())
 
-        // Its alert is an alert like any other: the cooldown counts from it.
+        // Its alert opened a session: an episode inside the quiet time is that
+        // session's own motion — no second alert, no look.
         nowMsValue += COOLDOWN_MS - 1_000
         coordinator.onMotion(1.0, listOf("too soon"))
         Thread.sleep(500)
         assertEquals(1, eventStore.count())
-        assertEquals("a dropped episode costs no inference", 3, classifier.classifyCalls.get())
+        assertEquals("the session's own motion costs no inference", 3, classifier.classifyCalls.get())
     }
 
     @Test
@@ -865,6 +1257,9 @@ class DetectionCoordinatorTest {
         analysisFrame: AnalysisFrame? = null,
         uncaught: MutableList<Throwable>? = null,
         motionCooldownMs: (() -> Long)? = null,
+        recorder: ClipRecorder? = null,
+        motionPostRollMs: (() -> Long)? = null,
+        mqtt: MqttAlertPublisher? = null,
     ): DetectionCoordinator {
         val handler = CoroutineExceptionHandler { _, throwable -> uncaught?.add(throwable) }
         // The real stores with an offline connection factory: the gated
@@ -873,7 +1268,7 @@ class DetectionCoordinatorTest {
         val offline = { _: String -> throw IOException("offline test") }
         return DetectionCoordinator(
             settingsDataStore = store,
-            recordingController = recordingController,
+            recordingController = recorder ?: recordingController,
             photoCaptureManager = PhotoCaptureManager(
                 context,
                 CameraService(context),
@@ -893,6 +1288,7 @@ class DetectionCoordinatorTest {
                 connectionFactory = offline,
             ),
             streamingManager = { null },
+            mqttPublisher = { mqtt },
             cameraService = { null },
             batteryPercent = { null },
             sirenAutoStop = SirenAutoStop(CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)),
@@ -904,8 +1300,12 @@ class DetectionCoordinatorTest {
             // re-check comes due, and a timer queue the tests fire by hand.
             motionEpisodeActive = { motionUnderWay },
             gateScheduler = { delayMs, action -> gateTimers.book(delayMs, action) },
+            // The session's timers go to a fake of their own, always: a real
+            // delayed launch would close sessions on the wall clock, mid-test.
+            sessionScheduler = { delayMs, action -> sessionTimers.book(delayMs, action) },
             // Unspecified, the coordinator's own default: the persisted cooldown.
             motionCooldownMs = motionCooldownMs ?: { store.motionCooldownSeconds.value * 1_000L },
+            motionPostRollMs = motionPostRollMs ?: { store.motionPostRollSeconds.value * 1_000L },
             sinks = sinks,
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined + handler),
         )
@@ -1011,6 +1411,145 @@ class DetectionCoordinatorTest {
         fun isEmpty(): Boolean = booked.isEmpty()
 
         fun delays(): List<Long> = booked.map { it.delayMs }
+    }
+
+    /**
+     * Fires the session's next timer once there is one — the one due soonest.
+     * The clock first runs to that timer's due time, as real time would have.
+     */
+    private fun fireSessionTimer() {
+        awaitUntil("the session booked no timer") { sessionTimers.isNotEmpty() }
+        val next = sessionTimers.poll() ?: return
+        nowMsValue = maxOf(nowMsValue, next.dueAtMs)
+        next.action()
+    }
+
+    /**
+     * Fires every session timer due by [untilMs], in order — the ones a
+     * rebooking superseded too, which is what makes them no-ops.
+     */
+    private fun fireSessionTimersUntil(untilMs: Long) {
+        while (true) {
+            awaitUntil("the session booked no timer") { sessionTimers.isNotEmpty() }
+            val next = sessionTimers.peek() ?: return
+            if (next.dueAtMs > untilMs) return
+            fireSessionTimer()
+        }
+    }
+
+    /**
+     * Fires the session's timers one after another, stale ones included, until
+     * the sensor has gone off [offs] times: a session ended. Returns the clock
+     * then — the moment it closed.
+     */
+    private fun fireUntilClosed(mqtt: FakeMqtt, offs: Int = 1): Long {
+        repeat(400) {
+            if (mqtt.states.count { !it } >= offs) return nowMsValue
+            fireSessionTimer()
+        }
+        throw AssertionError("the session never closed: ${mqtt.states}")
+    }
+
+    /**
+     * The scheduler seam fake for the session's timers — the close deadline,
+     * the state refresh, the episode heartbeat — kept by due time rather than
+     * in arrival order: a deadline a rebooking moved up comes due before a
+     * refresh booked before it. Each booking is stamped with the clock as it
+     * was booked, so firing it runs the clock to that due time.
+     */
+    private class FakeSessionScheduler(private val now: () -> Long) {
+        class Booked(val dueAtMs: Long, val seq: Long, val action: () -> Unit)
+
+        private val nextSeq = AtomicLong()
+        private val booked = PriorityBlockingQueue<Booked>(16, compareBy<Booked> { it.dueAtMs }.thenBy { it.seq })
+
+        fun book(delayMs: Long, action: () -> Unit) {
+            booked.add(Booked(now() + delayMs, nextSeq.getAndIncrement(), action))
+        }
+
+        fun peek(): Booked? = booked.peek()
+
+        fun poll(): Booked? = booked.poll()
+
+        fun isNotEmpty(): Boolean = !booked.isEmpty()
+    }
+
+    /**
+     * The MQTT seam fake: the sensor states the session publishes — ON again
+     * while it stays open, OFF at its close — and the events its dispatch
+     * sent, each of which is the session's first ON.
+     */
+    private class FakeMqtt {
+        private val lock = Any()
+        private val published = mutableListOf<Boolean>()
+
+        val states: List<Boolean> get() = synchronized(lock) { published.toList() }
+
+        @Volatile
+        var events = 0
+            private set
+
+        val publisher = mockk<MqttAlertPublisher>(relaxed = true)
+
+        init {
+            every { publisher.notifyState(any(), any()) } answers {
+                synchronized(lock) { published += secondArg<Boolean>() }
+            }
+            every { publisher.notifyEvent(any(), any()) } answers {
+                events++
+                true
+            }
+        }
+    }
+
+    /**
+     * The recorder seam fake: every start with its config, and every deadline
+     * the session asked of the clip. A start is not live until the test
+     * confirms it, as the service's confirmation would make it, and stays
+     * taken until the test ends it — the real controller takes a deadline for
+     * a start on its way the same way.
+     */
+    private class FakeClipRecorder : ClipRecorder {
+        class Start(val config: RecordingConfig)
+
+        private val lock = Any()
+        private val started = mutableListOf<Start>()
+        private val deadlines = mutableListOf<Long>()
+        private var live = false
+        private val mutableState = MutableStateFlow<RecordingState>(RecordingState.Idle)
+        override val state: StateFlow<RecordingState> = mutableState
+        override val isRecording: StateFlow<Boolean> = MutableStateFlow(false)
+
+        val starts: List<Start> get() = synchronized(lock) { started.toList() }
+        val extends: List<Long> get() = synchronized(lock) { deadlines.toList() }
+
+        override fun start(config: RecordingConfig, startAtMs: Long?) {
+            synchronized(lock) {
+                started += Start(config)
+                live = true
+            }
+        }
+
+        override fun extendTo(stopAtMs: Long): Boolean {
+            synchronized(lock) {
+                deadlines += stopAtMs
+                return live
+            }
+        }
+
+        /** The service confirmed the last start: the segment is recording. */
+        fun confirm() {
+            mutableState.value = RecordingState.Recording(
+                startedAtMs = System.currentTimeMillis(),
+                config = synchronized(lock) { started.last().config },
+            )
+        }
+
+        /** The segment ended — it ran out its deadline, or was cut short. */
+        fun end() {
+            synchronized(lock) { live = false }
+            mutableState.value = RecordingState.Idle
+        }
     }
 
     /** A sink that records its dispatches and answers [verdict] (or throws [throwable]). */

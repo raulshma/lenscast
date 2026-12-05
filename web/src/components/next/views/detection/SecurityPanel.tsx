@@ -273,6 +273,7 @@ export default function SecurityPanel(props: Props) {
           </SettingItem>
           <SliderField
             label={t('security.cooldown')}
+            hint={t('security.motionCooldownHint')}
             display={`${stream()?.motionCooldownSeconds ?? API_DEFAULTS.motionCooldownSeconds}s`}
             min={API_DEFAULTS.detectionCooldownMinSeconds}
             max={API_DEFAULTS.detectionCooldownMaxSeconds}
@@ -291,6 +292,7 @@ export default function SecurityPanel(props: Props) {
           <Show when={motionRecordingOn()}>
             <SliderField
               label={t('security.postRoll')}
+              hint={t('security.postRollHint')}
               display={`${stream()?.motionPostRollSeconds ?? API_DEFAULTS.motionPostRollSeconds}s`}
               min={0}
               max={120}

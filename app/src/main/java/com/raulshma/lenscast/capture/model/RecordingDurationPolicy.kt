@@ -3,7 +3,9 @@ package com.raulshma.lenscast.capture.model
 /**
  * The pure bounded-recording decisions behind the RecordingController's
  * duration/repeat cycle: whether a service-confirmed start arms the policy
- * ([shouldArm]), how long the auto-stop waits ([autoStopDelayMs]), which
+ * ([shouldArm]), when a recording ends ([autoStopAtMs], and the deadline a
+ * confirmed start arms to in [stopAtMs]), how long the auto-stop waits
+ * ([autoStopDelayMs]), which
  * gates the auto-stop and the repeat re-arm and the
  * repeat fire must pass on wake ([shouldFireAutoStop],
  * [shouldArmRepeatAfterAutoStop], [shouldFireRepeat]), and whether an armed
@@ -40,13 +42,24 @@ object RecordingDurationPolicy {
     fun shouldArm(config: RecordingConfig?): Boolean =
         config != null && config.durationSeconds > 0
 
+    /** When a bounded recording that started at [startedAtMs] ends by its own duration. */
+    fun autoStopAtMs(config: RecordingConfig, startedAtMs: Long): Long =
+        startedAtMs + config.durationSeconds * 1000
+
     /**
      * Milliseconds the armed duration job waits before the auto-stop —
-     * non-positive when the duration already elapsed, in which case the job
-     * fires without waiting (the original inline `remainMs` math).
+     * non-positive when the deadline already passed, in which case the job
+     * fires without waiting.
      */
-    fun autoStopDelayMs(config: RecordingConfig, startedAtMs: Long, now: Long): Long =
-        config.durationSeconds * 1000 - (now - startedAtMs)
+    fun autoStopDelayMs(stopAtMs: Long, now: Long): Long = stopAtMs - now
+
+    /**
+     * The deadline a confirmed start arms its auto-stop to: the start's own
+     * duration, unless an extension arrived while the service was still
+     * starting — that one replaced it before there was a job to re-aim.
+     */
+    fun stopAtMs(config: RecordingConfig, startedAtMs: Long, pendingStopAtMs: Long?): Long =
+        pendingStopAtMs ?: autoStopAtMs(config, startedAtMs)
 
     /**
      * The auto-stop's fire gate on wake: the elapsed wait must still belong

@@ -147,6 +147,7 @@
     <string name="detection_ml_labels">ML: %1$s</string>
     <string name="detection_actions">Aktionen: %1$s</string>
     <string name="detection_clip">Clip: %1$s</string>
+    <string name="detection_clip_n">Clip %1$d: %2$s</string>
 
     <!-- ── Gallery screens ── -->
     <string name="gallery_title">Galerie</string>
@@ -439,6 +440,8 @@
     <string name="detection_event_cooldown">Abklingzeit (Sekunden)</string>
     <string name="detection_record_on_motion">Bei Bewegung aufzeichnen</string>
     <string name="detection_post_roll">Nachlauf (Sekunden)</string>
+    <string name="detection_motion_cooldown_description">Wie lange ohne Bewegung ein Ereignis beendet — Bewegung innerhalb dieser Zeit gehört zum selben Ereignis</string>
+    <string name="detection_post_roll_description">Wie lange der Clip nach dem Ende der Bewegung weiterläuft</string>
     <string name="detection_arm_on_schedule">Nach Zeitplan scharf schalten</string>
     <string name="detection_arm_from">Scharf ab (Minute des Tages)</string>
     <string name="detection_arm_until">Scharf bis (Minute des Tages)</string>

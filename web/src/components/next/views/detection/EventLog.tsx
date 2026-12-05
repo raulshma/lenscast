@@ -1,8 +1,8 @@
 import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
-import type { DetectionEvent, DetectionEventType } from '../../../../types'
+import type { DetectionEvent, DetectionEventClip, DetectionEventType } from '../../../../types'
 import { useEventStream } from '../../../../hooks/useEventStream'
 import { detectionEventsExportUrl } from '../../../../api/client'
-import { collectLabels, eventKey, filterEvents, type EventFilter } from '../../../../hooks/eventStreamCore'
+import { collectLabels, eventClips, eventKey, filterEvents, type EventFilter } from '../../../../hooks/eventStreamCore'
 import { openMedia } from '../../../../lib/viewerStore'
 import { formatDateTime, t, tCount } from '../../../../lib/i18n'
 import { observeChildTransitions } from '../../lib/animateList'
@@ -16,25 +16,16 @@ const TYPE_FILTERS: { value: EventFilter['type']; label: () => string }[] = [
   { value: 'tamper', label: () => t('events.filter.tamper') },
 ]
 
-function hasClip(event: DetectionEvent): boolean {
-  return event.clipMediaId != null
-}
-
-function clipFileName(event: DetectionEvent): string | null {
-  return event.clipFileName ?? null
-}
-
 /**
- * Open the event's clip in the shared in-dashboard viewer (the overlay the
- * gallery and the timeline use) instead of a raw new tab — the clip plays
- * right here, with download/copy-link in the viewer bar. clipMediaId is the
- * server's numeric media id (a different id space than the gallery's
- * filename ids), so it is stringified and the viewer renders it directly
- * from the /api/media route.
+ * Open one of the event's clips in the shared in-dashboard viewer (the
+ * overlay the gallery and the timeline use) instead of a raw new tab — the
+ * clip plays right here, with download/copy-link in the viewer bar.
+ * clipMediaId is the server's numeric media id (a different id space than
+ * the gallery's filename ids), so it is stringified and the viewer renders
+ * it directly from the /api/media route.
  */
-function openClip(event: DetectionEvent) {
-  if (event.clipMediaId == null) return
-  openMedia(String(event.clipMediaId), { type: 'VIDEO', fileName: clipFileName(event) })
+function openClip(clip: DetectionEventClip) {
+  openMedia(String(clip.clipMediaId), { type: 'VIDEO', fileName: clip.clipFileName })
 }
 
 function eventLabels(event: DetectionEvent): string[] {
@@ -170,6 +161,9 @@ export default function EventLog(props: { readOnly?: () => boolean } = {}) {
                 if (found) cached = found
                 return found ?? cached!
               }
+              // A session that keeps going records several clips; each gets
+              // its own button, numbered only when there is more than one.
+              const clips = createMemo(() => eventClips(event()))
               return (
                 <div class="nx-log-row" classList={{ 'nx-log-row-fault': event().type === 'tamper' }}>
                   <Show when={event().snapshotJpegBase64} fallback={<div class="nx-log-thumb nx-log-thumb-empty" aria-hidden="true" />}>
@@ -183,16 +177,18 @@ export default function EventLog(props: { readOnly?: () => boolean } = {}) {
                     <div class="nx-log-line">
                       <span class={`nx-tag nx-tag-${event().type}`}>{event().type}</span>
                       <span class="nx-log-time nx-mono">{timeLabel(event().timestampMs)}</span>
-                      <Show when={hasClip(event())}>
-                        <button
-                          type="button"
-                          class="nx-log-clip"
-                          onClick={() => openClip(event())}
-                          data-tooltip={clipFileName(event()) ?? t('events.playClipTitle')}
-                        >
-                          {t('events.viewClip')}
-                        </button>
-                      </Show>
+                      <For each={clips()}>
+                        {(clip, index) => (
+                          <button
+                            type="button"
+                            class="nx-log-clip"
+                            onClick={() => openClip(clip)}
+                            data-tooltip={clip.clipFileName || t('events.playClipTitle')}
+                          >
+                            {clips().length > 1 ? t('events.viewClipN', { n: index() + 1 }) : t('events.viewClip')}
+                          </button>
+                        )}
+                      </For>
                     </div>
                     <div class="nx-log-line nx-log-actions">
                       <Show when={event().dispatchedActions.length > 0} fallback={<span>{t('events.noActions')}</span>}>

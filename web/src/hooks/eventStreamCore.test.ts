@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { DetectionEvent } from '../types'
-import { collectLabels, createStreamFallback, eventKey, filterEvents, mergeEvents, parseEventData } from './eventStreamCore'
+import { collectLabels, createStreamFallback, eventClips, eventKey, filterEvents, mergeEvents, parseEventData } from './eventStreamCore'
 
 function event(id: string, timestampMs: number): DetectionEvent {
   return { id, type: 'motion', source: 'test', timestampMs, dispatchedActions: [], zones: [] }
@@ -9,6 +9,31 @@ function event(id: string, timestampMs: number): DetectionEvent {
 function labeledEvent(id: string, timestampMs: number, labels: string[]): DetectionEvent {
   return { ...event(id, timestampMs), labels }
 }
+
+describe('eventClips', () => {
+  it('lists every clip of a session, oldest first', () => {
+    const clips = [
+      { clipMediaId: 11, clipFileName: 'VID_1.mp4' },
+      { clipMediaId: 12, clipFileName: 'VID_2.mp4' },
+    ]
+    expect(eventClips({ ...event('a', 100), clipMediaId: 11, clipFileName: 'VID_1.mp4', clips })).toEqual(clips)
+  })
+
+  it('falls back to the original clip pair on an event from before the list', () => {
+    expect(eventClips({ ...event('a', 100), clipMediaId: 11, clipFileName: 'VID_1.mp4', clips: [] })).toEqual([
+      { clipMediaId: 11, clipFileName: 'VID_1.mp4' },
+    ])
+    expect(eventClips({ ...event('a', 100), clipMediaId: 11, clipFileName: 'VID_1.mp4' })).toEqual([
+      { clipMediaId: 11, clipFileName: 'VID_1.mp4' },
+    ])
+  })
+
+  it('is empty for an event without a clip, or one linked by id only', () => {
+    expect(eventClips(event('a', 100))).toEqual([])
+    expect(eventClips({ ...event('a', 100), clipMediaId: null, clipFileName: null, clips: [] })).toEqual([])
+    expect(eventClips({ ...event('a', 100), clipMediaId: 11 })).toEqual([])
+  })
+})
 
 describe('parseEventData', () => {
   it('parses the bare JSON payload EventSource delivers to onmessage', () => {

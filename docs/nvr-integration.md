@@ -378,11 +378,26 @@ Assistant `binary_sensor` entities via MQTT discovery:
 
 - Discovery configs (retained) are published under
   `<discoveryPrefix>/binary_sensor/lenscast_<deviceId>_{motion,sound,tamper}/config`
-  — one sensor per kind, each with an `off_delay` that auto-resets the ON
-  pulse (30 s motion, 5 s sound, 60 s tamper).
-- Per event, the sensor's state topic receives an `ON` pulse and the event
-  topic `<discoveryPrefix>/lenscast/<deviceId>/event` receives the same JSON
-  payload as the webhook (zones, ML labels, and snapshot included).
+  — one sensor per kind, each with an `off_delay` that auto-resets a missed
+  OFF (30 s motion, 5 s sound, 60 s tamper).
+- Per event, the event topic `<discoveryPrefix>/lenscast/<deviceId>/event`
+  receives the same JSON payload as the webhook (zones, ML labels, and
+  snapshot included), and the sensor's state topic receives its `ON`. Sound
+  and tamper events are one pulse each, which the `off_delay` turns off.
+- A motion event is a *session*, not a pulse: recurring motion — someone
+  walking around in view — is one event and one payload, however many
+  episodes of motion it is made of. The sensor reads `ON` from the moment
+  the session opens, the state is published again every 20 s while it stays
+  open (so the `off_delay` never resets a visit still under way), and an
+  explicit `OFF` ends it when the session closes: a quiet time — the motion
+  event cooldown, 10 s by default — after the last motion. A session that
+  opens while the previous one's sensor has not timed out yet reads as one
+  long event. The state publishes are not retained.
+- Motion clips follow the same shape: one clip per session, running while
+  motion recurs and ending a post-roll after the last of it, cut into
+  segments at three minutes. Every segment of a session is listed on its
+  event (`clips` in the feed's JSON; the CSV export joins them in its
+  `clipFileName` cell).
 - Availability `<discoveryPrefix>/lenscast/<deviceId>/status` is retained
   (`online`), with a retained `offline` last will — so a device that dies
   without a goodbye shows unavailable in HA, and a broker restart replays

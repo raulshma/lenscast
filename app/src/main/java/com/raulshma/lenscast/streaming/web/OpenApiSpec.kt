@@ -1334,10 +1334,16 @@ object OpenApiSpec {
             "dispatchedActions" to arrayOf(stringSchema()),
             "zones" to arrayOf(stringSchema()),
             "labels" to arrayOf(stringSchema("ML/YAMNet class labels")),
-            "clipMediaId" to intSchema("MediaStore id once the bounded recording finalized"),
+            "clipMediaId" to intSchema("MediaStore id once the bounded recording finalized; the first clip on an event with several"),
             "clipFileName" to stringSchema(),
+            "clips" to arrayOf(ref("DetectionEventClipDto")),
             "url" to stringSchema("Dashboard deep link: `#/gallery/<clipMediaId>` or `#/events`"),
             required = listOf("id", "type", "source", "timestampMs", "dispatchedActions", "zones"),
+        ),
+        "DetectionEventClipDto" to schema(
+            "clipMediaId" to intSchema("MediaStore id of the clip"),
+            "clipFileName" to stringSchema(),
+            required = listOf("clipMediaId", "clipFileName"),
         ),
         "DetectionStatsResponseDto" to schema(
             "last24h" to mapOf("type" to "object", "additionalProperties" to intSchema()),

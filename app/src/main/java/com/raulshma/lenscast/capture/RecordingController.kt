@@ -54,20 +54,28 @@ sealed interface RecordingState {
 class RecordingController(
     private val context: Context,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
-) {
+) : ClipRecorder {
 
     private val lock = Any()
 
     private val _state = MutableStateFlow<RecordingState>(RecordingState.Idle)
-    val state: StateFlow<RecordingState> = _state.asStateFlow()
+    override val state: StateFlow<RecordingState> = _state.asStateFlow()
 
-    val isRecording: StateFlow<Boolean> = state
+    override val isRecording: StateFlow<Boolean> = state
         .map { it is RecordingState.Recording }
         .stateIn(scope, SharingStarted.Eagerly, false)
 
     private var scheduledJob: Job? = null
     private var durationJob: Job? = null
     private var repeatJob: Job? = null
+
+    // Set from the moment a START intent leaves until the service confirms
+    // it: inside that window [extendTo] has no armed job to re-aim, so its
+    // deadline waits in [pendingStopAtMs] and the confirmation arms to it
+    // instead of to the config's own duration. Every START launch clears the
+    // pending deadline, so one never lands on a recording it was not aimed at.
+    private var startInFlight = false
+    private var pendingStopAtMs: Long? = null
 
     // Bumped on every user-initiated stop()/start(). The policy compares it
     // under [lock] before arming its repeat, closing the window where a stop
@@ -86,19 +94,52 @@ class RecordingController(
      * and the service is launched once that time arrives. A pending schedule
      * is always superseded.
      */
-    fun start(config: RecordingConfig, startAtMs: Long? = null) {
+    override fun start(config: RecordingConfig, startAtMs: Long?) {
+        val scheduledStartAtMs = (startAtMs ?: config.startTimeMs)
+            ?.takeIf { it > System.currentTimeMillis() }
         synchronized(lock) {
             policyEpoch++
             cancelScheduleLocked()
             // A brand-new start supersedes any pending auto-stop/repeat cycle.
             cancelDurationPolicyLocked()
+            // ...and owns its own duration: no extension survives from before it.
+            pendingStopAtMs = null
+            startInFlight = scheduledStartAtMs == null
         }
-        val effectiveStart = startAtMs ?: config.startTimeMs
-        if (effectiveStart != null && effectiveStart > System.currentTimeMillis()) {
-            schedule(config, effectiveStart)
+        if (scheduledStartAtMs != null) {
+            schedule(config, scheduledStartAtMs)
         } else {
             launchService(startIntent(config), foreground = true)
         }
+    }
+
+    /** Start now — the same start through the concrete class, where an override carries no default. */
+    fun start(config: RecordingConfig) = start(config, null)
+
+    /**
+     * Re-aims the end of a bounded recording to [stopAtMs] — a motion
+     * session's clip runs on while motion recurs, so its end is a deadline
+     * the session keeps moving rather than the duration the start carried.
+     * True when the deadline was taken: a live recording's armed auto-stop is
+     * replaced, and a start still on its way arms to it on confirmation.
+     *
+     * False when nothing can take it: no recording, an unbounded one, or one
+     * whose stop is already on its way. A deadline already passed stops the
+     * recording at once, through the same policy path as a natural end — so
+     * it reads as an auto-stop everywhere, never as a user's stop.
+     */
+    override fun extendTo(stopAtMs: Long): Boolean = synchronized(lock) {
+        val current = _state.value
+        val job = durationJob
+        val config = (current as? RecordingState.Recording)?.config
+        if (job != null && config != null && RecordingDurationPolicy.shouldArm(config)) {
+            job.cancel()
+            armDurationPolicyLocked(config, stopAtMs, policyEpoch)
+            return true
+        }
+        if (!startInFlight) return false
+        pendingStopAtMs = stopAtMs
+        true
     }
 
     /** Stop any live recording and cancel any pending scheduled start. */
@@ -112,6 +153,8 @@ class RecordingController(
             // cause ([RecordingDurationPolicy.StopCause.USER]) no armed step
             // survives, cancelled here rather than at the stop report.
             cancelDurationPolicyLocked()
+            startInFlight = false
+            pendingStopAtMs = null
         }
         // Always send the stop intent, even straight after a cancel: the
         // scheduled job may have already fired (cancel no-ops past its delay
@@ -135,16 +178,24 @@ class RecordingController(
             durationJob?.cancel()
             durationJob = null
             _state.value = RecordingState.Recording(startedAtMs, config)
+            startInFlight = false
+            val pendingStopAtMs = pendingStopAtMs
+            this.pendingStopAtMs = null
             if (RecordingDurationPolicy.shouldArm(config)) {
-                armDurationPolicyLocked(requireNotNull(config), startedAtMs, policyEpoch)
+                armDurationPolicyLocked(
+                    requireNotNull(config),
+                    RecordingDurationPolicy.stopAtMs(config, startedAtMs, pendingStopAtMs),
+                    policyEpoch,
+                )
             }
         }
     }
 
     /**
      * Bounded-recording policy, armed on every service-confirmed start whose
-     * config sets [RecordingConfig.durationSeconds]: auto-stop when the
-     * duration elapses, optionally re-start after [RecordingConfig.repeatIntervalSeconds].
+     * config sets [RecordingConfig.durationSeconds] — and re-armed by
+     * [extendTo] — to auto-stop at [stopAtMs], optionally re-start after
+     * [RecordingConfig.repeatIntervalSeconds].
      * The policy lives here — not in any single caller — so every client
      * (camera screen, capture screen, Web API) gets the same behavior and its
      * lifetime is the controller's, not a screen's. [epoch] is the value of
@@ -153,12 +204,10 @@ class RecordingController(
      * [RecordingDurationPolicy]; this choreography (wait, lock, intents) is
      * all that remains here.
      */
-    private fun armDurationPolicyLocked(config: RecordingConfig, startedAtMs: Long, epoch: Int) {
+    private fun armDurationPolicyLocked(config: RecordingConfig, stopAtMs: Long, epoch: Int) {
         durationJob = scope.launch {
             val self = kotlin.coroutines.coroutineContext[Job]
-            val remainMs = RecordingDurationPolicy.autoStopDelayMs(
-                config, startedAtMs, System.currentTimeMillis()
-            )
+            val remainMs = RecordingDurationPolicy.autoStopDelayMs(stopAtMs, System.currentTimeMillis())
             if (remainMs > 0) delay(remainMs)
             synchronized(lock) {
                 if (!RecordingDurationPolicy.shouldFireAutoStop(
@@ -191,6 +240,9 @@ class RecordingController(
                             )
                             if (fire) {
                                 repeatJob = null
+                                // A fresh start on its way: it owns its duration.
+                                pendingStopAtMs = null
+                                startInFlight = true
                                 launchService(startIntent(config), foreground = true)
                             }
                         }
@@ -281,6 +333,8 @@ class RecordingController(
                 // same fire-time re-check discipline as the #14 grace window).
                 synchronized(lock) {
                     if (scheduledJob === self) {
+                        pendingStopAtMs = null
+                        startInFlight = true
                         launchService(startIntent(scheduled), foreground = true)
                     }
                 }

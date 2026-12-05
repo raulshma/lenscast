@@ -347,6 +347,90 @@ class RecordingControllerTest {
         assertEquals(RecordingState.Idle, controller.state.value)
     }
 
+    // ── extendTo: a motion session's clip ends on a moving deadline ──
+
+    @Test
+    fun `a live clip re-aims its auto-stop to the deadline a motion session moved it to`() {
+        val config = RecordingConfig(durationSeconds = 1, repeatIntervalSeconds = 0)
+        controller.start(config)
+        controller.onServiceStarted(System.currentTimeMillis(), config)
+
+        assertTrue(controller.extendTo(System.currentTimeMillis() + 2 * DURATION_CYCLE_MS))
+
+        // The duration the start carried comes and goes: the clip runs on.
+        advance(DURATION_CYCLE_MS)
+        assertTrue("the superseded deadline fired anyway", serviceIntents(RecordingService.ACTION_STOP).isEmpty())
+
+        // The moved one ends it, the same way: a stop intent, and no optimistic write.
+        advance(DURATION_CYCLE_MS)
+        awaitServiceIntents(RecordingService.ACTION_STOP, 1, "the moved deadline never fired")
+        assertEquals(RecordingState.Recording::class, controller.state.value::class)
+        controller.onServiceStopped()
+        assertEquals(RecordingState.Idle, controller.state.value)
+    }
+
+    @Test
+    fun `a deadline already passed ends the clip at once, as an auto-stop`() {
+        val config = RecordingConfig(durationSeconds = 60, repeatIntervalSeconds = 1)
+        controller.start(config)
+        controller.onServiceStarted(System.currentTimeMillis(), config)
+
+        assertTrue(controller.extendTo(System.currentTimeMillis() - DURATION_CYCLE_MS))
+
+        // Through the policy's own path: its stop intent, and a repeat that
+        // survives the report — a user's stop would have torn the cycle down.
+        awaitServiceIntents(RecordingService.ACTION_STOP, 1, "the passed deadline never stopped the clip")
+        controller.onServiceFinalizing()
+        controller.onServiceStopped()
+        advance(DURATION_CYCLE_MS)
+        awaitServiceIntents(RecordingService.ACTION_START, 2, "the repeat behind the forced end never fired")
+    }
+
+    @Test
+    fun `a deadline that lands before the service confirms waits for the recording it was aimed at`() {
+        val config = RecordingConfig(durationSeconds = 1, repeatIntervalSeconds = 0)
+        controller.start(config)
+
+        assertTrue(controller.extendTo(System.currentTimeMillis() + 2 * DURATION_CYCLE_MS))
+
+        controller.onServiceStarted(System.currentTimeMillis(), config)
+        advance(DURATION_CYCLE_MS)
+        assertTrue("the start's own duration fired instead", serviceIntents(RecordingService.ACTION_STOP).isEmpty())
+        advance(DURATION_CYCLE_MS)
+        awaitServiceIntents(RecordingService.ACTION_STOP, 1, "the deadline that waited never fired")
+    }
+
+    @Test
+    fun `a new start owns its own duration - no extension survives from the start it superseded`() {
+        val config = RecordingConfig(durationSeconds = 1, repeatIntervalSeconds = 0)
+        controller.start(config)
+        assertTrue(controller.extendTo(System.currentTimeMillis() + 60_000L))
+
+        controller.start(config)
+        controller.onServiceStarted(System.currentTimeMillis(), config)
+
+        advance(DURATION_CYCLE_MS)
+        awaitServiceIntents(RecordingService.ACTION_STOP, 1, "the new start's own 1 s duration never fired")
+    }
+
+    @Test
+    fun `nothing to re-aim refuses the deadline - no recording, an unbounded one, a stop on its way`() {
+        assertFalse(controller.extendTo(System.currentTimeMillis() + DURATION_CYCLE_MS))
+
+        val unlimited = RecordingConfig(durationSeconds = 0)
+        controller.start(unlimited)
+        controller.onServiceStarted(System.currentTimeMillis(), unlimited)
+        assertFalse(controller.extendTo(System.currentTimeMillis() + DURATION_CYCLE_MS))
+
+        val bounded = RecordingConfig(durationSeconds = 1, repeatIntervalSeconds = 0)
+        controller.start(bounded)
+        controller.onServiceStarted(System.currentTimeMillis(), bounded)
+        advance(DURATION_CYCLE_MS)
+        awaitServiceIntents(RecordingService.ACTION_STOP, 1, "the auto-stop never fired")
+        assertFalse("the stop is already on its way", controller.extendTo(System.currentTimeMillis() + DURATION_CYCLE_MS))
+        assertEquals(1, serviceIntents(RecordingService.ACTION_STOP).size)
+    }
+
     @Test
     fun `the auto-stop re-arms the repeat after its own stop report and re-starts the same config once Idle`() {
         val config = RecordingConfig(durationSeconds = 1, repeatIntervalSeconds = 1)

@@ -250,6 +250,13 @@ data class StreamClientsInfo(
     val rtspClients: List<RtspClient> = emptyList(),
 )
 
+/** One clip of a [RemoteDetectionEvent]: a segment of a motion session's recording. */
+@JsonClass(generateAdapter = true)
+data class RemoteDetectionEventClip(
+    val clipMediaId: Long,
+    val clipFileName: String,
+)
+
 /**
  * One detection event on GET /api/detection/events (and the SSE event feed).
  * `Remote`-prefixed: the plain TS name is the capture package's own
@@ -269,10 +276,12 @@ data class RemoteDetectionEvent(
     val zones: List<String> = emptyList(),
     /** ML class labels (person, dog, car...) attached by the object-detection gate. */
     val labels: List<String> = emptyList(),
-    /** MediaStore numeric id of the motion clip once its bounded recording finalized; absent until (or unless) linked. */
+    /** MediaStore numeric id of the motion clip once its bounded recording finalized; absent until (or unless) linked. The first clip, on an event with several. */
     val clipMediaId: Long? = null,
     /** File name of the motion clip, linked together with [clipMediaId]. */
     val clipFileName: String? = null,
+    /** Every clip of the event, oldest first; absent on devices that predate the list. */
+    val clips: List<RemoteDetectionEventClip> = emptyList(),
     /** The dashboard deep link for the event: `#/gallery/<clipMediaId>` once linked, else `#/events`. */
     val url: String? = null,
 )

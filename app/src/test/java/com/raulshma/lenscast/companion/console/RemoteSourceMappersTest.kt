@@ -3,7 +3,9 @@ package com.raulshma.lenscast.companion.console
 import com.raulshma.lenscast.capture.model.CaptureType
 import com.raulshma.lenscast.companion.client.dto.GalleryItem
 import com.raulshma.lenscast.companion.client.dto.RemoteDetectionEvent
+import com.raulshma.lenscast.companion.client.dto.RemoteDetectionEventClip
 import com.raulshma.lenscast.capture.DetectionEvent
+import com.raulshma.lenscast.capture.DetectionEventClip
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -90,6 +92,10 @@ class RemoteSourceMappersTest {
             labels = listOf("person"),
             clipMediaId = 918_273L,
             clipFileName = "clip-0042.mp4",
+            clips = listOf(
+                RemoteDetectionEventClip(918_273L, "clip-0042.mp4"),
+                RemoteDetectionEventClip(918_274L, "clip-0043.mp4"),
+            ),
             url = "#/gallery/918273",
         )
         val mapped = remote.toDetectionEvent()
@@ -104,6 +110,10 @@ class RemoteSourceMappersTest {
         assertEquals(listOf("person"), mapped.labels)
         assertEquals(918_273L, mapped.clipMediaId)
         assertEquals("clip-0042.mp4", mapped.clipFileName)
+        assertEquals(
+            listOf(DetectionEventClip(918_273L, "clip-0042.mp4"), DetectionEventClip(918_274L, "clip-0043.mp4")),
+            mapped.clips,
+        )
     }
 
     @Test
@@ -118,6 +128,7 @@ class RemoteSourceMappersTest {
         assertNull(mapped.snapshotJpegBase64)
         assertNull(mapped.clipMediaId)
         assertNull(mapped.clipFileName)
+        assertEquals(emptyList<DetectionEventClip>(), mapped.clips)
         assertEquals(emptyList<String>(), mapped.dispatchedActions)
         assertEquals(emptyList<String>(), mapped.zones)
         assertEquals(emptyList<String>(), mapped.labels)

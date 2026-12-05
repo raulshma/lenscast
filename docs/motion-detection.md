@@ -20,6 +20,21 @@ motion lasts, the gate looks again at most once per cooldown, and an allowed
 class seen then alerts. A missing model or a failed classification never
 holds an alert back.
 
+An alert opens a **motion session**, and the session — not the episode — is
+the event everything downstream sees. The episodes that follow inside it are
+its own motion: someone walking around in view is one event, one webhook,
+one notification, and one clip that runs on with every episode of theirs,
+where before it was an alert and a clip per cooldown window. The session
+closes once the **event cooldown** has run out without motion, and the next
+motion after that opens a new one. With the gate on, the session trusts only
+the gate's verdicts: an episode arriving inside it is held without a look
+and keeps the clip running, but does not move the session's deadline. So a
+session ends a cooldown after the last motion the gate passed — a tree
+swaying after someone has walked through is not an hour-long event — and
+when that deadline comes due on motion the gate never ruled on, the scene
+gets one look: a pass keeps the session, a miss ends it, and a second
+person arriving while the tree sways is still seen.
+
 ### What the detector sees
 
 Every 100 ms, whatever the stream's frame rate, the newest analysis frame
@@ -58,8 +73,8 @@ and nothing is reported from that sample.
 A sample is a **hit** when the changed cells inside the enabled zones reach
 the sensitivity's **minimum area**; with no zone drawn, the whole grid
 counts. Hits become episodes: 2 hits in 3 samples open one, and 3 quiet
-samples in a row close it. **One motion event fires per episode**, as it
-opens, carrying:
+samples in a row close it. **An episode is reported once, as it opens**,
+carrying:
 
 - `value` — the episode's **peak**: how far the most-changed cell stood from
   the slow background, in luma units (0–255), in the sample that opened it;
@@ -67,15 +82,18 @@ opens, carrying:
   the order they are listed; when the change is spread thinner than that,
   the one zone holding the most.
 
-The event then belongs to the Detection Coordinator, which applies the arm
-schedule, the per-event cooldown, and the ML gate before anything is
-alerted or recorded. The cooldown is claimed as an episode arrives: one
-inside the gap is dropped and does not extend it; one outside it starts the
-next gap even if the ML gate then drops it. An alert that comes from a
-re-check starts the gap over from itself. Episodes arrive close together
+The episode then belongs to the Detection Coordinator, which applies the arm
+schedule, the motion session, the cooldown, and the ML gate before anything
+is alerted or recorded. Inside an open session an episode only holds the
+session and runs its clip on. With no session open, the cooldown is claimed
+as the episode arrives: one inside the gap since the last event is dropped
+and does not extend it; one outside it starts the next gap even if the ML
+gate then drops it. A re-check that lets a dropped episode through opens a
+session and starts the gap over from itself. Episodes arrive close together
 when the cooldown is short; if one is admitted while the gate is still
-looking at the last, it takes that look over rather than passing unlooked-at
-— one alert, labelled by the frame, not a second one shipped blind.
+looking at the last, it takes that look over rather than passing
+unlooked-at — one alert, labelled by the frame, not a second one shipped
+blind.
 
 ## What the settings do
 
@@ -84,9 +102,10 @@ looking at the last, it takes that look over rather than passing unlooked-at
 | Motion detection | Arms the detector. Switching it on re-seeds the backgrounds, so the first sample after is a baseline and cannot fire. Changing the sensitivity or the zones while it is on disturbs nothing. |
 | Sensitivity | The minimum area a hit needs — see the ladder below. Higher means smaller changes count. |
 | Detection zones | Only changed cells inside the enabled zones count toward the minimum area, and only they are named. |
-| Event cooldown | The minimum gap between two episodes let past the coordinator — claimed as each episode arrives, gate or no gate. |
+| Event cooldown | The **quiet time** that ends a motion session: the session closes when this long has passed without motion, and the motion after it is a new event. It is also the least gap between two events. |
+| Post-roll | How long a motion clip runs on after the last motion — within a session, the clip follows every episode and ends this long after the final one (5 s at the shortest; a clip that would pass 3 minutes is cut into segments). |
 | Arm schedule | Outside the armed window the coordinator dispatches no motion event. |
-| ML object detection | An episode alerts only if one of two frames, about a second apart, shows an allowed class. A dropped episode is looked at again once per cooldown while its motion lasts. A missing model or a failed classification never suppresses an alert. |
+| ML object detection | An episode alerts only if one of two frames, about a second apart, shows an allowed class. A dropped episode is looked at again once per cooldown while its motion lasts. A missing model or a failed classification never suppresses an alert. Inside an open session a pass holds it and a drop closes it, and at the session's quiet time the scene gets one look. |
 
 Sensitivity is stored as a percentage and mapped to a number of changed
 cells, in a straight line through three points:
@@ -116,8 +135,9 @@ defaults — but two of them feed a different decision now:
   episode's peak. An automation that compares it against a number needs the
   new scale — see [NVR integration](nvr-integration.md).
 
-A moving object is also one event per episode now, where it used to be one
-per cooldown window.
+A moving object is one event per visit now: the episodes a visit is made of
+belong to one motion session, where it used to be an event per cooldown
+window.
 
 ## Watching the gate on the phone
 
@@ -312,7 +332,9 @@ sidecars say so in `note`:
 - **A person who stands still is reported again when they move.**
   `walker-pauses` is two episodes: the first runs until 7.7 s although the
   person has stood still since 2.3 s, and the second opens when they walk
-  on. Grouping one visit into one event is not something this stage does.
+  on. Grouping one visit into one event is not something this stage does —
+  the motion session in the coordinator does it, provided the two episodes
+  fall inside one quiet time (default 10 s), which these do not.
 
 The ML gate is what stands between the first two and an alert: with the
 gate on, a lamp and a nudge show no allowed class, are looked at twice, and

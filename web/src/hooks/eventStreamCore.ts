@@ -1,4 +1,4 @@
-import type { DetectionEvent, DetectionEventType } from '../types'
+import type { DetectionEvent, DetectionEventClip, DetectionEventType } from '../types'
 
 // Pure parsing/scheduling core for the detection-event SSE stream — the
 // pollLadder pattern: no EventSource, timers, or Solid here, only injected
@@ -28,6 +28,19 @@ export function parseEventData(text: string): DetectionEvent | null {
   } catch {
     return null
   }
+}
+
+/**
+ * Every clip of the event, in order. Devices older than the `clips` list
+ * (and events recorded before it) carry only the first clip in the legacy
+ * pair, which stands in for the list there.
+ */
+export function eventClips(event: DetectionEvent): DetectionEventClip[] {
+  if (event.clips && event.clips.length > 0) return event.clips
+  const legacyId = event.clipMediaId
+  const legacyName = event.clipFileName
+  if (typeof legacyId !== 'number' || !legacyName) return []
+  return [{ clipMediaId: legacyId, clipFileName: legacyName }]
 }
 
 /** Stable identity for dedupe: the server id when present, else the timestamp. */

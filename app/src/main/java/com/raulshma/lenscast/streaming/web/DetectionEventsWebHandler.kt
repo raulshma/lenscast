@@ -8,6 +8,7 @@ import com.raulshma.lenscast.capture.model.DetectionEventDeepLink
 import com.raulshma.lenscast.core.AppJson
 import com.raulshma.lenscast.core.EventKind
 import com.raulshma.lenscast.streaming.model.DailyCountDto
+import com.raulshma.lenscast.streaming.model.DetectionEventClipDto
 import com.raulshma.lenscast.streaming.model.DetectionEventDto
 import com.raulshma.lenscast.streaming.model.DetectionEventsResponseDto
 import com.raulshma.lenscast.streaming.model.DetectionStatsResponseDto
@@ -161,7 +162,8 @@ class DetectionEventsWebHandler(
                 event.zones.joinToString("; "),
                 event.labels.joinToString("; "),
                 event.dispatchedActions.joinToString("; "),
-                event.clipFileName ?: "",
+                // Every clip of the event, its first on a single-clip one.
+                event.clips.joinToString("; ") { it.clipFileName },
             ).joinToString(",") { DetectionEventCsv.escape(it) }
         }
         return if (rows.isEmpty()) header else "$header\r\n$rows"
@@ -178,6 +180,7 @@ class DetectionEventsWebHandler(
         labels = event.labels,
         clipMediaId = event.clipMediaId,
         clipFileName = event.clipFileName,
+        clips = event.everyClip().map { DetectionEventClipDto(it.clipMediaId, it.clipFileName) },
         url = DetectionEventDeepLink.forClip(event.clipMediaId),
     )
 }

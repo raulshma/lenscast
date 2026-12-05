@@ -246,4 +246,42 @@ class MotionGateTrackerTest {
         assertTrue(late.byRecheck)
         assertEquals(MotionGateTracker.Step.None, gate.onRecheckDue(recheck, motionUnderWay = true))
     }
+
+    // ── an open session's check: one look at the quiet deadline ──
+
+    @Test
+    fun `a session's check takes one look, and its pass counts as a re-check's`() {
+        val check = MotionGateTracker.Episode(7.0, listOf("Porch"))
+
+        val step = gate.onCheck(check)
+
+        assertTrue("the check books a look, got $step", step is MotionGateTracker.Step.Classify)
+        val passed = passed(gate.onFrame((step as MotionGateTracker.Step.Classify).token, hit("person")))
+        assertTrue(passed.byRecheck)
+        assertEquals(listOf("person"), passed.labels)
+        assertEquals(7.0, passed.episode.delta, 0.0)
+    }
+
+    @Test
+    fun `a check that misses twice is suppressed, and arms the next look like any other`() {
+        val token = (gate.onCheck(episode) as MotionGateTracker.Step.Classify).token
+        assertEquals(MotionGateTracker.Step.SubmitLater(token), gate.onFrame(token, miss))
+        secondFrameDue(token)
+
+        val step = gate.onFrame(token, miss)
+
+        assertTrue("a check that misses twice suppresses, got $step", step is MotionGateTracker.Step.Suppressed)
+        val recheck = (step as MotionGateTracker.Step.Suppressed).token
+        assertEquals(MotionGateTracker.Step.Classify(recheck), gate.onRecheckDue(recheck, motionUnderWay = true))
+    }
+
+    @Test
+    fun `a check beside a look under way starts nothing - that look answers for the scene`() {
+        val look = admitted()
+
+        assertEquals(MotionGateTracker.Step.None, gate.onCheck(MotionGateTracker.Episode(7.0, emptyList())))
+
+        val passed = passed(gate.onFrame(look.token, hit("person")))
+        assertFalse(passed.byRecheck)
+    }
 }

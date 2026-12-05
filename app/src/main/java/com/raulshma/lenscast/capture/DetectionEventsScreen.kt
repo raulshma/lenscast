@@ -252,9 +252,16 @@ private fun DetectionEventRow(event: DetectionEvent) {
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                event.clipFileName?.let { clip ->
+                // One line per clip: a session that kept going recorded several.
+                val clips = event.everyClip()
+                clips.forEachIndexed { index, clip ->
+                    val label = if (clips.size > 1) {
+                        stringResource(R.string.detection_clip_n, index + 1, clip.clipFileName)
+                    } else {
+                        stringResource(R.string.detection_clip, clip.clipFileName)
+                    }
                     Text(
-                        text = stringResource(R.string.detection_clip, clip),
+                        text = label,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary,
                         maxLines = 1,

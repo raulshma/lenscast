@@ -894,6 +894,17 @@ data class RtspClientDto(
 
 // ── Detection Event DTOs ──
 
+/**
+ * One clip of an event. A motion session's clip follows the motion in
+ * segments, and each is listed on the event by the same two fields the event
+ * itself carried when it could have only one.
+ */
+@JsonClass(generateAdapter = true)
+data class DetectionEventClipDto(
+    val clipMediaId: Long,
+    val clipFileName: String,
+)
+
 @JsonClass(generateAdapter = true)
 data class DetectionEventDto(
     val id: String,
@@ -906,10 +917,17 @@ data class DetectionEventDto(
     val zones: List<String> = emptyList(),
     /** ML class labels (person, dog, car...) attached by the object-detection gate; empty when the gate is off. */
     val labels: List<String> = emptyList(),
-    /** MediaStore numeric id of the motion clip once its bounded recording finalized; null until (or unless) linked. */
+    /** MediaStore numeric id of the motion clip once its bounded recording finalized; null until (or unless) linked. The first clip, on an event with several. */
     val clipMediaId: Long? = null,
     /** File name of the motion clip, linked together with [clipMediaId]. */
     val clipFileName: String? = null,
+    /**
+     * Every clip of the event, oldest first: a motion session that ran longer
+     * than one segment lists them all. Empty until they finalize, and on
+     * devices that predate the list — [clipMediaId] and [clipFileName] name
+     * the one clip such an event can have.
+     */
+    val clips: List<DetectionEventClipDto> = emptyList(),
     /**
      * The dashboard deep link for the event: `#/gallery/<clipMediaId>` once a
      * clip is linked, else `#/events` — the value push notifications and the

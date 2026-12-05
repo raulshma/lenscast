@@ -1,8 +1,8 @@
 import { createSignal, For, Show } from 'solid-js'
-import type { DetectionEvent, DetectionEventType } from '../types'
+import type { DetectionEvent, DetectionEventClip, DetectionEventType } from '../types'
 import { useEventStream } from '../hooks/useEventStream'
 import { detectionEventsExportUrl } from '../api/client'
-import { collectLabels, filterEvents, type EventFilter } from '../hooks/eventStreamCore'
+import { collectLabels, eventClips, filterEvents, type EventFilter } from '../hooks/eventStreamCore'
 import { openMedia } from '../lib/viewerStore'
 import SettingsCard from './SettingsCard'
 import { formatDateTime, t, tCount } from '../lib/i18n'
@@ -14,25 +14,16 @@ const TYPE_FILTERS: { value: EventFilter['type']; label: () => string }[] = [
   { value: 'tamper', label: () => t('events.filter.tamper') },
 ]
 
-function hasClip(event: DetectionEvent): boolean {
-  return event.clipMediaId != null
-}
-
-function clipFileName(event: DetectionEvent): string | null {
-  return event.clipFileName ?? null
-}
-
 /**
- * Open the event's clip in the shared in-dashboard viewer (the overlay the
- * gallery and the timeline use) instead of a raw new tab — the clip plays
- * right here, with download/copy-link in the viewer bar. clipMediaId is the
- * server's numeric media id (a different id space than the gallery's
- * filename ids), so it is stringified and the viewer renders it directly
- * from the /api/media route.
+ * Open one of the event's clips in the shared in-dashboard viewer (the
+ * overlay the gallery and the timeline use) instead of a raw new tab — the
+ * clip plays right here, with download/copy-link in the viewer bar.
+ * clipMediaId is the server's numeric media id (a different id space than
+ * the gallery's filename ids), so it is stringified and the viewer renders
+ * it directly from the /api/media route.
  */
-function openClip(event: DetectionEvent) {
-  if (event.clipMediaId == null) return
-  openMedia(String(event.clipMediaId), { type: 'VIDEO', fileName: clipFileName(event) })
+function openClip(clip: DetectionEventClip) {
+  openMedia(String(clip.clipMediaId), { type: 'VIDEO', fileName: clip.clipFileName })
 }
 
 function eventLabels(event: DetectionEvent): string[] {
@@ -215,19 +206,23 @@ export default function EventFeed(props: { readOnly?: () => boolean } = {}) {
                   <Show when={event.dispatchedActions.length > 0} fallback={<span class="event-feed-actions">{t('events.noActions')}</span>}>
                     <span class="event-feed-actions">{event.dispatchedActions.map(actionLabel).join(' · ')}</span>
                   </Show>
-                  <Show when={hasClip(event)}>
-                    <button
-                      type="button"
-                      class="event-clip-btn"
-                      onClick={() => openClip(event)}
-                      title={clipFileName(event) ?? t('events.playClipTitle')}
-                    >
-                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <polygon points="5 3 19 12 5 21 5 3" />
-                      </svg>
-                      <span>{t('events.viewClip')}</span>
-                    </button>
-                  </Show>
+                  <For each={eventClips(event)}>
+                    {(clip, index) => (
+                      <button
+                        type="button"
+                        class="event-clip-btn"
+                        onClick={() => openClip(clip)}
+                        title={clip.clipFileName || t('events.playClipTitle')}
+                      >
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                          <polygon points="5 3 19 12 5 21 5 3" />
+                        </svg>
+                        <span>
+                          {eventClips(event).length > 1 ? t('events.viewClipN', { n: index() + 1 }) : t('events.viewClip')}
+                        </span>
+                      </button>
+                    )}
+                  </For>
                 </div>
                 <Show when={event.zones.length > 0 || eventLabels(event).length > 0}>
                   <div class="event-feed-line">

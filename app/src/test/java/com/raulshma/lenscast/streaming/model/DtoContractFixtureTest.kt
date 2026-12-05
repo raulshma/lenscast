@@ -368,6 +368,10 @@ class DtoContractFixtureTest {
                     labels = listOf("person"),
                     clipMediaId = 123_456L,
                     clipFileName = "VID_20260908_10153100.mp4",
+                    clips = listOf(
+                        DetectionEventClipDto(123_456L, "VID_20260908_10153100.mp4"),
+                        DetectionEventClipDto(123_457L, "VID_20260908_10153800.mp4"),
+                    ),
                     url = DetectionEventDeepLink.forClip(123_456L),
                 ),
             ),

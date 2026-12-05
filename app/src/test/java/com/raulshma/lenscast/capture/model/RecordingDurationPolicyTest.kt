@@ -36,10 +36,24 @@ class RecordingDurationPolicyTest {
     fun `the auto-stop delay is the duration minus the elapsed time`() {
         val cfg = config(durationSeconds = 60)
         val startedAt = 1_000_000L
+        val stopAt = RecordingDurationPolicy.autoStopAtMs(cfg, startedAt)
+        assertEquals(startedAt + 60_000L, stopAt)
 
-        assertEquals(60_000L, RecordingDurationPolicy.autoStopDelayMs(cfg, startedAt, startedAt))
-        assertEquals(10_000L, RecordingDurationPolicy.autoStopDelayMs(cfg, startedAt, startedAt + 50_000))
-        assertEquals(-5_000L, RecordingDurationPolicy.autoStopDelayMs(cfg, startedAt, startedAt + 65_000))
+        assertEquals(60_000L, RecordingDurationPolicy.autoStopDelayMs(stopAt, startedAt))
+        assertEquals(10_000L, RecordingDurationPolicy.autoStopDelayMs(stopAt, startedAt + 50_000))
+        assertEquals(-5_000L, RecordingDurationPolicy.autoStopDelayMs(stopAt, startedAt + 65_000))
+    }
+
+    @Test
+    fun `a deadline a confirmed start arms to is the duration's, unless an extension got in first`() {
+        val cfg = config(durationSeconds = 60)
+        val startedAt = 1_000_000L
+
+        assertEquals(startedAt + 60_000L, RecordingDurationPolicy.stopAtMs(cfg, startedAt, pendingStopAtMs = null))
+        // A motion session extended the clip while the service was still
+        // starting: that deadline stands, short or long.
+        assertEquals(startedAt + 95_000L, RecordingDurationPolicy.stopAtMs(cfg, startedAt, pendingStopAtMs = startedAt + 95_000L))
+        assertEquals(startedAt + 20_000L, RecordingDurationPolicy.stopAtMs(cfg, startedAt, pendingStopAtMs = startedAt + 20_000L))
     }
 
     // ── Race 1: a user stop during the armed countdown ──

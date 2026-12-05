@@ -63,4 +63,37 @@ class DetectionEventClipLinkTest {
         assertEquals(77L, linked.clipMediaId)
         assertEquals("VID_20260908_10153100.mp4", linked.clipFileName)
     }
+
+    @Test
+    fun `every clip of a session is listed once, and the first fills the two original fields`() {
+        val event = DetectionEvent(id = "e1", type = "motion", source = "lenscast", timestampMs = 1_000L)
+        val first = DetectionEventClip(77L, "VID_1.mp4")
+        val second = DetectionEventClip(78L, "VID_2.mp4")
+
+        val linked = event.withClip(first).withClip(second)
+
+        assertEquals(listOf(first, second), linked.clips)
+        assertEquals(listOf(first, second), linked.everyClip())
+        assertEquals(77L, linked.clipMediaId)
+        assertEquals("VID_1.mp4", linked.clipFileName)
+        // The same clip linked twice (a watcher that ran again) adds nothing.
+        assertEquals(linked, linked.withClip(second))
+    }
+
+    @Test
+    fun `an event recorded before the clip list still reads as its one clip`() {
+        val legacy = DetectionEvent(
+            id = "e2",
+            type = "motion",
+            source = "lenscast",
+            timestampMs = 1_000L,
+            clipMediaId = 9L,
+            clipFileName = "VID_9.mp4",
+        )
+        assertEquals(emptyList<DetectionEventClip>(), legacy.clips)
+        assertEquals(listOf(DetectionEventClip(9L, "VID_9.mp4")), legacy.everyClip())
+
+        val unlinked = DetectionEvent(id = "e3", type = "sound", source = "lenscast", timestampMs = 1_000L)
+        assertEquals(emptyList<DetectionEventClip>(), unlinked.everyClip())
+    }
 }

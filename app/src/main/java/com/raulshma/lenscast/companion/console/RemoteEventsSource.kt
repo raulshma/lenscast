@@ -1,6 +1,7 @@
 package com.raulshma.lenscast.companion.console
 
 import com.raulshma.lenscast.capture.DetectionEvent
+import com.raulshma.lenscast.capture.DetectionEventClip
 import com.raulshma.lenscast.capture.EventsSource
 import com.raulshma.lenscast.companion.client.LenscastApiClient
 import com.raulshma.lenscast.companion.client.dto.RemoteDetectionEvent
@@ -135,6 +136,7 @@ internal fun RemoteDetectionEvent.toDetectionEvent(): DetectionEvent = Detection
     labels = labels,
     clipMediaId = clipMediaId,
     clipFileName = clipFileName,
+    clips = clips.map { DetectionEventClip(it.clipMediaId, it.clipFileName) },
 )
 
 /**

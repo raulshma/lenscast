@@ -46,9 +46,10 @@ module (ViewModels, Web API Settings Handler) only *writes* settings to the
 store; nobody else applies persisted settings. Direct runtime calls that are
 *not* settings changes (session begin/end via the Streaming Session, mic
 arbitration in RecordingService, camera rebinding) are allowed to bypass it.
-One persisted value is deliberately not pushed at all: the motion cooldown is
-consumed per event, so the Detection Coordinator reads it off the store when
-a motion episode arrives — there is no runtime copy to keep in step.
+Two persisted values are deliberately not pushed at all: the motion cooldown
+and the motion post-roll are consumed per step (a motion session's quiet time
+and its clip's run-on), so the Detection Coordinator reads them off the store
+at every step — there is no runtime copy to keep in step.
 The torch convergence's persistence rides a narrowed torch-fact seam
 (`setTorchFactPersister`, wired at start): the CameraService hands over only
 the converged `Boolean` LED fact and the Applier folds it into the store's
@@ -152,7 +153,21 @@ controller's `onService*` methods, and the controller owns intent construction
 and delay-until scheduling. `RecordingConfig`'s companion owns the
 capture-screen bounds (`MAX_DURATION_SECONDS` / `MAX_REPEAT_SECONDS`) and the
 pure `scheduledStartFor` wall-clock rollover (today, else tomorrow) the
-capture screen schedules through.
+capture screen schedules through. `extendTo(stopAtMs)` is a motion session's
+moving deadline: a live bounded recording's armed auto-stop is re-aimed to
+it, a start still on its way takes it as the deadline its confirmation arms
+to (`pendingStopAtMs`), and a deadline already passed stops the recording
+through the same policy path as a natural end — it reads as an auto-stop
+everywhere, so the continuous loop does not mistake it for a user's stop.
+
+### ClipRecorder
+**`capture/ClipRecorder.kt`** — the slice of the Recording Controller that
+runs a bounded clip: its `state` flow, a `start`, and `extendTo`, the re-aim
+of a running clip's end to a moving deadline. `RecordingController` is the
+one implementation; the Detection Coordinator is typed against this so its
+motion-session tests drive a fake instead of a service, and so nothing in
+the session choreography can reach a stop, a schedule, or a repeat — a
+session only ever starts a clip and moves its end.
 
 ### Recording Service
 **`capture/RecordingService.kt`** — the foreground service holding the live
@@ -185,7 +200,9 @@ copy of the schedule (which let an armed job fire after "clear") is gone.
 ### Recording Duration Policy
 **`capture/model/RecordingDurationPolicy.kt`** — the pure decision core of
 the bounded-recording cycle: whether a config arms the policy at all
-(`shouldArm`), the auto-stop timing and its post-delay fire gate, the
+(`shouldArm`), the auto-stop timing and its post-delay fire gate (composed
+off one stop deadline, `stopAtMs`: the config's own duration, unless an
+extension arrived while the start was still on its way), the
 repeat re-arm verdict after an auto-stop, the repeat fire triple-check
 (superseded job / bumped epoch / not-Idle never restarts over a live
 recording), and `doesRepeatSurviveStop(cause)` — a stop report survives the
@@ -223,18 +240,24 @@ during the wait wins.
 ### Detection Coordinator
 **`capture/DetectionCoordinator.kt`** — the single owner of the
 detection-event choreography: arm-schedule verdict, then dispatch — the
-bounded motion recording (started only from Idle) or the legacy auto-photo,
+motion session's clip (started only from Idle) or the legacy auto-photo,
 the webhook/MQTT/Web-Push/UnifiedPush/local-notification fan-out, the auto-siren/auto-torch
 deterrence behind its cooldown, and the persisted event-log entry, all
 reading one event-moment stamp and id so every sink reports the same
 identity. Sound events ride the same choreography behind their own persisted
 cooldown, with an opt-in bounded recording (`soundRecordingEnabled`, riding
-the motion post-roll duration). The gap between two motion alerts is claimed
-here, not in the detector: the detector reports episode starts only (see
-Motion Detection), and `onMotion` claims the persisted cooldown before
-anything else — an episode arriving inside it is dropped, one that passes
-has spent the gap whether or not the gate takes it, and a dropped episode
-never extends the quiet. Motion events additionally pass through the ML
+the motion post-roll duration). Motion is not an event per episode, though:
+the detector reports episode starts only (see Motion Detection), and
+`onMotion` runs them through a *motion session* — the span in which
+recurring motion is one event, alerted once and closed after the quiet time
+(`motionCooldownSeconds`) has run out without motion. The decisions are
+`MotionSessionTracker`'s (see Motion Session Tracker). With no session open,
+an episode is an event only if the quiet time since the last one has passed:
+one arriving inside it is dropped and never starts the clock over, and one
+that is admitted spends the gap whether or not the gate takes it. With a
+session open, every episode is that event's own motion — it holds the
+session and runs its clip on, with no second alert and no second log entry.
+Motion events additionally pass through the ML
 object-detection gate when `mlDetectionEnabled` is on and the arm schedule is
 armed. The decisions are `MotionGateTracker`'s (see Motion Gate Tracker);
 the coordinator runs the ladder around them: a frame is classified off-path
@@ -249,12 +272,51 @@ re-check asks whether the motion is still under way (`motionEpisodeActive`,
 the streaming manager's detector by default) before it spends an inference.
 The gate is re-read at every step: switched off, or the schedule disarmed,
 while it holds an episode — mid-look, or as a suppressed scene awaiting its
-re-check — the episode passes ungated. A pass that is a re-check's starts
-the cooldown over, like any other alert. Surviving events carry the class labels into every sink and
-the Recording Controller for the bounded recording they started, linking the
-finalized clip (`clipMediaId`/`clipFileName`) back into the persisted event;
-while the continuous loop holds the recorder the clip start is skipped and
-the link fields stay null. The fan-out itself is a `DetectionSink` list
+re-check — the episode passes ungated.
+
+An open session bends the gate's verdicts to it. A pass holds it — there is
+no second alert — and a suppression closes it: the scene the gate has now
+twice called nuisance ends the session there, with the gate's re-check armed
+as always and free to open a new session on a later pass. With the gate on
+only a pass is trusted: an episode arriving inside the session is unverified
+motion, and it moves the clip but not the close deadline. At that deadline
+the scene gets its one look (`MotionGateTracker.onCheck`, down the same
+ladder — one inference a second, two frames to a miss). A pass holds the
+session a whole new quiet time; a miss closes it, and the next gap counts
+from that close. The admission stamp moves with the look, so the close never
+invites a second look at one scene, and a gate with no look to give — one
+already under way there — holds the session until that verdict lands. So
+the gate is consulted at most once per quiet time while motion goes on, and
+a person arriving during lasting nuisance motion is still an alert.
+
+An episode is reported once and may then run for minutes: while it is still
+being sampled (`motionEpisodeActive`) a once-a-second heartbeat holds the
+session and its clip as motion going on, and the first tick that finds the
+episode over — or the session closed — stops it, so a brief episode costs
+one tick and a quiet scene none. A session ends when its precondition
+leaves: motion detection switched off closes it at once (a settings
+collector — the detector stops with the setting, so no episode will come in
+to end it), the arm schedule ending closes it at its next timer
+(`sessionEndedMeanwhile`), and a stopping camera at the deadline, when the
+frames stop coming. Each close publishes MQTT OFF; only a forced one ends
+the clip, the rest let it run out the post-roll it has. The session's
+timers — the close deadline, the sensor state's refresh, the heartbeat — go
+through a scheduler seam of their own (`sessionScheduler`, a delayed launch
+on the dispatch scope by default), each stamped with a generation: one that
+fires after the session it was booked for has moved on does nothing.
+
+The clip follows the motion, not the event: it starts when the session
+opens (only from Idle, and only while motion recording is on and armed),
+runs while motion recurs within the post-roll (`motionPostRollSeconds`), and
+is cut into segments of three minutes that roll over while motion goes on. A
+start the recorder never confirms — the continuous loop or a user's
+recording holds it — leaves the event without a clip, and the next episode
+asks again; while the loop holds the recorder the link fields stay null.
+Each finalized segment is linked (`clipMediaId`/`clipFileName`) back into
+every event it belongs to, and the event carries them all as `clips` — one
+line per segment in the feed, the first still in the two old fields for a
+consumer that reads one. Surviving events carry the class labels into every
+sink. The fan-out itself is a `DetectionSink` list
 (see Detection Sinks) dispatched in order after the recording/photo half —
 a new sink is a list entry in the constructor default, not an edit to the
 dispatch — and the claimed actions ride the log as the
@@ -265,7 +327,9 @@ side is seamed the same way: the coordinator holds `ObjectClassifier` /
 defaults, and the ladder (two-strike suppression, the throttle's wait,
 takeover, re-check cadence, release, fail-open) is pinned by
 `DetectionCoordinatorTest` against fakes — a fake classifier, a timer queue
-the tests fire by hand, and a switch for whether motion is under way.
+the tests fire by hand, and a switch for whether motion is under way — and
+the session choreography the same way, with a second queue for the session's
+own timers, a fake recorder, and a fake MQTT publisher.
 `latestGateDetections()` is the last classified frame as the gate accepted
 it — labels with boxes in upright picture fractions (see Motion Zone Space) —
 kept for the live overlay, which does not draw them yet.
@@ -330,6 +394,8 @@ whether an episode is open and still being sampled — already true when
 `onMotion` fires, false with detection off, after `reset()`, and once no
 sample has landed for 2 s (`GAP_RESEED_MS`: a stopped camera); it is what
 the ML gate's re-check asks before it looks again at a suppressed scene, and
+what the motion session's heartbeat asks to keep a long episode's session
+alive (see Detection Coordinator), and
 `StreamingManager.motionEpisodeActive()` forwards it. A sampling gap over 2 s or
 a clock that runs backwards re-seeds the backgrounds on the next sample; a
 new frame size or rotation, `reset()`, and the way in from disabled forget
@@ -472,9 +538,13 @@ failed, no frame to classify — passes unlabelled from either frame, so only
 a real "nothing allowed" ever holds an alert. A suppressed episode is not
 forgotten while its motion lasts: one cooldown later the coordinator asks
 whether motion is still under way, and only then does a new look answer for
-the scene as it is then (`onRecheckDue`); a pass from a re-check is an alert
-like any other (`Step.Pass.byRecheck`), and every suppressed re-check arms
-the next. The newest episode always owns the look: admitted while one is
+the scene as it is then (`onRecheckDue`); a pass from a re-check is a pass
+like any other (`Step.Pass.byRecheck`) — to the coordinator, a new session
+when none is open — and every suppressed re-check arms the next. An open
+motion session asks for its own look the same way (`onCheck`): ruled like a
+re-check — a pass counts as one, a miss arms the next — and a look already
+under way answers for the scene instead (`Step.None`), so one scene is never
+inferred twice (see Motion Session Tracker). The newest episode always owns the look: admitted while one is
 booked or in flight, it takes the look over as its own first frame
 (`onEpisode` replaces the episode and resets the strike count) rather than
 passing blind beside it or queueing a second inference of the same scene —
@@ -487,6 +557,40 @@ while it holds an episode. Every step carries the token of its look, so a
 frame result or a timer that comes due after that look was settled or taken
 over does nothing. Pinned step by step by `MotionGateTrackerTest`, and
 through the coordinator's real ladder by `DetectionCoordinatorTest`.
+
+### Motion Session Tracker
+**`capture/model/MotionSessionTracker.kt`** — the motion session's
+decisions, pure and single-threaded by contract (the Detection Coordinator
+owns one and runs every transition under its lock, with the clip commands
+that follow; the clocks, the timers, the recorder, and the dispatch stay
+with it). The terms: an *episode* is the detector's (see Motion Detection),
+a *session* the coordinator's, and an *event* is logged and alerted once per
+session. A session opens on the first motion that becomes an event — a
+passed episode, or any with the gate off — alerting once and starting its
+clip, and closes when the quiet time has passed since the last motion it
+trusts. With the gate off every arrival is trusted, so each one starts the
+quiet time over; with the gate on only a pass is, so an unverified arrival
+moves the clip but not the close deadline, and at the deadline the scene
+gets one look (`Step.Check`, the verdict back through `onChecked`): a pass
+holds the session a whole quiet time, a miss closes it. A deadline handed
+over while its look is under way asks for nothing twice (`checkOutstanding`).
+Every transition returns a `Step` — what the coordinator does next — with
+the clip command asked for first, under the same lock: `Opened` (alert, and
+start or adopt the clip), `Held` (nothing to alert; the clip runs on, or
+starts one it lost), `Closed` (MQTT OFF; stop the clip only when forced —
+detection off, or the schedule ended), `Check`, `Refresh` (the sensor state
+again every `ON_REFRESH_MS`, 20 s, so the broker's side of the session does
+not time out), or `None`. The clip follows the motion rather than the
+session: a recorder can only be one recording, so the tracker keeps one clip
+and lists it on every event it belongs to — a session that opens while the
+previous one's clip still runs adopts it. It caps every deadline it moves at
+`startedAtMs + CLIP_SEGMENT_MAX_MS` (3 minutes; the coordinator's watcher
+rolls a segment over instead, `onClipEnded`, only when it ended on time and
+motion is still being seen) and never makes one shorter than `MIN_CLIP_MS`
+(5 s). Every timer it books carries a generation (`Due`), so one that fires
+after it was superseded does nothing. Pinned transition by transition by
+`MotionSessionTrackerTest`, and through the coordinator's real choreography
+by `DetectionCoordinatorTest`.
 
 ### Object Detection Engine
 **`capture/ml/ObjectDetectionEngine.kt`**,
@@ -756,7 +860,8 @@ polling fallback.
 **`capture/DetectionEventsScreen.kt`** — the on-device detection-event log,
 the app-side twin of the dashboard's event feed: a type-filtered
 (Motion/Sound/Tamper) newest-first list with the trigger snapshot, the
-dispatched actions, the zone/ML labels, and the linked clip's file name. It
+dispatched actions, the zone/ML labels, and the linked clips' file names —
+one line per clip segment of a motion session, the feed's `clips`. It
 reads the shared Detection Event Store directly — live updates tail
 `eventsFlow`, and Clear goes through `store.clear()` on Dispatchers.IO like
 the web route's DELETE. It is the notification tap-through target
@@ -2856,7 +2961,9 @@ and the top zone/ML labels. Caller-supplied clock, JVM-tested; the handler
 `EventKind.fromWireNameOrNull` — an unknown `type` answers with the
 handler-error payload, never a silently empty feed), and `GET
 /api/detection/events/export` downloads the log as RFC-4180 CSV (default) or
-a bare JSON array — snapshots deliberately omitted. CSV cells that begin
+a bare JSON array — snapshots deliberately omitted; the CSV's
+`clipFileName` cell lists every clip of the event, a motion session's
+segments joined by `; `, where the JSON carries them as `clips`. CSV cells that begin
 with a formula trigger (`=`, `+`, `-`, `@`, TAB) carry an apostrophe guard,
 so a user-authored zone or label like `=SUM(A1)` never executes as a
 formula when the export opens in a spreadsheet app.
@@ -3982,8 +4089,9 @@ contracts.
 | RecordingService destroy rescue | `onDestroy` | `capture/RecordingService.kt` | — | a destroy during Recording runs the same rescue as the Finalizing path (session ladder + `onServiceStopped` + temp delete) — the controller and the camera session cannot outlive the service |
 | `LoopState` | `ContinuousRecordingController` (lock-confined, the only writer) | `capture/ContinuousRecordingController.kt` | Dormant / Maintaining(ours, graceIdleSinceMs) / Suppressing(untilMs) | the armed/armedByUs/suppressedUntilMs/idleSinceMs cluster as one machine; the `ours` update formula keeps its deliberate `\|\|` (a foreign takeover over an ours-chain still reads ours — the disable-time teardown then stops the foreign recording — and a config-equal recording adopts the loop's own late repeat re-start); entering Maintaining drops a suppression stamp, provably decision-identical (post-wave-6 a pending rearm always targets the current stamp, so the only armed-side stamp read — tryArm's rider — sees ≤0 remaining); `rearmJob`/`graceJob` stay beside it (`rearmJob` deliberately outlives Suppressing: its fire over a live user recording is the quiet no-op that keeps exactly one wake-up) |
 | RecordingService `Phase` | `RecordingService` (private, main-thread-written) | `capture/RecordingService.kt` | Idle / Recording / Finalizing | the boolean cluster's shadow of `RecordingController.state` (the service never holds Scheduled); (Recording ∧ Finalizing) is unreachable by construction, so the onDestroy rescue and the stopRecording guard are exhaustive `when`s with exactly the old predicates — stop during Finalizing still re-reports `onServiceStopped` (the idempotent no-op that keeps a stale stop from wedging the controller); `pendingTempFile` stays a plain field (its IO-coroutine writes are deliberate, not machine state) |
-| `MotionEpisodeTracker` | `MotionGridPipeline` (single-threaded by contract: the detector's frame thread, or the replay harness) | `capture/motion/MotionEpisodeTracker.kt` | inactive / active (`active`) | opened by 2 hits in the last 3 samples, closed by 3 quiet samples in a row; `reset()` clears the hit history too, so a re-seed — a new frame shape, `reset()`, or the detector's way in from disabled — never opens on stale hits. A START edge is the only moment a motion event can fire (see Motion Detection) — the former detector fired on every frame whose tile delta breached the threshold outside the cooldown, so a continuous mover re-fired once per cooldown window |
-| `MotionGateTracker` | `MotionGateTracker` (single-threaded by contract: every transition under the Detection Coordinator's `mlLock`) | `capture/model/MotionGateTracker.kt` | idle / a look (booked or in flight, 0–1 strikes), optionally with a re-check armed beside it | two misses in a row suppress and arm a re-check, and every suppressed re-check arms the next; a look with no verdict passes unlabelled; a newly admitted episode takes a booked or in-flight look over; every step carries its look's token, so a stale frame result or timer does nothing (see Motion Gate Tracker) |
+| `MotionEpisodeTracker` | `MotionGridPipeline` (single-threaded by contract: the detector's frame thread, or the replay harness) | `capture/motion/MotionEpisodeTracker.kt` | inactive / active (`active`) | opened by 2 hits in the last 3 samples, closed by 3 quiet samples in a row; `reset()` clears the hit history too, so a re-seed — a new frame shape, `reset()`, or the detector's way in from disabled — never opens on stale hits. A START edge is the only moment motion is reported to the coordinator (see Motion Detection), which folds the episodes of one visit into a session — the former detector fired on every frame whose tile delta breached the threshold outside the cooldown, so a continuous mover re-fired once per cooldown window |
+| `MotionGateTracker` | `MotionGateTracker` (single-threaded by contract: every transition under the Detection Coordinator's `mlLock`) | `capture/model/MotionGateTracker.kt` | idle / a look (booked or in flight, 0–1 strikes), optionally with a re-check armed beside it | two misses in a row suppress and arm a re-check, and every suppressed re-check arms the next; a look with no verdict passes unlabelled; a newly admitted episode takes a booked or in-flight look over; `onCheck` lends an open motion session that same look, or none when one is already under way; every step carries its look's token, so a stale frame result or timer does nothing (see Motion Gate Tracker) |
+| `MotionSessionTracker` | `MotionSessionTracker` (single-threaded by contract: every transition under the Detection Coordinator's `sessionLock`) | `capture/model/MotionSessionTracker.kt` | closed / open, with or without its deadline's look under way; one clip at a time (none, starting, live), outliving the session that started it | opens on the first motion that becomes an event and alerts once; a trusted arrival (gate off, or a pass) restarts the quiet time, an unverified one moves the clip only; at the deadline unverified motion gets one look — a pass starts a new quiet time, a miss closes — and the deadline is handed over once; a suppression closes; `closeNow` is the forced close, clip with it; a segment that ended on time rolls over while motion is still being seen; every timer carries a generation (see Motion Session Tracker) |
 
 ### Gallery
 

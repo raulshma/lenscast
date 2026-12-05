@@ -101,6 +101,13 @@ fun DetectionSettingsSection(viewModel: SettingsViewModel, onOpenEventLog: (() -
                 range = StreamDefaultsRange.MOTION_COOLDOWN,
                 onValueChange = { viewModel.updateMotionCooldownSeconds(it.toInt()) }
             )
+            // The cooldown is the quiet time that ends a motion session: the
+            // motion inside it is the same event.
+            Text(
+                text = stringResource(R.string.detection_motion_cooldown_description),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             SwitchSetting(
                 title = stringResource(R.string.detection_record_on_motion),
                 checked = motionRecordingEnabled,
@@ -112,6 +119,11 @@ fun DetectionSettingsSection(viewModel: SettingsViewModel, onOpenEventLog: (() -
                     value = motionPostRoll.toFloat(),
                     range = StreamDefaultsRange.MOTION_POST_ROLL,
                     onValueChange = { viewModel.updateMotionPostRollSeconds(it.toInt()) }
+                )
+                Text(
+                    text = stringResource(R.string.detection_post_roll_description),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
             SwitchSetting(

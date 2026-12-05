@@ -15,6 +15,7 @@ import com.raulshma.lenscast.capture.model.SoundLabelTracker
 import com.raulshma.lenscast.camera.CameraService
 import com.raulshma.lenscast.capture.model.DetectionEventDeepLink
 import com.raulshma.lenscast.capture.model.MotionGateTracker
+import com.raulshma.lenscast.capture.model.MotionSessionTracker
 import com.raulshma.lenscast.core.DetectionAlert
 import com.raulshma.lenscast.core.EventKind
 import com.raulshma.lenscast.core.JpegDownscaler
@@ -64,6 +65,18 @@ import java.util.UUID
  * class labels on the alert and the log entry. [MotionGateTracker] keeps
  * the decisions; this class runs the ladder around it.
  *
+ * The motion events that survive it — and, with the gate off, every motion
+ * episode that passes the quiet time — are not one alert each: recurring
+ * motion is one *session*, and a session is one event. It alerts when it
+ * opens, stays open while motion recurs within the quiet time, and its
+ * episodes inside are its own: no second alert, no second log entry. The
+ * clip is the session's and follows the motion — it runs until the post-roll
+ * after the last episode, in segments that roll over — and every segment is
+ * listed on the event. MQTT gets `ON` while the session is open and `OFF`
+ * when it closes. [MotionSessionTracker] keeps the session's decisions; the
+ * look an open session gets at its quiet deadline runs the same gate ladder
+ * as an episode's.
+ *
  * Sound events ride the same `labels` field through YAMNet classification
  * when `soundClassificationEnabled` is on — annotate-only by design: the
  * same PCM the RMS detector consumes feeds the classifier off-path, its
@@ -84,7 +97,7 @@ import java.util.UUID
  */
 class DetectionCoordinator(
     private val settingsDataStore: SettingsDataStore,
-    private val recordingController: RecordingController,
+    private val recordingController: ClipRecorder,
     private val photoCaptureManager: PhotoCaptureManager,
     private val webhookNotifier: WebhookNotifier,
     private val eventStore: DetectionEventStore,
@@ -116,13 +129,20 @@ class DetectionCoordinator(
     private val sirenAutoStop: SirenAutoStop,
     private val nowMs: () -> Long = System::currentTimeMillis,
     /**
-     * The minimum gap between two motion alerts, in ms: the persisted
-     * cooldown until motion sessions own the gap themselves. An episode that
-     * arrives inside the gap is dropped before the gate, and the gate's
-     * re-check waits it out after a suppression; tests of the gate ladder
-     * inject a zero so back-to-back verdicts reach it.
+     * The quiet time that ends a motion event, in ms: the persisted motion
+     * cooldown. A session closes this long after the last motion it trusts,
+     * and with no session open it is the gap between two motion episodes the
+     * gate looks at. An episode that arrives inside the gap with no session
+     * open is dropped before the gate, and the gate's re-check waits it out
+     * after a suppression; tests inject a zero so back-to-back verdicts reach
+     * the gate.
      */
     private val motionCooldownMs: () -> Long = { settingsDataStore.motionCooldownSeconds.value * 1_000L },
+    /**
+     * How long a motion session's clip runs on after its last episode, in
+     * ms: the persisted post-roll (floored at the minimum clip length).
+     */
+    private val motionPostRollMs: () -> Long = { settingsDataStore.motionPostRollSeconds.value * 1_000L },
     /**
      * The ML object-detection gate's classifier seam
      * ([ObjectClassifier]): the MediaPipe-backed engine by default —
@@ -155,6 +175,13 @@ class DetectionCoordinator(
      * they fire by hand.
      */
     private val gateScheduler: ((delayMs: Long, action: () -> Unit) -> Unit)? = null,
+    /**
+     * Runs an action after a delay, for the open motion session's close
+     * deadline and its state refresh. Unspecified, a delayed launch on
+     * [scope]; tests inject a fake they fire by hand — a second one, so the
+     * gate's timers and the session's never read as each other's.
+     */
+    private val sessionScheduler: ((delayMs: Long, action: () -> Unit) -> Unit)? = null,
     /**
      * The alert fan-out, in dispatch order: webhook, MQTT, Web Push, local
      * notification. The default builds this class's four adapters over the
@@ -228,25 +255,82 @@ class DetectionCoordinator(
     @Volatile
     private var lastGateDetections: List<DetectionClassPolicy.Detection> = emptyList()
 
-    // ── Per-event motion cooldown ──
-    // The detector reports episode starts, one per burst of motion; this gap
-    // is what keeps two bursts close together from becoming two alerts. It is
-    // consumed by every episode that arrives, gated or not — the same clock
-    // the detector's own cooldown kept before episodes existed. A gate pass
-    // that is a re-check's starts the gap over, like any other alert.
+    // ── Motion sessions ──
+    // Recurring motion is one event. A session opens on the first episode
+    // that becomes an event and alerts once; the episodes inside it are its
+    // own motion — they hold it open and run its clip, and alert nobody.
+    // With the gate off every episode is trusted. With it on, an episode
+    // inside the session is unverified: it moves the clip but not the close
+    // deadline, and at that deadline the scene gets one look — a pass holds
+    // the session, a miss closes it (and arms the gate's re-check, whose
+    // later pass opens a new session, with a new alert). [MotionSessionTracker]
+    // keeps the decisions; this is the choreography around them.
 
-    /** Serializes the decide-and-claim step of the motion cooldown. */
+    /** The sessions' decision state; every transition runs under [sessionLock]. */
+    private val sessions = MotionSessionTracker(newEventId = { UUID.randomUUID().toString() })
+
+    /** Serializes the decide-and-claim step of the motion quiet time. */
     private val motionCooldownLock = Any()
     private var lastMotionEventMs: Long? = null
 
+    /**
+     * Serializes the sessions' transitions together with the clip commands
+     * that follow them, so two episodes arriving together cannot both start a
+     * segment. Never held across the alert fan-out, the gate's lock, or a
+     * recording wait.
+     */
+    private val sessionLock = Any()
+
+    /** The session's timers: the injected scheduler, or a delayed launch on [scope]. */
+    private val scheduleSession: (delayMs: Long, action: () -> Unit) -> Unit =
+        sessionScheduler ?: { delayMs, action -> scope.launch { delay(delayMs); action() } }
+
+    /** The session's two timers as last booked, so only a change books a new one. */
+    private var bookedClose: MotionSessionTracker.Due? = null
+    private var bookedRefresh: MotionSessionTracker.Due? = null
+
+    /**
+     * The episode heartbeat's state: whether a tick is booked. An episode is
+     * reported once, when it opens, and may then run for minutes, so while
+     * it is still being sampled a tick a second keeps the session and its
+     * clip current — the motion has not stopped, it has merely not started
+     * again. The first tick that finds the episode over, or the session
+     * closed, stops it, so a brief episode costs one tick and a quiet scene
+     * none. Guarded by [sessionLock].
+     */
+    private var episodeTickerOn = false
+
+    init {
+        // Motion detection switched off ends an open session at once — MQTT
+        // OFF, its clip with it — rather than at its next timer: the detector
+        // stops with the setting, so no episode will come in to end it. (An
+        // arm schedule that ends is caught by the session's own timers,
+        // [sessionEndedMeanwhile].)
+        scope.launch {
+            settingsDataStore.motionDetectionEnabled.collect { enabled ->
+                if (!enabled) sessionStep { sessions.closeNow() }
+            }
+        }
+    }
+
     /** Motion event entry point (wired from StreamingManager's detector). */
     fun onMotion(delta: Double, zones: List<String> = emptyList()) {
+        // Motion that cannot alert ends an open session — MQTT OFF, clip
+        // stopped — and opens none. A disarmed schedule costs no inference.
+        if (!sessionAllowed()) {
+            sessionStep { sessions.closeNow() }
+            return
+        }
+        val held = sessionStep {
+            sessions.onMotion(nowMs(), sessionTiming(), gateAppliesNow(), MotionGateTracker.Episode(delta, zones))
+        }
+        if (held is MotionSessionTracker.Step.Held) return
         if (!motionCooldownAllows(nowMs())) return
         if (!gateAppliesNow()) {
-            // Gate off (byte-identical legacy behavior) or the arm schedule is
-            // disarmed — onEvent will drop the dispatch anyway, so don't burn
-            // inference on it.
-            onEvent(EventKind.MOTION, delta, zones)
+            // Gate off: the episode is an event at once — the session it
+            // opens alerts, and the next episodes inside the quiet time are
+            // its own.
+            openSession(delta, zones, labels = emptyList())
             return
         }
         // The model ships outside the APK: the first gated event after the
@@ -258,9 +342,10 @@ class DetectionCoordinator(
     }
 
     /**
-     * Claims the cooldown for a motion episode at [nowMs]: false when one was
-     * let through less than the cooldown ago. Only an episode that passes
-     * here starts the next gap — a dropped one never extends it.
+     * Claims the quiet time for a motion episode at [nowMs], with no session
+     * open: false when one was let through less than the quiet time ago.
+     * Only an episode that passes here starts the next gap — a dropped one
+     * never extends it.
      */
     private fun motionCooldownAllows(nowMs: Long): Boolean = synchronized(motionCooldownLock) {
         val last = lastMotionEventMs
@@ -270,9 +355,9 @@ class DetectionCoordinator(
     }
 
     /**
-     * Starts the cooldown over at [nowMs], for a re-check that let a
-     * suppressed episode through: its alert is an alert like any other, so
-     * the next one is a cooldown away.
+     * Starts the quiet time over at [nowMs], for a re-check that let a
+     * suppressed episode through and for the look an open session gets: the
+     * next episode is looked at a quiet time later, not beside either.
      */
     private fun claimMotionCooldown(nowMs: Long) {
         synchronized(motionCooldownLock) { lastMotionEventMs = nowMs }
@@ -285,6 +370,245 @@ class DetectionCoordinator(
      */
     private fun gateAppliesNow(): Boolean =
         settingsDataStore.mlDetectionEnabled.value && motionArmedNow()
+
+    /** Whether motion may become an event right now: detection on, and the arm schedule armed. */
+    private fun sessionAllowed(): Boolean =
+        settingsDataStore.motionDetectionEnabled.value && motionArmedNow()
+
+    /** The two durations a session runs by, read off the store at every step. */
+    private fun sessionTiming() = MotionSessionTracker.Timing(
+        quietMs = motionCooldownMs(),
+        postRollMs = motionPostRollMs(),
+    )
+
+    /**
+     * Motion became an event — the gate passed an episode, or the gate is
+     * off — and no session is open: one opens on it. [labels] are the class
+     * names the gate attached, empty when it never ruled on the episode.
+     */
+    private fun openSession(delta: Double, zones: List<String>, labels: List<String>) {
+        sessionStep(labels) {
+            sessions.onPassed(nowMs(), sessionTiming(), EventKind.MOTION, MotionGateTracker.Episode(delta, zones))
+        }
+    }
+
+    /**
+     * Runs one transition of the sessions and what it asks. The transition
+     * and the clip command it returns share [sessionLock] — a segment is
+     * started, extended, or stopped before the lock opens, so an episode
+     * arriving on another thread finds the clip already there. Everything
+     * slower — the alert, the sensor state, the look, the timers — runs
+     * after it. Returns the step, for a caller that needs to know what the
+     * transition said.
+     */
+    private fun sessionStep(
+        labels: List<String> = emptyList(),
+        transition: MotionSessionTracker.() -> MotionSessionTracker.Step,
+    ): MotionSessionTracker.Step {
+        val step = synchronized(sessionLock) {
+            sessions.transition().also(::followClip).also { followed ->
+                // An episode that opened or joined a session may still be
+                // running: follow it until it is over.
+                if (followed is MotionSessionTracker.Step.Opened || followed is MotionSessionTracker.Step.Held) {
+                    startEpisodeTicker()
+                }
+            }
+        }
+        when (step) {
+            is MotionSessionTracker.Step.Opened -> dispatchSessionEvent(step, labels)
+
+            is MotionSessionTracker.Step.Closed -> mqttPublisher()?.notifyState(step.kind, on = false)
+
+            is MotionSessionTracker.Step.Check -> checkSession(step.episode)
+
+            is MotionSessionTracker.Step.Refresh -> mqttPublisher()?.notifyState(step.kind, on = true)
+
+            is MotionSessionTracker.Step.Held, MotionSessionTracker.Step.None -> Unit
+        }
+        syncSessionTimers()
+        return step
+    }
+
+    /** The clip command a step carries, if any. */
+    private fun MotionSessionTracker.Step.clipCommand(): MotionSessionTracker.ClipCommand? =
+        (this as? MotionSessionTracker.Step.Opened)?.clip ?: (this as? MotionSessionTracker.Step.Held)?.clip
+
+    /**
+     * Follows a step's clip command, under [sessionLock]: a start the
+     * recorder takes becomes the session's clip; an extension the recorder
+     * refuses means that clip is gone, and the session rules on what is
+     * left of the motion. A forced close ends the clip through the
+     * recorder's own duration policy rather than a stop, so it reads as an
+     * auto-stop everywhere — the continuous-recording loop does not take it
+     * for a user's stop and pause its chain.
+     */
+    private fun followClip(step: MotionSessionTracker.Step) {
+        if (step is MotionSessionTracker.Step.Closed && step.stopClip) {
+            recordingController.extendTo(nowMs())
+            return
+        }
+        var command = step.clipCommand()
+        while (command != null) {
+            command = when (command) {
+                is MotionSessionTracker.ClipCommand.Start -> {
+                    startSessionClip(command.seconds, command.stopAtMs)
+                    null
+                }
+
+                is MotionSessionTracker.ClipCommand.Extend ->
+                    if (recordingController.extendTo(command.stopAtMs)) {
+                        null
+                    } else {
+                        sessions.onClipEnded(nowMs(), sessionTiming()).clipCommand()
+                    }
+            }
+        }
+    }
+
+    /**
+     * Starts a segment of the session's clip, [seconds] long, ending at
+     * [stopAtMs] — only from Idle, as any event clip, and only while motion
+     * recording is on and armed. A recorder held by something else (the
+     * NVR-style loop, a recording the user started) means the session has no
+     * clip; the next episode asks again.
+     */
+    private fun startSessionClip(seconds: Int, stopAtMs: Long) {
+        val store = settingsDataStore
+        val action = DetectionEventPolicy.recordingAction(
+            motionRecordingEnabled = store.motionRecordingEnabled.value,
+            armed = motionArmedNow(),
+            // The state itself, not its shared derivative: a segment rolling
+            // over needs the verdict of this moment, and `isRecording` lags
+            // the state by a dispatch.
+            recordingActive = recordingController.state.value is RecordingState.Recording,
+        )
+        if (action != DetectionEventPolicy.RecordingAction.START) return
+        val started = runCatching { startBoundedRecording(durationSeconds = seconds.toLong()) }
+            .onFailure { Log.w(TAG, "Session clip start failed: ${it.message}") }
+            .isSuccess
+        if (!started) return
+        sessions.onClipStarted(nowMs(), stopAtMs)
+        watchSessionClip()
+    }
+
+    /**
+     * The unverified motion at the quiet deadline gets its one look, through
+     * the episode ladder. The admission stamp moves with it: the close a
+     * miss produces must not invite a second look at the same scene. A gate
+     * that has no look to give — one is already under way for this scene —
+     * holds the session until that look's verdict lands.
+     */
+    private fun checkSession(episode: MotionGateTracker.Episode) {
+        claimMotionCooldown(nowMs())
+        val step = gateStep { gate.onCheck(episode) }
+        if (step == MotionGateTracker.Step.None) {
+            sessionStep { sessions.onChecked(nowMs(), sessionTiming(), passed = true) }
+        }
+    }
+
+    /** The session's alert, sent once — when it opens — with the clip it has, if it has one. */
+    private fun dispatchSessionEvent(step: MotionSessionTracker.Step.Opened, labels: List<String>) {
+        val store = settingsDataStore
+        val armed = motionArmedNow()
+        val dispatchedActions = mutableListOf<DetectionEventAction>()
+        if (sessionClipClaimed(step.eventId)) {
+            dispatchedActions.add(DetectionEventAction.RECORDING)
+        }
+        if (DetectionEventPolicy.shouldAutoPhoto(
+                motionRecordingEnabled = store.motionRecordingEnabled.value,
+                armed = armed,
+                isSound = false,
+            )
+        ) {
+            runCatching { photoCaptureManager.captureToGallery() }
+                .onSuccess { dispatchedActions.add(DetectionEventAction.PHOTO) }
+                .onFailure { Log.w(TAG, "Auto-photo after detection failed: ${it.message}") }
+        }
+        dispatchEvent(
+            eventId = step.eventId,
+            eventTimeMs = nowMs(),
+            kind = step.kind,
+            value = step.episode.delta,
+            zones = step.episode.zones,
+            armed = armed,
+            labels = labels,
+            dispatchedActions = dispatchedActions,
+        )
+    }
+
+    private fun sessionClipClaimed(eventId: String): Boolean = synchronized(sessionLock) {
+        sessions.hasClip(eventId)
+    }
+
+    /**
+     * Books the session's timers as they stand: a close deadline or a
+     * refresh the tracker rebooked gets a new timer, and the one it
+     * supersedes is left to fire and be recognised as stale.
+     */
+    private fun syncSessionTimers() {
+        synchronized(sessionLock) {
+            val now = nowMs()
+            val close = sessions.closeDue
+            if (close != bookedClose) {
+                bookedClose = close
+                close?.let { scheduleSession((it.atMs - now).coerceAtLeast(0L)) { onCloseDue(it) } }
+            }
+            val refresh = sessions.refreshDue
+            if (refresh != bookedRefresh) {
+                bookedRefresh = refresh
+                refresh?.let { scheduleSession((it.atMs - now).coerceAtLeast(0L)) { onRefreshDue(it) } }
+            }
+        }
+    }
+
+    /**
+     * A session timer came due and motion can no longer alert — detection
+     * switched off, or the arm schedule ended, meanwhile. The session ends
+     * whole, MQTT OFF and its clip with it, instead of running a post-roll
+     * out for motion nobody is looking at. True when it did end; false when
+     * the session may go on.
+     */
+    private fun sessionEndedMeanwhile(): Boolean {
+        if (sessionAllowed()) return false
+        sessionStep { sessions.closeNow() }
+        return true
+    }
+
+    private fun onCloseDue(due: MotionSessionTracker.Due) {
+        if (sessionEndedMeanwhile()) return
+        sessionStep { sessions.onDeadline(due, nowMs(), sessionTiming(), gateAppliesNow()) }
+    }
+
+    private fun onRefreshDue(due: MotionSessionTracker.Due) {
+        if (sessionEndedMeanwhile()) return
+        sessionStep { sessions.onRefreshDue(due, nowMs()) }
+    }
+
+    /** Books the heartbeat's first tick, unless one is already booked. Under [sessionLock]. */
+    private fun startEpisodeTicker() {
+        if (episodeTickerOn) return
+        episodeTickerOn = true
+        scheduleSession(EPISODE_TICK_MS) { onEpisodeTick() }
+    }
+
+    /**
+     * One heartbeat tick. The episode is asked first, under the lock and
+     * before anything else: over, and the heartbeat ends without touching the
+     * session — the last tick already set its clip and deadline. Still
+     * running, the next tick is booked and the session hears the motion.
+     */
+    private fun onEpisodeTick() {
+        synchronized(sessionLock) {
+            if (!episodeTickerOn) return
+            if (!sessions.isOpen || !motionEpisodeActive()) {
+                episodeTickerOn = false
+                return
+            }
+            scheduleSession(EPISODE_TICK_MS) { onEpisodeTick() }
+        }
+        if (sessionEndedMeanwhile()) return
+        sessionStep { sessions.onOngoing(nowMs(), sessionTiming(), gateAppliesNow()) }
+    }
 
     /** Serializes the decide-and-claim step of [runAutoDeterrence]. */
     private val deterrenceLock = Any()
@@ -469,9 +793,11 @@ class DetectionCoordinator(
     /**
      * One transition of the gate under [mlLock], and the step it returns run
      * outside it: a step may dispatch an event, book a timer, or hand a frame
-     * to the ML worker, and none of that may hold the lock.
+     * to the ML worker, and none of that may hold the lock. The step comes
+     * back to the caller, for the one that needs to know whether the gate
+     * had a look to give.
      */
-    private fun gateStep(transition: () -> MotionGateTracker.Step) {
+    private fun gateStep(transition: () -> MotionGateTracker.Step): MotionGateTracker.Step {
         val step = synchronized(mlLock) { transition() }
         when (step) {
             is MotionGateTracker.Step.Classify -> classifyForGate(step.token)
@@ -483,6 +809,10 @@ class DetectionCoordinator(
 
             is MotionGateTracker.Step.Suppressed -> {
                 Log.d(TAG, "Motion event suppressed by ML gate (two frames, no allowed class at/above threshold)")
+                // Under an open session this miss is that session's own
+                // check: the session ends here, and the re-check below may
+                // still open a new one.
+                sessionStep { sessions.onSuppressed() }
                 scheduleGate(motionCooldownMs()) {
                     gateStep {
                         if (gateAppliesNow()) gate.onRecheckDue(step.token, motionEpisodeActive()) else gate.release(step.token)
@@ -492,11 +822,15 @@ class DetectionCoordinator(
 
             is MotionGateTracker.Step.Pass -> {
                 if (step.byRecheck) claimMotionCooldown(nowMs())
-                onEvent(EventKind.MOTION, step.episode.delta, step.episode.zones, labels = step.labels)
+                // A pass is an event unless motion cannot alert right now —
+                // detection switched off, or the schedule ended, while the
+                // look was under way.
+                if (sessionAllowed()) openSession(step.episode.delta, step.episode.zones, step.labels)
             }
 
             MotionGateTracker.Step.None -> Unit
         }
+        return step
     }
 
     /** What the ladder did with a frame the gate asked to have classified. */
@@ -668,6 +1002,10 @@ class DetectionCoordinator(
         return dispatched
     }
 
+    /**
+     * A sound or tamper event, dispatched as its own: motion no longer comes
+     * here — its episodes ride sessions ([onMotion]).
+     */
     private fun onEvent(
         kind: EventKind,
         value: Double,
@@ -684,7 +1022,6 @@ class DetectionCoordinator(
         val eventId = UUID.randomUUID().toString()
         val store = settingsDataStore
         val armed = !respectSchedule || motionArmedNow()
-        Log.d(TAG, "Detection event (${kind.wireName}=${String.format(java.util.Locale.US, "%.1f", value)}, zones=$zones, armed=$armed)")
 
         val dispatchedActions = mutableListOf<DetectionEventAction>()
         if (kind == EventKind.MOTION || kind == EventKind.SOUND) {
@@ -714,12 +1051,12 @@ class DetectionCoordinator(
                         // lands: the watcher updates it once the recording
                         // finalizes (the same post-event-update path other
                         // sinks use), never blocks the dispatch.
-                        watchMotionClip(eventId, eventTimeMs)
+                        watchEventClip(eventId)
                     }
                 }
                 DetectionEventPolicy.RecordingAction.KEEP_ROLLING, DetectionEventPolicy.RecordingAction.NONE -> Unit
             }
-            if (DetectionEventPolicy.shouldAutoPhoto(
+            if (armed && DetectionEventPolicy.shouldAutoPhoto(
                     motionRecordingEnabled = store.motionRecordingEnabled.value,
                     armed = armed,
                     isSound = isSound,
@@ -731,62 +1068,90 @@ class DetectionCoordinator(
             }
         }
 
-        if (armed) {
-            scope.launch {
-                val snapshot = runCatching {
-                    prepareSnapshotBase64(
-                        streamingManager()?.latestSnapshotJpeg(),
-                    )
-                }.getOrNull()
-                // One alert shape feeds every sink — webhook, MQTT, local
-                // notification, and the persisted log entry all read the
-                // same event.
-                val alert = DetectionAlert(
-                    kind = kind,
-                    value = value,
-                    zones = zones,
-                    labels = labels,
-                    batteryPercent = batteryPercent(),
-                    snapshotJpegBase64 = snapshot,
-                    timestampMs = eventTimeMs,
+        dispatchEvent(
+            eventId = eventId,
+            eventTimeMs = eventTimeMs,
+            kind = kind,
+            value = value,
+            zones = zones,
+            armed = armed,
+            labels = labels,
+            dispatchedActions = dispatchedActions,
+        )
+    }
+
+    /**
+     * One event's alert: the snapshot, the fan-out — every sink answers its
+     * own go/no-go at dispatch time —, the deterrence verdict, and the log
+     * entry, on the coordinator's scope. A session sends this once, when it
+     * opens; a sound or tamper event sends it for itself.
+     */
+    private fun dispatchEvent(
+        eventId: String,
+        eventTimeMs: Long,
+        kind: EventKind,
+        value: Double,
+        zones: List<String>,
+        armed: Boolean,
+        labels: List<String>,
+        dispatchedActions: MutableList<DetectionEventAction>,
+    ) {
+        Log.d(TAG, "Detection event (${kind.wireName}=${String.format(java.util.Locale.US, "%.1f", value)}, zones=$zones, armed=$armed)")
+        if (!armed) return
+        scope.launch {
+            val snapshot = runCatching {
+                prepareSnapshotBase64(
+                    streamingManager()?.latestSnapshotJpeg(),
                 )
-                // The fan-out: every sink gets the same alert and answers its
-                // own go/no-go at dispatch time (the settings can flip while
-                // the snapshot encodes, and the log must follow the verdict
-                // each sink actually acted on, not a pre-encode one). The
-                // list order is the historical sequence — webhook, MQTT,
-                // Web Push, local notification — and a sink that returns
-                // false claims nothing. The quiet-hours hold lives inside
-                // the notification sink: it silences the phone only — the
-                // remote sinks above already dispatched, and the event
-                // still logs.
-                val clipAvailable = dispatchedActions.contains(DetectionEventAction.RECORDING)
-                sinks.forEach { sink ->
-                    if (sink.dispatch(alert, eventId, clipAvailable)) {
-                        dispatchedActions.add(sink.action)
-                    }
+            }.getOrNull()
+            // One alert shape feeds every sink — webhook, MQTT, local
+            // notification, and the persisted log entry all read the
+            // same event.
+            val alert = DetectionAlert(
+                kind = kind,
+                value = value,
+                zones = zones,
+                labels = labels,
+                batteryPercent = batteryPercent(),
+                snapshotJpegBase64 = snapshot,
+                timestampMs = eventTimeMs,
+            )
+            // The fan-out: every sink gets the same alert and answers its
+            // own go/no-go at dispatch time (the settings can flip while
+            // the snapshot encodes, and the log must follow the verdict
+            // each sink actually acted on, not a pre-encode one). The
+            // list order is the historical sequence — webhook, MQTT,
+            // Web Push, local notification — and a sink that returns
+            // false claims nothing. The quiet-hours hold lives inside the
+            // notification sink: it silences the phone only — the
+            // remote sinks above already dispatched, and the event
+            // still logs.
+            val clipAvailable = dispatchedActions.contains(DetectionEventAction.RECORDING)
+            sinks.forEach { sink ->
+                if (sink.dispatch(alert, eventId, clipAvailable)) {
+                    dispatchedActions.add(sink.action)
                 }
-                // The deterrence verdict lands before the log write so the
-                // recorded entry lists every action the event dispatched.
-                runAutoDeterrence(dispatchedActions)
-                runCatching {
-                    eventStore.record(
-                        DetectionEvent(
-                            id = eventId,
-                            type = kind.wireName,
-                            source = SOURCE,
-                            timestampMs = eventTimeMs,
-                            snapshotJpegBase64 = snapshot,
-                            // The persisted protocol stays the string list it
-                            // always was: the enum's wire names ARE the old
-                            // ACTION_* constants, byte for byte.
-                            dispatchedActions = dispatchedActions.map { it.wireName },
-                            zones = zones,
-                            labels = labels,
-                        ),
-                    )
-                }.onFailure { Log.w(TAG, "Event log write failed: ${it.message}") }
             }
+            // The deterrence verdict lands before the log write so the
+            // recorded entry lists every action the event dispatched.
+            runAutoDeterrence(dispatchedActions)
+            runCatching {
+                eventStore.record(
+                    DetectionEvent(
+                        id = eventId,
+                        type = kind.wireName,
+                        source = SOURCE,
+                        timestampMs = eventTimeMs,
+                        snapshotJpegBase64 = snapshot,
+                        // The persisted protocol stays the string list it
+                        // always was: the enum's wire names ARE the old
+                        // ACTION_* constants, byte for byte.
+                        dispatchedActions = dispatchedActions.map { it.wireName },
+                        zones = zones,
+                        labels = labels,
+                    ),
+                )
+            }.onFailure { Log.w(TAG, "Event log write failed: ${it.message}") }
         }
     }
 
@@ -863,14 +1228,17 @@ class DetectionCoordinator(
      * Issues the bounded-recording start on the caller's thread: the
      * controller's start is itself a non-blocking intent dispatch, and the
      * dispatch verdict must be known here so the event log claims the action
-     * only when it ran.
+     * only when it ran. A sound clip runs the persisted post-roll; a motion
+     * session's segment runs as long as the session says, its end being a
+     * deadline the session keeps moving ([ClipRecorder.extendTo]).
      */
-    private fun startBoundedRecording(isSound: Boolean = false) {
+    private fun startBoundedRecording(isSound: Boolean = false, durationSeconds: Long? = null) {
         val store = settingsDataStore
         // The store clamps the persisted range (0..120); a clip still needs a
         // positive length, so zero post-roll floors at the minimum clip.
         val postRoll = store.motionPostRollSeconds.value
-        val duration = (if (postRoll < MIN_CLIP_SECONDS) MIN_CLIP_SECONDS else postRoll).toLong()
+        val duration = durationSeconds
+            ?: (if (postRoll < MIN_CLIP_SECONDS) MIN_CLIP_SECONDS else postRoll).toLong()
         recordingController.start(
             RecordingConfig(
                 durationSeconds = duration,
@@ -886,45 +1254,84 @@ class DetectionCoordinator(
     }
 
     /**
-     * The event→clip linkage: watches the Recording Controller's state for the
-     * bounded recording this event just started, waits for it to finalize, and
-     * links the resulting clip (MediaStore id + file name, resolved from the
-     * capture history as the newest video recorded since the event) into the
-     * persisted event via [DetectionEventStore.updateEvent]. Every wait is
-     * bounded, so a start that never came live or a user stop costs one
-     * expiring watcher, never a leaked job — and the event stays honest,
-     * keeping null clip fields when no clip can be attributed.
+     * The event→clip linkage for a sound clip: watches the Recording
+     * Controller's state for the bounded recording this event just started,
+     * waits for it to finalize, and links the resulting clip (MediaStore id
+     * + file name, resolved from the capture history as the newest video
+     * recorded since the event) into the persisted event via
+     * [DetectionEventStore.updateEvent]. Every wait is bounded, so a start
+     * that never came live or a user stop costs one expiring watcher, never
+     * a leaked job — and the event stays honest, keeping null clip fields
+     * when no clip can be attributed.
      */
-    private fun watchMotionClip(eventId: String, eventTimeMs: Long) {
+    private fun watchEventClip(eventId: String) {
         val history = captureHistoryStore ?: return
         scope.launch {
             runCatching {
-                val recording = withTimeoutOrNull(CLIP_LINK_TIMEOUT_MS) {
-                    recordingController.state.first { it is RecordingState.Recording }
-                } as? RecordingState.Recording ?: return@launch
-                withTimeoutOrNull(CLIP_LINK_TIMEOUT_MS) {
-                    recordingController.state.first { it is RecordingState.Idle }
-                } ?: return@launch
-                // Upper bound: only clips recorded inside this bounded window
-                // qualify — a recording a user starts later must never be
-                // claimed as this event's clip.
-                val windowEndMs = nowMs() + CLIP_TIMESTAMP_SLACK_MS
-                history.history.value
-                    .filter {
-                        it.type == CaptureType.VIDEO &&
-                            it.timestamp >= recording.startedAtMs - CLIP_TIMESTAMP_SLACK_MS &&
-                            it.timestamp <= windowEndMs
-                    }
-                    .maxByOrNull { it.timestamp }
-            }.onSuccess { entry ->
-                val clip = entry ?: return@onSuccess
-                eventStore.updateEvent(eventId) { event ->
-                    event.copy(
-                        clipMediaId = DetectionEvent.clipMediaIdFromContentUri(clip.filePath),
-                        clipFileName = clip.fileName,
-                    )
+                val recording = awaitClipRecording() ?: return@launch
+                awaitClipIdle()
+                linkClip(history, recording, listOf(eventId))
+            }.onFailure { Log.w(TAG, "Clip linkage watch failed: ${it.message}") }
+        }
+    }
+
+    /**
+     * The same linkage for a motion session's segment, and the hand-back
+     * that keeps the clip following the motion: once the segment has ended —
+     * it ran out its deadline, something cut it short, or it never came live —
+     * the session rules on whether the motion still needs one, and rolls the
+     * next segment while it does. The segment is listed on every event the
+     * session has it on, a later session that adopted it included.
+     */
+    private fun watchSessionClip() {
+        val history = captureHistoryStore
+        scope.launch {
+            runCatching {
+                val recording = awaitClipRecording()
+                if (recording != null) {
+                    awaitClipIdle()
+                    history?.let { linkClip(it, recording, sessionClipEventIds()) }
                 }
             }.onFailure { Log.w(TAG, "Clip linkage watch failed: ${it.message}") }
+            sessionStep { sessions.onClipEnded(nowMs(), sessionTiming()) }
+        }
+    }
+
+    /** The recording a start just asked for, once the service confirms it; null if none does in time. */
+    private suspend fun awaitClipRecording(): RecordingState.Recording? =
+        withTimeoutOrNull(CLIP_START_TIMEOUT_MS) {
+            recordingController.state.first { it is RecordingState.Recording }
+        } as? RecordingState.Recording
+
+    /** Waits for the confirmed recording to end; false if it is still running when the wait runs out. */
+    private suspend fun awaitClipIdle(): Boolean =
+        withTimeoutOrNull(CLIP_LINK_TIMEOUT_MS) { recordingController.state.first { it is RecordingState.Idle } } != null
+
+    private fun sessionClipEventIds(): List<String> = synchronized(sessionLock) { sessions.clipEventIds() }
+
+    /**
+     * Links the clip that just finalized to each of [eventIds]: the newest
+     * video the capture history recorded since [recording] began, by
+     * MediaStore id and file name. The window is what keeps a recording a
+     * user starts later from being claimed as this event's clip.
+     */
+    private suspend fun linkClip(
+        history: CaptureHistoryStore,
+        recording: RecordingState.Recording,
+        eventIds: List<String>,
+    ) {
+        val windowEndMs = nowMs() + CLIP_TIMESTAMP_SLACK_MS
+        val clip = history.history.value
+            .filter {
+                it.type == CaptureType.VIDEO &&
+                    it.timestamp >= recording.startedAtMs - CLIP_TIMESTAMP_SLACK_MS &&
+                    it.timestamp <= windowEndMs
+            }
+            .maxByOrNull { it.timestamp } ?: return
+        val mediaId = DetectionEvent.clipMediaIdFromContentUri(clip.filePath) ?: return
+        val linked = DetectionEventClip(clipMediaId = mediaId, clipFileName = clip.fileName)
+        eventIds.forEach { eventId ->
+            eventStore.updateEvent(eventId) { event -> event.withClip(linked) }
         }
     }
 
@@ -969,8 +1376,25 @@ class DetectionCoordinator(
         /** Audio-model auto-request throttle; manual retries bypass it. */
         private const val AUDIO_MODEL_REQUEST_INTERVAL_MS = 60_000L
 
-        /** Bounded waits for the clip watcher: recording live, then finalizing. */
+        /**
+         * How long a clip's start has to be confirmed live. A start the
+         * service never picks up must not hold a motion session's clip for
+         * long: past this, the session treats the segment as over and the
+         * motion decides whether another is started.
+         */
+        private const val CLIP_START_TIMEOUT_MS = 15 * 1000L
+
+        /** Bounded wait for a live clip to finalize. */
         private const val CLIP_LINK_TIMEOUT_MS = 10 * 60 * 1000L
+
+        /**
+         * How often a running motion episode is heard while it lasts. Every
+         * tick pushes the session's clip and close deadline ahead by their
+         * full durations, so it needs to be well under the shortest post-roll
+         * — and it bounds how long either outlives the motion, to about a
+         * second.
+         */
+        private const val EPISODE_TICK_MS = 1_000L
 
         /** Clock-granularity slack when matching history entries to the recording's start stamp. */
         private const val CLIP_TIMESTAMP_SLACK_MS = 1_000L

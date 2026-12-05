@@ -149,6 +149,7 @@
     <string name="detection_ml_labels">ML: %1$s</string>
     <string name="detection_actions">Ações: %1$s</string>
     <string name="detection_clip">Clipe: %1$s</string>
+    <string name="detection_clip_n">Clipe %1$d: %2$s</string>
 
     <!-- ── Telas da galeria ── -->
     <string name="gallery_title">Galeria</string>
@@ -442,6 +443,8 @@
     <string name="detection_event_cooldown">Tempo de espera entre eventos (segundos)</string>
     <string name="detection_record_on_motion">Gravar ao detectar movimento</string>
     <string name="detection_post_roll">Pós-gravação (segundos)</string>
+    <string name="detection_motion_cooldown_description">Quanto tempo sem movimento encerra um evento — movimento dentro desse prazo é o mesmo evento</string>
+    <string name="detection_post_roll_description">Por quanto tempo o clipe continua depois que o movimento para</string>
     <string name="detection_arm_on_schedule">Armar por programação</string>
     <string name="detection_arm_from">Armar a partir de (minuto do dia)</string>
     <string name="detection_arm_until">Armar até (minuto do dia)</string>

@@ -18,6 +18,16 @@
       ],
       "clipMediaId": 123456,
       "clipFileName": "VID_20260908_10153100.mp4",
+      "clips": [
+        {
+          "clipMediaId": 123456,
+          "clipFileName": "VID_20260908_10153100.mp4"
+        },
+        {
+          "clipMediaId": 123457,
+          "clipFileName": "VID_20260908_10153800.mp4"
+        }
+      ],
       "url": "#/gallery/123456"
     }
   ],

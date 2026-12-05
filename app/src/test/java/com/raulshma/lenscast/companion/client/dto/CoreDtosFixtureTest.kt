@@ -129,6 +129,14 @@ class CoreDtosFixtureTest {
         assertEquals(listOf("person"), event.labels)
         assertEquals(123_456L, event.clipMediaId)
         assertEquals("VID_20260908_10153100.mp4", event.clipFileName)
+        // Every clip of the session's recording, the one the pair above names first.
+        assertEquals(
+            listOf(
+                RemoteDetectionEventClip(123_456L, "VID_20260908_10153100.mp4"),
+                RemoteDetectionEventClip(123_457L, "VID_20260908_10153800.mp4"),
+            ),
+            event.clips,
+        )
         assertEquals("#/gallery/123456", event.url)
     }
 

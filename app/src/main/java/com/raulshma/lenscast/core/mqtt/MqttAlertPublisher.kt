@@ -219,6 +219,36 @@ class MqttAlertPublisher(
     }
 
     /**
+     * Publishes a detection sensor's state on its own: `OFF` when a motion
+     * session closes, `ON` again while one stays open. Non-retained on the
+     * state topic, like the pulse an event publishes. Home Assistant turns a
+     * binary_sensor off by itself [MqttTopics.MOTION_OFF_DELAY_SECONDS] after
+     * its last `ON`, so a session longer than that would read as several
+     * events unless the `ON` is refreshed inside the delay — and the explicit
+     * `OFF` ends the event at the close instead of after the delay. The test
+     * kind has no entity and is not publishable. No-op when disabled or
+     * unhosted.
+     */
+    fun notifyState(kind: EventKind, on: Boolean) {
+        val config = configProvider()
+        if (!willDispatch(config)) return
+        val sensor = MqttTopics.SensorKind.fromOrNull(kind) ?: return
+        executor.execute {
+            try {
+                ensureConnection(config)
+                announceOnce(config)
+                client.publish(
+                    topicsFor(config).stateTopicFor(sensor),
+                    if (on) STATE_ON else STATE_OFF,
+                    qos = 1,
+                )
+            } catch (e: Exception) {
+                logFailed("state", config, e)
+            }
+        }
+    }
+
+    /**
      * Publishes one client connect/disconnect moment as non-retained JSON on
      * the `clients/<kind>/event` topic, behind the telemetry toggle and the
      * per-kind throttle (a flapping client cannot flood the broker). True
