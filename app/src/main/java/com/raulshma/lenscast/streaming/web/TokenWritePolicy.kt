@@ -58,6 +58,11 @@ object TokenWritePolicy {
         // Test alert: fires the alert sinks once (webhook/MQTT/notification);
         // it persists nothing, records no event, and cannot arm deterrence.
         "/api/detection/test",
+        // Motion capture: records the detector's samples to the cache for an
+        // off-phone replay — a diagnostic in the test alert's class (it
+        // persists no setting, fires no alert, and is bounded by its length).
+        "/api/detection/capture",
+        "/api/detection/capture/stop",
         // App restart: a device-maintenance action in the same class — the
         // token holder is the automation system itself, and restarting the app
         // is what its own keeper does on wedged state. It persists nothing

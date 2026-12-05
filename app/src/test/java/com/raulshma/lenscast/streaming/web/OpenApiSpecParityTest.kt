@@ -198,6 +198,7 @@ class OpenApiSpecParityTest {
         auth = mockk(relaxed = true),
         audit = mockk(relaxed = true),
         detectionTest = mockk(relaxed = true),
+        motionCapture = mockk(relaxed = true),
         system = mockk(relaxed = true),
         push = mockk(relaxed = true),
         unifiedPush = mockk(relaxed = true),

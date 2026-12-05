@@ -352,21 +352,19 @@ class SettingsApplier(
         // Motion detection: persisted toggle → runtime detector. The settings
         // screen writes the store; the Applier applies exactly once. Sensitivity
         // arrives as a percent and scales to the detector's 0..1 ladder; zones
-        // narrow detection to their enabled rectangles; the cooldown seconds
-        // ride the detector's own minimum-between-events ladder.
+        // narrow detection to their enabled rectangles. The cooldown is not
+        // applied here: the coordinator reads it off the store per motion event.
         scope.launch {
             combine(
                 settingsDataStore.motionDetectionEnabled,
                 settingsDataStore.motionSensitivity,
                 settingsDataStore.motionZones,
-                settingsDataStore.motionCooldownSeconds,
-            ) { enabled, sensitivityPercent, zones, cooldownSeconds ->
-                MotionSettings(enabled, sensitivityPercent, zones, cooldownSeconds)
+            ) { enabled, sensitivityPercent, zones ->
+                MotionSettings(enabled, sensitivityPercent, zones)
             }.collectLatest { motion ->
                 streamingManager.setMotionDetectionEnabled(motion.enabled)
                 streamingManager.setMotionSensitivity(motion.sensitivityPercent / 100f)
                 streamingManager.setMotionZones(motion.zones)
-                streamingManager.setMotionCooldownSeconds(motion.cooldownSeconds)
             }
         }
 
@@ -735,7 +733,6 @@ class SettingsApplier(
         val enabled: Boolean,
         val sensitivityPercent: Int,
         val zones: List<com.raulshma.lenscast.camera.model.MotionZone>,
-        val cooldownSeconds: Int,
     )
 
     private data class SoundSettings(

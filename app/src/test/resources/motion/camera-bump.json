@@ -1,0 +1,10 @@
+{
+  "name": "camera-bump",
+  "scene": "The camera is knocked on its mount: a detailed picture jumps by a few cells at two seconds.",
+  "light": "daylight",
+  "sensitivity": 0.5,
+  "episodes": 0,
+  "rebaselinesMin": 1,
+  "rebaselinesMax": 1,
+  "note": "More than three fifths of the grid changes with it, so both backgrounds re-baseline once."
+}

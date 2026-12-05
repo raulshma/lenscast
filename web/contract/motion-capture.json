@@ -1,0 +1,12 @@
+{
+  "success": true,
+  "state": "stopped",
+  "rawPlanes": true,
+  "cols": 160,
+  "rows": 90,
+  "rotation": 90,
+  "fileName": "motion-capture-20261204-101500.lcmo",
+  "samples": 100,
+  "bytes": 93601713,
+  "droppedSamples": 0
+}

@@ -1,0 +1,302 @@
+# Motion detection
+
+How LensCast decides that something is moving — and where — what each
+security setting does to that decision, and how to record a real scene from
+the phone and replay it on the desk through the same detector code.
+
+## How a motion event is made
+
+Detection has two stages. The **motion detector** answers a cheap question
+ten times a second on the phone: did enough of the picture change against
+the recent past? When the answer is yes for long enough, an *episode* opens
+and **one event fires**. The **ML object-detection gate**
+(`mlDetectionEnabled`, off by default) then classifies the frame that opened
+the episode and drops the event unless it shows an allowed class — a person,
+an animal, a road vehicle — at or above the confidence threshold.
+
+### What the detector sees
+
+Every 100 ms, whatever the stream's frame rate, the newest analysis frame
+is reduced to a **luma grid**: the upright picture cut into 160 × 90 cells
+(16:9 and wider) or 120 × 90 (4:3), each the mean of a sparse 4×4 box of
+pixels — 8 px cells at the 720p analysis size. Rotation is applied while
+sampling, so no rotated copy of the frame is ever made and the grid already
+is the picture the viewer sees. That is why a detection zone, drawn on that
+picture in the web console, addresses the grid directly.
+
+### What counts as changed
+
+Every cell is tracked against two running backgrounds of itself: the
+**slow** background (20 s time constant) is the scene, and the **fast**
+background (2 s time constant) is the recent past. Each sample:
+
+1. measures the frame-wide shift — the median of every cell's distance from
+   the slow background — and removes it, so a passing cloud or the
+   auto-exposure moving the whole picture together is not motion;
+2. measures the frame's noise around that shift — the median absolute
+   deviation — and sets the sample's **threshold** to the larger of 12 luma
+   and four robust standard deviations of it (4 × 1.4826 × MAD), capped at
+   40;
+3. marks a cell **changed** when it stands at least that threshold away from
+   *both* backgrounds, shift removed.
+
+The pair is the detector's memory. Someone who walks in and stands still
+stays changed against the slow background, and the fast background is what
+forgets them — for a strongly contrasting figure that takes about five
+seconds. When more than 60 % of the grid changes in one sample — a knocked
+camera, a light switched on — both backgrounds are re-seeded on the spot
+and nothing is reported from that sample.
+
+### From changed cells to an event
+
+A sample is a **hit** when the changed cells inside the enabled zones reach
+the sensitivity's **minimum area**; with no zone drawn, the whole grid
+counts. Hits become episodes: 2 hits in 3 samples open one, and 3 quiet
+samples in a row close it. **One motion event fires per episode**, as it
+opens, carrying:
+
+- `value` — the episode's **peak**: how far the most-changed cell stood from
+  the slow background, in luma units (0–255), in the sample that opened it;
+- `zones` — every zone holding at least a quarter of the minimum area, in
+  the order they are listed; when the change is spread thinner than that,
+  the one zone holding the most.
+
+The event then belongs to the Detection Coordinator, which applies the arm
+schedule, the per-event cooldown, and the ML gate before anything is
+alerted or recorded. The cooldown is claimed as an episode arrives: one
+inside the gap is dropped and does not extend it; one outside it starts the
+next gap even if the ML gate then rejects it.
+
+## What the settings do
+
+| Setting | Effect |
+|---|---|
+| Motion detection | Arms the detector. Switching it on re-seeds the backgrounds, so the first sample after is a baseline and cannot fire. Changing the sensitivity or the zones while it is on disturbs nothing. |
+| Sensitivity | The minimum area a hit needs — see the ladder below. Higher means smaller changes count. |
+| Detection zones | Only changed cells inside the enabled zones count toward the minimum area, and only they are named. |
+| Event cooldown | The minimum gap between two episodes let past the coordinator — claimed as each episode arrives, gate or no gate. |
+| Arm schedule | Outside the armed window the coordinator dispatches no motion event. |
+| ML object detection | The opening frame must show an allowed class, or the event is dropped. A busy or failed classification never suppresses an alert. |
+
+Sensitivity is stored as a percentage and mapped to a number of changed
+cells, in a straight line through three points:
+
+| Slider | 0 | 10 | 20 | 30 | 40 | 50 | 70 | 90 | 100 |
+|---|---|---|---|---|---|---|---|---|---|
+| Cells a hit needs | 60 | 49 | 38 | 28 | 17 | 6 | 4 | 3 | 2 |
+
+The default sits at the knee: the lower half of the slider runs from 60
+cells down to 6, the upper half only from 6 to 2. At 160 × 90 one cell is
+1/14 400 of the picture, so the default's six cells are a small, distant
+object — the far-off animal in the fixtures below changes 14–16 cells per
+sample and is seen — while a person crossing a room is caught even at the
+deaf end.
+
+## What replaced what
+
+The detector was replaced whole; there is no switch back to the old one. It
+compared an 8 × 6 tile grid with the previous frame's and fired whenever a
+single tile moved more than a threshold the slider scaled (24 luma at the
+deaf end down to 4). Stored settings are untouched — same keys, ranges, and
+defaults — but two of them feed a different decision now:
+
+- **the slider** used to scale a threshold and now sets a minimum area. A
+  camera tuned on the old slider deserves a fresh look.
+- **the event `value`** used to be a frame-to-frame tile delta and is now the
+  episode's peak. An automation that compares it against a number needs the
+  new scale — see [NVR integration](nvr-integration.md).
+
+A moving object is also one event per episode now, where it used to be one
+per cooldown window.
+
+## Capturing a scene from the phone
+
+The capture route records what the detector sees — every sampled grid and,
+by default, the raw Y plane under it — so a false alert or a miss can be
+replayed off the phone through exactly the code that ran. It changes no
+setting, fires no alert, and works with motion detection off; the camera
+only has to be running. The step-by-step recipe is in
+[Device testing](device-testing.md#capturing-what-the-detector-sees).
+
+The file ("LCMO", version 1) is big-endian, and a reader takes it gzipped
+or not:
+
+```text
+"LCMO"  u8 version=1  i64 startedAtWallMs
+then, per sample:
+  i64 timestampMs                 the detector's monotonic clock
+  u16 sensorWidth  u16 sensorHeight  u8 rotation
+  u8 cols  u8 rows
+  u8 flags                        bit 0: the raw Y plane follows
+                                  bit 1: the detector re-baselined
+                                  bit 2: the detector opened an episode
+  u8 peakDelta                    the sample's peak, rounded
+  cols × rows                     the luma grid, rounded
+  sensorWidth × sensorHeight      the Y plane, sensor orientation, when flagged
+```
+
+A capture with raw planes is about 9 MB per second on a 16:9 camera (7 on
+4:3); the grids alone are 0.15 MB per second. The phone keeps the newest
+five captures within 256 MiB, under `cache/motion-capture/`.
+
+## Replaying
+
+The replay harness lives with the unit tests and runs on their classes, so
+it drives the same `MotionGridPipeline` the phone runs, on the timestamps
+the phone recorded:
+
+```bash
+# every committed fixture against its sidecar, printing each verdict
+./gradlew :app:replayMotionFixtures -Preport
+
+# what the detector makes of a capture or a fixture, at a slider position
+./gradlew :app:replayMotionCapture -PmotionCapture=night-door.lcmo -Psensitivity=0.7
+
+# cut a device capture down to the grids of a stretch of it, as a fixture
+./gradlew :app:deriveMotionFixture -PmotionCapture=night-door.lcmo \
+    -Pfixture=app/src/test/resources/motion/night-door.lcmf -Pfrom=12 -Pto=25
+
+# regenerate the ten synthetic scenes — in place, unless -Pdir says otherwise
+./gradlew :app:writeMotionFixtures -Pdir=/tmp/motion
+```
+
+Relative paths are taken from the repository root.
+
+A replay reports each episode's start and end, its peak, and its zones:
+
+```text
+$ ./gradlew -q :app:replayMotionCapture \
+    -PmotionCapture=app/src/test/resources/motion/walker-pauses.lcmf
+walker-pauses.lcmf: 150 samples over 14.90 s, 160×90, sensitivity 0.5
+  re-baselines: 0
+  episodes: 2
+    1. 0.50 s → 7.70 (7.20 s), peak 85, zones []
+    2. 8.50 s → 14.10 (5.60 s), peak 165, zones []
+```
+
+A capture's grids are replayed as recorded. A sample that carries its raw
+plane is also sampled again on the desk, and must give back the grid
+recorded over it — so a capture with raw planes doubles as a check of the
+phone's own sampling.
+
+### The committed fixtures
+
+`app/src/test/resources/motion/` holds ten synthetic scenes, each a
+grid-only capture (`<name>.lcmf`) beside a sidecar (`<name>.json`) stating
+what the detector must make of it. `MotionFixtureReplayTest` replays all ten
+on every unit-test run, so a change to the detector that alters an answer
+fails until its sidecar is amended — on purpose: the answer *is* the
+behaviour, and amending it should be a deliberate act.
+
+| Fixture | Scene | The sidecar demands | What it replays as |
+|---|---|---|---|
+| `day-walker` | A person walks across a sunlit room and out of the picture | 1 episode, opening within 2 s, lasting under 7.5 s, nothing from 8 s | 0.50 → 7.20 s, peak 85 |
+| `walker-pauses` | Walks in, stands still for six seconds in front of a window, walks on out | 2 episodes, the first opening within 2 s, nothing from 14.5 s | 0.50 → 7.70 s (peak 85), then 8.50 → 14.10 s (peak 165) |
+| `outside-zones` | A person walks across the left half of a room; the only zone watches the right half | 0 episodes | 0 — and 1 as soon as the zone is removed |
+| `night-small-walker` | A small animal crosses an IR-lit yard, far from the camera | 1 episode, opening within 3 s, lasting under 21 s, nothing from 22 s; nothing at sensitivity 0.2 | 1.30 → 21.60 s, peak 50 |
+| `brightness-step` | The room brightens by a step at two seconds | 0 episodes, no re-baseline | 0 episodes, 0 re-baselines |
+| `cloud-pass` | A cloud takes a tenth of the light off over a second and a half | 0 episodes, no re-baseline | 0 episodes, 0 re-baselines |
+| `headlight-flash` | Headlights wash over a dark wall — bright at one edge, fading across — then pass | 0 episodes, no re-baseline | 0 episodes, 0 re-baselines |
+| `lamp-on` | A lamp is switched on in the corner of a room and stays on | 1 episode, opening within 3 s, lasting under 1.5 s, nothing from 4 s | 2.10 → 2.60 s, peak 53 |
+| `camera-bump` | The camera is knocked on its mount: a detailed picture jumps by a few cells | 0 episodes, exactly 1 re-baseline | 0 episodes, 1 re-baseline |
+| `camera-nudge` | The camera is nudged: the room's picture slides a few cells and stays there | 1 episode, opening within 3 s, lasting under 6 s, nothing from 8 s | 2.10 → 7.30 s, peak 150 |
+
+The scenes are painted in code (`SyntheticMotionScenes`), and a second test
+regenerates them and checks every sample's grid against the committed file.
+
+### Sidecars
+
+A sidecar names its fixture and states the scene, the light, and exact
+expectations. Here is the committed `night-small-walker.json`, whole; every
+key is optional except the first three:
+
+```json
+{
+  "name": "night-small-walker",
+  "scene": "A small animal crosses an IR-lit yard, left to right, far from the camera.",
+  "light": "night, IR",
+  "sensitivity": 0.5,
+  "episodes": 1,
+  "detectWithinSec": 3.0,
+  "maxEpisodeSec": 21.0,
+  "quietFromSec": 22.0,
+  "neverDetectAt": [0.2],
+  "note": "Fourteen to sixteen changed cells a sample: seen at the default, under the 38 cells sensitivity 0.2 asks for."
+}
+```
+
+| Key | Demands |
+|---|---|
+| `name`, `scene`, `light` | The fixture's name (its file name without `.lcmf`), and what a reader should know about the scene. |
+| `sensitivity` | The slider position — 0 to 1 — the rest is judged at. Default 0.5. |
+| `zones` | The zones drawn, in picture space: `x`, `y`, `width`, `height` normalized from the top-left corner, and a `label` each. None by default; `outside-zones` is the committed sidecar that draws one. |
+| `episodes` | Exactly this many episodes open. |
+| `detectWithinSec` | An episode opens by this many seconds. |
+| `maxEpisodeSec` | No episode lasts longer than this. |
+| `quietFromSec` | No episode opens from this many seconds on. |
+| `rebaselinesMin`, `rebaselinesMax` | How many re-baselines are allowed, inclusive. |
+| `neverDetectAt` | Slider positions at which nothing may open, each replayed in addition to the main one. |
+| `note` | Free text, for the next reader. |
+
+An unknown key is refused, so a typo cannot silently drop an expectation.
+
+### The tuning loop
+
+1. Capture the scene on the phone and pull the file
+   ([Device testing](device-testing.md#capturing-what-the-detector-sees)).
+2. Replay it with `:app:replayMotionCapture` at the slider position in use.
+   See what the detector made of it: episodes, their length, re-baselines.
+3. Cut out the stretch that matters with `:app:deriveMotionFixture`. It
+   prints what the detector makes of the stretch, as a first draft of the
+   sidecar — but the scene, the light, and what the detector *should* do
+   are yours to write.
+4. Put the fixture and its sidecar under `app/src/test/resources/motion/`.
+5. Change the constant — they all live in `MotionDetectorPolicy` — and run
+   `:app:replayMotionFixtures -Preport`. The new fixture should meet its
+   sidecar; every older one must still meet its own.
+
+Keep fixtures small. A grid-only file is 2–3 KB per second of a detailed
+scene and far less of a flat one, so a fixture of a few seconds costs
+nothing; a raw-plane capture never belongs in the repository.
+
+## Known limits
+
+Three fixtures pin behaviour that is a limit rather than a goal — their
+sidecars say so in `note`:
+
+- **A lamp switched on is an episode.** `lamp-on`: one half-second episode,
+  2.10 → 2.60 s. The lamp lights more cells than the minimum area, and the
+  fast background learns it in half a second. With the ML gate off, that is
+  an alert.
+- **A small camera nudge is an episode.** `camera-nudge`: 2.10 → 7.30 s,
+  peak 150. Only the edges change — fewer cells than a re-baseline needs,
+  more than the minimum area — and the brightest edges stay changed until
+  the fast background learns the new view, about five seconds.
+- **A person who stands still is reported again when they move.**
+  `walker-pauses` is two episodes: the first runs until 7.7 s although the
+  person has stood still since 2.3 s, and the second opens when they walk
+  on. Grouping one visit into one event is not something this stage does.
+
+The ML gate is what stands between the first two and an alert.
+
+## Not measured on a phone yet
+
+The fixtures are synthetic: flat luma, clean edges, no sensor behind them.
+They say nothing about:
+
+- **sensor noise** — low-light noise raises the frame's measured spread and
+  the threshold with it, but only up to 40: once the noise reaches a
+  standard deviation of about 10 luma the cap binds, and noise beyond that
+  begins to count as change;
+- **light flicker** — LED lamps and IR illuminators pulse at twice the
+  mains frequency, and whether that beats against the 100 ms sampling shows
+  only on a device;
+- **the camera pipeline** — a phone's sharpening and noise reduction move
+  edges from frame to frame;
+- **rotation on a real mount** — the sampler is tested against the
+  pipeline's own rotation, but no landscape-locked phone has been captured
+  yet;
+- **cost** — how long one sample takes on the phone.
+
+A device pass with real captures is the next step; each scene worth pinning
+becomes a committed fixture through `:app:deriveMotionFixture`.

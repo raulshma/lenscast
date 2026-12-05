@@ -227,6 +227,7 @@ early testing, and install on your existing LensCast:
 - [RTMP push](docs/rtmp.md) — push-publishing the stream to YouTube, Twitch, nginx-rtmp, and other RTMP(S) servers
 - [SRT push](docs/srt.md) — push-publishing the stream over Secure Reliable Transport (UDP) to SRT listeners
 - [Automation: If/Then Rules](docs/automation.md) — WHEN / ONLY WHEN / THEN rules over time-of-day, detection, power, and streaming triggers: the Day/Night recipe, condition combinations, missed-run (catch-up) semantics, the action catalog, torch-strength requirements, and the `/api/automation` web API
+- [Motion detection](docs/motion-detection.md) — how the motion detector decides (episodes, the sensitivity ladder, zones), and how to record a scene from the phone and replay it on the desk: the fixtures, their sidecars, and the tuning loop
 - [UnifiedPush](docs/unifiedpush.md) — alerting an Android receiver through a UnifiedPush distributor: pairing, registration API, payload, and the `android-connector` recipe
 - [High frame rate / slow motion](docs/high-frame-rate.md) — a feasibility note: why the frame-rate ceiling stays at 60 fps and what a real slow-motion implementation would take
 - [Wear companion](wear/README.md) — the Wear OS module: watch-side stream toggle, photo capture, and snapshot view over the LAN API

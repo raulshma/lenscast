@@ -34,6 +34,7 @@ class ApiRouterTest {
     private val auth = mockk<AuthWebHandler>(relaxed = true)
     private val audit = mockk<AuditWebHandler>(relaxed = true)
     private val detectionTest = mockk<DetectionTestWebHandler>(relaxed = true)
+    private val motionCapture = mockk<MotionCaptureWebHandler>(relaxed = true)
     private val system = mockk<SystemWebHandler>(relaxed = true)
     private val push = mockk<PushWebHandler>(relaxed = true)
     private val unifiedPush = mockk<UnifiedPushWebHandler>(relaxed = true)
@@ -57,6 +58,7 @@ class ApiRouterTest {
         auth = auth,
         audit = audit,
         detectionTest = detectionTest,
+        motionCapture = motionCapture,
         system = system,
         push = push,
         unifiedPush = unifiedPush,
@@ -223,6 +225,20 @@ class ApiRouterTest {
 
         assertEquals("""{"captured":true}""", dispatch(ApiRequest(ApiMethod.POST, "/api/capture")).body)
         assertEquals("""{"alerted":true}""", dispatch(ApiRequest(ApiMethod.POST, "/api/detection/test")).body)
+    }
+
+    @Test
+    fun `the motion-capture routes dispatch with their query`() {
+        coEvery { motionCapture.start(10, true) } returns """{"state":"started"}"""
+        coEvery { motionCapture.start(null, false) } returns """{"state":"stopped"}"""
+        coEvery { motionCapture.stop() } returns """{"state":"stopped"}"""
+
+        val started = dispatch(ApiRequest(ApiMethod.POST, "/api/detection/capture", query = mapOf("seconds" to "10", "rawPlanes" to "true")))
+        assertEquals("""{"state":"started"}""", started.body)
+        // An unparsable value reaches the handler as null, its default's business.
+        val defaulted = dispatch(ApiRequest(ApiMethod.POST, "/api/detection/capture", query = mapOf("seconds" to "ten", "rawPlanes" to "false")))
+        assertEquals("""{"state":"stopped"}""", defaulted.body)
+        assertEquals("""{"state":"stopped"}""", dispatch(ApiRequest(ApiMethod.POST, "/api/detection/capture/stop")).body)
     }
 
     @Test

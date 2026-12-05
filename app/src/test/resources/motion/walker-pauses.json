@@ -1,0 +1,10 @@
+{
+  "name": "walker-pauses",
+  "scene": "A person walks in, stands still for six seconds in front of the window, and walks on out of the picture.",
+  "light": "daylight",
+  "sensitivity": 0.5,
+  "episodes": 2,
+  "detectWithinSec": 2.0,
+  "quietFromSec": 14.5,
+  "note": "Two episodes, not one: a person who stands still is learned by the fast background — against the bright window that takes five seconds — and reported afresh when they move again. One alert for the visit is the session layer's job."
+}

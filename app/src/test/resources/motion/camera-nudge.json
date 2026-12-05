@@ -1,0 +1,11 @@
+{
+  "name": "camera-nudge",
+  "scene": "The camera is nudged at two seconds: the room's picture slides a few cells and stays there.",
+  "light": "daylight",
+  "sensitivity": 0.5,
+  "episodes": 1,
+  "detectWithinSec": 3.0,
+  "maxEpisodeSec": 6.0,
+  "quietFromSec": 8.0,
+  "note": "A known limit, pinned as is: only the edges change, fewer than re-baselineing needs but more than the minimum area, so one episode opens — and the brightest edges stay changed for five seconds, until the fast background learns the new view. The ML gate is what drops it."
+}

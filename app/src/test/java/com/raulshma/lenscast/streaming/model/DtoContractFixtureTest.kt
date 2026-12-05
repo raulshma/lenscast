@@ -456,6 +456,26 @@ class DtoContractFixtureTest {
     }
 
     @Test
+    fun `motion capture response matches the motion capture fixture`() {
+        // A ten-second raw capture at 720p: 100 samples of a 160×90 grid over a 1280×720 plane.
+        val stopped = MotionCaptureResponseDto(
+            state = "stopped",
+            rawPlanes = true,
+            cols = 160,
+            rows = 90,
+            rotation = 90,
+            fileName = "motion-capture-20261204-101500.lcmo",
+            samples = 100,
+            bytes = 93_601_713L,
+            droppedSamples = 0,
+        )
+        assertMatchesFixture(
+            "motion-capture.json",
+            moshi.adapter(MotionCaptureResponseDto::class.java).toJson(stopped),
+        )
+    }
+
+    @Test
     fun `automation test response matches the automation test fixture`() {
         val test = AutomationTestResponseDto(
             armedRuleId = "0b1e2d3c-4a5b-6c7d-8e9f-0a1b2c3d4e5f",

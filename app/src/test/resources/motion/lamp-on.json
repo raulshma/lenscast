@@ -1,0 +1,11 @@
+{
+  "name": "lamp-on",
+  "scene": "A lamp is switched on in the corner of a room at two seconds and stays on.",
+  "light": "lit room",
+  "sensitivity": 0.5,
+  "episodes": 1,
+  "detectWithinSec": 3.0,
+  "maxEpisodeSec": 1.5,
+  "quietFromSec": 4.0,
+  "note": "A known limit, pinned as is: the lamp lights more cells than the minimum area, so one short episode opens until the fast background catches up. The ML gate is what drops it."
+}

@@ -13,6 +13,7 @@ import {
   type GalleryResponse,
   type IntervalCaptureStatus,
   type LensesResponse,
+  type MotionCaptureResponse,
   type RecordingSessionsResponse,
   type RecordingStatus,
   type SessionRole,
@@ -29,6 +30,7 @@ import galleryFixture from '../contract/gallery.json'
 import recordingStatusFixture from '../contract/recording-status.json'
 import recordingSessionsFixture from '../contract/recording-sessions.json'
 import lensesFixture from '../contract/lenses.json'
+import motionCaptureFixture from '../contract/motion-capture.json'
 import intervalCaptureStatusFixture from '../contract/interval-capture-status.json'
 import detectionEventsFixture from '../contract/detection-events.json'
 import detectionTestFixture from '../contract/detection-test.json'
@@ -75,6 +77,14 @@ function expectKeys(obj: Record<string, unknown>, keys: string[], optionalKeys: 
 function keysOf(obj: unknown): string[] {
   return Object.keys(obj as Record<string, unknown>).sort()
 }
+
+/** The keys every MotionCaptureResponse answer carries (types.ts MotionCaptureResponse). */
+const MOTION_CAPTURE_KEYS = ['rawPlanes', 'state', 'success']
+
+/** The file's fields, carried only by an answer that has them (Moshi omits the null). */
+const MOTION_CAPTURE_OPTIONAL_KEYS = [
+  'bytes', 'cols', 'droppedSamples', 'error', 'fileName', 'rotation', 'rows', 'samples', 'seconds',
+]
 
 /**
  * The catalog ids GET /api/automation publishes today — DERIVED from the
@@ -349,6 +359,20 @@ describe('DTO contract fixtures', () => {
     const test: DetectionTestResponse = detectionTestFixture as DetectionTestResponse
     expectKeys(test as unknown as Record<string, unknown>, keysOf(detectionTestFixture))
     expect(Array.isArray(test.dispatchedActions)).toBe(true)
+  })
+
+  it('motion capture fixture assigns to MotionCaptureResponse', () => {
+    const capture: MotionCaptureResponse = motionCaptureFixture as MotionCaptureResponse
+    expectKeys(capture as unknown as Record<string, unknown>, keysOf(motionCaptureFixture))
+    expect(capture.state).toBe('stopped')
+    // A start, and a capture that landed nothing: the file's fields are
+    // wire-optional (Moshi omits the null) — only the three always-carried
+    // keys remain, whichever answer it is.
+    const started: MotionCaptureResponse = { success: true, state: 'started', seconds: 5, rawPlanes: false }
+    expectKeys(started as unknown as Record<string, unknown>, MOTION_CAPTURE_KEYS, MOTION_CAPTURE_OPTIONAL_KEYS)
+    const failed: MotionCaptureResponse = { success: false, state: 'stopped', rawPlanes: true, error: 'no frames arrived' }
+    expectKeys(failed as unknown as Record<string, unknown>, MOTION_CAPTURE_KEYS, MOTION_CAPTURE_OPTIONAL_KEYS)
+    expect(['started', 'stopped']).toContain(capture.state)
   })
 
   it('auth config fixture assigns to AuthConfig', () => {

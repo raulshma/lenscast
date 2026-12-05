@@ -16,6 +16,7 @@ import com.raulshma.lenscast.streaming.web.GalleryWebHandler
 import com.raulshma.lenscast.streaming.web.PushWebHandler
 import com.raulshma.lenscast.streaming.web.IntervalCaptureWebHandler
 import com.raulshma.lenscast.streaming.web.LensWebHandler
+import com.raulshma.lenscast.streaming.web.MotionCaptureWebHandler
 import com.raulshma.lenscast.streaming.web.RecordingWebHandler
 import com.raulshma.lenscast.streaming.web.SettingsWebHandler
 import com.raulshma.lenscast.streaming.web.StatusWebHandler
@@ -56,6 +57,10 @@ internal fun buildWebApiStack(
     val auditHandler = AuditWebHandler(auditLog)
     val detectionTest = DetectionTestWebHandler(
         coordinator = { app.detectionCoordinator },
+    )
+    val motionCapture = MotionCaptureWebHandler(
+        setSink = manager::setMotionCaptureSink,
+        cacheDirectory = context.cacheDir,
     )
     val statusHandler = StatusWebHandler(
         streamingManager = manager,
@@ -144,6 +149,7 @@ internal fun buildWebApiStack(
             auth = authHandler,
             audit = auditHandler,
             detectionTest = detectionTest,
+            motionCapture = motionCapture,
             auditLog = auditLog,
             system = systemHandler,
             push = pushHandler,

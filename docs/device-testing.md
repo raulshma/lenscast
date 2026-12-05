@@ -46,6 +46,7 @@ The mechanism's full story lives in
 | `POST /api/camera/torch` | body `{"enabled": <bool>}` — the live torch lever |
 | `POST /api/system/reset-camera` | unbind + rebind; the lever for "what does a fresh session bake" questions |
 | `POST /api/system/restart?mode=soft` | in-process soft-restart ladder, keeps the foreground camera standing; no/other `mode` is the deep restart (Android 11+ blocks background camera until the app is foregrounded) |
+| `POST /api/detection/capture?seconds=20` / `…/capture/stop` | record what the motion detector sees, for an off-phone replay — [Capturing what the detector sees](#capturing-what-the-detector-sees) |
 
 Streams to watch on the wire:
 
@@ -78,6 +79,77 @@ adb logcat -d | grep -E 'AndroidRuntime|FATAL'   # crash sweep at the end
   `curl -s --max-time 10 http://<ip>:8080/stream | grep -c 'Content-Length'`
 - **Torch**: `torchOn` in `/api/status`; hardware flips surface in logcat
   (framework `onTorchStatusChanged` lines).
+- **Motion episodes**: `adb logcat -s MotionDetector` — one line when an
+  episode opens (changed cells against the minimum area, the threshold, the
+  peak, the zones) and one when it closes.
 - **Restore state when done**: snapshot `/api/settings` before mutating,
   PUT it back, and stop lanes you started — device-testing sessions share
   the phone with its owner.
+
+## Capturing what the detector sees
+
+The motion-capture route records every sample the motion detector takes —
+the luma grid and, by default, the raw Y plane under it — so a scene can be
+replayed through the detector off the phone
+([Motion detection](motion-detection.md)). It changes no setting, fires no
+alert, and needs only a running camera: motion detection itself can be off.
+
+```bash
+# start a 20 s capture — seconds 1–30, 10 by default; rawPlanes true by default
+curl -s -X POST -H "X-Requested-With: curl" \
+    "http://<device-ip>:8080/api/detection/capture?seconds=20"
+# {"success":true,"state":"started","seconds":20,"rawPlanes":true}   — at once
+
+# … stage the scene …
+
+curl -s -X POST -H "X-Requested-With: curl" \
+    "http://<device-ip>:8080/api/detection/capture/stop"
+```
+
+The stop answers how the capture landed on disk:
+
+```json
+{
+  "success": true,
+  "state": "stopped",
+  "rawPlanes": true,
+  "cols": 160,
+  "rows": 90,
+  "rotation": 90,
+  "fileName": "motion-capture-20261204-101500.lcmo",
+  "samples": 100,
+  "bytes": 93601713,
+  "droppedSamples": 0
+}
+```
+
+- A start replaces any capture still running. A capture also ends by itself
+  at its length limit, or two seconds after its frames stop — when the
+  camera stops. `stop` then reports the last capture instead, and a capture
+  that recorded nothing answers `success: false` with the reason (a camera
+  that never ran gives `no frames arrived`).
+- `droppedSamples` counts frames the writer could not keep up with; the
+  file has a gap there.
+- `rawPlanes=false` records the grids alone — 0.15 MB per second instead of
+  about 9. That is enough to replay the detector as it is; keep the raw
+  planes to re-sample the frames, after a grid or sampler change.
+- A viewer session cannot call either route; an admin session or an API
+  token can. The cache directory keeps the newest five captures within
+  256 MiB.
+
+The file is in the app's private cache, so pull it through `run-as` — which
+Android allows on a debug build only:
+
+```bash
+adb exec-out run-as com.raulshma.lenscast \
+    cat cache/motion-capture/motion-capture-20261204-101500.lcmo > night-door.lcmo
+```
+
+Then replay it on the desk, and cut the stretch that matters into a
+fixture with its sidecar:
+
+```bash
+./gradlew -q :app:replayMotionCapture -PmotionCapture=night-door.lcmo
+./gradlew -q :app:deriveMotionFixture -PmotionCapture=night-door.lcmo \
+    -Pfixture=app/src/test/resources/motion/night-door.lcmf -Pfrom=12 -Pto=25
+```

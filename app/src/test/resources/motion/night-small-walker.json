@@ -1,0 +1,14 @@
+{
+  "name": "night-small-walker",
+  "scene": "A small animal crosses an IR-lit yard, left to right, far from the camera.",
+  "light": "night, IR",
+  "sensitivity": 0.5,
+  "episodes": 1,
+  "detectWithinSec": 3.0,
+  "maxEpisodeSec": 21.0,
+  "quietFromSec": 22.0,
+  "neverDetectAt": [
+    0.2
+  ],
+  "note": "Fourteen to sixteen changed cells a sample: seen at the default, under the 38 cells sensitivity 0.2 asks for."
+}

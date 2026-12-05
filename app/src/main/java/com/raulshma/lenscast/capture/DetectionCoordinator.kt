@@ -109,6 +109,13 @@ class DetectionCoordinator(
     private val sirenAutoStop: SirenAutoStop,
     private val nowMs: () -> Long = System::currentTimeMillis,
     /**
+     * The minimum gap between two motion events, in ms: the persisted
+     * cooldown until motion sessions own the gap themselves. A verdict that
+     * arrives inside the gap is dropped before the gate; tests of the gate
+     * ladder inject a zero so back-to-back verdicts reach it.
+     */
+    private val motionCooldownMs: () -> Long = { settingsDataStore.motionCooldownSeconds.value * 1_000L },
+    /**
      * The ML object-detection gate's classifier seam
      * ([ObjectClassifier]): the MediaPipe-backed engine by default —
      * resolved lazily, exactly like the old `mlEngine by lazy` — and a
@@ -184,8 +191,19 @@ class DetectionCoordinator(
     private var mlLastSubmitMs = 0L
     private val mlInferring = AtomicBoolean(false)
 
+    // ── Per-event motion cooldown ──
+    // The detector reports episode starts, one per burst of motion; this gap
+    // is what keeps two bursts close together from becoming two alerts. It is
+    // consumed by every episode that arrives, gated or not — the same clock
+    // the detector's own cooldown kept before episodes existed.
+
+    /** Serializes the decide-and-claim step of the motion cooldown. */
+    private val motionCooldownLock = Any()
+    private var lastMotionEventMs: Long? = null
+
     /** Motion event entry point (wired from StreamingManager's detector). */
     fun onMotion(delta: Double, zones: List<String> = emptyList()) {
+        if (!motionCooldownAllows(nowMs())) return
         if (!settingsDataStore.mlDetectionEnabled.value || !motionArmedNow()) {
             // Gate off (byte-identical legacy behavior) or the arm schedule is
             // disarmed — onEvent will drop the dispatch anyway, so don't burn
@@ -205,6 +223,18 @@ class DetectionCoordinator(
                 onEvent(EventKind.MOTION, delta, zones, labels = labels)
             }
         }
+    }
+
+    /**
+     * Claims the cooldown for a motion episode at [nowMs]: false when one was
+     * let through less than the cooldown ago. Only an episode that passes
+     * here starts the next gap — a dropped one never extends it.
+     */
+    private fun motionCooldownAllows(nowMs: Long): Boolean = synchronized(motionCooldownLock) {
+        val last = lastMotionEventMs
+        if (last != null && nowMs - last < motionCooldownMs()) return false
+        lastMotionEventMs = nowMs
+        true
     }
 
     /** Serializes the decide-and-claim step of [runAutoDeterrence]. */

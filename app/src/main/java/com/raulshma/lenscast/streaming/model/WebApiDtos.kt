@@ -940,6 +940,37 @@ data class DetectionTestResponseDto(
     val dispatchedActions: List<String> = emptyList(),
 )
 
+// ── Motion Capture DTOs ──
+
+/**
+ * The POST /api/detection/capture answer, and /capture/stop's: a start
+ * answers `started` with the length limit it took; a stop answers `stopped`
+ * with the file that landed — its grid shape, sample count, and size — or
+ * `success` false and the reason no file did.
+ */
+@JsonClass(generateAdapter = true)
+data class MotionCaptureResponseDto(
+    val success: Boolean = true,
+    /** `started` or `stopped`. */
+    val state: String,
+    /** The capture's length limit in seconds; a start's answer. */
+    val seconds: Int? = null,
+    /** Whether the file carries the raw Y plane under every grid. */
+    val rawPlanes: Boolean = true,
+    /** The upright grid's shape and the sensor's turn to upright; a stopped capture's answer. */
+    val cols: Int? = null,
+    val rows: Int? = null,
+    val rotation: Int? = null,
+    /** The file's name under the app's `cache/motion-capture/`. */
+    val fileName: String? = null,
+    val samples: Int? = null,
+    val bytes: Long? = null,
+    /** Frames that arrived faster than the writer took them; the file has a gap. */
+    val droppedSamples: Int? = null,
+    /** Why there is no file; omitted when one landed. */
+    val error: String? = null,
+)
+
 /**
  * The POST /api/automation/test answer: whether the rule armed (its actions
  * fired once, restore pending) and which id is now armed, or the arm/restore

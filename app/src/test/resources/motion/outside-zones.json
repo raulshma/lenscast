@@ -1,0 +1,17 @@
+{
+  "name": "outside-zones",
+  "scene": "A person walks across the left half of a sunlit room; the only zone watches the right half.",
+  "light": "daylight",
+  "sensitivity": 0.5,
+  "zones": [
+    {
+      "label": "walkway",
+      "x": 0.5,
+      "y": 0.0,
+      "width": 0.5,
+      "height": 1.0
+    }
+  ],
+  "episodes": 0,
+  "note": "The same walk opens one episode with no zone drawn."
+}

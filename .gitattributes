@@ -8,5 +8,7 @@
 *.jks binary
 *.keystore binary
 *.tflite binary
+*.lcmf binary
+*.lcmo binary
 *.jar binary
 *.so binary

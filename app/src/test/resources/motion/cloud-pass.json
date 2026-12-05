@@ -1,0 +1,9 @@
+{
+  "name": "cloud-pass",
+  "scene": "A cloud takes a tenth of the light off a room over a second and a half.",
+  "light": "daylight",
+  "sensitivity": 0.5,
+  "episodes": 0,
+  "rebaselinesMin": 0,
+  "rebaselinesMax": 0
+}

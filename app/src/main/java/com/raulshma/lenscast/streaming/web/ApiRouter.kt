@@ -27,6 +27,8 @@ class ApiRouter(
     private val auth: AuthWebHandler,
     private val audit: AuditWebHandler,
     private val detectionTest: DetectionTestWebHandler,
+    /** The motion-capture pair (POST /api/detection/capture, /capture/stop). */
+    private val motionCapture: MotionCaptureWebHandler,
     /** The read-only /api/system diagnostics snapshot. */
     private val system: SystemWebHandler,
     /** The /api/push Web Push subscription routes (session-only). */
@@ -133,6 +135,13 @@ class ApiRouter(
         "/api/recording/cancel-schedule" -> ApiResponse.ok(recording.cancelSchedule())
         "/api/deterrence/siren" -> ApiResponse.ok(deterrence.setSiren(r.body))
         "/api/detection/test" -> ApiResponse.ok(detectionTest.test())
+        "/api/detection/capture" -> ApiResponse.ok(
+            motionCapture.start(
+                seconds = r.query["seconds"]?.toIntOrNull(),
+                rawPlanes = r.query["rawPlanes"]?.toBooleanStrictOrNull(),
+            ),
+        )
+        "/api/detection/capture/stop" -> ApiResponse.ok(motionCapture.stop())
         // The restart route's `mode` query (blueprint P1 item 9): "soft" runs
         // the in-process soft-restart ladder; absent or "process" keeps the
         // deep (quit + relaunch) restart. Same route, documented param.
@@ -263,6 +272,8 @@ class ApiRouter(
             Route(ApiMethod.POST, "/api/recording/cancel-schedule"),
             Route(ApiMethod.POST, "/api/deterrence/siren"),
             Route(ApiMethod.POST, "/api/detection/test"),
+            Route(ApiMethod.POST, "/api/detection/capture"),
+            Route(ApiMethod.POST, "/api/detection/capture/stop"),
             Route(ApiMethod.POST, "/api/system/restart"),
             Route(ApiMethod.POST, "/api/system/reset-camera"),
             Route(ApiMethod.PUT, "/api/auth/config"),

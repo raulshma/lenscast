@@ -2,37 +2,57 @@ package com.raulshma.lenscast.capture
 
 import android.util.Log
 import com.raulshma.lenscast.camera.model.MotionZone
-import java.util.concurrent.atomic.AtomicLong
+import com.raulshma.lenscast.capture.motion.LumaGrid
+import com.raulshma.lenscast.capture.motion.LumaGridSampler
+import com.raulshma.lenscast.capture.motion.MotionCaptureFrame
+import com.raulshma.lenscast.capture.motion.MotionDetectorPolicy
+import com.raulshma.lenscast.capture.motion.MotionGridPipeline
+import java.util.Locale
 
 /**
- * Stateful motion detector over [MotionEventPolicy]: keeps the last tile-luma
- * grid, warmup count, and last-fire time; calls [onMotion] off the frame path
- * (caller dispatches) with the triggered zones' labels. Disabled by default;
- * sensitivity scales threshold; detection narrows to the enabled [zones] when
- * any exist. The grid verdict fires when any considered tile breaches the
- * threshold, so motion inside a zone is not washed out by a still
- * rest-of-frame.
+ * The first-stage motion detector on the frame path: samples the newest
+ * analysis frame every [MotionDetectorPolicy.SAMPLE_INTERVAL_MS], whatever the
+ * stream fps, into an upright [LumaGrid] and hands each sample to a
+ * [MotionGridPipeline] — the pure decision code the JVM replay harness drives.
+ * Calls [onMotion] when an episode opens, synchronously on the frame thread
+ * (the caller dispatches), with the strongest changed cell's luma distance and
+ * the zones the episode started in. Disabled by default.
  *
- * [zones] are picture-space (see [MotionZone]); the frame fed in is the raw
- * sensor frame, so every evaluation works on the zones carried into sensor
- * space by [MotionZone.toSensorFrame] at [rotation] — the effective output
- * rotation of the frame on its way to the viewer. The mapping is cached and
- * re-derived only when zones or rotation actually change — never per frame —
- * so the rotation the frame path writes on every frame allocates nothing
- * while the rotation holds.
+ * [zones] are picture-space and address the upright grid directly, so nothing
+ * is remapped: the frame thread notices a new list or a new [rotation] on its
+ * next sample. A rotation change (or a new frame size) re-seeds, since the
+ * grid may change shape; [reset] asks for a re-seed and takes effect on the
+ * next sample, as does the way in from disabled.
+ *
+ * The frame thread owns the sampling state; [enabled], [sensitivity], [zones],
+ * [rotation] and [captureSink] are the cross-thread writes.
  */
 class MotionDetector(
     private val onMotion: (delta: Double, zones: List<String>) -> Unit,
+    private val elapsedMs: () -> Long = { System.nanoTime() / 1_000_000L },
 ) {
+
+    /**
+     * The way in from disabled re-seeds — the frame under the lens becomes
+     * the new scene — so that motion already under way when the switch lands
+     * is reported once, from its own baseline: an episode a [captureSink] saw
+     * open while nothing was reported would otherwise stay open, and its
+     * motion would go unreported. A re-applied `true` changes nothing: the
+     * Settings Applier writes it for a sensitivity or zones change too, and
+     * that must not blind the detector or forget an open episode.
+     */
     @Volatile var enabled: Boolean = false
-    @Volatile var sensitivity: Float = 0.5f
+        set(value) {
+            val wasOn = field
+            field = value
+            if (value && !wasOn) reset()
+        }
+
+    /** 0 (deaf) .. 1 (eager); see [MotionDetectorPolicy.minAreaCells]. */
+    @Volatile var sensitivity: Float = MotionDetectorPolicy.DEFAULT_SENSITIVITY
 
     /** The enabled zones in picture space, as persisted. */
     @Volatile var zones: List<MotionZone> = emptyList()
-        set(value) {
-            field = value
-            remapZones()
-        }
 
     /**
      * The clockwise degrees the sensor frame is rotated by on its way to the
@@ -40,67 +60,81 @@ class MotionDetector(
      * an unchanged write costs nothing.
      */
     @Volatile var rotation: Int = 0
-        set(value) {
-            if (field == value) return
-            field = value
-            remapZones()
-        }
 
-    /** Minimum ms between two motion events; persisted via the settings store. */
-    @Volatile var cooldownMs: Long = MotionEventPolicy.DEFAULT_COOLDOWN_MS
+    /**
+     * Sees every sampled frame while set (the capture route's recorder);
+     * called on the frame thread with live buffers. With a sink installed the
+     * detector keeps sampling even while [enabled] is false — a capture of a
+     * scene is useful before detection is switched on — but never reports.
+     */
+    @Volatile var captureSink: ((MotionCaptureFrame) -> Unit)? = null
 
-    /** [zones] carried into sensor space at the current [rotation]; swapped whole under [zoneLock]. */
-    @Volatile private var sensorZones: List<MotionZone> = emptyList()
-    private val zoneLock = Any()
+    private val pipeline = MotionGridPipeline()
 
-    private var lastGrid: DoubleArray? = null
-    private var lastFireMs = 0L
-    private val framesSeen = AtomicLong(0)
+    @Volatile private var resetRequested = false
 
-    fun threshold(): Double = MotionEventPolicy.thresholdFor(sensitivity)
+    // Frame-thread state.
+    private var grid: LumaGrid? = null
+    private var gridWidth = 0
+    private var gridHeight = 0
+    private var gridRotation = 0
+    private var lastSampleMs: Long = NO_SAMPLE
 
-    private fun remapZones() {
-        // Both inputs are read inside the lock so a zones write and a rotation
-        // write racing from two threads always leave a list derived from one
-        // consistent pair — the last writer re-derives over the other's value.
-        synchronized(zoneLock) {
-            sensorZones = zones.map { MotionZone.toSensorFrame(it, rotation) }
-        }
-    }
-
-    fun feed(yuv: ByteArray, width: Int, height: Int, nowMs: Long = System.currentTimeMillis()) {
-        if (!enabled) return
+    fun feed(yuv: ByteArray, width: Int, height: Int, nowMs: Long = elapsedMs()) {
+        val sink = captureSink
+        if (!enabled && sink == null) return
         try {
-            val grid = MotionEventPolicy.lumaGrid(yuv, width, height)
-            val seen = framesSeen.incrementAndGet()
-            val verdict = MotionEventPolicy.evaluateGrid(
-                lastGrid = lastGrid,
-                currentGrid = grid,
-                zones = sensorZones,
-                nowMs = nowMs,
-                lastFireMs = lastFireMs,
-                threshold = threshold(),
-                cooldownMs = cooldownMs,
-                framesSeen = seen,
-            )
-            lastGrid = grid
-            if (verdict.fire) {
-                lastFireMs = nowMs
-                Log.d(TAG, "Motion event (delta=${String.format(java.util.Locale.US, "%.1f", verdict.delta)}, zones=${verdict.zones})")
-                onMotion(verdict.delta, verdict.zones)
+            val last = lastSampleMs
+            if (last != NO_SAMPLE && nowMs - last < MotionDetectorPolicy.SAMPLE_INTERVAL_MS) return
+            if (resetRequested) {
+                resetRequested = false
+                reseed()
+            }
+            val rotation = this.rotation
+            var target = grid
+            if (target == null || gridWidth != width || gridHeight != height || gridRotation != rotation) {
+                gridWidth = width
+                gridHeight = height
+                gridRotation = rotation
+                target = LumaGridSampler.sample(yuv, width, height, rotation)
+                grid = target
+                reseed()
+            } else {
+                LumaGridSampler.sample(yuv, width, height, rotation, target)
+            }
+            pipeline.setSensitivity(sensitivity)
+            pipeline.setZones(zones)
+            val sample = pipeline.process(target, nowMs)
+            lastSampleMs = nowMs
+            sink?.invoke(MotionCaptureFrame(yuv, width, height, rotation, target, sample, nowMs))
+            if (sample.started) {
+                Log.d(
+                    TAG,
+                    "Motion episode started (changed=${sample.changedCells}/${pipeline.minAreaCells()}, " +
+                        "threshold=${format(sample.threshold)}, peak=${format(sample.peakDelta)}, zones=${sample.zones})",
+                )
+                if (enabled) onMotion(sample.peakDelta.toDouble(), sample.zones)
+            } else if (sample.ended) {
+                Log.d(TAG, "Motion episode ended")
             }
         } catch (e: Exception) {
             Log.w(TAG, "Motion feed failed", e)
         }
     }
 
+    /** Forgets the backgrounds and any open episode; the next sample re-seeds. */
     fun reset() {
-        lastGrid = null
-        lastFireMs = 0L
-        framesSeen.set(0)
+        resetRequested = true
     }
 
-    companion object {
+    private fun reseed() {
+        pipeline.reset()
+    }
+
+    private fun format(value: Float): String = String.format(Locale.US, "%.1f", value)
+
+    private companion object {
         private const val TAG = "MotionDetector"
+        private const val NO_SAMPLE = Long.MIN_VALUE
     }
 }

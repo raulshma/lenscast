@@ -1,0 +1,10 @@
+{
+  "name": "headlight-flash",
+  "scene": "A car's headlights wash over a dark wall — bright at one edge, fading across — then pass.",
+  "light": "night",
+  "sensitivity": 0.5,
+  "episodes": 0,
+  "rebaselinesMin": 0,
+  "rebaselinesMax": 0,
+  "note": "A wash that holds still while it rises is spread over the frame; its spread sets the threshold above what any one cell moves."
+}

@@ -1,0 +1,10 @@
+{
+  "name": "day-walker",
+  "scene": "A person walks across a sunlit room, left to right, and out of the picture.",
+  "light": "daylight",
+  "sensitivity": 0.5,
+  "episodes": 1,
+  "detectWithinSec": 2.0,
+  "maxEpisodeSec": 7.5,
+  "quietFromSec": 8.0
+}

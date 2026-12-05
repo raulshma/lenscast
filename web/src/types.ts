@@ -747,6 +747,33 @@ export interface DetectionTestResponse {
   dispatchedActions: string[]
 }
 
+/**
+ * POST /api/detection/capture (+ /capture/stop): a start answers `started`
+ * with its length limit; a stop answers `stopped` with the file that landed,
+ * or `success` false and the reason no file did.
+ */
+export interface MotionCaptureResponse {
+  success: boolean
+  /** `started` (the capture is recording) or `stopped`. */
+  state: 'started' | 'stopped'
+  /** The capture's length limit in seconds; a start's answer. */
+  seconds?: number
+  /** Whether the file carries the raw Y plane under every grid. */
+  rawPlanes: boolean
+  /** The upright grid's shape and the sensor's turn to upright; a stopped capture's answer. */
+  cols?: number
+  rows?: number
+  rotation?: number
+  /** The file's name under the app's `cache/motion-capture/`. */
+  fileName?: string
+  samples?: number
+  bytes?: number
+  /** Frames that arrived faster than the writer took them; the file has a gap. */
+  droppedSamples?: number
+  /** Why there is no file; absent when one landed. */
+  error?: string
+}
+
 /** GET /api/system — the read-only diagnostics snapshot for a headless phone. */
 export interface SystemInfo {
   appVersion: string

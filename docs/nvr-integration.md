@@ -133,6 +133,10 @@ curl -X POST -H "$TOKEN" -H "Content-Type: application/json" \
   -d '{"siren":true}' http://PHONE_IP:8080/api/deterrence/siren
 curl -X POST -H "$TOKEN" -H "Content-Type: application/json" \
   -d '{"enabled":true}' http://PHONE_IP:8080/api/camera/torch
+
+# Motion capture — what the detector sees, for an off-phone replay
+curl -X POST -H "$TOKEN" "http://PHONE_IP:8080/api/detection/capture?seconds=10"
+curl -X POST -H "$TOKEN" http://PHONE_IP:8080/api/detection/capture/stop
 ```
 
 The writable set is exactly: `/api/stream/start`, `/api/stream/resume`,
@@ -142,9 +146,12 @@ The writable set is exactly: `/api/stream/start`, `/api/stream/resume`,
 `/api/stream/whip/start`, `/api/stream/whip/stop`, `/api/capture`,
 `/api/recording/start`, `/api/recording/stop`, `/api/deterrence/siren`,
 `/api/camera/torch`, `/api/settings/ml-model/download`,
-`/api/settings/audio-model/download`, `/api/detection/test` (the model
-downloads and the test alert are device-maintenance actions that persist no
-setting — see [RTMP push](rtmp.md) for the stream-push routes), and
+`/api/settings/audio-model/download`, `/api/detection/test`,
+`/api/detection/capture`, `/api/detection/capture/stop` (the model
+downloads, the test alert, and the motion capture are device-maintenance
+actions that persist no setting — the capture only writes a file to the
+cache, see [Motion detection](motion-detection.md); see
+[RTMP push](rtmp.md) for the stream-push routes), and
 `/api/push/unifiedpush` / `/api/push/unifiedpush/remove` (the one
 persisted-target exception: pairing a receiver routes future alerts to it —
 see [UnifiedPush](unifiedpush.md)).
@@ -309,13 +316,18 @@ Payload shape (current fields):
 
 - `type` — `"motion"`, `"sound"`, or `"tamper"` (power disconnected while a
   stream is live).
-- `value` — the detector metric: frame delta for motion, RMS percent for
-  sound, battery percent for tamper (`0` when the level is unknown — the
-  field is always present; `batteryPercent` below is the one that omits).
+- `value` — the detector metric: for motion, the episode's peak — how far
+  the most-changed cell stood from the scene, in luma units, when the
+  episode opened; one event per episode
+  ([Motion detection](motion-detection.md)). RMS percent for sound, battery
+  percent for tamper (`0` when the level is unknown — the field is always
+  present; `batteryPercent` below is the one that omits).
 - `timestampMs` — epoch milliseconds at the event.
 - `source` — always `"lenscast"`.
-- `zones` — labels of the motion zones that fired; `[]` for whole-frame or
-  non-motion events, so automations can attribute motion to a named region.
+- `zones` — labels of the motion zones the episode started in — every zone
+  holding at least a quarter of the sensitivity's minimum area; `[]` for
+  whole-frame or non-motion events, so automations can attribute motion to
+  a named region.
 - `labels` — ML class labels attached by the object-detection gate
   (`person`, `dog`, `car`, …) when `mlDetectionEnabled` is on and the motion
   event passed the gate; `[]` when the gate is off, unavailable, or the

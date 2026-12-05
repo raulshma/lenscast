@@ -720,7 +720,6 @@ private val rtspTlsEnabled = MutableStateFlow(false)
             verify(exactly = 1) { streamingManager.setMotionSensitivity(0.5f) }
             verify(exactly = 1) { streamingManager.setMotionZones(emptyList()) }
             verify(exactly = 1) { streamingManager.setMotionDetectionEnabled(false) }
-            verify(exactly = 1) { streamingManager.setMotionCooldownSeconds(10) }
         }
         motionSensitivity.value = 60
         eventually {

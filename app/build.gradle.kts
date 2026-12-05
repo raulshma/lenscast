@@ -284,6 +284,66 @@ tasks.matching { it.name == "preBuild" }.configureEach {
     dependsOn(buildWebUi)
 }
 
+// ── Motion replay harness ──
+// The harness lives with the unit tests (capture/motion/MotionReplayCli.kt)
+// and runs on their compiled classes; these tasks put it on a command line.
+// The committed fixtures are also checked by MotionFixtureReplayTest, so
+// `check` needs none of these. See docs/motion-detection.md.
+
+val motionReplayClasses =
+    layout.buildDirectory.dir("intermediates/built_in_kotlinc/storeDebugUnitTest/compileStoreDebugUnitTestKotlin/classes")
+val motionFixtureDirectory = layout.projectDirectory.dir("src/test/resources/motion")
+
+// The unit-test task's own classpath: it carries the app's classes with the
+// artifact attributes AGP selects for, where the bare configuration has none.
+// Looked up when a task runs — AGP registers the test task after this script.
+val motionReplayClasspath: FileCollection = files(
+    motionReplayClasses,
+    provider { tasks.named<Test>("testStoreDebugUnitTest").get().classpath },
+)
+
+fun Project.motionReplay(name: String, description: String, arguments: () -> List<String>): TaskProvider<JavaExec> =
+    tasks.register<JavaExec>(name) {
+        group = "verification"
+        this.description = description
+        dependsOn("compileStoreDebugUnitTestKotlin")
+        classpath = motionReplayClasspath
+        mainClass = "com.raulshma.lenscast.capture.motion.MotionReplayCliKt"
+        // A relative path on the command line is against the repository root,
+        // whatever directory the daemon happens to run in.
+        workingDir = rootProject.projectDir
+        // Read when a task runs: -P values are not there at configuration.
+        doFirst { args = arguments() }
+    }
+
+fun Project.requiredProperty(name: String): String =
+    (findProperty(name) as String?)?.takeIf { it.isNotBlank() } ?: throw GradleException("Pass -$name=<value>")
+
+motionReplay("replayMotionFixtures", "Replays every committed motion fixture through the detector, against its sidecar: [-Pdir=<directory>] [-Preport]") {
+    listOfNotNull("fixtures", (findProperty("dir") as String?) ?: motionFixtureDirectory.asFile.absolutePath, if (hasProperty("report")) "--report" else null)
+}
+
+motionReplay("replayMotionCapture", "Replays a motion capture through the detector: -PmotionCapture=<file.lcmo> [-Psensitivity=0..1]") {
+    listOfNotNull("replay", requiredProperty("motionCapture"), findProperty("sensitivity") as String?)
+}
+
+motionReplay(
+    "deriveMotionFixture",
+    "Cuts a device capture down to the grids of a stretch of it, as a fixture: " +
+        "-PmotionCapture=<file.lcmo> -Pfixture=<file.lcmf> [-Pfrom=SEC] [-Pto=SEC]",
+) {
+    buildList {
+        addAll(listOf("derive", requiredProperty("motionCapture"), requiredProperty("fixture")))
+        for (flag in listOf("from", "to")) {
+            (findProperty(flag) as String?)?.let { add("--$flag"); add(it) }
+        }
+    }
+}
+
+motionReplay("writeMotionFixtures", "Rewrites the synthetic motion fixtures and their sidecars: [-Pdir=<directory>]") {
+    listOf("write-synthetic", (findProperty("dir") as String?) ?: motionFixtureDirectory.asFile.absolutePath)
+}
+
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)

@@ -898,22 +898,25 @@ class StreamingManager(
 
     fun setMotionDetectionEnabled(on: Boolean) {
         motionDetector.enabled = on
-        if (on) motionDetector.reset()
     }
 
     fun setMotionSensitivity(sensitivity01: Float) {
         motionDetector.sensitivity = sensitivity01
     }
 
-    /** The persisted motion-event cooldown, in seconds (the store clamps). */
-    fun setMotionCooldownSeconds(seconds: Int) {
-        motionDetector.cooldownMs = seconds * 1_000L
-    }
-
     fun setMotionZones(zones: List<com.raulshma.lenscast.camera.model.MotionZone>) {
         motionDetector.zones = zones.filter { it.enabled }.map {
             com.raulshma.lenscast.camera.model.MotionZone.normalized(it)
         }
+    }
+
+    /**
+     * Installs the motion capture route's tap on the detector's sampled
+     * frames (composition-root wiring, like the listener seams); null removes
+     * it. The sink runs on the frame thread over live buffers.
+     */
+    fun setMotionCaptureSink(sink: ((com.raulshma.lenscast.capture.motion.MotionCaptureFrame) -> Unit)?) {
+        motionDetector.captureSink = sink
     }
 
     fun setAudioDeviceId(id: String) {
@@ -1672,11 +1675,12 @@ class StreamingManager(
      *
      * The output-rotation correction (issue #6) is applied once here, at the
      * single fan-out: every *output* consumer receives the effective rotation
-     * (setting applied on top of the sensor's). Detection still reads the raw
-     * sensor frame, but the motion zones are picture-space, so the detector
-     * is handed that same effective rotation and carries each zone into
-     * sensor space itself (CONTEXT.md "Motion Zone Space") — the zones then
-     * mean what the picture shows, whatever the mount.
+     * (setting applied on top of the sensor's). Detection reads the same raw
+     * sensor frame, but samples it into a grid that is already upright — the
+     * detector is handed the same effective rotation and rotates while it
+     * samples (CONTEXT.md "Motion Zone Space") — so the picture-space zones
+     * address that grid directly and mean what the picture shows, whatever
+     * the mount.
      */
     fun pushFrame(yuvData: ByteArray, width: Int, height: Int, rotation: Int = 0, timestampNs: Long = 0L) {
         // The viewer-independent camera-frame counter — the watchdog's
@@ -1701,7 +1705,8 @@ class StreamingManager(
         // with none still deserves a snapshot.
         snapshotFrameStore.maybeRetain(yuvData, width, height, outputRotation, System.currentTimeMillis())
         try {
-            // Same rotation the picture carries: zones are drawn on what the viewer sees.
+            // The grid is sampled upright by the rotation the picture carries:
+            // zones are drawn on what the viewer sees.
             motionDetector.rotation = outputRotation
             motionDetector.feed(yuvData, width, height)
         } catch (_: Exception) {

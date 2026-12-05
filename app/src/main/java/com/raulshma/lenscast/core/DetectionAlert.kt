@@ -39,9 +39,11 @@ enum class EventKind(val wireName: String) {
 /**
  * One detection event as every alert sink receives it — webhook, MQTT, and
  * the local notification all consume this shape instead of carrying private
- * twins. [value] is the detector's own metric for the event: the motion
- * luma delta, the sound RMS percent, or the battery percent for a tamper
- * event (the metric the tamper monitor has at hand). [timestampMs] is the
+ * twins. [value] is the detector's own metric for the event: for motion, the
+ * episode's peak — the most-changed cell's distance from the scene, in luma,
+ * at the sample that opened it; the sound RMS percent; or the battery
+ * percent for a tamper event (the metric the tamper monitor has at hand).
+ * [timestampMs] is the
  * event moment, stamped once by the coordinator — every sink (and the
  * persisted log) reads it, so webhook and MQTT bodies carry the identical
  * timestamp instead of each re-reading a clock at queue time.

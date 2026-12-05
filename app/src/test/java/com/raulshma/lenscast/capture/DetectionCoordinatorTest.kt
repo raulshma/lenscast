@@ -15,6 +15,7 @@ import com.raulshma.lenscast.core.DetectionAlert
 import com.raulshma.lenscast.core.EventKind
 import com.raulshma.lenscast.core.LocalWallClock
 import com.raulshma.lenscast.core.SirenAutoStop
+import com.raulshma.lenscast.core.StreamDefaults
 import com.raulshma.lenscast.core.WebhookNotifier
 import com.raulshma.lenscast.data.CaptureHistoryStore
 import com.raulshma.lenscast.data.SettingsDataStore
@@ -53,6 +54,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * - the ML gate ladder: suppress-only-on-empty-verdict, throttle between
  *   frames, single-flight (a burst event passes through unlabeled, never
  *   waits on inference), fail-open on a crashed or unavailable engine;
+ * - the per-event motion cooldown: a dropped episode costs no inference and
+ *   never extends the gap, which follows the persisted setting;
  * - the sink fan-out: historical sink order, one alert shape for every
  *   sink, the claimed actions riding the log with the exact strings the
  *   feed has always persisted, and — pinned, not fixed — a sink that
@@ -124,6 +127,7 @@ class DetectionCoordinatorTest {
         setFlag(store.soundDetectionEnabled, expected = false) { store.saveSoundDetectionEnabled(false) }
         setFlag(store.soundClassificationEnabled, expected = false) { store.saveSoundClassificationEnabled(false) }
         setFlag(store.soundRecordingEnabled, expected = false) { store.saveSoundRecordingEnabled(false) }
+        setInt(store.motionCooldownSeconds, StreamDefaults.MOTION_COOLDOWN_SECONDS_DEFAULT) { store.saveMotionCooldownSeconds(it) }
     }
 
     // ── the ML gate ladder, on a fake classifier ──
@@ -206,6 +210,8 @@ class DetectionCoordinatorTest {
             sinks = emptyList(),
             objectClassifier = classifier,
             analysisFrame = testFrame(),
+            // No per-event cooldown: the ladder itself is under test here.
+            motionCooldownMs = { 0L },
         )
         enableMlGate()
         setFlag(store.motionRecordingEnabled) { store.saveMotionRecordingEnabled(true) }
@@ -233,6 +239,7 @@ class DetectionCoordinatorTest {
             sinks = emptyList(),
             objectClassifier = classifier,
             analysisFrame = testFrame(),
+            motionCooldownMs = { 0L },
         )
         enableMlGate()
         setFlag(store.motionRecordingEnabled) { store.saveMotionRecordingEnabled(true) }
@@ -246,6 +253,74 @@ class DetectionCoordinatorTest {
         awaitUntil { eventStore.count() == 2 }
         assertEquals(listOf("person"), eventStore.events().first { it.labels.isNotEmpty() }.labels)
         assertEquals(1, classifier.classifyCalls.get()) // one in flight at a time
+    }
+
+    // ── the per-event motion cooldown ──
+    // The detector reports episode starts; the cooldown is what keeps two
+    // bursts close together from becoming two alerts. It sits in front of the
+    // gate, so a dropped episode costs no inference.
+
+    @Test
+    fun `a motion episode inside the cooldown is dropped before the gate`() {
+        val classifier = FakeObjectClassifier {
+            ObjectDetectionEngine.Classification.Success(listOf(DetectionClassPolicy.Detection("person", 0.9f)))
+        }
+        val coordinator = coordinator(
+            sinks = emptyList(),
+            objectClassifier = classifier,
+            analysisFrame = testFrame(),
+            motionCooldownMs = { 10_000L },
+        )
+        enableMlGate()
+        setFlag(store.motionRecordingEnabled) { store.saveMotionRecordingEnabled(true) }
+
+        coordinator.onMotion(1.0)
+        awaitUntil { eventStore.count() == 1 }
+
+        nowMsValue += 9_999 // still inside the 10 s gap
+        coordinator.onMotion(2.0)
+        // A drop is a silent non-dispatch: settle, then pin the silence.
+        Thread.sleep(500)
+        assertEquals(1, eventStore.count())
+        assertEquals(1, classifier.classifyCalls.get()) // never reached the engine
+    }
+
+    @Test
+    fun `the cooldown counts from the episode that was let through, not from a dropped one`() {
+        val coordinator = coordinator(
+            sinks = emptyList(),
+            analysisFrame = testFrame(),
+            motionCooldownMs = { 10_000L },
+        )
+
+        coordinator.onMotion(1.0, listOf("first"))
+        awaitUntil { eventStore.count() == 1 }
+
+        nowMsValue += 5_000
+        coordinator.onMotion(2.0, listOf("dropped")) // dropped: 5 s after the first
+        nowMsValue += 5_000 // 10 s after the first, exactly the gap's end
+        coordinator.onMotion(3.0, listOf("second"))
+        awaitUntil { eventStore.count() == 2 }
+
+        assertEquals(listOf("second"), eventStore.events().first().zones)
+    }
+
+    @Test
+    fun `the cooldown follows the persisted motion cooldown`() {
+        val coordinator = coordinator(sinks = emptyList(), analysisFrame = testFrame())
+        setInt(store.motionCooldownSeconds, 2) { store.saveMotionCooldownSeconds(it) }
+
+        coordinator.onMotion(1.0)
+        awaitUntil { eventStore.count() == 1 }
+
+        nowMsValue += 1_999
+        coordinator.onMotion(2.0)
+        Thread.sleep(500)
+        assertEquals(1, eventStore.count())
+
+        nowMsValue += 1 // the 2 s gap's end
+        coordinator.onMotion(3.0)
+        awaitUntil { eventStore.count() == 2 }
     }
 
     @Test
@@ -480,6 +555,7 @@ class DetectionCoordinatorTest {
         soundClassifier: SoundClassifier? = null,
         analysisFrame: AnalysisFrame? = null,
         uncaught: MutableList<Throwable>? = null,
+        motionCooldownMs: (() -> Long)? = null,
     ): DetectionCoordinator {
         val handler = CoroutineExceptionHandler { _, throwable -> uncaught?.add(throwable) }
         // The real stores with an offline connection factory: the gated
@@ -515,6 +591,8 @@ class DetectionCoordinatorTest {
             objectClassifier = objectClassifier,
             soundClassifier = soundClassifier,
             analysisFrameProvider = { analysisFrame },
+            // Unspecified, the coordinator's own default: the persisted cooldown.
+            motionCooldownMs = motionCooldownMs ?: { store.motionCooldownSeconds.value * 1_000L },
             sinks = sinks,
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined + handler),
         )

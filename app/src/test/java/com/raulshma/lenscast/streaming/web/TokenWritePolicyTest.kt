@@ -73,6 +73,10 @@ class TokenWritePolicyTest {
         assertTrue(TokenWritePolicy.allowsPost("/api/settings/audio-model/download"))
         // The test alert dispatches the alert sinks once; it persists nothing.
         assertTrue(TokenWritePolicy.allowsPost("/api/detection/test"))
+        // The motion capture records the detector's samples to the cache —
+        // a diagnostic in the same class: nothing persisted, no alert fired.
+        assertTrue(TokenWritePolicy.allowsPost("/api/detection/capture"))
+        assertTrue(TokenWritePolicy.allowsPost("/api/detection/capture/stop"))
     }
 
     @Test
@@ -144,6 +148,8 @@ class TokenWritePolicyTest {
                 "/api/settings/ml-model/download",
                 "/api/settings/audio-model/download",
                 "/api/detection/test",
+                "/api/detection/capture",
+                "/api/detection/capture/stop",
                 "/api/system/restart",
                 "/api/system/reset-camera",
                 "/api/automation/test",

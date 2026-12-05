@@ -46,6 +46,9 @@ module (ViewModels, Web API Settings Handler) only *writes* settings to the
 store; nobody else applies persisted settings. Direct runtime calls that are
 *not* settings changes (session begin/end via the Streaming Session, mic
 arbitration in RecordingService, camera rebinding) are allowed to bypass it.
+One persisted value is deliberately not pushed at all: the motion cooldown is
+consumed per event, so the Detection Coordinator reads it off the store when
+a motion episode arrives — there is no runtime copy to keep in step.
 The torch convergence's persistence rides a narrowed torch-fact seam
 (`setTorchFactPersister`, wired at start): the CameraService hands over only
 the converged `Boolean` LED fact and the Applier folds it into the store's
@@ -226,12 +229,17 @@ deterrence behind its cooldown, and the persisted event-log entry, all
 reading one event-moment stamp and id so every sink reports the same
 identity. Sound events ride the same choreography behind their own persisted
 cooldown, with an opt-in bounded recording (`soundRecordingEnabled`, riding
-the motion post-roll duration). Motion events additionally pass through the ML object-detection
-gate when `mlDetectionEnabled` is on: the triggering frame is classified
-off-path (one worker thread, at most one classification per second) and only
-a positive "no allowed class at/above the confidence floor" verdict
-suppresses the event — a busy, throttled, or failed classification is
-fail-open. Surviving events carry the class labels into every sink and watch
+the motion post-roll duration). The gap between two motion alerts is claimed
+here, not in the detector: the detector reports episode starts only (see
+Motion Detection), and `onMotion` claims the persisted cooldown before
+anything else — an episode arriving inside it is dropped, one that passes
+has spent the gap whether or not the gate takes it, and a dropped episode
+never extends the quiet. Motion events additionally pass through the ML
+object-detection gate when `mlDetectionEnabled` is on: the triggering frame
+is classified off-path (one worker thread, at most one classification per
+second) and only a positive "no allowed class at/above the confidence floor"
+verdict suppresses the event — a busy, throttled, or failed classification
+is fail-open. Surviving events carry the class labels into every sink and
 the Recording Controller for the bounded recording they started, linking the
 finalized clip (`clipMediaId`/`clipFileName`) back into the persisted event;
 while the continuous loop holds the recorder the clip start is skipped and
@@ -247,31 +255,111 @@ defaults, and the submit ladder (throttle / single-flight / fail-open) is
 pinned by `DetectionCoordinatorTest` against fakes.
 
 ### Motion Zone Space
-**`camera/model/MotionZone.kt`** — the coordinate space a detection zone's
-rectangle is written in: the upright picture the stream shows, normalized
-0..1 from its top-left corner — the same space as a `MaskingZone`, so the web
-console's one zone editor (see Masking Zone Editor) draws both kinds without
-knowing anything about the device's mounting, and a zone is always where it
-is drawn on the picture. Detection itself still reads the raw analysis
-frame — the sensor frame, rotated by nothing — so the detector is handed the
-rotation the picture carries (`OutputRotationPolicy.effectiveRotation`, the
-value `StreamingManager.pushFrame` rotates the M-JPEG frame by) and maps
-each zone into the sensor frame itself: `MotionZone.toSensorFrame` is the
-inverse of `YuvConverter.rotateNv21` — `90: (y, 1−x−w, h, w)`,
-`180: (1−x−w, 1−y−h)`, `270: (1−y−h, x, h, w)`, anything else the identity.
-`MotionDetector` keeps the picture-space list and a sensor-frame list it
-re-derives under one lock whenever either input changes — a zones write or a
-rotation write — so no frame is evaluated against a list built from a
-zones/rotation pair that never existed together. Pinned three independent
-ways — the unit-square algebra and the inverse of the real rotation's output
-on a rotated frame in `MotionZoneSensorFrameTest`, and end to end through
-the detector with re-targeting rotation writes in `MotionDetectorTest` —
-plus the 8×6 grid cases in `MotionEventPolicyGridTest`. Zones saved before this space was adopted were
-sensor-frame rects: the two spaces coincide at effective rotation 0, and
+**`camera/model/MotionZone.kt` + `capture/motion/MotionZoneMask.kt`** — the
+coordinate space a detection zone's rectangle is written in: the upright
+picture the stream shows, normalized 0..1 from its top-left corner — the same
+space as a `MaskingZone`, so the web console's one zone editor (see Masking
+Zone Editor) draws both kinds without knowing anything about the device's
+mounting, and a zone is always where it is drawn on the picture. The
+detector's luma grid is upright too — rotation is applied while the sensor
+buffer is sampled (see Motion Detection) — so a zone addresses the grid
+directly and nothing is remapped at evaluation time:
+`MotionZoneMask.cellsInside` marks the cells whose centers lie inside the
+rect (accurate to one cell, 8 px at the production grid; a zone thinner than
+a cell still watches the cell its center falls in), `StreamingManager.
+setMotionZones` hands the detector the enabled zones normalized, and the
+pipeline rebuilds its masks on the first sample that sees a new list or a new
+grid shape. With no zone the whole grid counts; with zones, only changed
+cells inside their union count toward the minimum area, and an episode names
+every zone holding at least a quarter of that area — or the largest, when
+the change is spread thinner than that. Pinned by `MotionZoneMaskTest`, end
+to end with zone writes mid-stream in `MotionDetectorTest`, and by the
+committed `outside-zones` fixture. Zones saved before this space was adopted
+were sensor-frame rects: the two spaces coincide at effective rotation 0, and
 elsewhere such a zone now reads rotated on the picture. Nothing rewrites
 them automatically — the rotation a zone was calibrated under is recorded
-nowhere, and the stream rotation is known only once frames arrive — so the
-zone editor is the way to re-place them.
+nowhere — so the zone editor is the way to re-place them.
+
+### Motion Detection
+**`capture/MotionDetector.kt` + `capture/motion/`** — the first-stage
+detector: is something moving, and where. `MotionDetector` sits on the frame
+path (`StreamingManager.pushFrame` hands it the newest analysis frame) and
+samples at most every 100 ms, whatever the stream fps: `LumaGridSampler`
+reduces the NV21 Y plane to an upright `LumaGrid` straight from the sensor
+buffer — 160×90 cells for 16:9-or-wider pictures, 120×90 for 4:3, each the
+mean of a sparse 4×4 box, rotation applied by indexing so no rotated copy is
+ever made — and hands it to `MotionGridPipeline`, the pure single-threaded
+decision the JVM replays (see Motion Capture). Per sample
+`MotionChangeDetector` compares every cell against two exponential
+backgrounds, a slow one (20 s time constant) that learns the scene and a fast
+one (2 s) that forgets a person who stood still; a cell is *changed* when it
+stands at least the sample's threshold away from BOTH after the frame-wide
+median shift is removed (a cloud or auto-exposure moves the whole frame
+together, and that is not motion). The threshold is the larger of
+12 luma and four robust deviations of the frame's noise (4 × 1.4826 × the
+median absolute deviation), capped at 40. More than 60 % of the grid changed
+at once — a bumped camera, a light switched on — re-seeds both backgrounds
+and reports nothing. The sample is a *hit* when the changed cells inside the
+zones reach the sensitivity's minimum area — 60 / 6 / 2 cells at 0 / 0.5 / 1,
+piecewise linear, the only knob the user has — and `MotionEpisodeTracker`
+turns hits into edges: 2 hits in 3 samples open an episode, 3 quiet samples
+close it. `onMotion(peakDelta, zones)` fires once per episode,
+synchronously on the frame thread, with the strongest changed cell's luma
+distance from the slow background and the names of the zones the episode
+started in. The detector reports starts only — the gap between two alerts is
+the Detection Coordinator's — and with a capture sink installed it keeps
+sampling while detection is off (a capture of a scene is useful before the
+switch is on), reporting nothing while it is off. A sampling gap over 2 s or
+a clock that runs backwards re-seeds the backgrounds on the next sample; a
+new frame size or rotation, `reset()`, and the way in from disabled forget
+an open episode as well — `enabled` re-seeds on its false→true edge only,
+because the Settings Applier re-applies `true` for every sensitivity or
+zones write, and that must not blind the detector. Every constant lives in
+`MotionDetectorPolicy` — none is a setting — and that is the file to edit
+before replaying the fixtures. The committed fixtures measure what the first
+stage admits: a lamp switched on (one half-second episode) and a small
+camera nudge (one five-second episode — the brightest edges stay changed
+until the fast background learns it) each open an episode, and a person who
+stands still is reported afresh when they move again. Both of the former are
+the ML gate's to drop; with the gate off they alert. Sensor noise,
+compression, and light flicker are not in any fixture yet — they wait on
+device captures.
+
+### Motion Capture
+**`capture/motion/MotionCaptureFile.kt`, `MotionCaptureRecorder.kt`** — what
+the detector saw, recorded so a scene can be replayed off the phone. The
+file ("LCMO", version 1) carries a header and, per sample, the detector's
+monotonic timestamp, the sensor size and rotation, the grid's shape, flags
+(raw plane follows / re-baselined / episode opened), the peak, the rounded
+luma grid, and — device captures only — the raw Y plane; the reader takes it
+gzipped or not, so a device capture (`.lcmo`, raw planes — about 9 MB per
+second on a 16:9 camera, 7 on 4:3) and a committed fixture (`.lcmf`, grids
+only, deflated) are one format. `MotionCaptureRecorder` owns the writing: the
+frame thread only reaches `offer`, which copies the sample and queues it
+(16 deep — a full queue drops the frame and counts it) for a writer thread,
+so no disk work lands on the frame path; a capture ends by its length
+limit, by `stop`, or two seconds after its frames stop coming, and answers
+a `Summary` — the file and its counts, or why there is none. Files land in
+`cache/motion-capture/`, the newest five within 256 MiB, the newest kept
+whatever its size. The route over it is `MotionCaptureWebHandler` (Web API
+Handlers). The replay side lives with the unit tests: `MotionReplay` feeds
+every sample's grid through a real `MotionGridPipeline` on the sample's own
+clock and reads off the episodes, the re-baselines, and the verdicts the
+phone itself recorded; a sample carrying its raw plane is re-sampled and must
+give back the grid recorded over it. A fixture is committed as `<name>.lcmf`
+beside a sidecar `<name>.json` (`MotionExpectation`: the scene, the light,
+the slider position, the zones, and exact expectations — how many episodes,
+how soon, how long, quiet from when, re-baselines, and the slider positions
+at which nothing may open), and `MotionFixtureReplayTest` replays the ten
+synthetic scenes against theirs on every test run, so a detector change that
+alters an answer fails until its sidecar is amended.
+`SyntheticMotionScenes` holds the recipes and a second test pins the
+committed files to them. Gradle exposes the harness on the unit-test classes
+for people: `:app:replayMotionFixtures` (`-Preport` prints each fixture's
+verdict), `:app:replayMotionCapture -PmotionCapture=… [-Psensitivity=]`,
+`:app:deriveMotionFixture` (a device capture's grids over a stretch, as a
+fixture plus a sidecar draft), and `:app:writeMotionFixtures`. The recipe is
+docs/motion-detection.md.
 
 ### Detection Sinks
 **`capture/DetectionSinks.kt`** — the alert fan-out seam:
@@ -665,13 +753,13 @@ Web Transport); the manager keeps the public setters and the status mirror. Its 
 Settings Applier is their intended caller. One user-facing frame rate fans out
 internally via `setFrameRate()` (M-JPEG interval, adaptive default, RTSP), and
 one camera frame fans out internally via `pushFrame()` (web pipeline, RTSP
-encoder) — the frame listener is wired once at the composition root
-(`MainApplication.wireFramePump()`), never in a screen ViewModel. Stream-audio
-changes funnel through one internal policy: live-update when the running
-server supports it, restart when it doesn't. Auth settings are read live
-wherever they're consumed — the Web Auth Gate reference and the RTSP
-auth-spec provider both read the applied value directly, so server
-recreation re-applies nothing.
+encoder, motion detector) — the frame listener is wired once at the
+composition root (`MainApplication.wireFramePump()`), never in a screen
+ViewModel. Stream-audio changes funnel through one internal policy:
+live-update when the running server supports it, restart when it doesn't.
+Auth settings are read live wherever they're consumed — the Web Auth Gate
+reference and the RTSP auth-spec provider both read the applied value
+directly, so server recreation re-applies nothing.
 
 ### Web Transport
 **`streaming/WebTransport.kt`** — the web transport: the phone's HTTP/HTTPS
@@ -795,7 +883,15 @@ only;
 never logged to the event store, never armed against the schedule, the ML
 gate, deterrence, or quiet hours — the test exists to prove the sinks fire,
 so it posts even inside a quiet window; MQTT publishes the event JSON
-without a binary-sensor pulse since the test has no entity), and
+without a binary-sensor pulse since the test has no entity),
+`MotionCaptureWebHandler` (the POST `/api/detection/capture` and
+`/capture/stop` pair — records what the motion detector sees to the cache
+for an off-phone replay, see Motion Capture; `capture?seconds=1–30&rawPlanes=`
+replaces a running capture and answers at once with `started`, `stop` answers
+`stopped` with the file that landed or why none did — or the last capture,
+when none is running; both routes take one lock, and the sink comes off
+before any start so a capture's start, end, and sink each belong to one
+call), and
 `AuthWebHandler` (the config/session-management JSON), and
 `PushWebHandler` (the browser `/api/push` trio — the public VAPID key,
 the session-cookie-only endpoint list with `p256dh`/`auth` redacted, and
@@ -1187,21 +1283,22 @@ has no viewer form.
 **`streaming/web/TokenWritePolicy.kt`** — the exact POST routes a valid API
 token may write (stream/web/RTSP/RTMP/WHIP/SRT start and stop, `/api/capture`,
 recording start and stop, siren, torch, the live lens controls, the
-interval-capture loop, the model downloads, the detection-test alert,
-`/api/system/restart`, the automation test's arm/restore pair, and the
-UnifiedPush receiver pairing routes). Every path outside the list
-stays read-only for tokens. The list deliberately contains no `/api/auth/`
-route; under `/api/push/` it contains only the two receiver-facing
-UnifiedPush routes, so a bearer token never mints sessions, rotates
-credentials, logs out, or registers a browser push subscription. The
-UnifiedPush routes are the one deliberate persisted-state exception: a token
-holder can enroll a receiver and therefore route future detection alerts to
-it, so treat the token as a push-enrollment credential; the browser
-subscription list is session-only (GET/HEAD included) and invisible to
-tokens. The Web Auth Gate's token verdict consults this list for the method
-check, and the list is a deliberate subset of the ApiRouter's registered POST
-routes — every listed route is one the router registers, and a route the
-router does not register has no business being token-writable.
+interval-capture loop, the model downloads, the detection-test alert, the
+motion-capture pair, `/api/system/restart`, the automation test's
+arm/restore pair, and the UnifiedPush receiver pairing routes). Every path
+outside the list stays read-only for tokens. The list deliberately contains
+no `/api/auth/` route; under `/api/push/` it contains only the two
+receiver-facing UnifiedPush routes, so a bearer token never mints sessions,
+rotates credentials, logs out, or registers a browser push subscription.
+The UnifiedPush routes are the one deliberate persisted-state exception:
+a token holder can enroll a receiver and therefore route future detection
+alerts to it, so treat the token as a push-enrollment credential; the
+browser subscription list is session-only (GET/HEAD included) and
+invisible to tokens. The Web Auth Gate's token verdict consults this list
+for the method check, and the list is a deliberate subset of the
+ApiRouter's registered POST routes — every listed route is one the router
+registers, and a route the router does not register has no business being
+token-writable.
 
 ### Frame Pipeline
 **`streaming/FramePipeline.kt`** — the web frame path: YUV in, overlaid JPEG
@@ -3822,6 +3919,7 @@ contracts.
 | RecordingService destroy rescue | `onDestroy` | `capture/RecordingService.kt` | — | a destroy during Recording runs the same rescue as the Finalizing path (session ladder + `onServiceStopped` + temp delete) — the controller and the camera session cannot outlive the service |
 | `LoopState` | `ContinuousRecordingController` (lock-confined, the only writer) | `capture/ContinuousRecordingController.kt` | Dormant / Maintaining(ours, graceIdleSinceMs) / Suppressing(untilMs) | the armed/armedByUs/suppressedUntilMs/idleSinceMs cluster as one machine; the `ours` update formula keeps its deliberate `\|\|` (a foreign takeover over an ours-chain still reads ours — the disable-time teardown then stops the foreign recording — and a config-equal recording adopts the loop's own late repeat re-start); entering Maintaining drops a suppression stamp, provably decision-identical (post-wave-6 a pending rearm always targets the current stamp, so the only armed-side stamp read — tryArm's rider — sees ≤0 remaining); `rearmJob`/`graceJob` stay beside it (`rearmJob` deliberately outlives Suppressing: its fire over a live user recording is the quiet no-op that keeps exactly one wake-up) |
 | RecordingService `Phase` | `RecordingService` (private, main-thread-written) | `capture/RecordingService.kt` | Idle / Recording / Finalizing | the boolean cluster's shadow of `RecordingController.state` (the service never holds Scheduled); (Recording ∧ Finalizing) is unreachable by construction, so the onDestroy rescue and the stopRecording guard are exhaustive `when`s with exactly the old predicates — stop during Finalizing still re-reports `onServiceStopped` (the idempotent no-op that keeps a stale stop from wedging the controller); `pendingTempFile` stays a plain field (its IO-coroutine writes are deliberate, not machine state) |
+| `MotionEpisodeTracker` | `MotionGridPipeline` (single-threaded by contract: the detector's frame thread, or the replay harness) | `capture/motion/MotionEpisodeTracker.kt` | inactive / active (`active`) | opened by 2 hits in the last 3 samples, closed by 3 quiet samples in a row; `reset()` clears the hit history too, so a re-seed — a new frame shape, `reset()`, or the detector's way in from disabled — never opens on stale hits. A START edge is the only moment a motion event can fire (see Motion Detection) — the former detector fired on every frame whose tile delta breached the threshold outside the cooldown, so a continuous mover re-fired once per cooldown window |
 
 ### Gallery
 

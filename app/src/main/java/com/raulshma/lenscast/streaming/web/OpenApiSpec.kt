@@ -606,6 +606,33 @@ object OpenApiSpec {
             ),
         )
         path(
+            "/api/detection/capture",
+            "post" to operation(
+                listOf("detection"),
+                "Start recording what the motion detector sees — every sampled grid, plus the raw Y " +
+                    "plane when asked — to the cache, for an off-phone replay. Replaces a running " +
+                    "capture and answers at once; /capture/stop answers how it landed.",
+                mapOf("200" to ok("MotionCaptureResponseDto")),
+                parameters = listOf(
+                    queryParam("seconds", "The capture's length limit, 1–30 (default 10)", intSchema()),
+                    queryParam(
+                        "rawPlanes",
+                        "Record the raw Y plane under every grid (default true) — about 9 MB per " +
+                            "second at 720p, against 0.15 MB for the grids alone",
+                        boolSchema(),
+                    ),
+                ),
+            ),
+        )
+        path(
+            "/api/detection/capture/stop",
+            "post" to operation(
+                listOf("detection"),
+                "End the running motion capture — or report the last one, when none is — and answer how it landed",
+                mapOf("200" to ok("MotionCaptureResponseDto")),
+            ),
+        )
+        path(
             "/api/automation/test",
             "post" to operation(
                 listOf("automation"),
@@ -848,6 +875,22 @@ object OpenApiSpec {
             "dispatchedActions" to arrayOf(stringSchema()),
             required = listOf("success", "dispatchedActions"),
             fixture = "detection-test.json",
+        ),
+        "MotionCaptureResponseDto" to schema(
+            "success" to boolSchema("False when no file landed; `error` says why"),
+            "state" to stringSchema("`started` (the capture is recording) or `stopped`"),
+            "seconds" to (intSchema("The capture's length limit in seconds") + mapOf("nullable" to true)),
+            "rawPlanes" to boolSchema("Whether the file carries the raw Y plane under every grid"),
+            "cols" to (intSchema("The upright grid's columns") + mapOf("nullable" to true)),
+            "rows" to (intSchema("The upright grid's rows") + mapOf("nullable" to true)),
+            "rotation" to (intSchema("The clockwise degrees the sensor frame is turned by to become upright") + mapOf("nullable" to true)),
+            "fileName" to (stringSchema("The file's name under the app's cache/motion-capture/") + mapOf("nullable" to true)),
+            "samples" to (intSchema("The samples the file holds") + mapOf("nullable" to true)),
+            "bytes" to (intSchema("The file's size") + mapOf("nullable" to true)),
+            "droppedSamples" to (intSchema("Frames that arrived faster than the writer took them; the file has a gap") + mapOf("nullable" to true)),
+            "error" to (stringSchema("Why there is no file") + mapOf("nullable" to true)),
+            required = listOf("success", "state", "rawPlanes"),
+            fixture = "motion-capture.json",
         ),
         "AutomationTestResponseDto" to schema(
             "success" to boolSchema(),

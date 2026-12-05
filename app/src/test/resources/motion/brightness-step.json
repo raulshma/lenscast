@@ -1,0 +1,10 @@
+{
+  "name": "brightness-step",
+  "scene": "A lit room brightens by a step at two seconds, as when the exposure settles.",
+  "light": "lit room",
+  "sensitivity": 0.5,
+  "episodes": 0,
+  "rebaselinesMin": 0,
+  "rebaselinesMax": 0,
+  "note": "A frame-wide shift is the median's to remove: no cell is changed, no background is reset."
+}
