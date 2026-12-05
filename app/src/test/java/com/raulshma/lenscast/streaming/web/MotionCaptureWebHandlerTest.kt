@@ -156,8 +156,12 @@ class MotionCaptureWebHandlerTest {
         val handler = newHandler()
         start(handler, seconds = 1)
         // 0 … 1000 ms: the frame on the limit is the last recorded, and one
-        // past it — still handed over while the file lands — is not.
-        for (i in 0..11) sink!!(frame(1_000L + i * 100L))
+        // past it — still handed over while the file lands — is not. Held as
+        // the detector holds it for the frame in hand: the writer thread
+        // takes the sink off the moment the closing frame is written, and
+        // under load it can get there before this hand-off.
+        val handOff = sink!!
+        for (i in 0..11) handOff(frame(1_000L + i * 100L))
         await("the sink comes off once the file lands") { sink == null }
 
         val stopped = stop(handler)
