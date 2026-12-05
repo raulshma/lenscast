@@ -25,7 +25,8 @@ import java.util.Locale
  * next sample, as does the way in from disabled.
  *
  * The frame thread owns the sampling state; [enabled], [sensitivity], [zones],
- * [rotation] and [captureSink] are the cross-thread writes.
+ * [rotation] and [captureSink] are the cross-thread writes, and [episodeActive]
+ * the cross-thread read — whether an episode is open right now.
  */
 class MotionDetector(
     private val onMotion: (delta: Double, zones: List<String>) -> Unit,
@@ -45,8 +46,22 @@ class MotionDetector(
         set(value) {
             val wasOn = field
             field = value
+            if (!value) episodeOpen = false
             if (value && !wasOn) reset()
         }
+
+    /**
+     * Whether a motion episode is open and still being sampled — what the ML
+     * gate asks before it looks again at a scene it suppressed ("while the
+     * motion lasts"). The frame thread publishes it per sample; it reads
+     * false whenever detection is off, the frame thread re-seeded, or no
+     * sample landed within [MotionDetectorPolicy.GAP_RESEED_MS] (a stopped
+     * camera) — the gap after which the detector itself lets an episode go.
+     */
+    val episodeActive: Boolean
+        get() = episodeOpen &&
+            lastSampleMs != NO_SAMPLE &&
+            elapsedMs() - lastSampleMs < MotionDetectorPolicy.GAP_RESEED_MS
 
     /** 0 (deaf) .. 1 (eager); see [MotionDetectorPolicy.minAreaCells]. */
     @Volatile var sensitivity: Float = MotionDetectorPolicy.DEFAULT_SENSITIVITY
@@ -73,12 +88,16 @@ class MotionDetector(
 
     @Volatile private var resetRequested = false
 
+    // Published for other threads: whether an episode is open, and when the
+    // last sample landed ([episodeActive] reads both).
+    @Volatile private var episodeOpen = false
+    @Volatile private var lastSampleMs: Long = NO_SAMPLE
+
     // Frame-thread state.
     private var grid: LumaGrid? = null
     private var gridWidth = 0
     private var gridHeight = 0
     private var gridRotation = 0
-    private var lastSampleMs: Long = NO_SAMPLE
 
     fun feed(yuv: ByteArray, width: Int, height: Int, nowMs: Long = elapsedMs()) {
         val sink = captureSink
@@ -106,6 +125,9 @@ class MotionDetector(
             pipeline.setZones(zones)
             val sample = pipeline.process(target, nowMs)
             lastSampleMs = nowMs
+            // Published before the episode is reported, so a listener that
+            // asks (the ML gate) finds the episode it was just told about.
+            episodeOpen = enabled && pipeline.active
             sink?.invoke(MotionCaptureFrame(yuv, width, height, rotation, target, sample, nowMs))
             if (sample.started) {
                 Log.d(
@@ -125,6 +147,7 @@ class MotionDetector(
     /** Forgets the backgrounds and any open episode; the next sample re-seeds. */
     fun reset() {
         resetRequested = true
+        episodeOpen = false
     }
 
     private fun reseed() {

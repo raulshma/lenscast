@@ -2346,6 +2346,12 @@ class CameraService internal constructor(
         }
     }
 
+    /**
+     * Hands one converted frame to the listeners. The array is freshly
+     * allocated per frame and never written again, so a listener may keep it
+     * past the callback — the streaming manager retains it as the ML gate's
+     * analysis frame.
+     */
     private fun dispatchNv21Frame(
         yuvData: ByteArray,
         width: Int,

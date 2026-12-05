@@ -14,6 +14,7 @@ import com.raulshma.lenscast.capture.model.SoundClassPolicy
 import com.raulshma.lenscast.capture.model.SoundLabelTracker
 import com.raulshma.lenscast.camera.CameraService
 import com.raulshma.lenscast.capture.model.DetectionEventDeepLink
+import com.raulshma.lenscast.capture.model.MotionGateTracker
 import com.raulshma.lenscast.core.DetectionAlert
 import com.raulshma.lenscast.core.EventKind
 import com.raulshma.lenscast.core.JpegDownscaler
@@ -32,9 +33,11 @@ import com.raulshma.lenscast.streaming.StreamingManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.UUID
@@ -51,11 +54,15 @@ import java.util.UUID
  * and the dispatch. Events arrive off the frame/audio paths, so the dispatch
  * work runs on this coordinator's own scope.
  *
- * Motion events additionally pass through the ML object-detection gate when
- * `mlDetectionEnabled` is on: the triggering frame is classified off-path
- * (single worker, throttled) and an empty allowed-class verdict suppresses
- * the event entirely — no alert, no recording, no log entry. Surviving
- * events carry the detected class labels on the alert and the log entry.
+ * Motion episodes additionally pass through the ML object-detection gate
+ * when `mlDetectionEnabled` is on: the episode's frame is classified
+ * off-path (one worker, at most one classification a second) and an allowed
+ * class lets the event through at once; two empty verdicts in a row suppress
+ * it entirely — no alert, no recording, no log entry — until a re-check
+ * while the motion lasts says otherwise. A missing model or a failed
+ * classification never suppresses. Surviving events carry the detected
+ * class labels on the alert and the log entry. [MotionGateTracker] keeps
+ * the decisions; this class runs the ladder around it.
  *
  * Sound events ride the same `labels` field through YAMNet classification
  * when `soundClassificationEnabled` is on — annotate-only by design: the
@@ -109,10 +116,11 @@ class DetectionCoordinator(
     private val sirenAutoStop: SirenAutoStop,
     private val nowMs: () -> Long = System::currentTimeMillis,
     /**
-     * The minimum gap between two motion events, in ms: the persisted
-     * cooldown until motion sessions own the gap themselves. A verdict that
-     * arrives inside the gap is dropped before the gate; tests of the gate
-     * ladder inject a zero so back-to-back verdicts reach it.
+     * The minimum gap between two motion alerts, in ms: the persisted
+     * cooldown until motion sessions own the gap themselves. An episode that
+     * arrives inside the gap is dropped before the gate, and the gate's
+     * re-check waits it out after a suppression; tests of the gate ladder
+     * inject a zero so back-to-back verdicts reach it.
      */
     private val motionCooldownMs: () -> Long = { settingsDataStore.motionCooldownSeconds.value * 1_000L },
     /**
@@ -130,11 +138,23 @@ class DetectionCoordinator(
     private val soundClassifier: SoundClassifier? = null,
     /**
      * The analysis-frame source the ML gate classifies (a defensive copy is
-     * taken on the motion call stack). Defaults to the streaming manager's
+     * taken before any inference). Defaults to the streaming manager's
      * retained frame; tests inject a static frame to keep StreamingManager
      * out of the ladder pins.
      */
     private val analysisFrameProvider: () -> AnalysisFrame? = { streamingManager()?.latestAnalysisFrame() },
+    /**
+     * Whether a motion episode is open and still being sampled — what the
+     * gate asks when a re-check comes due, and runs it only then. Defaults to
+     * the streaming manager's detector; tests inject a switch.
+     */
+    private val motionEpisodeActive: () -> Boolean = { streamingManager()?.motionEpisodeActive() ?: false },
+    /**
+     * Runs an action after a delay, for the gate's second frame and its
+     * re-check. Unspecified, a delayed launch on [scope]; tests inject a fake
+     * they fire by hand.
+     */
+    private val gateScheduler: ((delayMs: Long, action: () -> Unit) -> Unit)? = null,
     /**
      * The alert fan-out, in dispatch order: webhook, MQTT, Web Push, local
      * notification. The default builds this class's four adapters over the
@@ -160,13 +180,18 @@ class DetectionCoordinator(
     private var lastAutoDeterrenceMs = 0L
 
     // ── ML object-detection gate ──
-    // When `mlDetectionEnabled` is on, a motion verdict no longer dispatches
-    // directly: the triggering frame is classified first (EfficientDet-Lite0
-    // through [ObjectDetectionEngine]) and only an allowed class at/above the
-    // confidence floor ([DetectionClassPolicy]) lets the event through. The
-    // gate is fail-open by design — a skipped, throttled, or failed
-    // classification never suppresses an alert, only a positive "no allowed
-    // class" verdict does.
+    // When `mlDetectionEnabled` is on, a motion episode no longer dispatches
+    // directly. Its frame is classified (EfficientDet-Lite0 through
+    // [ObjectDetectionEngine]) and an allowed class at/above the confidence
+    // floor ([DetectionClassPolicy]) lets the event through at once. An
+    // empty verdict is one strike, not the verdict: the episode gets a
+    // second look about a second later, and only two misses in a row
+    // suppress it. The gate is fail-open by design — a missing model, a
+    // failed or unavailable classification passes the event, never suppresses
+    // one. A suppressed episode is looked at again while its motion lasts,
+    // at most once per cooldown. [MotionGateTracker] holds the decisions;
+    // this is the ladder that runs them: one inference at a time, at most
+    // one per [ML_MIN_INTERVAL_MS], off the frame path.
 
     /**
      * The engine is built on first gated motion event; the model file (not
@@ -187,15 +212,28 @@ class DetectionCoordinator(
         Thread(runnable, "MlDetection").apply { isDaemon = true }
     }
 
+    /** The gate's decision state; every transition runs under [mlLock]. */
+    private val gate = MotionGateTracker()
+
+    /** The gate's timers: the injected scheduler, or a delayed launch on [scope]. */
+    private val scheduleGate: (delayMs: Long, action: () -> Unit) -> Unit =
+        gateScheduler ?: { delayMs, action -> scope.launch { delay(delayMs); action() } }
+
+    /** Serializes the gate's transitions and the ladder's decide-and-claim. */
     private val mlLock = Any()
     private var mlLastSubmitMs = 0L
     private val mlInferring = AtomicBoolean(false)
+
+    /** The last frame the gate classified, as it accepted it; see [latestGateDetections]. */
+    @Volatile
+    private var lastGateDetections: List<DetectionClassPolicy.Detection> = emptyList()
 
     // ── Per-event motion cooldown ──
     // The detector reports episode starts, one per burst of motion; this gap
     // is what keeps two bursts close together from becoming two alerts. It is
     // consumed by every episode that arrives, gated or not — the same clock
-    // the detector's own cooldown kept before episodes existed.
+    // the detector's own cooldown kept before episodes existed. A gate pass
+    // that is a re-check's starts the gap over, like any other alert.
 
     /** Serializes the decide-and-claim step of the motion cooldown. */
     private val motionCooldownLock = Any()
@@ -204,7 +242,7 @@ class DetectionCoordinator(
     /** Motion event entry point (wired from StreamingManager's detector). */
     fun onMotion(delta: Double, zones: List<String> = emptyList()) {
         if (!motionCooldownAllows(nowMs())) return
-        if (!settingsDataStore.mlDetectionEnabled.value || !motionArmedNow()) {
+        if (!gateAppliesNow()) {
             // Gate off (byte-identical legacy behavior) or the arm schedule is
             // disarmed — onEvent will drop the dispatch anyway, so don't burn
             // inference on it.
@@ -216,13 +254,7 @@ class DetectionCoordinator(
         // the store — no-op while Ready or already downloading — and the gate
         // fail-opens until the model is in place.
         detectionModelStore.requestDownload()
-        submitMlClassification { suppressed, labels ->
-            if (suppressed) {
-                Log.d(TAG, "Motion event suppressed by ML gate (no allowed class at/above threshold)")
-            } else {
-                onEvent(EventKind.MOTION, delta, zones, labels = labels)
-            }
-        }
+        gateStep { gate.onEpisode(delta, zones) }
     }
 
     /**
@@ -236,6 +268,23 @@ class DetectionCoordinator(
         lastMotionEventMs = nowMs
         true
     }
+
+    /**
+     * Starts the cooldown over at [nowMs], for a re-check that let a
+     * suppressed episode through: its alert is an alert like any other, so
+     * the next one is a cooldown away.
+     */
+    private fun claimMotionCooldown(nowMs: Long) {
+        synchronized(motionCooldownLock) { lastMotionEventMs = nowMs }
+    }
+
+    /**
+     * Whether the ML gate rules on motion right now: switched on, and the
+     * arm schedule armed. Re-read at every step of a look — a gate switched
+     * off while it holds an episode lets it through.
+     */
+    private fun gateAppliesNow(): Boolean =
+        settingsDataStore.mlDetectionEnabled.value && motionArmedNow()
 
     /** Serializes the decide-and-claim step of [runAutoDeterrence]. */
     private val deterrenceLock = Any()
@@ -410,63 +459,148 @@ class DetectionCoordinator(
     )
 
     /**
-     * Runs the ML gate for one motion verdict: at most one classification per
-     * [ML_MIN_INTERVAL_MS] and one in flight at a time — a burst event that
-     * arrives busy or throttled passes through unfiltered (fail-open), it is
-     * never suppressed without a verdict. The frame is copied here, on the
-     * motion call stack, before the bytes can be recycled; inference and the
-     * [onVerdict] callback run on the single ML worker. The callback receives
-     * `suppressed = true` only for a real classification whose allowed-class
-     * filter came back empty.
+     * The last frame the gate classified, as it accepted it — one detection
+     * per allowed class at or above the floor, with its box in upright
+     * picture fractions. A diagnostic read for the live overlay; empty until
+     * the first classified frame, and after a frame that missed.
      */
-    private fun submitMlClassification(onVerdict: (suppressed: Boolean, labels: List<String>) -> Unit) {
-        val snapshot: AnalysisFrame? = synchronized(mlLock) {
-            val now = nowMs()
-            val busy = mlInferring.get()
-            val throttled = now - mlLastSubmitMs < ML_MIN_INTERVAL_MS
-            val frame = if (busy || throttled) null else analysisFrameProvider()
-            if (frame == null) {
-                null
-            } else {
-                mlLastSubmitMs = now
-                mlInferring.set(true)
-                // Defensive copy: the camera recycles the buffer as soon as
-                // the frame path returns.
-                AnalysisFrame(frame.nv21.copyOf(), frame.width, frame.height)
+    fun latestGateDetections(): List<DetectionClassPolicy.Detection> = lastGateDetections
+
+    /**
+     * One transition of the gate under [mlLock], and the step it returns run
+     * outside it: a step may dispatch an event, book a timer, or hand a frame
+     * to the ML worker, and none of that may hold the lock.
+     */
+    private fun gateStep(transition: () -> MotionGateTracker.Step) {
+        val step = synchronized(mlLock) { transition() }
+        when (step) {
+            is MotionGateTracker.Step.Classify -> classifyForGate(step.token)
+
+            is MotionGateTracker.Step.SubmitLater -> scheduleGate(delayUntilClassifyAllowed()) {
+                // The gate may have been switched off, or the schedule disarmed, while the interval ran out.
+                gateStep { if (gateAppliesNow()) gate.onSubmitDue(step.token) else gate.release(step.token) }
             }
-        }
-        if (snapshot == null) {
-            onVerdict(false, emptyList())
-            return
-        }
-        mlExecutor.execute {
-            try {
-                val verdict = mlEngine.classify(snapshot)
-                when (verdict) {
-                    is ObjectDetectionEngine.Classification.Success -> {
-                        val labels = DetectionClassPolicy.filter(
-                            verdict.detections,
-                            settingsDataStore.mlMinScorePercent.value,
-                            allowedClasses = DetectionClassPolicy.allowList(
-                                includePerson = settingsDataStore.mlIncludePerson.value,
-                                includePets = settingsDataStore.mlIncludePets.value,
-                                includeVehicles = settingsDataStore.mlIncludeVehicles.value,
-                            ),
-                        )
-                        onVerdict(labels.isEmpty(), labels)
+
+            is MotionGateTracker.Step.Suppressed -> {
+                Log.d(TAG, "Motion event suppressed by ML gate (two frames, no allowed class at/above threshold)")
+                scheduleGate(motionCooldownMs()) {
+                    gateStep {
+                        if (gateAppliesNow()) gate.onRecheckDue(step.token, motionEpisodeActive()) else gate.release(step.token)
                     }
-                    ObjectDetectionEngine.Classification.Unavailable -> onVerdict(false, emptyList())
                 }
-            } catch (e: Exception) {
-                // Fail open, same as Unavailable: a crashed classification
-                // must never eat the motion event on its way through.
-                Log.w(TAG, "ML classification failed; failing open", e)
-                onVerdict(false, emptyList())
-            } finally {
-                mlInferring.set(false)
             }
+
+            is MotionGateTracker.Step.Pass -> {
+                if (step.byRecheck) claimMotionCooldown(nowMs())
+                onEvent(EventKind.MOTION, step.episode.delta, step.episode.zones, labels = step.labels)
+            }
+
+            MotionGateTracker.Step.None -> Unit
         }
     }
+
+    /** What the ladder did with a frame the gate asked to have classified. */
+    private sealed interface Submission {
+        /** The frame is on the ML worker; its verdict comes back through [reportGateFrame]. */
+        class Accepted(val frame: AnalysisFrame) : Submission
+
+        /** The once-a-second interval is still running: ask again when it has passed. */
+        data object Deferred : Submission
+
+        /** No verdict is to be had: another inference is in flight, or there is no frame. */
+        data object Refused : Submission
+    }
+
+    /**
+     * Runs one frame of the gate's look [token] through the ladder. A frame
+     * the ladder takes is classified on the single ML worker and its verdict
+     * reported from there; one the ladder defers is booked for when its
+     * interval has passed; one it refuses leaves the episode with no verdict.
+     */
+    private fun classifyForGate(token: Long) {
+        when (val submission = claimSubmission()) {
+            is Submission.Accepted -> mlExecutor.execute {
+                val result = try {
+                    when (val verdict = mlEngine.classify(submission.frame)) {
+                        is ObjectDetectionEngine.Classification.Success -> gateFrameResult(verdict.detections)
+                        ObjectDetectionEngine.Classification.Unavailable -> MotionGateTracker.FrameResult.NoVerdict
+                    }
+                } catch (e: Exception) {
+                    // Fail open, same as Unavailable: a crashed classification
+                    // must never eat the motion event on its way through.
+                    Log.w(TAG, "ML classification failed; failing open", e)
+                    MotionGateTracker.FrameResult.NoVerdict
+                } finally {
+                    mlInferring.set(false)
+                }
+                reportGateFrame(token, result)
+            }
+
+            Submission.Deferred -> gateStep { gate.onDeferred(token) }
+            Submission.Refused -> reportGateFrame(token, MotionGateTracker.FrameResult.NoVerdict)
+        }
+    }
+
+    /**
+     * The ladder's decide-and-claim, under [mlLock]: one inference in flight
+     * at a time and one per [ML_MIN_INTERVAL_MS]. The frame is copied here —
+     * for an episode's first frame on the motion call stack — so the ML
+     * worker owns its bytes outright, whatever the frame path does next.
+     */
+    private fun claimSubmission(): Submission = synchronized(mlLock) {
+        if (mlInferring.get()) return Submission.Refused
+        val frame = analysisFrameProvider() ?: return Submission.Refused
+        if (nowMs() - mlLastSubmitMs < ML_MIN_INTERVAL_MS) return Submission.Deferred
+        mlLastSubmitMs = nowMs()
+        mlInferring.set(true)
+        Submission.Accepted(AnalysisFrame(frame.nv21.copyOf(), frame.width, frame.height, frame.rotation))
+    }
+
+    /** How long until the ladder may classify again. */
+    private fun delayUntilClassifyAllowed(): Long = synchronized(mlLock) {
+        (ML_MIN_INTERVAL_MS - (nowMs() - mlLastSubmitMs)).coerceAtLeast(0L)
+    }
+
+    /** The frame's verdict goes back to the gate, which passes, books, or suppresses on it. */
+    private fun reportGateFrame(token: Long, result: MotionGateTracker.FrameResult) {
+        gateStep { gate.onFrame(token, result) }
+    }
+
+    /**
+     * One classified frame through the allow-list: what the gate accepted, or
+     * the miss. Reads the settings live — the floor and the class groups may
+     * have changed since the frame was taken.
+     */
+    private fun gateFrameResult(detections: List<DetectionClassPolicy.Detection>): MotionGateTracker.FrameResult {
+        val accepted = DetectionClassPolicy.accepted(
+            detections,
+            settingsDataStore.mlMinScorePercent.value,
+            allowedClasses = DetectionClassPolicy.allowList(
+                includePerson = settingsDataStore.mlIncludePerson.value,
+                includePets = settingsDataStore.mlIncludePets.value,
+                includeVehicles = settingsDataStore.mlIncludeVehicles.value,
+            ),
+        )
+        lastGateDetections = accepted
+        // A miss logs what the detector did see, whatever its score: on the
+        // device this is how a suppression is read back ("cat 0.44" is a miss
+        // at the default 60% floor) and how the boxes are checked upright.
+        Log.d(
+            TAG,
+            "ML gate look: " + (if (accepted.isEmpty()) detections else accepted).take(3).joinToString { describe(it) },
+        )
+        return if (accepted.isEmpty()) {
+            MotionGateTracker.FrameResult.Miss
+        } else {
+            MotionGateTracker.FrameResult.Hit(accepted.map { it.label })
+        }
+    }
+
+    /** `person 0.91 [0.31,0.20,0.55,0.88]`: label, confidence, box in upright picture fractions. */
+    private fun describe(detection: DetectionClassPolicy.Detection): String =
+        detection.label + String.format(Locale.US, " %.2f", detection.score) + (detection.box?.let { box ->
+            String.format(Locale.US, " [%.2f,%.2f,%.2f,%.2f]", box.left, box.top, box.right, box.bottom)
+        } ?: "")
 
     /**
      * Tamper event entry point (wired from [TamperMonitor]): a power cut on a
@@ -826,7 +960,10 @@ class DetectionCoordinator(
         private const val SOURCE = "lenscast"
         private const val MIN_CLIP_SECONDS = 5
 
-        /** ML gate throttle: at most one classification per this interval. */
+        /**
+         * ML gate throttle: at most one classification per this interval —
+         * which also makes it the gap between an episode's two frames.
+         */
         private const val ML_MIN_INTERVAL_MS = 1_000L
 
         /** Audio-model auto-request throttle; manual retries bypass it. */

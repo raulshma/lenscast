@@ -45,8 +45,30 @@ object DetectionClassPolicy {
         }
     }
 
-    /** One detector output: the COCO class label and its 0..1 confidence. */
-    data class Detection(val label: String, val score: Float)
+    /**
+     * One detector output: the COCO class label, its 0..1 confidence, and
+     * where it sits in the upright picture — null when the detector reports
+     * no box. The gate is category-only and never reads the box; the live
+     * overlay draws it.
+     */
+    data class Detection(val label: String, val score: Float, val box: Box? = null)
+
+    /**
+     * Where a detection sits in the upright picture: each edge a 0..1
+     * fraction of the picture's width or height, measured from its top-left
+     * — the picture the stream shows, the one detection zones are drawn on.
+     */
+    data class Box(val left: Float, val top: Float, val right: Float, val bottom: Float) {
+        companion object {
+            /** A detector's pixel box over a [width]×[height] picture, as picture fractions. */
+            fun normalized(left: Float, top: Float, right: Float, bottom: Float, width: Int, height: Int): Box = Box(
+                left = (left / width).coerceIn(0f, 1f),
+                top = (top / height).coerceIn(0f, 1f),
+                right = (right / width).coerceIn(0f, 1f),
+                bottom = (bottom / height).coerceIn(0f, 1f),
+            )
+        }
+    }
 
     /**
      * The gate verdict: lowercase labels of [allowedClasses] scoring at or
@@ -60,17 +82,25 @@ object DetectionClassPolicy {
         detections: List<Detection>,
         minScorePercent: Int,
         allowedClasses: List<String> = ALLOWED_CLASSES,
-    ): List<String> {
+    ): List<String> = accepted(detections, minScorePercent, allowedClasses).map { it.label }
+
+    /**
+     * The detections the gate accepts: for each allowed class its best
+     * scoring detection at or above [minScorePercent], in [ALLOWED_CLASSES]
+     * order — person first, whatever the detector's own result order. Empty
+     * means "nothing of interest". [filter] takes the labels from here, and
+     * the live overlay draws the boxes.
+     */
+    fun accepted(
+        detections: List<Detection>,
+        minScorePercent: Int,
+        allowedClasses: List<String> = ALLOWED_CLASSES,
+    ): List<Detection> {
         val minScore = minScorePercent / 100f
         return allowedClasses.mapNotNull { allowed ->
-            if (detections.any {
-                    it.label.lowercase() == allowed && it.score >= minScore
-                }
-            ) {
-                allowed
-            } else {
-                null
-            }
+            detections
+                .filter { it.label.lowercase() == allowed && it.score >= minScore }
+                .maxByOrNull { it.score }
         }
     }
 

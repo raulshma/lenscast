@@ -147,4 +147,54 @@ class DetectionClassPolicyTest {
             ),
         )
     }
+
+    @Test
+    fun `accepted keeps each class's best detection, with its box`() {
+        val near = DetectionClassPolicy.Box(0.1f, 0.2f, 0.3f, 0.9f)
+        val far = DetectionClassPolicy.Box(0.6f, 0.2f, 0.8f, 0.9f)
+        val detections = listOf(
+            DetectionClassPolicy.Detection("car", 0.7f, far),
+            DetectionClassPolicy.Detection("person", 0.6f, far),
+            DetectionClassPolicy.Detection("person", 0.9f, near),
+            DetectionClassPolicy.Detection("Person", 0.8f, far), // case-insensitive, still not the best
+            DetectionClassPolicy.Detection("person", 0.3f, far), // below the floor
+            DetectionClassPolicy.Detection("dog", 0.95f, far), // pets are off
+        )
+
+        val accepted = DetectionClassPolicy.accepted(
+            detections,
+            minScorePercent = 60,
+            allowedClasses = DetectionClassPolicy.allowList(includePerson = true, includePets = false, includeVehicles = true),
+        )
+
+        assertEquals(
+            listOf(
+                DetectionClassPolicy.Detection("person", 0.9f, near),
+                DetectionClassPolicy.Detection("car", 0.7f, far),
+            ),
+            accepted,
+        )
+        // The labels are the same verdict, one step on.
+        assertEquals(
+            accepted.map { it.label },
+            DetectionClassPolicy.filter(
+                detections,
+                minScorePercent = 60,
+                allowedClasses = DetectionClassPolicy.allowList(includePerson = true, includePets = false, includeVehicles = true),
+            ),
+        )
+    }
+
+    @Test
+    fun `a box is normalized to picture fractions and clamped to the picture`() {
+        assertEquals(
+            DetectionClassPolicy.Box(0.25f, 0.125f, 0.5f, 0.875f),
+            DetectionClassPolicy.Box.normalized(left = 160f, top = 40f, right = 320f, bottom = 280f, width = 640, height = 320),
+        )
+        // A detector's box may overshoot the picture; the fractions stay inside it.
+        assertEquals(
+            DetectionClassPolicy.Box(0f, 0f, 1f, 1f),
+            DetectionClassPolicy.Box.normalized(left = -20f, top = -40f, right = 700f, bottom = 400f, width = 640, height = 320),
+        )
+    }
 }

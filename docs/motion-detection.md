@@ -10,9 +10,15 @@ Detection has two stages. The **motion detector** answers a cheap question
 ten times a second on the phone: did enough of the picture change against
 the recent past? When the answer is yes for long enough, an *episode* opens
 and **one event fires**. The **ML object-detection gate**
-(`mlDetectionEnabled`, off by default) then classifies the frame that opened
-the episode and drops the event unless it shows an allowed class — a person,
-an animal, a road vehicle — at or above the confidence threshold.
+(`mlDetectionEnabled`, off by default) then looks at the episode before it
+alerts. The episode's frame is classified, and unless it shows an allowed
+class — a person, an animal, a road vehicle — at or above the confidence
+threshold, a second frame is taken about a second later. The event is
+dropped only when **both** frames come back empty; an allowed class on
+either one alerts at once. A dropped episode is not forgotten: while its
+motion lasts, the gate looks again at most once per cooldown, and an allowed
+class seen then alerts. A missing model or a failed classification never
+holds an alert back.
 
 ### What the detector sees
 
@@ -65,7 +71,11 @@ The event then belongs to the Detection Coordinator, which applies the arm
 schedule, the per-event cooldown, and the ML gate before anything is
 alerted or recorded. The cooldown is claimed as an episode arrives: one
 inside the gap is dropped and does not extend it; one outside it starts the
-next gap even if the ML gate then rejects it.
+next gap even if the ML gate then drops it. An alert that comes from a
+re-check starts the gap over from itself. Episodes arrive close together
+when the cooldown is short; if one is admitted while the gate is still
+looking at the last, it takes that look over rather than passing unlooked-at
+— one alert, labelled by the frame, not a second one shipped blind.
 
 ## What the settings do
 
@@ -76,7 +86,7 @@ next gap even if the ML gate then rejects it.
 | Detection zones | Only changed cells inside the enabled zones count toward the minimum area, and only they are named. |
 | Event cooldown | The minimum gap between two episodes let past the coordinator — claimed as each episode arrives, gate or no gate. |
 | Arm schedule | Outside the armed window the coordinator dispatches no motion event. |
-| ML object detection | The opening frame must show an allowed class, or the event is dropped. A busy or failed classification never suppresses an alert. |
+| ML object detection | An episode alerts only if one of two frames, about a second apart, shows an allowed class. A dropped episode is looked at again once per cooldown while its motion lasts. A missing model or a failed classification never suppresses an alert. |
 
 Sensitivity is stored as a percentage and mapped to a number of changed
 cells, in a straight line through three points:
@@ -108,6 +118,33 @@ defaults — but two of them feed a different decision now:
 
 A moving object is also one event per episode now, where it used to be one
 per cooldown window.
+
+## Watching the gate on the phone
+
+Every frame the gate classifies is one log line under the
+`DetectionCoordinator` tag:
+
+```text
+ML gate look: person 0.91 [0.31,0.20,0.55,0.88] cat 0.44
+Motion event suppressed by ML gate (two frames, no allowed class at/above threshold)
+```
+
+A look lists up to three detections, each with its label, its confidence,
+and its box as `left, top, right, bottom` — fractions of the upright
+picture, measured from its top-left corner. A look that missed lists
+everything the detector saw, whatever its score, so `cat 0.44` is a miss at
+the default 60 % floor. Two misses in a row log the suppression; the next
+look, a cooldown later, is the re-check.
+
+```sh
+adb logcat -s DetectionCoordinator:D ObjectDetectionEngine:I
+```
+
+The boxes are how the picture is checked upright on a new mount. Someone
+standing at the left of the streamed picture should report a box whose
+`left` is near 0, with `top` well above `bottom`. A box that lies on its
+side, or sits where the picture's opposite corner is, means the rotation
+handed to the gate is wrong.
 
 ## Capturing a scene from the phone
 
@@ -277,7 +314,10 @@ sidecars say so in `note`:
   person has stood still since 2.3 s, and the second opens when they walk
   on. Grouping one visit into one event is not something this stage does.
 
-The ML gate is what stands between the first two and an alert.
+The ML gate is what stands between the first two and an alert: with the
+gate on, a lamp and a nudge show no allowed class, are looked at twice, and
+are dropped. Their motion is over within a few seconds, sooner than a
+re-check comes due, so nothing looks again.
 
 ## Not measured on a phone yet
 

@@ -235,11 +235,22 @@ Motion Detection), and `onMotion` claims the persisted cooldown before
 anything else — an episode arriving inside it is dropped, one that passes
 has spent the gap whether or not the gate takes it, and a dropped episode
 never extends the quiet. Motion events additionally pass through the ML
-object-detection gate when `mlDetectionEnabled` is on: the triggering frame
-is classified off-path (one worker thread, at most one classification per
-second) and only a positive "no allowed class at/above the confidence floor"
-verdict suppresses the event — a busy, throttled, or failed classification
-is fail-open. Surviving events carry the class labels into every sink and
+object-detection gate when `mlDetectionEnabled` is on and the arm schedule is
+armed. The decisions are `MotionGateTracker`'s (see Motion Gate Tracker);
+the coordinator runs the ladder around them: a frame is classified off-path
+(one worker thread, at most one classification per second) — the streaming
+manager's retained analysis frame, which the frame path allocates fresh per
+frame and never writes again, so a look's second frame and a re-check read
+it off the gate's own timer and ML threads, and the ladder copies it before
+inference; the gate's
+second frame and its re-check are booked through a scheduler seam
+(`gateScheduler` — a delayed launch on the dispatch scope by default), and a
+re-check asks whether the motion is still under way (`motionEpisodeActive`,
+the streaming manager's detector by default) before it spends an inference.
+The gate is re-read at every step: switched off, or the schedule disarmed,
+while it holds an episode — mid-look, or as a suppressed scene awaiting its
+re-check — the episode passes ungated. A pass that is a re-check's starts
+the cooldown over, like any other alert. Surviving events carry the class labels into every sink and
 the Recording Controller for the bounded recording they started, linking the
 finalized clip (`clipMediaId`/`clipFileName`) back into the persisted event;
 while the continuous loop holds the recorder the clip start is skipped and
@@ -251,8 +262,13 @@ dispatch — and the claimed actions ride the log as the
 `ACTION_*` strings the feed has always persisted. The gate's classifier
 side is seamed the same way: the coordinator holds `ObjectClassifier` /
 `SoundClassifier` (capture/ml) with the MediaPipe engines as constructor
-defaults, and the submit ladder (throttle / single-flight / fail-open) is
-pinned by `DetectionCoordinatorTest` against fakes.
+defaults, and the ladder (two-strike suppression, the throttle's wait,
+takeover, re-check cadence, release, fail-open) is pinned by
+`DetectionCoordinatorTest` against fakes — a fake classifier, a timer queue
+the tests fire by hand, and a switch for whether motion is under way.
+`latestGateDetections()` is the last classified frame as the gate accepted
+it — labels with boxes in upright picture fractions (see Motion Zone Space) —
+kept for the live overlay, which does not draw them yet.
 
 ### Motion Zone Space
 **`camera/model/MotionZone.kt` + `capture/motion/MotionZoneMask.kt`** — the
@@ -309,7 +325,12 @@ distance from the slow background and the names of the zones the episode
 started in. The detector reports starts only — the gap between two alerts is
 the Detection Coordinator's — and with a capture sink installed it keeps
 sampling while detection is off (a capture of a scene is useful before the
-switch is on), reporting nothing while it is off. A sampling gap over 2 s or
+switch is on), reporting nothing while it is off. `episodeActive` publishes
+whether an episode is open and still being sampled — already true when
+`onMotion` fires, false with detection off, after `reset()`, and once no
+sample has landed for 2 s (`GAP_RESEED_MS`: a stopped camera); it is what
+the ML gate's re-check asks before it looks again at a suppressed scene, and
+`StreamingManager.motionEpisodeActive()` forwards it. A sampling gap over 2 s or
 a clock that runs backwards re-seeds the backgrounds on the next sample; a
 new frame size or rotation, `reset()`, and the way in from disabled forget
 an open episode as well — `enabled` re-seeds on its false→true edge only,
@@ -437,6 +458,36 @@ classes, and label-stability/cooldown logic; the labels ride the
 webhook/MQTT payloads, the event log, and the dashboard feed like the ML
 object labels.
 
+### Motion Gate Tracker
+**`capture/model/MotionGateTracker.kt`** — the ML motion gate's decisions,
+one motion episode at a time, pure and single-threaded by contract (the
+Detection Coordinator runs every transition under its lock; the classifier,
+the clocks, and the timers stay with the coordinator). An episode admitted to
+the gate gets a *look*: its frame is classified, and an allowed class at or
+above the confidence floor lets it through at once. An empty verdict is one
+strike, not the verdict — the look books a second frame about a second later
+(`Step.SubmitLater`) — and only two misses in a row suppress the episode
+(`Step.Suppressed`). A look with no verdict — model missing, inference
+failed, no frame to classify — passes unlabelled from either frame, so only
+a real "nothing allowed" ever holds an alert. A suppressed episode is not
+forgotten while its motion lasts: one cooldown later the coordinator asks
+whether motion is still under way, and only then does a new look answer for
+the scene as it is then (`onRecheckDue`); a pass from a re-check is an alert
+like any other (`Step.Pass.byRecheck`), and every suppressed re-check arms
+the next. The newest episode always owns the look: admitted while one is
+booked or in flight, it takes the look over as its own first frame
+(`onEpisode` replaces the episode and resets the strike count) rather than
+passing blind beside it or queueing a second inference of the same scene —
+so a burst on a slow phone is one labelled alert, not one labelled and one
+unlabelled. A look the once-a-second interval turns away is booked, not
+failed open (`onDeferred`, then `onSubmitDue`), which is what keeps the
+gate's own second frame from pushing the next episode through ungated at a
+one-second cooldown. `release` is the way out when the gate stops applying
+while it holds an episode. Every step carries the token of its look, so a
+frame result or a timer that comes due after that look was settled or taken
+over does nothing. Pinned step by step by `MotionGateTrackerTest`, and
+through the coordinator's real ladder by `DetectionCoordinatorTest`.
+
 ### Object Detection Engine
 **`capture/ml/ObjectDetectionEngine.kt`**,
 **`capture/model/DetectionClassPolicy.kt`** — the model and policy halves of
@@ -445,7 +496,13 @@ over the EfficientDet-Lite0 int8 model (resolved per init attempt from the
 Detection Model Store — the model file is downloaded, not bundled), loaded
 lazily on first gated motion event: the NV21 frame takes the
 YuvImage→JPEG round-trip and a power-of-two downscale before the task
-library's own 320 px resize, and every failure mode (missing model, broken
+library's own 320 px resize, and is then turned upright by
+`AnalysisFrame.rotation` — the clockwise quarter turns `UprightBitmap` gives
+the downscaled bitmap, the same ones `YuvConverter.rotateNv21` gives the
+stream (pinned against it by `UprightBitmapTest`; the engine's own JPEG hop
+cannot run under Robolectric, which has no YUV encoder) — so the model sees
+the scene a viewer does and the boxes it reports land in upright picture
+space. Every failure mode (missing model, broken
 init, undecodable frame, inference error) maps to `Unavailable` — the
 engine never decides suppression, the caller owns the fail-open semantics.
 The init latch is the pure `DetectorInitGate`, and the missing-vs-broken
@@ -454,10 +511,16 @@ distinction its API forces on the call sites is load-bearing: only
 — process lifetime), and a *missing* model file never reaches it, so the
 download can land at any moment and the next classify retries. The policy is the pure
 COCO allow-list (person, common pets/livestock, road
-vehicles): `filter` returns the lowercase labels scoring at or above
-`mlMinScorePercent`, deduped, in allow-list order (person first) so the wire
+vehicles): `Detection` carries a label, its 0..1 confidence, and — from the
+engine — a `Box` in upright picture fractions (0..1 from the top-left, the
+same space as a `MotionZone`, built by `Box.normalized` from the detector's
+pixel box over the bitmap it saw). The gate is category-only and never reads
+the box; the boxes are kept for the live overlay. `accepted` returns, for
+each allowed class, its best-scoring detection at or above
+`mlMinScorePercent`, in allow-list order (person first) so the wire
 `labels` array is deterministic regardless of the detector's result
-ordering; an empty result is the only suppression verdict. The persisted
+ordering; `filter` takes the labels from it, and an empty result is the
+only suppression verdict — one strike of two (see Motion Gate Tracker). The persisted
 per-group toggles (`mlIncludePerson`/`mlIncludePets`/`mlIncludeVehicles`)
 narrow the same list through `DetectionClassPolicy.allowList` — the
 person/pet/vehicle groups are the one source `ALLOWED_CLASSES` is built
@@ -3920,6 +3983,7 @@ contracts.
 | `LoopState` | `ContinuousRecordingController` (lock-confined, the only writer) | `capture/ContinuousRecordingController.kt` | Dormant / Maintaining(ours, graceIdleSinceMs) / Suppressing(untilMs) | the armed/armedByUs/suppressedUntilMs/idleSinceMs cluster as one machine; the `ours` update formula keeps its deliberate `\|\|` (a foreign takeover over an ours-chain still reads ours — the disable-time teardown then stops the foreign recording — and a config-equal recording adopts the loop's own late repeat re-start); entering Maintaining drops a suppression stamp, provably decision-identical (post-wave-6 a pending rearm always targets the current stamp, so the only armed-side stamp read — tryArm's rider — sees ≤0 remaining); `rearmJob`/`graceJob` stay beside it (`rearmJob` deliberately outlives Suppressing: its fire over a live user recording is the quiet no-op that keeps exactly one wake-up) |
 | RecordingService `Phase` | `RecordingService` (private, main-thread-written) | `capture/RecordingService.kt` | Idle / Recording / Finalizing | the boolean cluster's shadow of `RecordingController.state` (the service never holds Scheduled); (Recording ∧ Finalizing) is unreachable by construction, so the onDestroy rescue and the stopRecording guard are exhaustive `when`s with exactly the old predicates — stop during Finalizing still re-reports `onServiceStopped` (the idempotent no-op that keeps a stale stop from wedging the controller); `pendingTempFile` stays a plain field (its IO-coroutine writes are deliberate, not machine state) |
 | `MotionEpisodeTracker` | `MotionGridPipeline` (single-threaded by contract: the detector's frame thread, or the replay harness) | `capture/motion/MotionEpisodeTracker.kt` | inactive / active (`active`) | opened by 2 hits in the last 3 samples, closed by 3 quiet samples in a row; `reset()` clears the hit history too, so a re-seed — a new frame shape, `reset()`, or the detector's way in from disabled — never opens on stale hits. A START edge is the only moment a motion event can fire (see Motion Detection) — the former detector fired on every frame whose tile delta breached the threshold outside the cooldown, so a continuous mover re-fired once per cooldown window |
+| `MotionGateTracker` | `MotionGateTracker` (single-threaded by contract: every transition under the Detection Coordinator's `mlLock`) | `capture/model/MotionGateTracker.kt` | idle / a look (booked or in flight, 0–1 strikes), optionally with a re-check armed beside it | two misses in a row suppress and arm a re-check, and every suppressed re-check arms the next; a look with no verdict passes unlabelled; a newly admitted episode takes a booked or in-flight look over; every step carries its look's token, so a stale frame result or timer does nothing (see Motion Gate Tracker) |
 
 ### Gallery
 

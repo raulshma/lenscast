@@ -1,8 +1,10 @@
 package com.raulshma.lenscast.capture.ml
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageFormat
+import android.graphics.Matrix
 import android.graphics.Rect
 import android.graphics.YuvImage
 import android.os.Build
@@ -32,7 +34,10 @@ import java.util.concurrent.atomic.AtomicBoolean
  * [MAX_ANALYSIS_EDGE_PX]) before MediaPipe resizes to the model's own
  * 320x320 input. The round-trip exists because the task API consumes
  * bitmaps only, and the downscale keeps the decode — the expensive step —
- * off the full-resolution path.
+ * off the full-resolution path. The downscaled bitmap is then turned
+ * upright by the frame's [AnalysisFrame.rotation] ([UprightBitmap]): the
+ * model sees the scene the way a viewer does, and the boxes it reports land
+ * in upright picture space, each edge a fraction of the picture.
  *
  * Failure is graceful and never suppresses alerts: a missing model, a broken
  * init, an undecodable frame, and an inference error all map to
@@ -107,13 +112,27 @@ class ObjectDetectionEngine(
             val detections = detector
                 .detect(mpImage)
                 .detections()
-                .flatMap { it.categories() }
-                .filter { !it.categoryName().isNullOrBlank() }
-                .map { category ->
-                    DetectionClassPolicy.Detection(
-                        label = category.categoryName().lowercase(),
-                        score = category.score(),
-                    )
+                .flatMap { found ->
+                    // The box is in pixels of the upright bitmap the model saw.
+                    val box = found.boundingBox()?.let { rect ->
+                        DetectionClassPolicy.Box.normalized(
+                            left = rect.left,
+                            top = rect.top,
+                            right = rect.right,
+                            bottom = rect.bottom,
+                            width = bitmap.width,
+                            height = bitmap.height,
+                        )
+                    }
+                    found.categories()
+                        .filter { !it.categoryName().isNullOrBlank() }
+                        .map { category ->
+                            DetectionClassPolicy.Detection(
+                                label = category.categoryName().lowercase(),
+                                score = category.score(),
+                                box = box,
+                            )
+                        }
                 }
             Classification.Success(detections)
         } catch (e: Exception) {
@@ -204,8 +223,11 @@ class ObjectDetectionEngine(
         }
     }
 
-    /** NV21 → JPEG → downscaled bitmap, or null when the bytes cannot be decoded. */
-    private fun decodeScaled(frame: AnalysisFrame): android.graphics.Bitmap? {
+    /**
+     * NV21 → JPEG → downscaled bitmap, turned upright by the frame's
+     * rotation, or null when the bytes cannot be decoded.
+     */
+    internal fun decodeScaled(frame: AnalysisFrame): Bitmap? {
         val yuv = YuvImage(frame.nv21, ImageFormat.NV21, frame.width, frame.height, null)
         val jpeg = ByteArrayOutputStream()
         yuv.compressToJpeg(Rect(0, 0, frame.width, frame.height), JPEG_QUALITY, jpeg)
@@ -213,7 +235,8 @@ class ObjectDetectionEngine(
         val options = BitmapFactory.Options().apply {
             inSampleSize = sampleSizeFor(frame.width, frame.height)
         }
-        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return null
+        return UprightBitmap.rotate(decoded, frame.rotation)
     }
 
     private fun warnOncePerMinute(message: String) {
@@ -267,5 +290,24 @@ internal class DetectorInitGate {
     /** A present-but-broken model or a task-library init error: latch for the process lifetime. */
     fun onInitFailure() {
         latched = true
+    }
+}
+
+/**
+ * Turns a decoded, sensor-oriented bitmap upright by the picture's rotation:
+ * the same clockwise quarter turns `YuvConverter.rotateNv21` gives the
+ * stream, taken on the downscaled bitmap so the full frame is never copied.
+ * An upright frame comes back as it is; otherwise the source is recycled and
+ * the upright bitmap is the caller's to recycle.
+ */
+internal object UprightBitmap {
+
+    fun rotate(bitmap: Bitmap, rotation: Int): Bitmap {
+        val degrees = ((rotation % 360) + 360) % 360
+        if (degrees == 0) return bitmap
+        val turn = Matrix().apply { postRotate(degrees.toFloat()) }
+        val upright = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, turn, true)
+        if (upright !== bitmap) bitmap.recycle()
+        return upright
     }
 }

@@ -2,6 +2,7 @@ package com.raulshma.lenscast.capture
 
 import com.raulshma.lenscast.camera.model.MotionZone
 import com.raulshma.lenscast.capture.motion.MotionCaptureFrame
+import com.raulshma.lenscast.capture.motion.MotionDetectorPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -63,9 +64,25 @@ class MotionDetectorTest {
     /** A detector on a still scene; [events] collects each episode's peak and zones. */
     private class Rig {
         val events: MutableList<Pair<Double, List<String>>> = Collections.synchronizedList(mutableListOf())
-        val detector = MotionDetector(onMotion = { delta, zones -> events.add(delta to zones) })
+
+        /** Runs after [events], on the frame thread, for a test that wants to look at the detector mid-report. */
+        var onReported: ((MotionDetector) -> Unit)? = null
+
+        // The rig's clock is the detector's too: [MotionDetector.episodeActive]
+        // measures the age of the last sample on it.
         var now = 100_000L
             private set
+        val detector: MotionDetector
+
+        init {
+            detector = MotionDetector(
+                onMotion = { delta, zones ->
+                    events.add(delta to zones)
+                    onReported?.invoke(detector)
+                },
+                elapsedMs = { now },
+            )
+        }
 
         /** Feeds one frame at the next 100 ms tick and returns that tick. */
         fun feed(frame: ByteArray): Long {
@@ -74,8 +91,19 @@ class MotionDetectorTest {
             return now
         }
 
+        /** Lets time pass with no frame: a stopped camera. */
+        fun stall(ms: Long) {
+            now += ms
+        }
+
         /** Seeds the backgrounds and settles on the still scene. */
         fun warm(frames: Int = 3) = repeat(frames) { feed(frame()) }
+
+        /** Opens an episode: two hits on fresh cells. */
+        fun openEpisode() {
+            feed(topLeftHand())
+            feed(topRightHand())
+        }
     }
 
     @Test
@@ -281,5 +309,83 @@ class MotionDetectorTest {
         assertEquals(1, frames.size)
         assertEquals(0f, frames.last().grid.cells[0], 0f)
         assertEquals(0f, frames.last().grid.cells[WIDTH * HEIGHT - 1], 0f)
+    }
+
+    // ── the published episode state — the ML gate's "motion continues" ──
+
+    @Test
+    fun `episodeActive follows the episode - closed until it opens, closed three quiet samples later`() {
+        val rig = Rig()
+        rig.detector.enabled = true
+        assertFalse("nothing sampled yet", rig.detector.episodeActive)
+        rig.warm()
+        assertFalse(rig.detector.episodeActive)
+
+        rig.feed(topLeftHand())
+        assertFalse("one hit does not open an episode", rig.detector.episodeActive)
+        rig.feed(topRightHand())
+        assertTrue(rig.detector.episodeActive)
+
+        rig.feed(frame())
+        rig.feed(frame())
+        assertTrue("two quiet samples keep it open", rig.detector.episodeActive)
+        rig.feed(frame())
+        assertFalse(rig.detector.episodeActive)
+    }
+
+    @Test
+    fun `an episode is already published as open when it is reported`() {
+        val rig = Rig()
+        rig.detector.enabled = true
+        var activeWhenReported: Boolean? = null
+        rig.onReported = { activeWhenReported = it.episodeActive }
+        rig.warm()
+        rig.openEpisode()
+
+        assertEquals(1, rig.events.size)
+        assertEquals(true, activeWhenReported)
+    }
+
+    @Test
+    fun `episodeActive reads closed once the sampling stops for longer than the re-seed gap`() {
+        val rig = Rig()
+        rig.detector.enabled = true
+        rig.warm()
+        rig.openEpisode()
+        assertTrue(rig.detector.episodeActive)
+
+        rig.stall(MotionDetectorPolicy.GAP_RESEED_MS.toLong() - 1)
+        assertTrue(rig.detector.episodeActive)
+        rig.stall(1)
+        assertFalse("a stopped camera leaves no motion under way", rig.detector.episodeActive)
+    }
+
+    @Test
+    fun `switching detection off, or a reset, closes the published episode at once`() {
+        val rig = Rig()
+        rig.detector.enabled = true
+        rig.warm()
+        rig.openEpisode()
+        rig.detector.enabled = false
+        assertFalse(rig.detector.episodeActive)
+
+        rig.detector.enabled = true
+        rig.warm()
+        rig.openEpisode()
+        assertTrue(rig.detector.episodeActive)
+        rig.detector.reset()
+        assertFalse(rig.detector.episodeActive)
+    }
+
+    @Test
+    fun `a capture with detection off tracks episodes but publishes none`() {
+        val rig = Rig()
+        val frames = mutableListOf<MotionCaptureFrame>()
+        rig.detector.captureSink = { frames.add(it) }
+        rig.warm()
+        rig.openEpisode()
+        assertTrue("an episode is open in the capture", frames.last().sample.started)
+        assertTrue(rig.events.isEmpty())
+        assertFalse(rig.detector.episodeActive)
     }
 }

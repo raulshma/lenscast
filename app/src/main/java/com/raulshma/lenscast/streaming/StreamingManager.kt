@@ -863,15 +863,22 @@ class StreamingManager(
 
     /**
      * The newest camera frame, retained as the ML object-detection gate's
-     * analysis input. No copy: the gate consumes it synchronously inside the
-     * motion-verdict call stack ([pushFrame] → detector → listener →
-     * coordinator), copying before any async inference, so the buffer can
-     * never outlive the frame that produced it.
+     * analysis input. No copy is made here: the frame path allocates a fresh
+     * NV21 array per frame and never writes it again, so the retained
+     * reference is as good on the gate's own threads as on the frame path.
+     * The gate copies it before the inference executor — on the
+     * motion-verdict call stack for an episode's first frame
+     * ([pushFrame] → detector → listener → coordinator), from the gate's
+     * timer threads for its second frame and its re-check, where it is at
+     * most one frame old while the camera runs.
      */
     @Volatile private var latestAnalysisFrame: com.raulshma.lenscast.capture.ml.AnalysisFrame? = null
 
-    /** The frame the ML gate classifies; only meaningful on the motion-verdict call stack. */
+    /** The frame the ML gate classifies. */
     fun latestAnalysisFrame(): com.raulshma.lenscast.capture.ml.AnalysisFrame? = latestAnalysisFrame
+
+    /** Whether a motion episode is open and still being sampled — the ML gate's condition for a re-check. */
+    fun motionEpisodeActive(): Boolean = motionDetector.episodeActive
 
     /** Application context for app-scoped collaborators resolved through the manager. */
     fun appContext(): android.content.Context = context.applicationContext
@@ -1698,8 +1705,9 @@ class StreamingManager(
         // Motion runs on sampled luma even with zero viewers (surveillance).
         // The frame reference is freshened first so the ML gate (reached
         // synchronously inside the detector's fire callback) reads exactly
-        // the frame that fired the verdict.
-        latestAnalysisFrame = com.raulshma.lenscast.capture.ml.AnalysisFrame(yuvData, width, height)
+        // the frame that fired the verdict. It carries the effective
+        // rotation, so the gate's model is shown the upright picture.
+        latestAnalysisFrame = com.raulshma.lenscast.capture.ml.AnalysisFrame(yuvData, width, height, outputRotation)
         // The event-snapshot fallback retains its own cheap copy: the M-JPEG
         // pipeline below no-ops with no viewer, and a detection event fired
         // with none still deserves a snapshot.

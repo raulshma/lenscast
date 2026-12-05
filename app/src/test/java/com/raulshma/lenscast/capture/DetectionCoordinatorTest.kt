@@ -38,6 +38,7 @@ import org.robolectric.annotation.Config
 import java.io.File
 import java.io.IOException
 import java.util.Calendar
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -51,9 +52,11 @@ import java.util.concurrent.atomic.AtomicInteger
  * classifier seams, the analysis-frame provider).
  *
  * Every test pins one CURRENT behavior discovered by reading the dispatch:
- * - the ML gate ladder: suppress-only-on-empty-verdict, throttle between
- *   frames, single-flight (a burst event passes through unlabeled, never
- *   waits on inference), fail-open on a crashed or unavailable engine;
+ * - the ML gate ladder: two empty verdicts before a suppression, a second
+ *   episode taking the look under way over (never a second inference, never
+ *   a blind pass), the throttle's wait, the re-check once per cooldown while
+ *   motion lasts, the gate letting go when it is switched off mid-look, and
+ *   fail-open on a crashed or unavailable engine;
  * - the per-event motion cooldown: a dropped episode costs no inference and
  *   never extends the gap, which follows the persisted setting;
  * - the sink fan-out: historical sink order, one alert shape for every
@@ -72,7 +75,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * The coordinator's dispatch scope is injected as `Dispatchers.Unconfined`,
  * so the whole fan-out runs synchronously on the caller up to the first
  * real suspension — the ML-gate tests only await because their verdicts
- * land on the coordinator's single ML worker thread.
+ * land on the coordinator's single ML worker thread. The gate's own timers
+ * (a second frame, a re-check) are a fake the tests fire by hand.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -85,6 +89,12 @@ class DetectionCoordinatorTest {
 
     /** The mutable clock the coordinator reads; tests advance it to drive the throttle. */
     private var nowMsValue = BASE_NOW_MS
+
+    /** The gate's timers (a second frame, a re-check), each waiting here until a test fires it. */
+    private val gateTimers = FakeGateScheduler()
+
+    /** What the gate is told when a re-check comes due: is the motion still under way? */
+    private var motionUnderWay = false
 
     @Before
     fun setUp() {
@@ -133,7 +143,7 @@ class DetectionCoordinatorTest {
     // ── the ML gate ladder, on a fake classifier ──
 
     @Test
-    fun `an empty allowed-class verdict suppresses the motion event entirely`() {
+    fun `two empty verdicts in a row suppress the motion event entirely`() {
         val classifier = FakeObjectClassifier { ObjectDetectionEngine.Classification.Success(emptyList()) }
         val webhook = FakeSink(DetectionEventAction.WEBHOOK)
         val coordinator = coordinator(
@@ -146,14 +156,62 @@ class DetectionCoordinatorTest {
 
         coordinator.onMotion(42.0)
         awaitUntil { classifier.classifyCalls.get() == 1 }
+        // One empty frame is no verdict: the episode is held for a second
+        // look, a second out.
+        awaitGateTimer()
+        assertEquals(listOf(SECOND_FRAME_MS), gateTimers.delays())
+
+        fireGateTimer()
+        awaitUntil { classifier.classifyCalls.get() == 2 }
         // The suppressed verdict runs on the ML worker right after classify
         // returns — settle (suppression is a silent non-dispatch, there is
         // nothing observable to await), then pin the silence: no sinks, no
         // log entry.
+        awaitGateTimer()
         Thread.sleep(500)
 
         assertEquals(0, eventStore.count())
         assertTrue(webhook.dispatched.isEmpty())
+        // What the silence left behind: a re-check a cooldown out. No motion
+        // is under way by the time it fires, so it costs no inference.
+        assertEquals(listOf(COOLDOWN_MS), gateTimers.delays())
+        fireGateTimer()
+        Thread.sleep(300)
+        assertEquals(2, classifier.classifyCalls.get())
+        assertTrue("a re-check without motion books nothing", gateTimers.isEmpty())
+    }
+
+    @Test
+    fun `one empty verdict does not suppress - the second frame decides`() {
+        val seen = AtomicInteger()
+        val classifier = FakeObjectClassifier {
+            if (seen.incrementAndGet() == 1) {
+                ObjectDetectionEngine.Classification.Success(emptyList())
+            } else {
+                ObjectDetectionEngine.Classification.Success(listOf(DetectionClassPolicy.Detection("cat", 0.9f)))
+            }
+        }
+        val coordinator = coordinator(
+            sinks = emptyList(),
+            objectClassifier = classifier,
+            analysisFrame = testFrame(),
+        )
+        enableMlGate()
+        setFlag(store.motionRecordingEnabled) { store.saveMotionRecordingEnabled(true) }
+
+        coordinator.onMotion(42.0, listOf("Porch"))
+        awaitUntil { classifier.classifyCalls.get() == 1 }
+        awaitGateTimer() // held, not shipped and not suppressed
+        assertEquals(0, eventStore.count())
+
+        fireGateTimer()
+
+        awaitUntil { eventStore.count() == 1 }
+        val entry = eventStore.events().single()
+        assertEquals(listOf("cat"), entry.labels)
+        assertEquals(listOf("Porch"), entry.zones)
+        assertEquals(2, classifier.classifyCalls.get())
+        assertTrue("a pass books nothing further", gateTimers.isEmpty())
     }
 
     @Test
@@ -161,7 +219,7 @@ class DetectionCoordinatorTest {
         val classifier = FakeObjectClassifier {
             ObjectDetectionEngine.Classification.Success(
                 listOf(
-                    DetectionClassPolicy.Detection("person", 0.9f),
+                    DetectionClassPolicy.Detection("person", 0.9f, DetectionClassPolicy.Box(0.3f, 0.2f, 0.5f, 0.9f)),
                     DetectionClassPolicy.Detection("car", 0.2f), // below the 60% floor
                 ),
             )
@@ -199,10 +257,19 @@ class DetectionCoordinatorTest {
         // recording was claimed by this same dispatch.
         assertEquals(entry.id, push.dispatched.single().eventId)
         assertTrue(push.dispatched.single().clipAvailable)
+        // One look was all it took: no second frame, no re-check.
+        assertEquals(1, classifier.classifyCalls.get())
+        assertTrue(gateTimers.isEmpty())
+        // The frame as the gate accepted it is kept for the live overlay, its
+        // box in upright picture fractions.
+        assertEquals(
+            listOf(DetectionClassPolicy.Detection("person", 0.9f, DetectionClassPolicy.Box(0.3f, 0.2f, 0.5f, 0.9f))),
+            coordinator.latestGateDetections(),
+        )
     }
 
     @Test
-    fun `a burst inside the throttle window passes through unlabeled without a second classify`() {
+    fun `a second episode inside the throttle window is looked at once the interval passes, not passed blind`() {
         val classifier = FakeObjectClassifier {
             ObjectDetectionEngine.Classification.Success(listOf(DetectionClassPolicy.Detection("person", 0.9f)))
         }
@@ -216,21 +283,29 @@ class DetectionCoordinatorTest {
         enableMlGate()
         setFlag(store.motionRecordingEnabled) { store.saveMotionRecordingEnabled(true) }
 
-        coordinator.onMotion(1.0)
+        coordinator.onMotion(1.0, listOf("first"))
         awaitUntil { eventStore.count() == 1 } // classified event, labeled
         assertEquals(1, classifier.classifyCalls.get())
 
         nowMsValue += 500 // < the 1s ML throttle window
-        coordinator.onMotion(2.0)
-        awaitUntil { eventStore.count() == 2 }
+        coordinator.onMotion(2.0, listOf("second"))
+        // Nothing passes blind: the episode waits out what is left of the interval.
+        awaitGateTimer()
+        assertEquals(listOf(SECOND_FRAME_MS - 500), gateTimers.delays())
+        Thread.sleep(300)
+        assertEquals(1, eventStore.count())
+        assertEquals(1, classifier.classifyCalls.get())
 
-        val second = eventStore.events().first() // newest first
-        assertTrue(second.labels.isEmpty()) // fail-open: shipped unfiltered
-        assertEquals(1, classifier.classifyCalls.get()) // the burst never reached the engine
+        fireGateTimer() // ...and is then looked at like any other episode.
+
+        awaitUntil { eventStore.count() == 2 }
+        val second = eventStore.events().first { it.zones == listOf("second") }
+        assertEquals(listOf("person"), second.labels)
+        assertEquals(2, classifier.classifyCalls.get())
     }
 
     @Test
-    fun `a burst arriving mid-classification passes through unlabeled instead of waiting (single-flight)`() {
+    fun `a burst arriving mid-classification takes the look over - one alert, the newcomer's, not two`() {
         val classifier = FakeObjectClassifier {
             ObjectDetectionEngine.Classification.Success(listOf(DetectionClassPolicy.Detection("person", 0.9f)))
         }
@@ -244,15 +319,21 @@ class DetectionCoordinatorTest {
         enableMlGate()
         setFlag(store.motionRecordingEnabled) { store.saveMotionRecordingEnabled(true) }
 
-        coordinator.onMotion(1.0) // occupies the single ML worker
-        coordinator.onMotion(2.0) // busy → fail-open, dispatched synchronously on this thread
-        awaitUntil { eventStore.count() == 1 }
-        assertTrue(eventStore.events().single().labels.isEmpty())
+        coordinator.onMotion(1.0, listOf("first")) // occupies the single ML worker
+        awaitUntil { classifier.classifyCalls.get() == 1 }
+        coordinator.onMotion(2.0, listOf("second")) // the same scene, still moving: it takes the look over
+        Thread.sleep(300)
+        assertEquals("no blind pass while the look is in flight", 0, eventStore.count())
 
-        classifier.block?.countDown() // let the first verdict land
-        awaitUntil { eventStore.count() == 2 }
-        assertEquals(listOf("person"), eventStore.events().first { it.labels.isNotEmpty() }.labels)
-        assertEquals(1, classifier.classifyCalls.get()) // one in flight at a time
+        classifier.block?.countDown() // let the verdict land
+
+        awaitUntil { eventStore.count() == 1 }
+        Thread.sleep(300)
+        val entry = eventStore.events().single()
+        assertEquals("the alert is the newcomer's episode", listOf("second"), entry.zones)
+        assertEquals(listOf("person"), entry.labels)
+        assertEquals(1, classifier.classifyCalls.get()) // one in flight at a time, and one was enough
+        assertTrue(gateTimers.isEmpty())
     }
 
     // ── the per-event motion cooldown ──
@@ -343,6 +424,34 @@ class DetectionCoordinatorTest {
     }
 
     @Test
+    fun `a second look that crashes fails open too - the episode passes unlabeled`() {
+        val seen = AtomicInteger()
+        val classifier = FakeObjectClassifier {
+            if (seen.incrementAndGet() == 1) {
+                ObjectDetectionEngine.Classification.Success(emptyList())
+            } else {
+                throw IllegalStateException("inference boom on the second look")
+            }
+        }
+        val coordinator = coordinator(
+            sinks = emptyList(),
+            objectClassifier = classifier,
+            analysisFrame = testFrame(),
+        )
+        enableMlGate()
+        setFlag(store.motionRecordingEnabled) { store.saveMotionRecordingEnabled(true) }
+
+        coordinator.onMotion(7.0)
+        awaitGateTimer()
+        fireGateTimer()
+
+        awaitUntil { eventStore.count() == 1 }
+        assertTrue(eventStore.events().single().labels.isEmpty())
+        assertEquals(2, classifier.classifyCalls.get())
+        assertTrue("a failed frame books nothing further", gateTimers.isEmpty())
+    }
+
+    @Test
     fun `an unavailable verdict is not a suppression - the event passes through ungated`() {
         val classifier = FakeObjectClassifier { ObjectDetectionEngine.Classification.Unavailable }
         val coordinator = coordinator(
@@ -357,6 +466,206 @@ class DetectionCoordinatorTest {
         awaitUntil { eventStore.count() == 1 }
 
         assertTrue(eventStore.events().single().labels.isEmpty())
+    }
+
+    // ── the re-check: a suppressed scene, looked at again while its motion lasts ──
+    // Two empty verdicts suppress an episode, but the motion may go on for
+    // minutes. The gate looks again once per cooldown, and only while the
+    // detector still reports the episode under way.
+
+    @Test
+    fun `a suppressed episode is looked at again while its motion lasts, and a pass then is an alert`() {
+        val seen = AtomicInteger()
+        val classifier = FakeObjectClassifier {
+            // A cat on the couch (two empty verdicts), then a person walking in.
+            ObjectDetectionEngine.Classification.Success(
+                if (seen.incrementAndGet() <= 2) emptyList() else listOf(DetectionClassPolicy.Detection("person", 0.9f)),
+            )
+        }
+        val coordinator = coordinator(
+            sinks = emptyList(),
+            objectClassifier = classifier,
+            analysisFrame = testFrame(),
+            motionCooldownMs = { COOLDOWN_MS },
+        )
+        enableMlGate()
+        setFlag(store.motionRecordingEnabled) { store.saveMotionRecordingEnabled(true) }
+        motionUnderWay = true
+
+        coordinator.onMotion(42.0, listOf("Porch"))
+        awaitUntil { classifier.classifyCalls.get() == 1 }
+        fireGateTimer() // the second frame
+        awaitUntil { classifier.classifyCalls.get() == 2 }
+        awaitGateTimer()
+        assertEquals("suppressed, with a re-check a cooldown out", listOf(COOLDOWN_MS), gateTimers.delays())
+        assertEquals(0, eventStore.count())
+
+        fireGateTimer() // the cooldown has passed; the motion is still under way
+
+        awaitUntil { eventStore.count() == 1 }
+        val entry = eventStore.events().single()
+        assertEquals(listOf("person"), entry.labels)
+        assertEquals("the re-check answers for the suppressed episode", listOf("Porch"), entry.zones)
+        assertEquals(3, classifier.classifyCalls.get())
+        assertTrue(gateTimers.isEmpty())
+
+        // Its alert is an alert like any other: the cooldown counts from it.
+        nowMsValue += COOLDOWN_MS - 1_000
+        coordinator.onMotion(1.0, listOf("too soon"))
+        Thread.sleep(500)
+        assertEquals(1, eventStore.count())
+        assertEquals("a dropped episode costs no inference", 3, classifier.classifyCalls.get())
+    }
+
+    @Test
+    fun `a suppressed episode is not looked at again once its motion has ended`() {
+        val classifier = FakeObjectClassifier { ObjectDetectionEngine.Classification.Success(emptyList()) }
+        val coordinator = coordinator(
+            sinks = emptyList(),
+            objectClassifier = classifier,
+            analysisFrame = testFrame(),
+            motionCooldownMs = { COOLDOWN_MS },
+        )
+        enableMlGate()
+        setFlag(store.motionRecordingEnabled) { store.saveMotionRecordingEnabled(true) }
+        motionUnderWay = true
+
+        coordinator.onMotion(42.0)
+        awaitUntil { classifier.classifyCalls.get() == 1 }
+        fireGateTimer()
+        awaitUntil { classifier.classifyCalls.get() == 2 }
+        awaitGateTimer()
+
+        // The motion ends before the cooldown does.
+        motionUnderWay = false
+        fireGateTimer()
+
+        Thread.sleep(500)
+        assertEquals("the re-check cost no inference", 2, classifier.classifyCalls.get())
+        assertEquals(0, eventStore.count())
+        assertTrue("and booked nothing further", gateTimers.isEmpty())
+    }
+
+    @Test
+    fun `each suppressed re-check books the next one, so a lasting nuisance is looked at once per cooldown`() {
+        val classifier = FakeObjectClassifier { ObjectDetectionEngine.Classification.Success(emptyList()) }
+        val coordinator = coordinator(
+            sinks = emptyList(),
+            objectClassifier = classifier,
+            analysisFrame = testFrame(),
+            motionCooldownMs = { COOLDOWN_MS },
+        )
+        enableMlGate()
+        setFlag(store.motionRecordingEnabled) { store.saveMotionRecordingEnabled(true) }
+        motionUnderWay = true
+
+        coordinator.onMotion(42.0)
+        awaitUntil { classifier.classifyCalls.get() == 1 }
+        // Two frames a second apart, then — twice over — a re-check a cooldown
+        // after each suppression, with its own second frame.
+        fireGateTimer()
+        awaitUntil { classifier.classifyCalls.get() == 2 }
+        awaitGateTimer()
+        assertEquals(listOf(COOLDOWN_MS), gateTimers.delays())
+
+        fireGateTimer()
+        awaitUntil { classifier.classifyCalls.get() == 3 }
+        awaitGateTimer()
+        assertEquals(listOf(SECOND_FRAME_MS), gateTimers.delays())
+
+        fireGateTimer()
+        awaitUntil { classifier.classifyCalls.get() == 4 }
+        awaitGateTimer()
+        assertEquals(listOf(COOLDOWN_MS), gateTimers.delays())
+
+        assertEquals(0, eventStore.count())
+    }
+
+    @Test
+    fun `an episode admitted while a re-check is armed starts its own look, and the re-check retires`() {
+        val seen = AtomicInteger()
+        val classifier = FakeObjectClassifier {
+            ObjectDetectionEngine.Classification.Success(
+                if (seen.incrementAndGet() <= 2) emptyList() else listOf(DetectionClassPolicy.Detection("person", 0.9f)),
+            )
+        }
+        val coordinator = coordinator(
+            sinks = emptyList(),
+            objectClassifier = classifier,
+            analysisFrame = testFrame(),
+            motionCooldownMs = { COOLDOWN_MS },
+        )
+        enableMlGate()
+        setFlag(store.motionRecordingEnabled) { store.saveMotionRecordingEnabled(true) }
+        motionUnderWay = true
+
+        coordinator.onMotion(1.0, listOf("first"))
+        awaitUntil { classifier.classifyCalls.get() == 1 }
+        fireGateTimer()
+        awaitUntil { classifier.classifyCalls.get() == 2 }
+        awaitGateTimer() // suppressed; the re-check is armed
+
+        // A cooldown on from the first episode, a new one is admitted — with its own first frame.
+        nowMsValue += COOLDOWN_MS
+        coordinator.onMotion(2.0, listOf("second"))
+        awaitUntil { eventStore.count() == 1 }
+        assertEquals(listOf("second"), eventStore.events().single().zones)
+        assertEquals(3, classifier.classifyCalls.get())
+
+        // The retired re-check still fires (its timer was already booked) and finds nothing to answer for.
+        fireGateTimer()
+        Thread.sleep(300)
+        assertEquals(3, classifier.classifyCalls.get())
+        assertEquals(1, eventStore.count())
+    }
+
+    @Test
+    fun `the gate switched off while it holds an episode lets it through`() {
+        val classifier = FakeObjectClassifier { ObjectDetectionEngine.Classification.Success(emptyList()) }
+        val coordinator = coordinator(
+            sinks = emptyList(),
+            objectClassifier = classifier,
+            analysisFrame = testFrame(),
+        )
+        enableMlGate()
+        setFlag(store.motionRecordingEnabled) { store.saveMotionRecordingEnabled(true) }
+
+        coordinator.onMotion(7.0)
+        awaitGateTimer() // held for its second frame
+
+        setFlag(store.mlDetectionEnabled, expected = false) { store.saveMlDetectionEnabled(false) }
+        fireGateTimer()
+
+        awaitUntil { eventStore.count() == 1 }
+        assertTrue(eventStore.events().single().labels.isEmpty())
+        assertEquals("the second frame never ran", 1, classifier.classifyCalls.get())
+    }
+
+    @Test
+    fun `the gate switched off while a suppressed scene awaits its re-check lets the episode through`() {
+        val classifier = FakeObjectClassifier { ObjectDetectionEngine.Classification.Success(emptyList()) }
+        val coordinator = coordinator(
+            sinks = emptyList(),
+            objectClassifier = classifier,
+            analysisFrame = testFrame(),
+            motionCooldownMs = { COOLDOWN_MS },
+        )
+        enableMlGate()
+        setFlag(store.motionRecordingEnabled) { store.saveMotionRecordingEnabled(true) }
+        motionUnderWay = true
+
+        coordinator.onMotion(7.0)
+        awaitUntil { classifier.classifyCalls.get() == 1 }
+        fireGateTimer()
+        awaitUntil { classifier.classifyCalls.get() == 2 }
+        awaitGateTimer() // suppressed; the re-check is armed
+
+        setFlag(store.mlDetectionEnabled, expected = false) { store.saveMlDetectionEnabled(false) }
+        fireGateTimer()
+
+        awaitUntil { eventStore.count() == 1 }
+        assertTrue(eventStore.events().single().labels.isEmpty())
+        assertEquals("no re-check ran", 2, classifier.classifyCalls.get())
     }
 
     // ── the sink fan-out ──
@@ -591,6 +900,10 @@ class DetectionCoordinatorTest {
             objectClassifier = objectClassifier,
             soundClassifier = soundClassifier,
             analysisFrameProvider = { analysisFrame },
+            // The gate's seams: whether the motion is still under way when a
+            // re-check comes due, and a timer queue the tests fire by hand.
+            motionEpisodeActive = { motionUnderWay },
+            gateScheduler = { delayMs, action -> gateTimers.book(delayMs, action) },
             // Unspecified, the coordinator's own default: the persisted cooldown.
             motionCooldownMs = motionCooldownMs ?: { store.motionCooldownSeconds.value * 1_000L },
             sinks = sinks,
@@ -615,6 +928,23 @@ class DetectionCoordinatorTest {
         LocalWallClock.minuteOfDay(Calendar.getInstance().apply { timeInMillis = nowMsValue })
 
     private fun testFrame() = AnalysisFrame(ByteArray(32), 8, 4)
+
+    /** Waits for the gate to book its next timer (a second frame, or a re-check). */
+    private fun awaitGateTimer() {
+        awaitUntil("the gate booked no timer") { gateTimers.peek() != null }
+    }
+
+    /**
+     * Fires the gate's oldest booked timer once there is one. The clock first
+     * runs for the delay it was booked with, as real time would have — so the
+     * look that follows finds the throttle window and the cooldown spent.
+     */
+    private fun fireGateTimer() {
+        awaitGateTimer()
+        val booked = gateTimers.remove()
+        nowMsValue += booked.delayMs
+        booked.action()
+    }
 
     /**
      * Saves through DataStore until the shared StateFlow reflects the value.
@@ -658,6 +988,29 @@ class DetectionCoordinatorTest {
             check(System.currentTimeMillis() < deadline) { message }
             Thread.sleep(10)
         }
+    }
+
+    /**
+     * The scheduler seam fake: every booking waits here until a test fires
+     * it through [fireGateTimer]. Thread-safe because the gate books from the
+     * coordinator's caller thread and from its ML worker alike.
+     */
+    private class FakeGateScheduler {
+        class Booked(val delayMs: Long, val action: () -> Unit)
+
+        private val booked = ConcurrentLinkedQueue<Booked>()
+
+        fun book(delayMs: Long, action: () -> Unit) {
+            booked.add(Booked(delayMs, action))
+        }
+
+        fun peek(): Booked? = booked.peek()
+
+        fun remove(): Booked = booked.remove()
+
+        fun isEmpty(): Boolean = booked.isEmpty()
+
+        fun delays(): List<Long> = booked.map { it.delayMs }
     }
 
     /** A sink that records its dispatches and answers [verdict] (or throws [throwable]). */
@@ -714,5 +1067,11 @@ class DetectionCoordinatorTest {
     private companion object {
         /** A fixed wall-clock stamp; tests only ever advance it, never read the real clock. */
         const val BASE_NOW_MS = 1_700_000_000_000L
+
+        /** The gate's second frame: booked this long after the first was submitted. */
+        const val SECOND_FRAME_MS = 1_000L
+
+        /** The default per-event cooldown, which is also the gate's re-check interval. */
+        val COOLDOWN_MS = StreamDefaults.MOTION_COOLDOWN_SECONDS_DEFAULT * 1_000L
     }
 }
