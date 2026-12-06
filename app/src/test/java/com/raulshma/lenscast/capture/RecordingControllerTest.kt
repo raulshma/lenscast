@@ -1,10 +1,15 @@
 package com.raulshma.lenscast.capture
 
 import android.app.Application
+import android.content.ComponentName
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import com.raulshma.lenscast.capture.model.ContinuousRecordingPolicy
 import com.raulshma.lenscast.capture.model.RecordingConfig
+import com.raulshma.lenscast.capture.model.RecordingFailure
+import com.raulshma.lenscast.capture.model.RecordingFailurePolicy
+import com.raulshma.lenscast.capture.model.RecordingFailureReason
 import com.raulshma.lenscast.capture.model.RecordingTrigger
 import com.raulshma.lenscast.core.StreamDefaults
 import com.raulshma.lenscast.data.SettingsDataStore
@@ -46,6 +51,11 @@ import org.robolectric.shadows.ShadowApplication
  *   verbatim; the state flow is written by service reports alone (start and
  *   stop make no optimistic writes); stop is idempotent and every stop
  *   queues its own stop intent — even straight over Idle;
+ * - the start verdict (issue #31): a start over a live, draining, or
+ *   in-flight recording is refused in the same lock turn that would have
+ *   launched it — no second START exists for the service to drop, and the
+ *   live take's armed cycle is left exactly as it was; a launch the system
+ *   refuses leaves nothing marked in flight;
  * - delay-until scheduling: a future start goes `Scheduled` with the
  *   trigger-folded config ([RecordingTriggerPolicy] provenance fold), the
  *   delayed job fires the folded config, and cancel / supersede / stop all
@@ -57,11 +67,10 @@ import org.robolectric.shadows.ShadowApplication
  *   same config once the service has reported back to `Idle`;
  * - the epoch/lock dance through the surface: a user stop or a fresh start
  *   kills the armed cycle so no stale auto-stop or repeat fires behind the
- *   new round; a late stop report from the previous round lands as `Idle`
+ *   new round; a stop report from the previous round lands as `Idle`
  *   (reports are the only state writers and none is epoch-checked — the
  *   correctness rests on the service's serialized `onStartCommand` order,
- *   and the two "stale report" pins document exactly that boundary,
- *   including the out-of-order clobber pinned-not-fixed);
+ *   which the "stale report" pins document exactly);
  * - service death / error semantics: a stop report with nothing pending
  *   resets to `Idle` and tears the armed cycle down;
  * - the [ContinuousRecordingController] interplay: the loop arms, is never
@@ -145,7 +154,7 @@ class RecordingControllerTest {
     fun `an immediate start queues the start intent with the config and reports Recording exactly as the service confirmed`() {
         val config = RecordingConfig(durationSeconds = 0, repeatIntervalSeconds = 0)
 
-        controller.start(config)
+        assertEquals(RecordingStart.Accepted, controller.start(config))
 
         // The start intent is queued synchronously: the explicit component,
         // the START action, and the config JSON that round-trips byte-equal
@@ -170,6 +179,129 @@ class RecordingControllerTest {
         // the virtual scheduler — one tick materializes the share).
         tick()
         assertTrue("isRecording never flipped true", controller.isRecording.value)
+    }
+
+    // ── the start verdict: a busy start is refused, never dropped (issue #31) ──
+
+    @Test
+    fun `a start over a live recording is refused, launches nothing, and leaves the live take's own cycle armed`() {
+        val live = RecordingConfig(durationSeconds = 10, repeatIntervalSeconds = 1)
+        controller.start(live)
+        controller.onServiceStarted(System.currentTimeMillis(), live) // armed: a 10 s countdown, then a repeat
+
+        // A start while any recording is live — a manual take during a
+        // motion clip — used to launch a second START the service dropped,
+        // after the web API had already answered success.
+        assertEquals(RecordingStart.AlreadyActive, controller.start(RecordingConfig()))
+
+        // Nothing is on its way for the service to drop...
+        assertEquals(1, serviceIntents(RecordingService.ACTION_START).size)
+        assertEquals(RecordingState.Recording::class, controller.state.value::class)
+        // ...and neither is the live take's own policy: the refused start
+        // used to cancel its countdown and repeat on the way through the
+        // bookkeeping — a bounded take turned unbounded, with nothing left
+        // to end it.
+        advance(10 * DURATION_CYCLE_MS)
+        awaitServiceIntents(RecordingService.ACTION_STOP, 1, "the live take's own auto-stop was cancelled under the refused start")
+        controller.onServiceFinalizing()
+        controller.onServiceStopped()
+        assertEquals(RecordingState.Idle, controller.state.value)
+        advance(DURATION_CYCLE_MS)
+        val restarts = awaitServiceIntents(RecordingService.ACTION_START, 2, "the live take's repeat never fired behind the refused start")
+        assertEquals(live, decodeConfig(restarts.last()))
+    }
+
+    @Test
+    fun `a start between a stop and its report is refused - no second start exists for a stale stop report to land behind`() {
+        val stale = RecordingConfig(durationSeconds = 10, repeatIntervalSeconds = 1)
+        controller.start(stale)
+        controller.onServiceStarted(System.currentTimeMillis(), stale)
+        controller.stop()
+
+        // The stop is on its way and the take is still live to every reader:
+        // the state stays Recording until the service reports. A start here
+        // used to be queued behind the STOP and dropped by the draining
+        // service. It is refused now, before any intent exists — which also
+        // retires the adversarial order this suite once pinned as
+        // unreachable (a stale stop report clobbering a newer start report).
+        assertEquals(RecordingStart.StillFinalizing, controller.start(RecordingConfig()))
+        controller.onServiceFinalizing()
+        assertEquals(RecordingStart.StillFinalizing, controller.start(RecordingConfig()))
+        assertEquals(1, serviceIntents(RecordingService.ACTION_START).size)
+
+        // The report lands; the next start is a new round.
+        controller.onServiceStopped()
+        assertEquals(RecordingState.Idle, controller.state.value)
+        assertEquals(RecordingStart.Accepted, controller.start(RecordingConfig()))
+        assertEquals(2, serviceIntents(RecordingService.ACTION_START).size)
+    }
+
+    @Test
+    fun `a restart between a stop over an unconfirmed start and its Stopped report is refused and launches nothing`() {
+        val first = RecordingConfig(durationSeconds = 10)
+        assertEquals(RecordingStart.Accepted, controller.start(first))
+        assertTrue(controller.extendTo(System.currentTimeMillis() + 5 * DURATION_CYCLE_MS))
+
+        // Stop lands before the service ever confirmed the start: both the
+        // start and the stop are on their way, so a restart (or extension)
+        // must be refused until Stopped retires them.
+        controller.stop()
+        assertFalse(
+            "extendTo must refuse once stop is requested over an unconfirmed start",
+            controller.extendTo(System.currentTimeMillis() + 5 * DURATION_CYCLE_MS),
+        )
+        assertEquals(RecordingStart.StillFinalizing, controller.start(RecordingConfig()))
+        assertEquals(1, serviceIntents(RecordingService.ACTION_START).size)
+        assertEquals(1, serviceIntents(RecordingService.ACTION_STOP).size)
+
+        // Stopped retires both marks; the next start is a fresh round.
+        controller.onServiceStopped()
+        assertEquals(RecordingState.Idle, controller.state.value)
+        assertEquals(RecordingStart.Accepted, controller.start(RecordingConfig()))
+        assertEquals(2, serviceIntents(RecordingService.ACTION_START).size)
+    }
+
+    @Test
+    fun `a start while an earlier start is on its way is refused, and the deadline waiting for that start is kept`() {
+        val first = RecordingConfig(durationSeconds = 60, repeatIntervalSeconds = 0)
+        controller.start(first)
+        val deadline = System.currentTimeMillis() + 2 * DURATION_CYCLE_MS
+        assertTrue(controller.extendTo(deadline)) // taken for the start on its way
+
+        // Nothing is live yet — the state is still Idle — but a start is on
+        // its way, and a second one would be dropped by the service as soon
+        // as the first reported Started.
+        assertEquals(RecordingStart.AlreadyActive, controller.start(RecordingConfig()))
+        assertEquals(1, serviceIntents(RecordingService.ACTION_START).size)
+
+        // The refused start displaced nothing: the first start still arms to
+        // the deadline that waited for it, not to its own 60 s.
+        controller.onServiceStarted(System.currentTimeMillis(), first)
+        advance(DURATION_CYCLE_MS)
+        assertTrue("the first start's own duration fired instead", serviceIntents(RecordingService.ACTION_STOP).isEmpty())
+        advance(DURATION_CYCLE_MS)
+        awaitServiceIntents(RecordingService.ACTION_STOP, 1, "the waiting deadline never fired")
+    }
+
+    @Test
+    fun `a launch the system refuses answers StartDenied and leaves nothing in flight - the next start is taken`() {
+        val refusing = LaunchRefusingContext(context)
+        val denied = RecordingController(refusing, testScope)
+        refusing.refuseLaunches = true
+
+        assertEquals(RecordingStart.StartDenied, denied.start(RecordingConfig()))
+        assertEquals(RecordingState.Idle, denied.state.value)
+        assertTrue("nothing was queued", serviceIntents(RecordingService.ACTION_START).isEmpty())
+        assertFalse(
+            "a refused launch must not leave a start marked in flight",
+            denied.extendTo(System.currentTimeMillis() + DURATION_CYCLE_MS),
+        )
+
+        // The mark did not outlive the failure: a later start is not taken
+        // for a busy one.
+        refusing.refuseLaunches = false
+        assertEquals(RecordingStart.Accepted, denied.start(RecordingConfig()))
+        awaitServiceIntents(RecordingService.ACTION_START, 1, "the later start never launched")
     }
 
     // ── delay-until scheduling ──
@@ -271,6 +403,110 @@ class RecordingControllerTest {
         // And the cancelled scheduled job never launches the start it held.
         settle("the cancelled schedule must never fire")
         assertEquals(0, serviceIntents(RecordingService.ACTION_START).size)
+    }
+
+    @Test
+    fun `a start over a scheduled start whose fire already launched is refused - that recording is on its way`() {
+        val scheduled = RecordingConfig()
+        controller.start(scheduled, System.currentTimeMillis() + SCHEDULE_DELAY_MS)
+        advance(SCHEDULE_DELAY_MS + SCHEDULE_ADVANCE_MARGIN_MS) // fired: launched, not yet confirmed
+        assertEquals(RecordingState.Scheduled::class, controller.state.value::class)
+
+        // The state still reads Scheduled, but a START is out: a new start
+        // would reach the service behind it and be dropped.
+        assertEquals(RecordingStart.AlreadyActive, controller.start(RecordingConfig(durationSeconds = 5)))
+        assertEquals("only the scheduled start's intent exists", 1, serviceIntents(RecordingService.ACTION_START).size)
+
+        // The scheduled recording's own confirmation still wins.
+        controller.onServiceStarted(System.currentTimeMillis(), decodeConfig(serviceIntents(RecordingService.ACTION_START).single()))
+        assertTrue(controller.state.value is RecordingState.Recording)
+    }
+
+    @Test
+    fun `a scheduled start whose launch the system refuses returns to Idle instead of sitting Scheduled forever`() {
+        val refusing = LaunchRefusingContext(context)
+        val scheduled = RecordingController(refusing, testScope)
+        scheduled.start(RecordingConfig(), System.currentTimeMillis() + SCHEDULE_DELAY_MS)
+        assertEquals(RecordingState.Scheduled::class, scheduled.state.value::class)
+
+        // The fire time arrives while the platform will not allow the
+        // launch. No service is running, so no report will ever arrive for
+        // this schedule — nothing but the job itself can unwind the state.
+        refusing.refuseLaunches = true
+        advance(SCHEDULE_DELAY_MS + SCHEDULE_ADVANCE_MARGIN_MS)
+
+        assertEquals(RecordingState.Idle, scheduled.state.value)
+        assertTrue("nothing was queued", serviceIntents(RecordingService.ACTION_START).isEmpty())
+        assertFalse(
+            "a refused launch must not leave a start marked in flight",
+            scheduled.extendTo(System.currentTimeMillis() + DURATION_CYCLE_MS),
+        )
+        settle("a refused schedule must not come back")
+        assertEquals(RecordingState.Idle, scheduled.state.value)
+
+        // The time is free again: a new start is taken, not refused as busy.
+        refusing.refuseLaunches = false
+        assertEquals(RecordingStart.Accepted, scheduled.start(RecordingConfig()))
+    }
+
+    // ── late failure reporting (lastFailure) ──
+
+    @Test
+    fun `onServiceFailed records the failure with monotonic timestamps and is never cleared across later recordings`() {
+        assertNull(controller.lastFailure.value)
+
+        controller.onServiceFailed(RecordingFailureReason.START_FAILED, RecordingFailurePolicy.DETAIL_FOREGROUND_START_REFUSED)
+        val first = requireNotNull(controller.lastFailure.value)
+        assertEquals(RecordingFailureReason.START_FAILED, first.reason)
+        assertEquals(RecordingFailurePolicy.DETAIL_FOREGROUND_START_REFUSED, first.detail)
+
+        controller.onServiceFailed(RecordingFailureReason.RECORDING_ERROR, "encoding_failed")
+        val second = requireNotNull(controller.lastFailure.value)
+        assertEquals(RecordingFailureReason.RECORDING_ERROR, second.reason)
+        assertEquals("encoding_failed", second.detail)
+        assertTrue("atMs must strictly advance so rapid failures remain distinct", second.atMs > first.atMs)
+
+        // Subsequent start/stop lifecycle transitions do not clear lastFailure — clients compare atMs.
+        controller.start(RecordingConfig())
+        controller.onServiceStarted(System.currentTimeMillis(), RecordingConfig())
+        controller.onServiceStopped()
+        assertEquals(second, controller.lastFailure.value)
+    }
+
+    @Test
+    fun `a refused scheduled launch records start_failed with launch_refused`() {
+        val refusing = LaunchRefusingContext(context)
+        val scheduled = RecordingController(refusing, testScope)
+        scheduled.start(RecordingConfig(), System.currentTimeMillis() + SCHEDULE_DELAY_MS)
+
+        refusing.refuseLaunches = true
+        advance(SCHEDULE_DELAY_MS + SCHEDULE_ADVANCE_MARGIN_MS)
+
+        assertEquals(RecordingState.Idle, scheduled.state.value)
+        val failure = requireNotNull(scheduled.lastFailure.value)
+        assertEquals(RecordingFailureReason.START_FAILED, failure.reason)
+        assertEquals(RecordingFailurePolicy.DETAIL_LAUNCH_REFUSED, failure.detail)
+    }
+
+    @Test
+    fun `a refused repeat launch records start_failed with launch_refused`() {
+        val refusing = LaunchRefusingContext(context)
+        val repeated = RecordingController(refusing, testScope)
+        val config = RecordingConfig(durationSeconds = 1, repeatIntervalSeconds = 1)
+        assertEquals(RecordingStart.Accepted, repeated.start(config))
+        repeated.onServiceStarted(System.currentTimeMillis(), config)
+
+        advance(DURATION_CYCLE_MS)
+        awaitServiceIntents(RecordingService.ACTION_STOP, 1, "auto-stop never fired")
+        repeated.onServiceStopped()
+
+        refusing.refuseLaunches = true
+        advance(DURATION_CYCLE_MS)
+
+        assertEquals(RecordingState.Idle, repeated.state.value)
+        val failure = requireNotNull(repeated.lastFailure.value)
+        assertEquals(RecordingFailureReason.START_FAILED, failure.reason)
+        assertEquals(RecordingFailurePolicy.DETAIL_LAUNCH_REFUSED, failure.detail)
     }
 
     // ── stop: finalizing ladder + idempotency ──
@@ -401,12 +637,16 @@ class RecordingControllerTest {
     }
 
     @Test
-    fun `a new start owns its own duration - no extension survives from the start it superseded`() {
+    fun `a new start owns its own duration - no extension survives from the start that failed before it`() {
         val config = RecordingConfig(durationSeconds = 1, repeatIntervalSeconds = 0)
         controller.start(config)
         assertTrue(controller.extendTo(System.currentTimeMillis() + 60_000L))
 
-        controller.start(config)
+        // The first start never came live — its service failed the start and
+        // reported Stopped with nothing to show — which retires its in-flight
+        // mark: the next start is a new one, not a busy refusal.
+        controller.onServiceStopped()
+        assertEquals(RecordingStart.Accepted, controller.start(config))
         controller.onServiceStarted(System.currentTimeMillis(), config)
 
         advance(DURATION_CYCLE_MS)
@@ -421,6 +661,12 @@ class RecordingControllerTest {
         controller.start(unlimited)
         controller.onServiceStarted(System.currentTimeMillis(), unlimited)
         assertFalse(controller.extendTo(System.currentTimeMillis() + DURATION_CYCLE_MS))
+
+        // The unbounded take ends by a service report: the next one is a new
+        // start (over a live recording it would be refused), with no stop
+        // intent of its own.
+        controller.onServiceStopped()
+        assertEquals(RecordingState.Idle, controller.state.value)
 
         val bounded = RecordingConfig(durationSeconds = 1, repeatIntervalSeconds = 0)
         controller.start(bounded)
@@ -501,27 +747,25 @@ class RecordingControllerTest {
     // ── the epoch/lock dance through the public surface ──
 
     @Test
-    fun `a late stop report from the previous round lands as Idle and cannot re-arm the old cycle behind the new round`() {
+    fun `a stop report from the previous round lands as Idle, and the old cycle cannot re-arm behind the new round`() {
         val stale = RecordingConfig(durationSeconds = 10, repeatIntervalSeconds = 1)
         controller.start(stale)
         controller.onServiceStarted(System.currentTimeMillis(), stale) // stale round armed (10 s countdown)
 
         controller.stop() // epoch 1 → 2: the stale round's cycle is torn down here
+        // The service reports the stop: reports are the only state writers
+        // and none is epoch-checked — this lands as an honest Idle. (A start
+        // issued before this report is refused; the new round waits for it.)
+        controller.onServiceStopped()
+        assertEquals(RecordingState.Idle, controller.state.value)
+
         val fresh = RecordingConfig(durationSeconds = 0)
         controller.start(fresh) // epoch 2 → 3: start(B) makes no optimistic write...
         assertEquals(
-            "start() must not optimistically write the state — still the stale round's Recording",
-            RecordingState.Recording::class,
-            controller.state.value::class,
+            "start() must not optimistically write the state — Idle until the service confirms",
+            RecordingState.Idle,
+            controller.state.value,
         )
-
-        // The late service report for the stale round's queued STOP: reports
-        // are the only state writers and none is epoch-checked, so this is
-        // an honest transient Idle even though a start is already in flight
-        // — pinned, not fixed (the service's serialized onStartCommand
-        // always delivers this STOP before the new START is processed).
-        controller.onServiceStopped()
-        assertEquals(RecordingState.Idle, controller.state.value)
 
         // The heart of the pin: the stale round's armed cycle is dead — its
         // 10 s countdown was cancelled by the user stop, and neither an
@@ -556,34 +800,6 @@ class RecordingControllerTest {
 
         settle("the pending schedule must not survive a reported stop")
         assertEquals(0, serviceIntents(RecordingService.ACTION_START).size)
-    }
-
-    @Test
-    fun `a stale stop report landing after the new round's start report resets the state (pinned, unreachable via the serialized service queue)`() {
-        val stale = RecordingConfig(durationSeconds = 10, repeatIntervalSeconds = 1)
-        val fresh = RecordingConfig(durationSeconds = 10, repeatIntervalSeconds = 1)
-        controller.start(stale)
-        controller.onServiceStarted(System.currentTimeMillis(), stale)
-        controller.stop()
-        controller.start(fresh)
-        controller.onServiceStarted(System.currentTimeMillis(), fresh) // the new round reports first
-
-        // The adversarial order the controller itself does not guard: a
-        // stale STOP report processed after the new round's START report.
-        // The controller trusts the service — the epochs guard the policy
-        // cycle, not the reports — so this clobbers the state to Idle and
-        // tears the fresh round's armed cycle down with it. Pinned NOT
-        // fixed: the real service's serialized onStartCommand cannot
-        // deliver this order (the STOP was queued before the START), and a
-        // report guard here would be a second truth fighting the service.
-        controller.onServiceStopped()
-        assertEquals(RecordingState.Idle, controller.state.value)
-
-        // The fresh round's armed cycle went down with the report — which is
-        // exactly why the queue ordering is load-bearing.
-        settle("nothing may fire after the stale report")
-        assertEquals(1, serviceIntents(RecordingService.ACTION_STOP).size) // only the user stop
-        assertEquals(2, serviceIntents(RecordingService.ACTION_START).size) // stale + fresh starts only
     }
 
     // ── service death / error semantics ──
@@ -757,21 +973,31 @@ class RecordingControllerTest {
     }
 
     @Test
-    fun `a foreign takeover keeps the loop's stop-ours verdict - the disable-time teardown stops the foreign recording too`() {
+    fun `a foreign takeover in a segment gap keeps the loop's stop-ours verdict - the disable-time teardown stops the foreign recording too`() {
         val loop = armContinuousLoop()
         controller.onServiceStarted(System.currentTimeMillis(), loop.segment)
 
-        // A foreign recording takes over the live segment: the loop adopts it
+        // The segment runs out and auto-stops through the policy: the chain
+        // is Idle for its repeat gap — the one window in which another
+        // client's start takes a loop chain over (a start over a live
+        // segment is refused).
+        advance(SEGMENT_DURATION_SECONDS * 1_000)
+        awaitServiceIntents(RecordingService.ACTION_STOP, 1, "the segment never auto-stopped")
+        controller.onServiceFinalizing()
+        controller.onServiceStopped()
+        assertEquals(RecordingState.Idle, controller.state.value)
+        tick() // the loop stamps the Idle; its grace check is scheduled
+
+        // A foreign recording takes the chain's place: the loop adopts it
         // while KEEPING its own ours verdict (the Recording branch's `||`
         // deliberately preserves ours over a config mismatch) — the takeover
         // must not launder the loop's stop into a foreign one.
         val foreign = RecordingConfig(durationSeconds = 0, repeatIntervalSeconds = 0)
-        controller.start(foreign)
-        awaitServiceIntents(RecordingService.ACTION_START, 2, "the foreign start was never queued")
+        assertEquals(RecordingStart.Accepted, controller.start(foreign))
         controller.onServiceStarted(System.currentTimeMillis(), foreign)
         tick() // the loop adopts the foreign recording
         settle("the loop must adopt the foreign recording before the flip")
-        assertEquals(2, serviceIntents(RecordingService.ACTION_START).size) // arm + foreign, nothing new
+        assertEquals(2, serviceIntents(RecordingService.ACTION_START).size) // arm + foreign; the chain's repeat did not fire over the foreign take
 
         // Flip the toggle off: the teardown must still stop the segment —
         // now the foreign recording — because ours survived the takeover.
@@ -779,7 +1005,7 @@ class RecordingControllerTest {
         tick()
         awaitServiceIntents(
             RecordingService.ACTION_STOP,
-            1,
+            2,
             "the disable-time teardown never stopped the foreign recording",
         )
         controller.onServiceStopped()
@@ -788,7 +1014,37 @@ class RecordingControllerTest {
         // Feature off and loop down: no re-arm behind the teardown.
         settle("a disabled loop must stay down")
         assertEquals(2, serviceIntents(RecordingService.ACTION_START).size)
-        assertEquals(1, serviceIntents(RecordingService.ACTION_STOP).size)
+        assertEquals(2, serviceIntents(RecordingService.ACTION_STOP).size)
+    }
+
+    @Test
+    fun `the loop claims a segment only when its start was taken - a refused arm never makes a user's recording ours`() {
+        val inputs = loopInputs()
+        continuousLoop(inputs)
+        inputs.enabled.value = true // the loop's first evaluation has not run yet
+
+        // A user start gets its intent out first: on its way, the state
+        // still Idle.
+        val user = RecordingConfig(durationSeconds = 0, repeatIntervalSeconds = 0)
+        assertEquals(RecordingStart.Accepted, controller.start(user))
+
+        // The loop's first evaluation: an Idle verdict and a Start commit —
+        // which the controller refuses, a start being already on its way. No
+        // segment of the loop's exists, so nothing may be flagged as ours.
+        tick()
+        assertEquals(1, serviceIntents(RecordingService.ACTION_START).size) // the user's only
+
+        controller.onServiceStarted(System.currentTimeMillis(), user)
+        tick() // the loop adopts the live recording — as the user's, not its own
+
+        // Disable the feature: the teardown stops only a segment the loop
+        // started. With the flag written before the verdict, this stop
+        // landed on the user's recording.
+        inputs.enabled.value = false
+        tick()
+        settle("the disable-time teardown must not stop a recording the loop never started")
+        assertTrue(serviceIntents(RecordingService.ACTION_STOP).isEmpty())
+        assertEquals(RecordingState.Recording::class, controller.state.value::class)
     }
 
     @Test
@@ -916,12 +1172,12 @@ class RecordingControllerTest {
 
     /**
      * Arms the real [ContinuousRecordingController] against this test's
-     * [controller]: fakes the loop's store inputs, starts the loop, flips the
-     * enable input on, and returns the decoded segment config it queued.
-     * Shared by the interplay tests; the loop shares this test's [TestScope]
-     * and reads the virtual clock through its `nowMs` seam
-     * (`scheduler.currentTime`) — its grace checks and rearm delays advance
-     * exactly when the test advances, never before.
+     * [controller]: fakes the loop's store inputs ([loopInputs]), starts it
+     * ([continuousLoop]), flips the enable input on, and returns the decoded
+     * segment config it queued. Shared by the interplay tests; the loop
+     * shares this test's [TestScope] and reads the virtual clock through its
+     * `nowMs` seam (`scheduler.currentTime`) — its grace checks and rearm
+     * delays advance exactly when the test advances, never before.
      *
      * The store input is faked at the loop's own constructor seam, and that
      * is deliberate isolation, not a shortcut. In production exactly one loop
@@ -944,24 +1200,8 @@ class RecordingControllerTest {
      * real save of that setting would decode back.
      */
     private fun armContinuousLoop(): ArmedLoop {
-        val inputs = LoopInputs(
-            enabled = MutableStateFlow(false),
-            segmentMinutes = MutableStateFlow(SEGMENT_MINUTES),
-            audioEnabled = MutableStateFlow(AUDIO_ENABLED),
-        )
-        val loop = ContinuousRecordingController(
-            mockk {
-                every { continuousRecording } returns inputs.enabled
-                every { continuousSegmentMinutes } returns inputs.segmentMinutes
-                every { recordingAudioEnabled } returns inputs.audioEnabled
-            },
-            controller,
-            scope = testScope,
-            nowMs = { scheduler.currentTime },
-            suppressionMs = TEST_SUPPRESSION_MS,
-            graceMs = TEST_GRACE_MS,
-        )
-        loop.start()
+        val inputs = loopInputs()
+        continuousLoop(inputs)
 
         inputs.enabled.value = true
         val start = awaitServiceIntents(
@@ -976,6 +1216,31 @@ class RecordingControllerTest {
             inputs = inputs,
         )
     }
+
+    /** The loop's three store inputs, faked — the feature off, the segment at [SEGMENT_MINUTES]. */
+    private fun loopInputs() = LoopInputs(
+        enabled = MutableStateFlow(false),
+        segmentMinutes = MutableStateFlow(SEGMENT_MINUTES),
+        audioEnabled = MutableStateFlow(AUDIO_ENABLED),
+    )
+
+    /**
+     * The real loop against this test's [controller], started but not yet
+     * enabled (its enable input starts false — the test flips it).
+     */
+    private fun continuousLoop(inputs: LoopInputs): ContinuousRecordingController =
+        ContinuousRecordingController(
+            mockk {
+                every { continuousRecording } returns inputs.enabled
+                every { continuousSegmentMinutes } returns inputs.segmentMinutes
+                every { recordingAudioEnabled } returns inputs.audioEnabled
+            },
+            controller,
+            scope = testScope,
+            nowMs = { scheduler.currentTime },
+            suppressionMs = TEST_SUPPRESSION_MS,
+            graceMs = TEST_GRACE_MS,
+        ).also { it.start() }
 
     /** The config JSON the controller put on an intent, decoded the way the service decodes it. */
     private fun decodeConfig(intent: Intent): RecordingConfig? =
@@ -1048,6 +1313,22 @@ class RecordingControllerTest {
 
     /** An armed loop's segment config plus the inputs driving it, for the disable-time flip. */
     private data class ArmedLoop(val segment: RecordingConfig, val inputs: LoopInputs)
+
+    /**
+     * The controller's context with the service launch in the test's hand:
+     * while [refuseLaunches] is set, every foreground-service launch throws
+     * the way the platform does for a start it will not allow (a background
+     * start without an exemption). Everything else is the real application.
+     */
+    private class LaunchRefusingContext(base: Context) : ContextWrapper(base) {
+        @Volatile
+        var refuseLaunches = false
+
+        override fun startForegroundService(service: Intent?): ComponentName? {
+            if (refuseLaunches) throw IllegalStateException("startForegroundService not allowed")
+            return super.startForegroundService(service)
+        }
+    }
 
     private companion object {
         /** The future-start offset every scheduling test uses. */

@@ -115,6 +115,18 @@
   white-space: nowrap;
 }
 
+/* Recording tally — promotes the leading chip into the amber REC pill when a
+   recording is live, keeping the buttons right-aligned. */
+[data-ui='next'] .nx-pip-live.nx-pip-rec {
+  flex: 0 1 auto;
+  margin-right: auto;
+  height: 22px;
+  padding: 0 var(--space-xs);
+  border-radius: var(--radius-pill);
+  background: var(--color-accent-soft);
+  color: var(--color-accent-on-soft);
+}
+
 /* Quiet 28px icon keys with the expanded 44px hit. */
 [data-ui='next'] .nx-pip-btn {
   position: relative;

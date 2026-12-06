@@ -445,6 +445,42 @@ class DetectionCoordinatorTest {
     }
 
     @Test
+    fun `a clip start the recorder refuses claims no recording - the event ships without a clip it never had`() {
+        // The busy-start shape of issue #31 seen from the detector: a manual
+        // take (or the loop) holds the recorder when motion fires. The
+        // service used to drop the start while the log still said
+        // "recording" and the session asked deadlines of a clip that did not
+        // exist; the controller's verdict now closes that before the intent.
+        val recorder = FakeClipRecorder(verdict = RecordingStart.AlreadyActive)
+        val push = FakeSink(DetectionEventAction.PUSH)
+        val coordinator = coordinator(
+            sinks = listOf(push),
+            analysisFrame = testFrame(),
+            motionCooldownMs = { 10_000L },
+            motionPostRollMs = { 5_000L },
+            recorder = recorder,
+        )
+        setFlag(store.motionRecordingEnabled) { store.saveMotionRecordingEnabled(true) }
+
+        coordinator.onMotion(1.0, listOf("Porch"))
+        awaitUntil { eventStore.count() == 1 }
+
+        // The event itself is unaffected — it is logged, and the sinks fan
+        // out — but recording is not among its actions...
+        assertEquals(listOf("push"), eventStore.events().single().dispatchedActions)
+        assertEquals(false, push.dispatched.single().clipAvailable)
+        // ...no start was taken...
+        assertTrue("a refused start must not be recorded as the session's clip", recorder.starts.isEmpty())
+
+        // ...and the episode that follows asks no deadline of it.
+        nowMsValue += 3_000
+        coordinator.onMotion(2.0, listOf("Step"))
+        assertTrue("no deadline for a clip that never started", recorder.extends.isEmpty())
+        Thread.sleep(300)
+        assertEquals("the visit is still one event", 1, eventStore.count())
+    }
+
+    @Test
     fun `the sensor goes on with the event, is refreshed every 20 seconds while the session stays open, and off at the close`() {
         val mqtt = FakeMqtt()
         val coordinator = coordinator(
@@ -1886,9 +1922,11 @@ class DetectionCoordinatorTest {
      * the session asked of the clip. A start is not live until the test
      * confirms it, as the service's confirmation would make it, and stays
      * taken until the test ends it — the real controller takes a deadline for
-     * a start on its way the same way.
+     * a start on its way the same way. A fake built with a refusing
+     * [verdict] takes no start at all, as the real controller answers over a
+     * recorder that is already live or draining.
      */
-    private class FakeClipRecorder : ClipRecorder {
+    private class FakeClipRecorder(private val verdict: RecordingStart = RecordingStart.Accepted) : ClipRecorder {
         class Start(val config: RecordingConfig)
 
         private val lock = Any()
@@ -1902,11 +1940,11 @@ class DetectionCoordinatorTest {
         val starts: List<Start> get() = synchronized(lock) { started.toList() }
         val extends: List<Long> get() = synchronized(lock) { deadlines.toList() }
 
-        override fun start(config: RecordingConfig, startAtMs: Long?) {
-            synchronized(lock) {
-                started += Start(config)
-                live = true
-            }
+        override fun start(config: RecordingConfig, startAtMs: Long?): RecordingStart = synchronized(lock) {
+            if (verdict != RecordingStart.Accepted) return@synchronized verdict
+            started += Start(config)
+            live = true
+            RecordingStart.Accepted
         }
 
         override fun extendTo(stopAtMs: Long): Boolean {

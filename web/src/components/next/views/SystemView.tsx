@@ -208,6 +208,7 @@ export default function SystemView(props: { state: NextState }) {
                 setIntervalConfig={state.setIntervalConfig}
                 intervalRunning={state.intervalRunning}
                 intervalCompleted={state.intervalCompleted}
+                intervalPending={state.intervalPending}
                 handleStartIntervalCapture={state.handleStartIntervalCapture}
                 handleStopIntervalCapture={state.handleStopIntervalCapture}
               />
@@ -217,6 +218,7 @@ export default function SystemView(props: { state: NextState }) {
                 isRecording={state.isRecording}
                 isScheduled={state.isScheduled}
                 scheduledStartTimeMs={state.scheduledStartTimeMs}
+                recordingPending={state.recordingPending}
                 recordingTimer={state.recordingTimer}
                 handleStartRecording={state.handleStartRecording}
                 handleStopRecording={state.handleStopRecording}

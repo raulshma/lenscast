@@ -123,15 +123,17 @@ class ContinuousRecordingController(
         when (decision) {
             is Decision.Start -> synchronized(lock) {
                 // Re-verify under the commit lock: decide() saw Idle, but a
-                // user start can land between decision and commit — and
-                // RecordingController.start supersedes whatever is live, so
-                // the verdict, the flags, and the start must be one step.
-                if (recordingController.state.value is RecordingState.Idle) {
+                // user start can land between decision and commit — and the
+                // controller refuses a start over anything live or on its
+                // way, so the verdict, the flags, and the start must be one
+                // step. The flag follows the verdict: a segment is ours only
+                // when its start was taken.
+                val idle = recordingController.state.value is RecordingState.Idle
+                if (idle && recordingController.start(config) == RecordingStart.Accepted) {
                     Log.d(TAG, "Arming continuous segment: ${config.durationSeconds}s, " +
                         "repeat=${config.repeatIntervalSeconds}s")
                     loopState = LoopState.Maintaining(ours = true, graceIdleSinceMs = null)
                     cancelGraceLocked()
-                    recordingController.start(config)
                 }
             }
             is Decision.StopOurs -> synchronized(lock) {
@@ -324,12 +326,12 @@ class ContinuousRecordingController(
      * [ContinuousRecordingPolicy.canArm]) plus the segment config, all
      * re-read at fire time so a toggle flip, a user start, or a segment/
      * audio change landing during the wait wins. Verdict, flags, and start
-     * commit under one lock — [RecordingController.start] supersedes
-     * whatever is live, so the Idle verdict and the start must not be
-     * separable.
+     * commit under one lock — [RecordingController.start] refuses a start
+     * over anything live or on its way, so the Idle verdict and the start
+     * must not be separable, and the ours flag follows the start's verdict.
      */
     private fun tryArm() {
-        synchronized(lock) {
+        val armed = synchronized(lock) {
             val idle = recordingController.state.value is RecordingState.Idle
             val fire = ContinuousRecordingPolicy.shouldArm(
                 enabled = settingsDataStore.continuousRecording.value,
@@ -343,16 +345,17 @@ class ContinuousRecordingController(
                 // re-emits or re-schedules while the state sits on Idle).
                 val remaining = suppressionUntilMs() - nowMs()
                 if (idle && remaining > 0) scheduleRearm(remaining)
-                return
+                return@synchronized false
             }
             val config = ContinuousRecordingPolicy.segmentConfig(
                 segmentMinutes = settingsDataStore.continuousSegmentMinutes.value,
                 audioEnabled = settingsDataStore.recordingAudioEnabled.value,
             )
-            loopState = LoopState.Maintaining(ours = true, graceIdleSinceMs = null)
-            recordingController.start(config)
+            val accepted = recordingController.start(config) == RecordingStart.Accepted
+            if (accepted) loopState = LoopState.Maintaining(ours = true, graceIdleSinceMs = null)
+            accepted
         }
-        Log.d(TAG, "Re-arming continuous segment after cooldown")
+        if (armed) Log.d(TAG, "Re-arming continuous segment after cooldown")
     }
 
     private sealed interface Decision {

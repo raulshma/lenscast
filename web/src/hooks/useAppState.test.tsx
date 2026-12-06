@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, renderHook } from '@solidjs/testing-library'
 import { useAppState } from './useAppState'
+import { t } from '../lib/i18n'
 import ExposureCard from '../components/ExposureCard'
 import type { SettingsPatch } from '../api/client'
 import type { AllSettings, CameraSettings } from '../types'
@@ -75,6 +76,23 @@ let puts: Array<{ at: number; body: SettingsPatch }> = []
 let calls: Array<{ at: number; method: string; url: string }> = []
 let unexpected: string[] = []
 
+// ── recording-start wire fixtures (issue #31) ──
+// What RecordingWebHandler.start answers: the byte-identical success, or a
+// refusal carrying a typed reason and an English device hint.
+const RECORDING_STATUS_IDLE = { isRecording: false, elapsedSeconds: 0, isScheduled: false, scheduledStartTimeMs: null }
+const REFUSED_ACTIVE = {
+  success: false,
+  reason: 'recording_active',
+  hint: 'A recording is already in progress. Stop it before starting another.',
+}
+/** Answers POST /api/recording/start in order, then `{ success: true }`. */
+let recordingStartAnswers: unknown[] = []
+let recordingStopAnswers: unknown[] = []
+let recordingStatus: unknown = RECORDING_STATUS_IDLE
+let intervalStartAnswers: unknown[] = []
+let intervalStopAnswers: unknown[] = []
+let intervalStatus: unknown = { isRunning: false, completedCaptures: 0 }
+
 /** A response the test holds back until `release()`, so it can land at a chosen moment. */
 function holdResponse(held: Held[], answer: (body?: unknown) => Response): Promise<Response> {
   return new Promise<Response>((resolve) => {
@@ -126,9 +144,16 @@ const fetchMock = async (input: RequestInfo | URL, init: RequestInit = {}): Prom
         },
       })
     case 'GET /api/camera/lenses': return jsonResponse({ lenses: [] })
-    case 'GET /api/capture/interval/status': return jsonResponse({ isRunning: false, completedCaptures: 0 })
-    case 'GET /api/recording/status':
-      return jsonResponse({ isRecording: false, elapsedSeconds: 0, isScheduled: false, scheduledStartTimeMs: null })
+    case 'POST /api/capture/interval/start':
+      return jsonResponse(intervalStartAnswers.shift() ?? { success: true })
+    case 'POST /api/capture/interval/stop':
+      return jsonResponse(intervalStopAnswers.shift() ?? { success: true })
+    case 'GET /api/capture/interval/status': return jsonResponse(intervalStatus)
+    case 'POST /api/recording/start':
+      return jsonResponse(recordingStartAnswers.shift() ?? { success: true })
+    case 'POST /api/recording/stop':
+      return jsonResponse(recordingStopAnswers.shift() ?? { success: true })
+    case 'GET /api/recording/status': return jsonResponse(recordingStatus)
     default:
       unexpected.push(`${method} ${url}`)
       return jsonResponse({ success: true })
@@ -162,6 +187,12 @@ beforeEach(() => {
   puts = []
   calls = []
   unexpected = []
+  recordingStartAnswers = []
+  recordingStopAnswers = []
+  recordingStatus = RECORDING_STATUS_IDLE
+  intervalStartAnswers = []
+  intervalStopAnswers = []
+  intervalStatus = { isRunning: false, completedCaptures: 0 }
 })
 
 afterEach(async () => {
@@ -491,5 +522,235 @@ describe('useAppState camera save — what the staged patch must and must not ca
     expect(putBodies()).toEqual([{ camera: RESET_CAMERA }])
     expect(app.settings()?.camera?.iso).toBeNull()
     expect(unexpected, 'unexpected fetch').toEqual([])
+  })
+})
+
+// ── a start the device did not take (issue #31) ──
+// POST /api/recording/start used to answer `success:true` for a start the
+// service then dropped; the dashboard flipped to "recording" over nothing.
+// The device now refuses with a typed reason, and the hook must show it —
+// in the user's language — and take the verb from the device, not from the
+// optimistic verdict a refusal never earned.
+describe('useAppState.handleStartRecording — a refused start', () => {
+  const sentAfter = (from: number) => calls.slice(from).map((c) => `${c.method} ${c.url}`)
+
+  it('C1 control: an accepted start sets pending without flipping flags until the device confirms', async () => {
+    const app = await mount(BASE())
+    const before = calls.length
+    await app.handleStartRecording()
+    await settle()
+    expect(sentAfter(before)).toEqual(['POST /api/recording/start'])
+    expect(app.error()).toBe('')
+    expect(app.errorReport()).toBeNull()
+    expect(app.recordingPending()).toBe('start')
+    expect(app.isRecording()).toBe(false)
+
+    // Device confirms on the 500 ms pending poll.
+    recordingStatus = { isRecording: true, elapsedSeconds: 1, isScheduled: false, scheduledStartTimeMs: null }
+    await vi.advanceTimersByTimeAsync(500)
+    await settle()
+    expect(app.recordingPending()).toBeNull()
+    expect(app.isRecording()).toBe(true)
+    expect(app.recordingElapsed()).toBe(1)
+    expect(unexpected, 'unexpected fetch').toEqual([])
+  })
+
+  it('R1: a start over a live recording is refused in the user\'s language, and the verb follows the device', async () => {
+    const app = await mount(BASE())
+    // The device is recording (a motion clip, say); the dashboard was not.
+    recordingStatus = { isRecording: true, elapsedSeconds: 42, isScheduled: false, scheduledStartTimeMs: null }
+    recordingStartAnswers = [REFUSED_ACTIVE]
+    const before = calls.length
+    await app.handleStartRecording()
+    await settle()
+    // The refusal's own sentence from the catalog — not the generic start
+    // error. (In en it reads the same as the device's hint by design; R3
+    // shows a hint only reaches the user for a reason without a key.)
+    expect(app.error()).toBe(t('recording.startDenied.active'))
+    expect(app.error()).not.toBe(t('error.startRecording'))
+    expect(app.errorReport()).toEqual({ message: t('recording.startDenied.active') })
+    // The status re-read follows the POST: the recording the dashboard did
+    // not know about now shows, so the verb reads Stop, not Record.
+    expect(sentAfter(before)).toEqual(['POST /api/recording/start', 'GET /api/recording/status'])
+    expect(app.isRecording()).toBe(true)
+    expect(app.recordingElapsed()).toBe(42)
+    expect(unexpected, 'unexpected fetch').toEqual([])
+  })
+
+  it('R2: a refused start leaves an idle device idle — no optimistic recording, no false timer', async () => {
+    const app = await mount(BASE())
+    recordingStartAnswers = [{ success: false, reason: 'start_denied', hint: 'The device did not allow the recording service to start.' }]
+    await app.handleStartRecording()
+    await settle()
+    expect(app.error()).toBe(t('recording.startDenied.blocked'))
+    expect(app.isRecording()).toBe(false)
+    expect(app.recordingElapsed()).toBe(0)
+  })
+
+  it('R3: a reason this dashboard does not know shows the device\'s own hint', async () => {
+    const app = await mount(BASE())
+    recordingStartAnswers = [{ success: false, reason: 'some_future_reason', hint: 'Explained by the device.' }]
+    await app.handleStartRecording()
+    await settle()
+    expect(app.error()).toBe('Explained by the device.')
+  })
+
+  it('R4: two identical refusals in a row are two reports — a retried start is never silent', async () => {
+    const app = await mount(BASE())
+    const denied = { success: false, reason: 'start_denied', hint: 'The device did not allow the recording service to start.' }
+    recordingStartAnswers = [denied, denied]
+    await app.handleStartRecording()
+    await settle()
+    const first = app.errorReport()
+    expect(first).toEqual({ message: t('recording.startDenied.blocked') })
+    // The user follows the hint, comes back, and presses Start again.
+    await app.handleStartRecording()
+    await settle()
+    expect(app.error(), 'the text is unchanged').toBe(t('recording.startDenied.blocked'))
+    expect(app.errorReport(), 'but it was reported again').not.toBe(first)
+    expect(app.errorReport()).toEqual(first)
+  })
+})
+
+describe('useAppState recording and interval pending settlement', () => {
+  it('holds non-confirming reads while pending, then clears on confirm and stops fast polling', async () => {
+    const app = await mount(BASE())
+    await app.handleStartRecording()
+    await settle()
+    expect(app.recordingPending()).toBe('start')
+    expect(app.isRecording()).toBe(false)
+
+    // A second start while pending is a no-op (double-click safety).
+    const beforeDoubleClick = calls.length
+    await app.handleStartRecording()
+    expect(calls.slice(beforeDoubleClick)).toEqual([])
+
+    // 500 ms: device still reports Idle -> held, pending stays 'start'.
+    await vi.advanceTimersByTimeAsync(500)
+    await settle()
+    expect(app.recordingPending()).toBe('start')
+    expect(app.isRecording()).toBe(false)
+
+    // 1000 ms: device confirms live -> pending clears and flags update.
+    recordingStatus = { isRecording: true, elapsedSeconds: 2, isScheduled: false, scheduledStartTimeMs: null }
+    await vi.advanceTimersByTimeAsync(500)
+    await settle()
+    expect(app.recordingPending()).toBeNull()
+    expect(app.isRecording()).toBe(true)
+    expect(app.recordingElapsed()).toBe(2)
+
+    // Fast 500 ms polling stopped once settled (no recording GET at +500 ms).
+    const afterSettle = calls.filter((c) => c.url === '/api/recording/status').length
+    await vi.advanceTimersByTimeAsync(500)
+    await settle()
+    expect(calls.filter((c) => c.url === '/api/recording/status').length).toBe(afterSettle)
+
+    // Stop also waits for confirmation instead of clearing flags optimistically.
+    await app.handleStopRecording()
+    await settle()
+    expect(app.recordingPending()).toBe('stop')
+    expect(app.isRecording()).toBe(true)
+
+    // Still live at 500 ms -> held.
+    await vi.advanceTimersByTimeAsync(500)
+    await settle()
+    expect(app.recordingPending()).toBe('stop')
+    expect(app.isRecording()).toBe(true)
+
+    // Idle at 1000 ms -> clears pending and flips isRecording false.
+    recordingStatus = RECORDING_STATUS_IDLE
+    await vi.advanceTimersByTimeAsync(500)
+    await settle()
+    expect(app.recordingPending()).toBeNull()
+    expect(app.isRecording()).toBe(false)
+  })
+
+  it('surfaces a new late failure once per atMs and clears pending', async () => {
+    const app = await mount(BASE())
+    await app.handleStartRecording()
+    await settle()
+    expect(app.recordingPending()).toBe('start')
+
+    recordingStatus = {
+      ...RECORDING_STATUS_IDLE,
+      lastFailure: { reason: 'start_failed', detail: 'foreground_start_refused', atMs: 1_000 },
+    }
+    await vi.advanceTimersByTimeAsync(500)
+    await settle()
+    expect(app.recordingPending()).toBeNull()
+    expect(app.error()).toBe(t('recording.startDenied.blocked'))
+    const firstReport = app.errorReport()
+    expect(firstReport).toEqual({ message: t('recording.startDenied.blocked') })
+
+    // Later status reads with the same atMs do not re-toast.
+    await vi.advanceTimersByTimeAsync(3_000)
+    await settle()
+    expect(app.errorReport()).toBe(firstReport)
+  })
+
+  it('seeds an existing failure on load without toasting it', async () => {
+    recordingStatus = {
+      ...RECORDING_STATUS_IDLE,
+      lastFailure: { reason: 'recording_error', detail: 'encoding_failed', atMs: 500 },
+    }
+    const app = await mount(BASE())
+    expect(app.error()).toBe('')
+    expect(app.errorReport()).toBeNull()
+
+    // Only a newer atMs triggers a toast.
+    recordingStatus = {
+      ...RECORDING_STATUS_IDLE,
+      lastFailure: { reason: 'recording_error', detail: 'insufficient_storage', atMs: 600 },
+    }
+    await vi.advanceTimersByTimeAsync(3_000)
+    await settle()
+    expect(app.error()).toBe(t('recording.failed.recording'))
+  })
+
+  it('times out a pending start after 15 s and stops the 500 ms poll', async () => {
+    const app = await mount(BASE())
+    await app.handleStartRecording()
+    await settle()
+    expect(app.recordingPending()).toBe('start')
+
+    // 14.5 s of held Idle reads: still pending.
+    await vi.advanceTimersByTimeAsync(14_500)
+    await settle()
+    expect(app.recordingPending()).toBe('start')
+
+    // 15 s timeout clears pending and stops the 500 ms interval.
+    await vi.advanceTimersByTimeAsync(500)
+    await settle()
+    expect(app.recordingPending()).toBeNull()
+    const countAtTimeout = calls.filter((c) => c.url === '/api/recording/status').length
+    await vi.advanceTimersByTimeAsync(1_000)
+    await settle()
+    expect(calls.filter((c) => c.url === '/api/recording/status').length).toBe(countAtTimeout)
+  })
+
+  it('waits for device confirmation on interval capture start and stop too', async () => {
+    const app = await mount(BASE())
+    await app.handleStartIntervalCapture()
+    await settle()
+    expect(app.intervalPending()).toBe('start')
+    expect(app.intervalRunning()).toBe(false)
+
+    intervalStatus = { isRunning: true, completedCaptures: 1 }
+    await vi.advanceTimersByTimeAsync(500)
+    await settle()
+    expect(app.intervalPending()).toBeNull()
+    expect(app.intervalRunning()).toBe(true)
+    expect(app.intervalCompleted()).toBe(1)
+
+    await app.handleStopIntervalCapture()
+    await settle()
+    expect(app.intervalPending()).toBe('stop')
+    expect(app.intervalRunning()).toBe(true)
+
+    intervalStatus = { isRunning: false, completedCaptures: 1 }
+    await vi.advanceTimersByTimeAsync(500)
+    await settle()
+    expect(app.intervalPending()).toBeNull()
+    expect(app.intervalRunning()).toBe(false)
   })
 })

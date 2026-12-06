@@ -2,5 +2,10 @@
   "isRecording": true,
   "elapsedSeconds": 42,
   "isScheduled": true,
-  "scheduledStartTimeMs": 1788825600000
+  "scheduledStartTimeMs": 1788825600000,
+  "lastFailure": {
+    "reason": "start_failed",
+    "detail": "foreground_start_refused",
+    "atMs": 1788825590000
+  }
 }

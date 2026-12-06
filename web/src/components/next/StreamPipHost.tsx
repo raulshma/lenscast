@@ -196,10 +196,20 @@ export default function StreamPipHost(props: { state: NextState }) {
         aria-hidden={!pipMode()}
       >
         <div class="nx-pip-chrome" onPointerDown={startDrag}>
-          <span class="nx-pip-live">
-            <Led tone="rec" />
-            {t('next.pip.title')}
-          </span>
+          <Show
+            when={state.isRecording()}
+            fallback={
+              <span class="nx-pip-live">
+                <Led tone="rec" />
+                {t('next.pip.title')}
+              </span>
+            }
+          >
+            <span class="nx-pip-live nx-pip-rec">
+              <Led tone="rec" />
+              {t('recording.badge.rec')} <span class="nx-num">{state.recordingTimer.formatElapsed()}</span>
+            </span>
+          </Show>
           <button
             type="button"
             class="nx-pip-btn nx-pip-btn-stop"

@@ -293,6 +293,11 @@ class DtoContractFixtureTest {
             elapsedSeconds = 42,
             isScheduled = true,
             scheduledStartTimeMs = 1_788_825_600_000,
+            lastFailure = RecordingFailureDto(
+                reason = "start_failed",
+                detail = "foreground_start_refused",
+                atMs = 1_788_825_590_000,
+            ),
         )
         assertMatchesFixture(
             "recording-status.json",

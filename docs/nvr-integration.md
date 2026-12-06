@@ -160,6 +160,41 @@ subscription routes are session-cookie-only (neither token-readable nor
 token-writable) — they are browser-session state and kind-scoped to browser
 rows. No `/api/auth/` route is ever token-readable or token-writable.
 
+A recording start the device does not take synchronously is refused in the body of the
+`200` — `success:false` with a machine-readable `reason` and an English
+`hint` — and it never touches a recording that is already running, so a
+retry is always safe. An answer of `{"success":true}` means the start intent was
+accepted and queued for `RecordingService` (not yet confirmed live): follow-up
+reads of `GET /api/recording/status` report when `isRecording` flips true, and
+if the start or recording fails asynchronously (or a scheduled/repeat launch is
+refused), `GET /api/recording/status` carries `lastFailure` with the latest
+`reason`, optional `detail`, and monotonic `atMs` timestamp (retained until a
+newer failure replaces it — compare `atMs` to detect new failures):
+
+| `reason`                 | When                                                                        | For a script                                        |
+| ------------------------ | --------------------------------------------------------------------------- | --------------------------------------------------- |
+| `recording_active`       | a recording is already live, or another start is already on its way         | read `GET /api/recording/status`; stop it, or leave it |
+| `recording_finalizing`   | the previous recording is still being saved                                 | wait a moment, then retry                           |
+| `start_denied`           | Android refused to start the recording service (typically a start issued while the app is in the background) | open LensCast on the phone, then retry |
+
+```json
+{"success":false,"reason":"recording_active","hint":"A recording is already in progress. Stop it before starting another."}
+```
+
+When `POST /api/recording/start` returned `{"success":true}` and the failure
+occurred after launch (or during recording), `GET /api/recording/status` surfaces
+it in `lastFailure`:
+
+| `lastFailure.reason` | Common `detail` values | Meaning |
+| --- | --- | --- |
+| `start_failed` | `foreground_start_refused`, `camera_bind_refused`, `launch_refused` | Service failed before recording started (or Android refused a scheduled/repeat launch) |
+| `recording_error` | CameraX finalize error name (e.g. `encoding_failed`, `insufficient_storage`) | CameraX finalized the clip with an error or produced no output |
+| `start_dropped` | *(none)* | The service was still busy when the start arrived and dropped it |
+
+```json
+{"isRecording":false,"elapsedSeconds":0,"isScheduled":false,"lastFailure":{"reason":"start_failed","detail":"foreground_start_refused","atMs":1788825590000}}
+```
+
 ## Recording timeline (NVR day view)
 
 `GET /api/recordings/sessions?day=YYYY-MM-DD` returns the requested local

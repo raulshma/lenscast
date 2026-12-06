@@ -2,6 +2,7 @@ import { Show, createSignal } from 'solid-js'
 import SettingsCard from './SettingsCard'
 import StatusChip from './StatusChip'
 import type { RecordingConfig, RecordingQuality } from '../types'
+import { pendingVerbState, type PendingAction } from '../lib/recordingSettle'
 import { RECORDING_QUALITY_LABELS } from '../types'
 import { formatTime, t } from '../lib/i18n'
 
@@ -18,6 +19,7 @@ interface Props {
   isRecording: () => boolean
   isScheduled: () => boolean
   scheduledStartTimeMs: () => number | null
+  recordingPending?: () => PendingAction | null
   recordingTimer: { formatElapsed: () => string }
   handleStartRecording: () => void
   handleStopRecording: () => void
@@ -26,6 +28,17 @@ interface Props {
 export default function RecordingCard(props: Props) {
   const cfg = () => props.recordingConfig()
   const [scheduleTimeStr, setScheduleTimeStr] = createSignal('')
+  const verb = () => pendingVerbState(
+    props.recordingPending?.() ?? null,
+    props.isRecording() || props.isScheduled(),
+    {
+      start: scheduleTimeStr() ? 'recording.schedule' : 'recording.start',
+      starting: 'recording.starting',
+      stop: props.isRecording() ? 'recording.stop' : 'recording.stopScheduled',
+      stopping: 'recording.stopping',
+    },
+  )
+  const isPending = () => verb().isPending
 
   const handleStartAction = () => {
     const timeStr = scheduleTimeStr()
@@ -97,7 +110,7 @@ export default function RecordingCard(props: Props) {
               type="checkbox"
               checked={cfg().includeAudio}
               onChange={() => props.setRecordingConfig({ ...cfg(), includeAudio: !cfg().includeAudio })}
-              disabled={props.isRecording()}
+              disabled={props.isRecording() || isPending()}
             />
             <span class="toggle-slider" />
           </label>
@@ -114,7 +127,7 @@ export default function RecordingCard(props: Props) {
           class="field-select field-select-full"
           value={cfg().quality}
           onChange={(e) => props.setRecordingConfig({ ...cfg(), quality: e.currentTarget.value as RecordingQuality })}
-          disabled={props.isRecording()}
+          disabled={props.isRecording() || isPending()}
         >
           {Object.keys(RECORDING_QUALITY_LABELS).map((k) => (
             <option value={k}>{t(QUALITY_KEYS[k as RecordingQuality])}</option>
@@ -138,7 +151,7 @@ export default function RecordingCard(props: Props) {
           max={3600}
           value={cfg().durationSeconds}
           onInput={(e) => props.setRecordingConfig({ ...cfg(), durationSeconds: parseInt(e.currentTarget.value) })}
-          disabled={props.isRecording()}
+          disabled={props.isRecording() || isPending()}
         />
       </div>
 
@@ -158,7 +171,7 @@ export default function RecordingCard(props: Props) {
           max={3600}
           value={cfg().repeatIntervalSeconds}
           onInput={(e) => props.setRecordingConfig({ ...cfg(), repeatIntervalSeconds: parseInt(e.currentTarget.value) })}
-          disabled={props.isRecording() || props.isScheduled()}
+          disabled={props.isRecording() || props.isScheduled() || isPending()}
         />
       </div>
 
@@ -174,23 +187,33 @@ export default function RecordingCard(props: Props) {
           style={{ width: '100%' }}
           value={scheduleTimeStr()}
           onInput={(e) => setScheduleTimeStr(e.currentTarget.value)}
-          disabled={props.isRecording() || props.isScheduled()}
+          disabled={props.isRecording() || props.isScheduled() || isPending()}
         />
       </div>
 
       {/* Start/Stop */}
       <div class="card-action">
-        {props.isRecording() || props.isScheduled() ? (
-          <button id="stop-recording-btn" class="card-btn card-btn-danger" onClick={props.handleStopRecording}>
+        {verb().isStop ? (
+          <button
+            id="stop-recording-btn"
+            class="card-btn card-btn-danger"
+            disabled={isPending()}
+            onClick={() => { if (!isPending()) props.handleStopRecording() }}
+          >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <rect x="6" y="6" width="12" height="12" rx="2" />
             </svg>
-            {props.isRecording() ? t('recording.stop') : t('recording.stopScheduled')}
+            {t(verb().labelKey)}
           </button>
         ) : (
-          <button id="start-recording-btn" class="card-btn card-btn-primary" onClick={handleStartAction}>
+          <button
+            id="start-recording-btn"
+            class="card-btn card-btn-primary"
+            disabled={isPending()}
+            onClick={() => { if (!isPending()) handleStartAction() }}
+          >
             <span class="rec-dot-icon" />
-            {scheduleTimeStr() ? t('recording.schedule') : t('recording.start')}
+            {t(verb().labelKey)}
           </button>
         )}
       </div>

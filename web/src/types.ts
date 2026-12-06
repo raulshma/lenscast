@@ -679,11 +679,36 @@ export interface IntervalCaptureStatus {
   completedCaptures: number
 }
 
+export interface RecordingFailure {
+  /** Failure category: `"start_failed"` | `"recording_error"` | `"start_dropped"`. */
+  reason: string
+  /** Optional diagnostic detail (`"foreground_start_refused"`, `"camera_bind_refused"`, `"launch_refused"`, or a CameraX error name). */
+  detail?: string | null
+  atMs: number
+}
+
 export interface RecordingStatus {
   isRecording: boolean
   elapsedSeconds: number
   isScheduled?: boolean
   scheduledStartTimeMs?: number | null
+  lastFailure?: RecordingFailure | null
+}
+
+/**
+ * POST /api/recording/start — a taken start is the bare `{"success":true}`
+ * the route always answered; a refused one (issue #31) adds `success:false`
+ * plus a machine-readable reason the dashboard maps to a localized message.
+ * The device refuses a start it would have had to drop — over a live,
+ * draining, or already-starting recording — where it used to answer success
+ * for a recording that never existed.
+ */
+export interface RecordingStartResponse {
+  success: boolean
+  /** Machine-readable refusal reason ("recording_active", "recording_finalizing", "start_denied"); absent on success. */
+  reason?: string
+  /** Device-side fallback text for the refusal; the dashboard's localized message wins. */
+  hint?: string
 }
 
 export type GalleryFilter = 'ALL' | 'PHOTO' | 'VIDEO'

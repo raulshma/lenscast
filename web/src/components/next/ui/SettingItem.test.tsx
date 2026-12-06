@@ -15,6 +15,23 @@ describe('SettingItem', () => {
     expect(container.firstElementChild?.className).toBe('original-row')
   })
 
+  it('keeps a conditional written directly under it reactive outside the inspector', () => {
+    // Issue #32: the no-provider path used to be a bare `return
+    // props.children`, which reads the children once, untracked — a
+    // conditional at the top of the children froze on its mount-time branch.
+    const [on, setOn] = createSignal(false)
+    const { getByText, queryByText } = render(() => (
+      <SettingItem id="recording.start-stop">{on() ? <span>Stop</span> : <span>Start</span>}</SettingItem>
+    ))
+    expect(getByText('Start')).toBeTruthy()
+    expect(queryByText('Stop')).toBeNull()
+
+    setOn(true)
+
+    expect(getByText('Stop')).toBeTruthy()
+    expect(queryByText('Start')).toBeNull()
+  })
+
   it('suppresses a hidden item without leaving a wrapper behind', () => {
     const { container, queryByText } = render(() => (
       <InspectorSectionContext.Provider value={{ hiddenItems: () => ['exposure.iso'], readOnly: () => false }}>

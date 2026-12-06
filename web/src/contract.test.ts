@@ -48,6 +48,19 @@ import automationFixture from '../contract/automation.json'
 import uiLayoutFixture from '../contract/ui-layout.json'
 import { AUTOMATION_ACTION_TYPES } from './lib/automation'
 import {
+  RECORDING_START_REASON_ACTIVE,
+  RECORDING_START_REASON_DENIED,
+  RECORDING_START_REASON_FINALIZING,
+  recordingStartRefusalDisplay,
+} from './lib/recordingStartRefusal'
+import {
+  RECORDING_FAILURE_DETAIL_FOREGROUND_REFUSED,
+  RECORDING_FAILURE_REASON_RECORDING_ERROR,
+  RECORDING_FAILURE_REASON_START_DROPPED,
+  RECORDING_FAILURE_REASON_START_FAILED,
+  recordingFailureDisplay,
+} from './lib/recordingFailure'
+import {
   RESTART_REASON_EXACT_ALARM_NOT_GRANTED,
   RESTART_REASON_SOFT_RESTART_FAILED,
   RESET_REASON_BUDGET_SPENT,
@@ -303,6 +316,12 @@ describe('DTO contract fixtures', () => {
   it('recording status fixture assigns to RecordingStatus', () => {
     const recording: RecordingStatus = recordingStatusFixture as RecordingStatus
     expectKeys(recording as unknown as Record<string, unknown>, keysOf(recordingStatusFixture))
+    if (recording.lastFailure) {
+      expectKeys(
+        recording.lastFailure as unknown as Record<string, unknown>,
+        keysOf(recordingStatusFixture.lastFailure),
+      )
+    }
   })
 
   it('recording sessions fixture assigns to RecordingSessionsResponse', () => {
@@ -631,6 +650,63 @@ describe('restart/reset wire vocabulary pins', () => {
     // key on this string (SystemWebHandler.RESTART_MODE_SOFT / _PROCESS).
     expect(RESTART_MODE_SOFT).toBe('soft')
     expect(RESTART_MODE_PROCESS).toBe('process')
+  })
+})
+
+// ── the recording-start wire vocabulary (issue #31) ──
+// These travel as bare strings on POST /api/recording/start. The device-side
+// literals are RecordingWebHandler's REASON_RECORDING_* consts, pinned on the
+// wire through RecordingWebHandlerTest's exact-JSON assertions; the web
+// resolves the sent reasons through recordingStartRefusal's exported
+// constants. The success shape stays the byte-identical `{"success":true}`.
+describe('recording-start wire vocabulary pins', () => {
+  it('the start refusal reasons match the Kotlin RecordingWebHandler consts', () => {
+    expect(RECORDING_START_REASON_ACTIVE).toBe('recording_active')
+    expect(RECORDING_START_REASON_FINALIZING).toBe('recording_finalizing')
+    expect(RECORDING_START_REASON_DENIED).toBe('start_denied')
+  })
+
+  it('every pinned reason resolves to a localized refusal key, never the fallbacks', () => {
+    // A reason the display helper does not know would reach the user as the
+    // device's English hint or the generic shrug instead of a translation.
+    for (const reason of [
+      RECORDING_START_REASON_ACTIVE,
+      RECORDING_START_REASON_FINALIZING,
+      RECORDING_START_REASON_DENIED,
+    ]) {
+      const display = recordingStartRefusalDisplay({ success: false, reason, hint: 'device text' })
+      expect(display, `reason '${reason}' has no key of its own`).toHaveProperty('messageKey')
+    }
+  })
+})
+
+describe('recording-failure wire vocabulary pins', () => {
+  it('the failure reasons and detail tokens match the Kotlin RecordingFailurePolicy consts', () => {
+    expect(RECORDING_FAILURE_REASON_START_FAILED).toBe('start_failed')
+    expect(RECORDING_FAILURE_REASON_RECORDING_ERROR).toBe('recording_error')
+    expect(RECORDING_FAILURE_REASON_START_DROPPED).toBe('start_dropped')
+    expect(RECORDING_FAILURE_DETAIL_FOREGROUND_REFUSED).toBe('foreground_start_refused')
+  })
+
+  it('every pinned reason resolves to a localized key, never the generic fallback', () => {
+    expect(recordingFailureDisplay({ reason: RECORDING_FAILURE_REASON_START_FAILED, atMs: 1 })).toEqual({
+      messageKey: 'recording.failed.start',
+    })
+    expect(
+      recordingFailureDisplay({
+        reason: RECORDING_FAILURE_REASON_START_FAILED,
+        detail: RECORDING_FAILURE_DETAIL_FOREGROUND_REFUSED,
+        atMs: 1,
+      }),
+    ).toEqual({
+      messageKey: 'recording.startDenied.blocked',
+    })
+    expect(recordingFailureDisplay({ reason: RECORDING_FAILURE_REASON_RECORDING_ERROR, atMs: 1 })).toEqual({
+      messageKey: 'recording.failed.recording',
+    })
+    expect(recordingFailureDisplay({ reason: RECORDING_FAILURE_REASON_START_DROPPED, atMs: 1 })).toEqual({
+      messageKey: 'recording.failed.dropped',
+    })
   })
 })
 

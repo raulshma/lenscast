@@ -29,6 +29,7 @@ import { t } from '../../../../lib/i18n'
 import { FOCUS_MODE_I18N_KEYS, WB_MODE_I18N_KEYS } from '../../../../lib/cameraLabels'
 import { clampExposureIndex, clampRatio, DEFAULT_EV_RANGE, zoomReadout } from '../../../../lib/cameraControlsPolicy'
 import { maskEditActive, startMaskEdit } from '../../../../lib/maskEditStore'
+import { pendingVerbState } from '../../../../lib/recordingSettle'
 import { streamToggle } from '../../../../lib/streamToggle'
 import { channelStates, type ChannelState } from '../../lib/telemetry'
 import {
@@ -228,7 +229,7 @@ export default function CustomSectionPanel(props: CustomSectionPanelProps) {
   }
 
   function toggleRecording() {
-    if (locked()) return
+    if (locked() || state.recordingPending() !== null) return
     if (state.isRecording() || state.isScheduled()) {
       state.handleStopRecording()
       return
@@ -240,7 +241,7 @@ export default function CustomSectionPanel(props: CustomSectionPanelProps) {
   }
 
   function toggleIntervalCapture() {
-    if (locked()) return
+    if (locked() || state.intervalPending() !== null) return
     if (state.intervalRunning()) state.handleStopIntervalCapture()
     else state.handleStartIntervalCapture()
   }
@@ -676,18 +677,23 @@ export default function CustomSectionPanel(props: CustomSectionPanelProps) {
         )
 
       case 'recording.start-stop': {
-        const stopping = () => state.isRecording() || state.isScheduled()
-        const label = () => state.isRecording()
-          ? t('recording.stop')
-          : state.isScheduled()
-            ? t('recording.stopScheduled')
-            : t('recording.start')
+        const verb = () => pendingVerbState(
+          state.recordingPending(),
+          state.isRecording() || state.isScheduled(),
+          {
+            start: 'recording.start',
+            starting: 'recording.starting',
+            stop: state.isRecording() ? 'recording.stop' : 'recording.stopScheduled',
+            stopping: 'recording.stopping',
+          },
+        )
+        const label = () => t(verb().labelKey)
         return (
           <Field label={t('recording.title')}>
             <Button
               size="sm"
-              variant={stopping() ? 'danger' : 'secondary'}
-              disabled={locked()}
+              variant={verb().isStop ? 'danger' : 'secondary'}
+              disabled={locked() || verb().isPending}
               ariaLabel={label()}
               onClick={toggleRecording}
             >
@@ -702,7 +708,7 @@ export default function CustomSectionPanel(props: CustomSectionPanelProps) {
           <ToggleField
             label={t('recording.audio')}
             checked={state.recordingConfig().includeAudio}
-            disabled={locked() || state.isRecording()}
+            disabled={locked() || state.isRecording() || state.recordingPending() !== null}
             onChange={(value) => recordingWrite({ ...state.recordingConfig(), includeAudio: value })}
           />
         )
@@ -711,7 +717,7 @@ export default function CustomSectionPanel(props: CustomSectionPanelProps) {
         return (
           <Field label={t('recording.quality')}>
             <Select
-              disabled={locked() || state.isRecording()}
+              disabled={locked() || state.isRecording() || state.recordingPending() !== null}
               value={state.recordingConfig().quality}
               options={recordingQualityOptions}
               ariaLabel={t('recording.quality')}
@@ -720,7 +726,18 @@ export default function CustomSectionPanel(props: CustomSectionPanelProps) {
           </Field>
         )
 
-      case 'interval.start-stop':
+      case 'interval.start-stop': {
+        const verb = () => pendingVerbState(
+          state.intervalPending(),
+          state.intervalRunning(),
+          {
+            start: 'interval.start',
+            starting: 'interval.starting',
+            stop: 'interval.stop',
+            stopping: 'interval.stopping',
+          },
+        )
+        const label = () => t(verb().labelKey)
         return (
           <Field
             label={t('interval.title')}
@@ -728,15 +745,16 @@ export default function CustomSectionPanel(props: CustomSectionPanelProps) {
           >
             <Button
               size="sm"
-              variant={state.intervalRunning() ? 'danger' : 'secondary'}
-              disabled={locked()}
-              ariaLabel={state.intervalRunning() ? t('interval.stop') : t('interval.start')}
+              variant={verb().isStop ? 'danger' : 'secondary'}
+              disabled={locked() || verb().isPending}
+              ariaLabel={label()}
               onClick={toggleIntervalCapture}
             >
-              {state.intervalRunning() ? t('interval.stop') : t('interval.start')}
+              {label()}
             </Button>
           </Field>
         )
+      }
 
       case 'security.siren':
         return (

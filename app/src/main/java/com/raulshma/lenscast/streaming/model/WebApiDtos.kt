@@ -742,6 +742,25 @@ data class CameraResetResponse(
     val hint: String? = null,
 )
 
+/**
+ * POST /api/recording/start — the additive extension of [SuccessResponse],
+ * in the shape of [SystemRestartResponse]: a taken start serializes as
+ * exactly the old `{"success":true}` (nulls omitted on the wire), while a
+ * refused one answers `success:false` plus a machine-readable [reason] the
+ * dashboard maps to a localized message and a device-side [hint] fallback.
+ * The route used to answer success for every start, including the ones the
+ * service dropped on arrival — a start while any recording was live
+ * (issue #31) — so the client showed a recording that never existed.
+ */
+@JsonClass(generateAdapter = true)
+data class RecordingStartResponse(
+    val success: Boolean = true,
+    /** Machine-readable refusal reason ("recording_active", "recording_finalizing", "start_denied"); null on success. */
+    val reason: String? = null,
+    /** Device-side fallback text for the refusal; the dashboard's own localized message wins. */
+    val hint: String? = null,
+)
+
 @JsonClass(generateAdapter = true)
 data class ErrorResponse(val success: Boolean = false, val error: String)
 
@@ -805,11 +824,19 @@ data class IntervalCaptureStatusDto(
 // ── Recording DTOs ──
 
 @JsonClass(generateAdapter = true)
+data class RecordingFailureDto(
+    val reason: String,
+    val detail: String? = null,
+    val atMs: Long,
+)
+
+@JsonClass(generateAdapter = true)
 data class RecordingStatusDto(
     val isRecording: Boolean,
     val elapsedSeconds: Int,
     val isScheduled: Boolean = false,
     val scheduledStartTimeMs: Long? = null,
+    val lastFailure: RecordingFailureDto? = null,
 )
 
 // ── Gallery DTOs ──

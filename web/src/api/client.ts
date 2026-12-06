@@ -286,7 +286,13 @@ export async function getRecordingStatus(): Promise<import('../types').Recording
   return requestJson('/api/recording/status')
 }
 
-export async function startRecording(config: import('../types').RecordingConfig): Promise<{ success: boolean; error?: string }> {
+/**
+ * POST /api/recording/start. A taken start answers `{"success":true}`; a
+ * refused one (issue #31: over a live, draining, or already-starting
+ * recording) answers `success:false` with a typed `reason` and a device
+ * `hint` — the start was never launched, and the live recording is untouched.
+ */
+export async function startRecording(config: import('../types').RecordingConfig): Promise<import('../types').RecordingStartResponse> {
   return requestJson('/api/recording/start', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

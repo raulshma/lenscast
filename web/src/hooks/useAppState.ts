@@ -9,6 +9,15 @@ import { hashRouter, type RouteName } from '../lib/router'
 import { createSectionedDebouncer } from '../lib/sectionedDebounce'
 import { createPendingPatch } from '../lib/touchedPatch'
 import { recordingPhaseKind } from '../lib/recordingPhase'
+import { recordingFailureDisplay } from '../lib/recordingFailure'
+import {
+  PENDING_POLL_MS,
+  PENDING_TIMEOUT_MS,
+  settleIntervalStatus,
+  settleRecordingStatus,
+  type PendingAction,
+} from '../lib/recordingSettle'
+import { recordingStartRefusalDisplay } from '../lib/recordingStartRefusal'
 import { sessionPhase } from '../lib/sessionPhase'
 import { transportSwitchUrl } from '../lib/transportSwitch'
 import { closeMedia, openMedia, viewerTarget } from '../lib/viewerStore'
@@ -54,7 +63,17 @@ export function useAppState() {
   const [settings, setSettings] = createSignal<AllSettings | null>(null)
   const [status, setStatus] = createSignal<DeviceStatus | null>(null)
   const [lenses, setLenses] = createSignal<LensInfo[]>([])
-  const [error, setError] = createSignal('')
+  // `error` is the banner's text (classic shows it until the next action
+  // clears it). `errorReport` is the event of a failure being reported — a
+  // new object every time, so two identical failures in a row stay two
+  // reports. The console's toast keys on it: a retried action that fails
+  // again with the same words must not pass in silence.
+  const [error, setErrorText] = createSignal('')
+  const [errorReport, setErrorReport] = createSignal<{ message: string } | null>(null)
+  function setError(message: string) {
+    setErrorText(message)
+    if (message) setErrorReport({ message })
+  }
   const [captureMsg, setCaptureMsg] = createSignal('')
   const [saving, setSaving] = createSignal(false)
   const [previewVisible, setPreviewVisible] = createSignal(true)
@@ -86,6 +105,7 @@ export function useAppState() {
   })
   const [intervalRunning, setIntervalRunning] = createSignal(false)
   const [intervalCompleted, setIntervalCompleted] = createSignal(0)
+  const [intervalPending, setIntervalPending] = createSignal<PendingAction | null>(null)
 
   // ── Recording ──
   const [recordingConfig, setRecordingConfig] = createSignal<RecordingConfig>({
@@ -96,6 +116,7 @@ export function useAppState() {
   const [recordingElapsed, setRecordingElapsed] = createSignal(0)
   const [isScheduled, setIsScheduled] = createSignal(false)
   const [scheduledStartTimeMs, setScheduledStartTimeMs] = createSignal<number | null>(null)
+  const [recordingPending, setRecordingPending] = createSignal<PendingAction | null>(null)
   const recordingTimer = createRecordingTimer(isRecording, recordingElapsed)
   // The lane's phase as one derived verdict (lib/recordingPhase): recording
   // wins over scheduled, payloads stay in their own signals below.
@@ -147,6 +168,9 @@ export function useAppState() {
     setStatus(null)
     setStatusFailures(0)
     setSseConnected(false)
+    setRecordingPending(null)
+    setIntervalPending(null)
+    seenRecordingFailureAtMs = null
   }
 
   function isPageHidden() {
@@ -158,16 +182,18 @@ export function useAppState() {
   // failure into setError(fallback), clear the error and run success
   // side effects otherwise. Stream actions additionally guard a shared
   // busy flag and refresh status after a successful state change; the
-  // RTSP pair opts out of preview/nonce handling explicitly.
+  // RTSP pair opts out of preview/nonce handling explicitly. A typed
+  // refusal — an answer that says why it failed — can word its own error.
   async function runResultAction(
     action: () => Promise<{ success: boolean; error?: string }>,
     fallbackError: string,
     onSuccess?: () => void | Promise<void>,
+    describeRefusal?: (result: { success: boolean; error?: string }) => string,
   ) {
     try {
       const result = await action()
       if (!result.success) {
-        setError(result.error || fallbackError)
+        setError(describeRefusal?.(result) ?? result.error ?? fallbackError)
       } else {
         setError('')
         await onSuccess?.()
@@ -300,14 +326,23 @@ export function useAppState() {
   // interval.
   let recordingStatusGeneration = 0
   let intervalStatusGeneration = 0
+  // Null until the first GET /api/recording/status lands, so an old failure
+  // sitting on the device at load time seeds without re-toasting.
+  let seenRecordingFailureAtMs: number | null = null
 
   async function fetchIntervalStatus() {
     const generation = ++intervalStatusGeneration
     try {
       const s = await api.getIntervalCaptureStatus()
       if (generation !== intervalStatusGeneration) return
-      setIntervalRunning(s.isRunning)
-      setIntervalCompleted(s.completedCaptures)
+      const outcome = settleIntervalStatus(s, intervalPending())
+      if (outcome.nextPending !== intervalPending()) {
+        setIntervalPending(outcome.nextPending)
+      }
+      if (outcome.applyFlags) {
+        setIntervalRunning(s.isRunning)
+        setIntervalCompleted(s.completedCaptures)
+      }
     } catch (e) {
       console.warn('Failed to fetch interval status:', e)
     }
@@ -318,10 +353,21 @@ export function useAppState() {
     try {
       const s = await api.getRecordingStatus()
       if (generation !== recordingStatusGeneration) return
-      setIsRecording(s.isRecording)
-      setRecordingElapsed(s.elapsedSeconds)
-      setIsScheduled(s.isScheduled ?? false)
-      setScheduledStartTimeMs(s.scheduledStartTimeMs ?? null)
+      const outcome = settleRecordingStatus(s, recordingPending(), seenRecordingFailureAtMs)
+      seenRecordingFailureAtMs = outcome.seenFailureAtMs
+      if (outcome.nextPending !== recordingPending()) {
+        setRecordingPending(outcome.nextPending)
+      }
+      if (outcome.applyFlags) {
+        setIsRecording(s.isRecording)
+        setRecordingElapsed(s.elapsedSeconds)
+        setIsScheduled(s.isScheduled ?? false)
+        setScheduledStartTimeMs(s.scheduledStartTimeMs ?? null)
+      }
+      if (outcome.failure) {
+        const display = recordingFailureDisplay(outcome.failure)
+        setError(t(display.messageKey))
+      }
     } catch (e) {
       console.warn('Failed to fetch recording status:', e)
     }
@@ -498,57 +544,85 @@ export function useAppState() {
 
   // ── Interval capture / recording actions ──
   function handleStartIntervalCapture() {
+    if (intervalPending() !== null) return Promise.resolve()
     return runResultAction(
       () => api.startIntervalCapture(intervalConfig()),
       t('error.startInterval'),
       () => {
-        // Invalidate any in-flight status poll — a stale response must not
-        // overwrite this optimistic verdict.
+        // Invalidate any in-flight status poll and wait for device confirmation.
         intervalStatusGeneration++
-        setIntervalRunning(true)
-        setIntervalCompleted(0)
+        setIntervalPending('start')
       },
     )
   }
 
   function handleStopIntervalCapture() {
+    if (intervalPending() !== null) return Promise.resolve()
     return runResultAction(api.stopIntervalCapture, t('error.stopInterval'), () => {
-      // Invalidate any in-flight status poll — a stale response must not
-      // overwrite this optimistic verdict.
+      // Invalidate any in-flight status poll and wait for device confirmation.
       intervalStatusGeneration++
-      setIntervalRunning(false)
+      setIntervalPending('stop')
     })
   }
 
   function handleStartRecording() {
+    if (recordingPending() !== null) return Promise.resolve()
     return runResultAction(
       () => api.startRecording(recordingConfig()),
       t('error.startRecording'),
       () => {
-        // Invalidate any in-flight status poll — a stale response must not
-        // overwrite this optimistic verdict.
+        // Invalidate any in-flight status poll and wait for device confirmation
+        // instead of flipping flags optimistically (double-click safety).
         recordingStatusGeneration++
-        if (recordingConfig().startTimeMs) {
-          setIsScheduled(true)
-          setScheduledStartTimeMs(recordingConfig().startTimeMs ?? null)
-        } else {
-          setIsRecording(true)
-          setRecordingElapsed(0)
-        }
+        setRecordingPending('start')
+      },
+      (result) => {
+        // A refused start (issue #31: a recording was already live, draining,
+        // or on its way) never happened, so there is no pending action — and
+        // the status is re-read so the verb follows the device: a recording
+        // the dashboard did not know about shows as Stop instead of inviting
+        // another start.
+        void fetchRecordingStatus()
+        const display = recordingStartRefusalDisplay(result)
+        return result.error?.trim() || ('messageKey' in display ? t(display.messageKey) : display.deviceHint)
       },
     )
   }
 
   function handleStopRecording() {
+    if (recordingPending() !== null) return Promise.resolve()
     return runResultAction(api.stopRecording, t('error.stopRecording'), () => {
-      // Invalidate any in-flight status poll — a stale response must not
-      // overwrite this optimistic verdict.
+      // Invalidate any in-flight status poll and wait for device confirmation.
       recordingStatusGeneration++
-      setIsRecording(false)
-      setIsScheduled(false)
-      setScheduledStartTimeMs(null)
+      setRecordingPending('stop')
     })
   }
+
+  // Fast confirmation polling while a start or stop is awaiting the device,
+  // bounded by PENDING_TIMEOUT_MS so a silent miss unlocks the verb.
+  function watchPendingPoll(
+    pending: () => PendingAction | null,
+    clearPending: () => void,
+    poll: () => Promise<void>,
+  ) {
+    createEffect(() => {
+      if (!pending()) return
+      const pollId = window.setInterval(() => {
+        if (!isPageHidden()) void poll()
+      }, PENDING_POLL_MS)
+      const timeoutId = window.setTimeout(() => {
+        clearPending()
+        void poll()
+      }, PENDING_TIMEOUT_MS)
+      onCleanup(() => {
+        window.clearInterval(pollId)
+        window.clearTimeout(timeoutId)
+      })
+    })
+  }
+
+  watchPendingPoll(recordingPending, () => setRecordingPending(null), fetchRecordingStatus)
+  watchPendingPoll(intervalPending, () => setIntervalPending(null), fetchIntervalStatus)
 
   // ── Effects ──
   createEffect(() => { checkAuth() })
@@ -765,7 +839,7 @@ export function useAppState() {
     loginUser, setLoginUser, loginPass, setLoginPass,
     loginError, loginLoading, handleLogin, handleLogout,
     // Core
-    settings, status, lenses, error, captureMsg, saving,
+    settings, status, lenses, error, errorReport, captureMsg, saving,
     previewVisible, setPreviewVisible, streamActionLoading, streamNonce, showGallery, setShowGallery,
     showShortcuts, setShowShortcuts,
     playerMode, setPlayerMode,
@@ -775,10 +849,10 @@ export function useAppState() {
     // Streaming
     updateStreamingAndSave, updateStreamingDebounced,
     // Interval
-    intervalConfig, setIntervalConfig, intervalRunning, intervalCompleted,
+    intervalConfig, setIntervalConfig, intervalRunning, intervalCompleted, intervalPending,
     // Recording
     recordingConfig, setRecordingConfig, isRecording, recordingElapsed, recordingTimer,
-    isScheduled, scheduledStartTimeMs, recordingPhase,
+    isScheduled, scheduledStartTimeMs, recordingPhase, recordingPending,
     // Audio
     liveAudioStatus,
     // Actions

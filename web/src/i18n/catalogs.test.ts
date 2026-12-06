@@ -29,6 +29,29 @@ const STREAM_STATS_PREFIXES = ['preview.stats', 'stats.state.', 'shortcuts.actio
 // gate's suppressed episodes. The same two guards as the stream-stats keys.
 const MOTION_PREFIXES = ['motion.', 'security.diag.', 'security.suggest.']
 
+// The recording-start refusals (issue #31): the sentences a Start answers with
+// when the device did not take it — a recording was already live, the previous
+// one is still being saved, or the system refused the service. The same two
+// guards again; the restart/reset refusals are deliberately en-only.
+const RECORDING_START_DENIED_KEYS = [
+  'recording.startDenied.active',
+  'recording.startDenied.finalizing',
+  'recording.startDenied.blocked',
+  'recording.startDenied.generic',
+]
+
+// Pending verb labels and late recording failures (closing #30-#32).
+const RECORDING_SETTLE_AND_FAILURE_KEYS = [
+  'recording.starting',
+  'recording.stopping',
+  'recording.failed.start',
+  'recording.failed.recording',
+  'recording.failed.dropped',
+  'recording.failed.generic',
+  'interval.starting',
+  'interval.stopping',
+]
+
 const ILLUMINANCE_KEYS = [
   'overlay.illuminance',
   'overlay.illuminanceUnavailable',
@@ -147,6 +170,25 @@ describe('catalog integrity', () => {
           placeholders(catalog[key] ?? ''),
           `${name}['${key}'] placeholders differ from en`,
         ).toBe(placeholders(en[key]))
+      }
+    }
+  })
+
+  it('recording-start refusal keys exist in every locale', () => {
+    // No placeholders in these sentences — only presence is guarded.
+    for (const key of RECORDING_START_DENIED_KEYS) expect(key in en, `en missing '${key}'`).toBe(true)
+    for (const [name, catalog] of Object.entries(CATALOGS)) {
+      for (const key of RECORDING_START_DENIED_KEYS) {
+        expect(key in catalog, `${name} is missing recording-start refusal key '${key}'`).toBe(true)
+      }
+    }
+  })
+
+  it('recording pending and failure keys exist in every locale', () => {
+    for (const key of RECORDING_SETTLE_AND_FAILURE_KEYS) expect(key in en, `en missing '${key}'`).toBe(true)
+    for (const [name, catalog] of Object.entries(CATALOGS)) {
+      for (const key of RECORDING_SETTLE_AND_FAILURE_KEYS) {
+        expect(key in catalog, `${name} is missing recording settle/failure key '${key}'`).toBe(true)
       }
     }
   })

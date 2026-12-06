@@ -101,6 +101,7 @@ export default function LegacyShell(props: Props) {
           setIntervalConfig={state.setIntervalConfig}
           intervalRunning={state.intervalRunning}
           intervalCompleted={state.intervalCompleted}
+          intervalPending={state.intervalPending}
           handleStartIntervalCapture={state.handleStartIntervalCapture}
           handleStopIntervalCapture={state.handleStopIntervalCapture}
           recordingConfig={state.recordingConfig}
@@ -108,6 +109,7 @@ export default function LegacyShell(props: Props) {
           isRecording={state.isRecording}
           isScheduled={state.isScheduled}
           scheduledStartTimeMs={state.scheduledStartTimeMs}
+          recordingPending={state.recordingPending}
           recordingTimer={state.recordingTimer}
           handleStartRecording={state.handleStartRecording}
           handleStopRecording={state.handleStopRecording}

@@ -485,8 +485,10 @@ object OpenApiSpec {
             "/api/recording/start",
             "post" to operation(
                 listOf("recording"),
-                "Start (or schedule) a recording",
-                mapOf("200" to ok("SuccessResponse")),
+                "Start (or schedule) a recording. A start over a live, draining, or already-starting " +
+                    "recording is refused — the device would have dropped it — with `success:false` and " +
+                    "a typed `reason` instead of a success that described no recording",
+                mapOf("200" to ok("RecordingStartResponse")),
                 requestBody = jsonBody("RecordingConfig"),
             ),
         )
@@ -883,6 +885,12 @@ object OpenApiSpec {
             "verdict" to stringSchema("The CameraErrorPolicy verdict that drove the answer: `REBIND` | `CAMERAX_HANDLES` | `REBOOT_REQUIRED` | `WAIT_CAMERA_ADDED`"),
             "reason" to stringSchema("Machine-readable failure reason (`rebind_denied`, `rebind_budget_spent`, `reboot_required`, `camera_removed`); absent on success"),
             "hint" to stringSchema("Device-side fallback text for the failure; the dashboard maps reason to its localized message"),
+            required = listOf("success"),
+        ),
+        "RecordingStartResponse" to schema(
+            "success" to boolSchema("False only on a refused start — nothing was launched, and the live recording is untouched"),
+            "reason" to stringSchema("Machine-readable refusal reason (`recording_active`, `recording_finalizing`, `start_denied`); absent on success"),
+            "hint" to stringSchema("Device-side fallback text for the refusal; the dashboard maps reason to its localized message"),
             required = listOf("success"),
         ),
         "ErrorResponse" to schema(
@@ -1292,11 +1300,18 @@ object OpenApiSpec {
             "flashMode" to stringSchema("`ON` | `OFF` | `AUTO`"),
             required = listOf("intervalSeconds", "totalCaptures", "flashMode"),
         ),
+        "RecordingFailureDto" to schema(
+            "reason" to stringSchema("`start_failed` | `recording_error` | `start_dropped`"),
+            "detail" to (stringSchema("Optional diagnostic detail (`foreground_start_refused`, `camera_bind_refused`, `launch_refused`, or a CameraX error name)") + mapOf("nullable" to true)),
+            "atMs" to intSchema("Monotonic wall-clock failure timestamp in ms"),
+            required = listOf("reason", "atMs"),
+        ),
         "RecordingStatusDto" to schema(
             "isRecording" to boolSchema(),
             "elapsedSeconds" to intSchema(),
             "isScheduled" to boolSchema(),
             "scheduledStartTimeMs" to intSchema(),
+            "lastFailure" to (ref("RecordingFailureDto") + mapOf("nullable" to true, "description" to "Latest post-accept failure; absent until one occurs")),
             required = listOf("isRecording", "elapsedSeconds"),
             fixture = "recording-status.json",
         ),

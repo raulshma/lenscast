@@ -12,7 +12,14 @@ import kotlinx.coroutines.flow.StateFlow
 interface ClipRecorder {
     val state: StateFlow<RecordingState>
     val isRecording: StateFlow<Boolean>
-    fun start(config: RecordingConfig, startAtMs: Long? = null)
+
+    /**
+     * Starts a clip and says what became of the request. A refused start
+     * (anything but [RecordingStart.Accepted]) leaves no clip of this
+     * caller's — the recorder is taken, draining, or could not be launched —
+     * so the caller claims none and has nothing to re-aim.
+     */
+    fun start(config: RecordingConfig, startAtMs: Long? = null): RecordingStart
 
     /**
      * Re-aims the end of the bounded recording — the one running, or the one

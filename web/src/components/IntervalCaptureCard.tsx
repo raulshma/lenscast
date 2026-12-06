@@ -1,6 +1,7 @@
 import { Show } from 'solid-js'
 import SettingsCard from './SettingsCard'
 import type { IntervalCaptureConfig, FlashMode } from '../types'
+import { pendingVerbState, type PendingAction } from '../lib/recordingSettle'
 import { FLASH_MODE_LABELS } from '../types'
 import { t } from '../lib/i18n'
 import type { FlashMode as FlashModeType } from '../types'
@@ -17,12 +18,24 @@ interface Props {
   setIntervalConfig: (v: IntervalCaptureConfig) => void
   intervalRunning: () => boolean
   intervalCompleted: () => number
+  intervalPending?: () => PendingAction | null
   handleStartIntervalCapture: () => void
   handleStopIntervalCapture: () => void
 }
 
 export default function IntervalCaptureCard(props: Props) {
   const cfg = () => props.intervalConfig()
+  const verb = () => pendingVerbState(
+    props.intervalPending?.() ?? null,
+    props.intervalRunning(),
+    {
+      start: 'interval.start',
+      starting: 'interval.starting',
+      stop: 'interval.stop',
+      stopping: 'interval.stopping',
+    },
+  )
+  const isPending = () => verb().isPending
 
   return (
     <SettingsCard
@@ -55,7 +68,7 @@ export default function IntervalCaptureCard(props: Props) {
           max={3600}
           value={cfg().intervalSeconds}
           onInput={(e) => props.setIntervalConfig({ ...cfg(), intervalSeconds: parseInt(e.currentTarget.value) })}
-          disabled={props.intervalRunning()}
+          disabled={props.intervalRunning() || isPending()}
         />
       </div>
 
@@ -73,7 +86,7 @@ export default function IntervalCaptureCard(props: Props) {
           max={1000}
           value={cfg().totalCaptures}
           onInput={(e) => props.setIntervalConfig({ ...cfg(), totalCaptures: parseInt(e.currentTarget.value) })}
-          disabled={props.intervalRunning()}
+          disabled={props.intervalRunning() || isPending()}
         />
       </div>
 
@@ -87,7 +100,7 @@ export default function IntervalCaptureCard(props: Props) {
           class="field-select field-select-full"
           value={cfg().flashMode}
           onChange={(e) => props.setIntervalConfig({ ...cfg(), flashMode: e.currentTarget.value as FlashMode })}
-          disabled={props.intervalRunning()}
+          disabled={props.intervalRunning() || isPending()}
         >
           {Object.keys(FLASH_MODE_LABELS).map((k) => (
             <option value={k}>{t(FLASH_KEYS[k as FlashModeType])}</option>
@@ -97,19 +110,29 @@ export default function IntervalCaptureCard(props: Props) {
 
       {/* Start/Stop */}
       <div class="card-action">
-        {props.intervalRunning() ? (
-          <button id="stop-interval-btn" class="card-btn card-btn-danger" onClick={props.handleStopIntervalCapture}>
+        {verb().isStop ? (
+          <button
+            id="stop-interval-btn"
+            class="card-btn card-btn-danger"
+            disabled={isPending()}
+            onClick={() => { if (!isPending()) props.handleStopIntervalCapture() }}
+          >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <rect x="6" y="6" width="12" height="12" rx="2" />
             </svg>
-            {t('interval.stop')}
+            {t(verb().labelKey)}
           </button>
         ) : (
-          <button id="start-interval-btn" class="card-btn card-btn-primary" onClick={props.handleStartIntervalCapture}>
+          <button
+            id="start-interval-btn"
+            class="card-btn card-btn-primary"
+            disabled={isPending()}
+            onClick={() => { if (!isPending()) props.handleStartIntervalCapture() }}
+          >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <polygon points="5 3 19 12 5 21 5 3" />
             </svg>
-            {t('interval.start')}
+            {t(verb().labelKey)}
           </button>
         )}
       </div>

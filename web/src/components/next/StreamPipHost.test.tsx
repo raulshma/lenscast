@@ -28,16 +28,18 @@ vi.mock('../../api/client', async (importOriginal) => ({
   getMotionLive: vi.fn(),
 }))
 
-function fixtureState(opts: { streamOn?: boolean } = {}) {
+function fixtureState(opts: { streamOn?: boolean; isRecording?: boolean; elapsed?: string } = {}) {
   const [status, setStatus] = createSignal<unknown>(
     opts.streamOn === false
       ? { streaming: { webStreamingActive: false, isActive: false } }
       : { streaming: { webStreamingActive: true, isActive: true } },
   )
   const [previewVisible, setPreviewVisible] = createSignal(true)
+  const [isRecording, setIsRecording] = createSignal(opts.isRecording ?? false)
   const [lenses] = createSignal([])
   const [settings] = createSignal(null)
   const stopWebStream = vi.fn()
+  const stopRecording = vi.fn()
   const state = {
     status: status as () => unknown,
     previewVisible,
@@ -48,15 +50,16 @@ function fixtureState(opts: { streamOn?: boolean } = {}) {
     handleSelectLens: async () => undefined,
     streamNonce: () => 0,
     streamActionLoading: () => false,
-    isRecording: () => false,
+    isRecording,
     captureMsg: () => '',
     liveAudioStatus: () => 'idle',
-    recordingTimer: { formatElapsed: () => '00:00' },
+    recordingTimer: { formatElapsed: () => opts.elapsed ?? '00:00' },
     playerMode: () => 'mjpeg' as PlayerMode,
     setPlayerMode: () => {},
     handleCapture: () => {},
     handleStartWebStream: () => {},
     handleStopWebStream: stopWebStream,
+    handleStopRecording: stopRecording,
     handleStartRtspStream: () => {},
     handleStopRtspStream: () => {},
     connectionLost: () => false,
@@ -64,7 +67,9 @@ function fixtureState(opts: { streamOn?: boolean } = {}) {
   }
   return {
     setStatus: setStatus as (v: unknown) => void,
+    setIsRecording,
     stopWebStream,
+    stopRecording,
     state: state as unknown as NextState,
   }
 }
@@ -176,6 +181,27 @@ describe('StreamPipHost', () => {
     await waitFor(() => expect(host().parentElement).toBe(document.querySelector('.nx-pip-slot')))
     fireEvent.click(document.querySelector('.nx-pip-btn-stop') as HTMLElement)
     expect(stopWebStream).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows the REC badge while recording, and the stop square still stops only the web stream', async () => {
+    const { state, setIsRecording, stopWebStream, stopRecording } = fixtureState({ elapsed: '01:23' })
+    render(() => <StreamPipHost state={state} />)
+    await waitFor(() => expect(host().parentElement).toBe(document.querySelector('.nx-pip-slot')))
+
+    const chip = () => document.querySelector('.nx-pip-live') as HTMLElement
+    expect(chip().textContent).toContain(en['next.pip.title'])
+    expect(chip().classList.contains('nx-pip-rec')).toBe(false)
+
+    setIsRecording(true)
+    await waitFor(() => expect(chip().classList.contains('nx-pip-rec')).toBe(true))
+    expect(chip().textContent).toContain(en['recording.badge.rec'])
+    expect(chip().textContent).toContain('01:23')
+
+    // No new control: the square still stops only the web stream.
+    expect(document.querySelectorAll('.nx-pip .nx-pip-btn')).toHaveLength(3)
+    fireEvent.click(document.querySelector('.nx-pip-btn-stop') as HTMLElement)
+    expect(stopWebStream).toHaveBeenCalledTimes(1)
+    expect(stopRecording).not.toHaveBeenCalled()
   })
 
   it('the tap layer expands back to the live view', async () => {

@@ -159,6 +159,24 @@ it, a start still on its way takes it as the deadline its confirmation arms
 to (`pendingStopAtMs`), and a deadline already passed stops the recording
 through the same policy path as a natural end — it reads as an auto-stop
 everywhere, so the continuous loop does not mistake it for a user's stop.
+`start` answers with a `RecordingStart` verdict rather than Unit (issue
+#31): `Accepted` (launched, or armed for its scheduled time),
+`AlreadyActive` (a recording is live, or another start or a fired schedule
+is already on its way), `StillFinalizing` (a live recording or an unconfirmed
+start has had `stop` requested, or its drain is reported), or `StartDenied`
+(the system refused the service launch — nothing is on its way). Verdict,
+bookkeeping, and launch are one lock turn, and a refused start cancels
+nothing: a start over a live recording used to cancel that recording's own
+auto-stop and repeat (a bounded take turned unbounded) while the Web API
+answered `success:true` for a start the service then dropped. `startInFlight`
+and `stopRequested` both retire only at `onServiceStopped()` (and `stop()`
+marks `stopRequested` for a start still on its way too, refusing `start`
+with `StillFinalizing` and `extendTo` with `false` until the service drains
+or stops); a scheduled fire or repeat launch the system refuses returns the
+controller to Idle (for a schedule) and writes `lastFailure` instead of sitting
+silent. `lastFailure: StateFlow<RecordingFailure?>` records post-accept
+failures (`onServiceFailed` from the service, or refused schedule/repeat
+launches) with monotonic `atMs` timestamps and is never cleared.
 
 ### ClipRecorder
 **`capture/ClipRecorder.kt`** — the slice of the Recording Controller that
@@ -167,13 +185,60 @@ of a running clip's end to a moving deadline. `RecordingController` is the
 one implementation; the Detection Coordinator is typed against this so its
 motion-session tests drive a fake instead of a service, and so nothing in
 the session choreography can reach a stop, a schedule, or a repeat — a
-session only ever starts a clip and moves its end.
+session only ever starts a clip and moves its end. `start` returns the
+controller's `RecordingStart` verdict, and the coordinator opens a clip
+session only for `Accepted`: a refused start (another recording is live,
+the previous one is draining) claims no clip, no "recording" action in the
+event log, and no extension on a later episode.
 
 ### Recording Service
 **`capture/RecordingService.kt`** — the foreground service holding the live
 recording. Stateless to consumers: every transition is reported to the
 Recording Controller. Camera binding goes through CameraService's
-`bindRecording()` seam — it never touches the provider or the use-case getters.
+`bindRecording()` seam — it never touches the provider or the use-case
+getters. It resolves its collaborators through Recording Host. It keeps a
+ledger (`holds`) of what the current recording took — the mic, the
+keep-alive, the exclusive session, the recording bind — and the one
+teardown ladder (a normal finish, a failed start, a destroy mid-recording or
+mid-drain) gives back exactly what is on it, each release best-effort, so a
+re-run is a no-op. Issue #30: a start whose foreground promotion Android
+refused ran the whole ladder anyway, before it had touched the camera at all —
+it dropped the live stream's keep-alive, ended a session it never began, and
+rebound the stream's camera, so the camera closed the moment a background
+start was refused. The bind goes on the ledger *before* `bindRecording()`
+because the seam's own ladder unbinds the standard session before each
+attempt: a refused bind owes the `unbindRecording()` rebind. `onDestroy` sets a
+`retired` flag first and runs the same hold-release + temp-cleanup + single
+`onServiceStopped()` ladder for both `Phase.Recording` (stopping the recorder
+first) and `Phase.Finalizing` (leaving the camera holds no longer leaked);
+the CameraX `Finalize` handler delegates to `onFinalized`, which returns
+early without touching holds, files, or the controller once `retired`. Late
+failures are reported through `onServiceFailed` at three sites:
+`cleanupFailedStart(cause)` (`start_failed`), errored Finalize
+(`recording_error`), and the busy `startRecording` return (`start_dropped`).
+
+### Recording Failure
+**`capture/model/RecordingFailure.kt`** — pure value types and CameraX error
+mapping for post-accept recording failures: `RecordingFailureReason`
+(`start_failed`, `recording_error`, `start_dropped`), `RecordingFailure(reason,
+detail, atMs)`, and `RecordingFailurePolicy` (mapping CameraX
+`VideoRecordEvent.Finalize` error codes to wire names alongside detail tokens
+`foreground_start_refused`, `camera_bind_refused`, and `launch_refused`).
+Pure JVM with no Android/CameraX dependencies; `RecordingFailurePolicyTest`
+pins the integer error codes against CameraX.
+
+### Recording Host
+**`capture/RecordingHost.kt`** — the application as the Recording Service
+sees it: the six app-scoped collaborators one recording reads
+(CameraService, StreamingManager, SettingsDataStore, the media key
+provider, CaptureHistoryStore, RecordingController), and nothing wider.
+The service casts its application context to this — never the full AppGraph
+— the same narrowing the runtime service gets from its relay seam, so what
+a start depends on is spelled in one interface and a Robolectric
+application can implement it. MainApplication satisfies it with the graph
+`val`s it already has; `RecordingServiceTest`'s harness application is the
+test twin, with the camera seam keeping the real ref-count arithmetic so
+"what is still held" reads off the numbers issue #30 corrupted.
 
 ### Capture Media Resolver
 **`capture/CaptureMediaResolver.kt`** — the one scheme ladder behind a
@@ -235,7 +300,10 @@ controller's `RecordingState` flow, treats any live recording as the loop
 toggle goes off, and repairs the chain when an Idle outlives the grace
 window — respecting the suppression cooldown before re-arming, with the
 re-arm verdicts re-read at fire time so a toggle flip or user start landing
-during the wait wins.
+during the wait wins. The `ours` flag follows the controller's start
+verdict: it is written only when `start` answered `RecordingStart.Accepted`,
+so a refused arm — a user's recording went live first — never makes that
+recording the loop's to stop.
 
 ### Detection Coordinator
 **`capture/DetectionCoordinator.kt`** — the single owner of the
@@ -1129,7 +1197,16 @@ pair backed by the app's `AutomationTestController`; the automation state
 document publishes `testArmedRuleId` so a reload re-learns the armed rule),
 `LensWebHandler`,
 `IntervalCaptureWebHandler`, `RecordingWebHandler` (observes the Recording
-Controller), `GalleryWebHandler` (media resolution/thumbnails),
+Controller; `GET /api/recording/status` reports `isRecording`/`isScheduled`
+plus `lastFailure` as `RecordingFailureDto` across all three state branches;
+POST `/api/recording/start` maps the controller's `RecordingStart` verdict
+onto `RecordingStartResponse` — accepted starts stay the byte-identical
+`{"success":true}`, a refusal is `success:false` with a typed `reason`
+(`recording_active` / `recording_finalizing` / `start_denied`) and an English
+`hint`, the additive-extension convention the restart and reset-camera
+refusals use; the spellings are pinned on the wire by the handler test's
+exact-JSON assertions, `DtoContractFixtureTest`, `OpenApiSpecParityTest`, and
+`web/src/contract.test.ts`), `GalleryWebHandler` (media resolution/thumbnails),
 `DeterrenceWebHandler` (the siren route), `DetectionEventsWebHandler` (the
 event log's list/clear plus the per-event JSON the SSE stream reuses),
 `DetectionTestWebHandler` (POST `/api/detection/test` — one synthetic
@@ -1284,7 +1361,68 @@ never-clear-last-day toggle (pinned by test against the Kotlin policy), and
 diagnostics/system cards share. The newer dashboard cards — AuditCard (the
 audit trail), SystemPanel (the /api/system triage view), and ConfigBackupCard
 (the settings export/import pair) — are one-card clients of the same client
-API surface.
+API surface. Typed refusals and late failures (issue #31 + follow-up): `runResultAction`
+takes an optional `describeRefusal`, so an answer that says why it failed is
+worded by the caller — `web/src/lib/recordingStartRefusal.ts` maps the
+device's `reason` to a localized `recording.startDenied.*` key (the device
+hint for a reason the dashboard does not know yet, a generic sentence when
+neither rides the refusal), and the recording-start describer re-reads the
+status so the verb follows the device instead of the optimistic start a
+refusal never earned. Recording and interval start/stop actions no longer
+write live flags optimistically: instead they set `recordingPending` /
+`intervalPending` (`'start' | 'stop' | null`), poll status every 500 ms (with
+a 15 s timeout), and settle through `web/src/lib/recordingSettle.ts` when the
+device confirms the target state or surfaces a newer `lastFailure` (mapped by
+`web/src/lib/recordingFailure.ts`, with `foreground_start_refused` reusing
+`recording.startDenied.blocked`). The first status read seeds
+`seenRecordingFailureAtMs` so pre-existing failures do not toast on load, and
+each new failure toasts once per `atMs`. Every non-empty `setError` also
+publishes a fresh `errorReport` object beside the text: classic shows `error`
+until the next action clears it, while the console's toast (`NextShell`) keys
+on the report — the same failure twice is two toasts, so a start the device
+refuses again after the hint said "try again" is never silent.
+
+### Recording Start Refusal
+**`web/src/lib/recordingStartRefusal.ts`** — pure vitest-pinned display
+mapping for synchronous `POST /api/recording/start` refusals (issue #31):
+`recordingStartRefusalDisplay` maps `recording_active`, `recording_finalizing`,
+and `start_denied` to localized `recording.startDenied.*` keys, falling back
+to the device's `hint` for unknown reasons and `recording.startDenied.generic`
+when neither rides the refusal.
+
+### Recording Settle
+**`web/src/lib/recordingSettle.ts`** — pure vitest-pinned status-settlement
+and pending-verb decisions behind `useAppState` and the recording/interval
+cards and panels. `settleRecordingStatus` and `settleIntervalStatus` decide
+whether an incoming status read confirms a pending `'start'`/`'stop'` action,
+raises a newly seen `lastFailure` (`atMs > seenFailureAtMs`, seeded on the
+first read), or is held (`applyFlags: false`) while the device is still
+transitioning; `pendingVerbState` resolves button polarity, disabled state,
+and localized label keys uniformly across every verb surface.
+
+### Recording Failure Display
+**`web/src/lib/recordingFailure.ts`** — pure vitest-pinned display mapping for
+late recording failures arriving on `GET /api/recording/status` (`lastFailure`):
+`recordingFailureDisplay` maps `start_failed` / `recording_error` /
+`start_dropped` (with `foreground_start_refused` reusing
+`recording.startDenied.blocked`) to localized `recording.failed.*` i18n keys.
+
+### Console Setting Rows
+**`web/src/components/next/ui/SettingItem.tsx`** — the console kit's one
+row of a configurable section, with the `InspectorSectionContext` a panel
+reads beside it (in the inspector a placement can hide a row by id; in a
+rack there is no provider and every row shows). Both paths go through a
+`<Show>`: a bare `return props.children` reads as the cheap equivalent
+outside the inspector, but Solid runs every component body untracked
+(`createComponent`), so a conditional written directly under a
+SettingItem evaluated its children once with no subscriber and froze on
+its mount-time branch while the components nested deeper inside kept
+reacting — issue #32: the capture rack's recording verb never flipped to
+Stop (reported against Vanadium; not browser-specific). The rule for
+anything rendered directly under a row: read reactive props in JSX or a
+scope, never in the body. `RecordingPanel.test.tsx` and
+`IntervalCapturePanel.test.tsx` pin the verbs by flipping the state after
+mount.
 
 ### Web Id Mint
 **`web/src/lib/ids.ts`** — the one client-side id mint (`newId()`): the
@@ -2012,7 +2150,12 @@ recording entry point on the camera module. One shared ladder
 they fall back identically on constraint-limited devices; callers never pull
 use-case getters or call the provider directly. Callers bracket a recording
 with `acquireKeepAlive()` / `beginExclusiveSession()` and restore with
-`unbindRecording()`.
+`unbindRecording()`. The ladder unbinds the standard session before each
+attempt, so a refused `bindRecording()` leaves that session down too — the
+caller owes the `unbindRecording()` rebind after a failed bind as much as
+after a finished recording (Recording Service keeps it on its ledger), and
+the rebind is skipped while an exclusive session is active, so the session
+ends before the binding is restored.
 
 ### Camera Control Plan
 **`camera/model/CameraControlPlan.kt`** — the CaptureRequest *decisions*
@@ -4259,6 +4402,8 @@ contracts.
 | Machine | Owner (type) | File | States | Invariant / notes |
 | --- | --- | --- | --- | --- |
 | `RecordingState` | `RecordingController.state`; RecordingService reports via `onService*` | `capture/RecordingController.kt` | Idle / Scheduled(startAtMs, config) / Recording(startedAtMs, config, finalizing) | the only public truth about recording (see Recording Controller); no optimistic copies anywhere |
+| Recording start verdict | `RecordingController.start` — verdict, bookkeeping, and launch in one lock turn | `capture/RecordingController.kt` | `RecordingStart`: Accepted / AlreadyActive / StillFinalizing / StartDenied | reads the state and two lock-confined marks: `startInFlight` (a start on its way to the service → AlreadyActive) and `stopRequested` (set by `stop()` over a live Recording OR an unconfirmed `startInFlight` → StillFinalizing, and `extendTo` returns false, until `onServiceStopped()` retires both); a refused start cancels nothing; StartDenied leaves nothing in flight, and a scheduled fire or repeat launch whose launch is refused returns to Idle (for schedule) and records `lastFailure` (issue #31 + follow-up) |
+| `RecordingController.lastFailure` | `RecordingController` (`onServiceFailed` + refused schedule/repeat launch) | `capture/RecordingController.kt` | `null` / `RecordingFailure(reason, detail, atMs)` | monotonically increasing `atMs`, never cleared across later recordings; clients detect new failures by comparing `atMs` |
 | `TimelapseState` | `CaptureViewModel` (only writer) | `capture/model/TimelapseState.kt` | Idle / Running / Done(TimelapseComposer.Result) | Running is re-asserted per run, so a previous run's Done never leaks |
 | `IntervalCaptureState` | `CaptureViewModel` (only writer) | `capture/model/IntervalCaptureState.kt` | Unknown / Running(snapshot) / Stopped | Unknown = the WorkManager snapshot not yet observed; the Start button renders disabled-with-progress until observed |
 | `DetectionModelStore.State` | `DetectionModelStore` (`requestDownload`, idempotent) | `capture/ml/DetectionModelStore.kt` | NotDownloaded / Downloading(progress) / Ready(file) / Failed(reason) | a Ready that fails its size-then-digest re-check is demoted, never wedged |
@@ -4266,9 +4411,10 @@ contracts.
 | Continuous-loop rearm discipline | `ContinuousRecordingController.decideIdle`/`tryArm` | `capture/ContinuousRecordingController.kt` | a live suppression always keeps exactly one wake-up scheduled | a second chain break inside a suppression window retargets the pending job (`scheduleRearm` cancels+replaces) — the old `rearmJob == null ? ScheduleRearm : Noop` left the stale job aimed at the old deadline; its fire failed `canArm` and the loop sat Idle with no flow emission ever coming, silently dead |
 | Photo capture completion invariant | `PhotoCaptureManager.takePictureCallback` wrappers | `capture/PhotoCaptureManager.kt` | — | history is best-effort; the use-case release and the caller's completion signal are unconditional — a history throw used to leak the photo use-case slot and hold AutomationReceiver's goAsync window until the OS timeout |
 | Photo session rebuild invariant | `PhotoCaptureSessionPolicy` (consulted by `CameraService.acquirePhotoCapture` / `releasePhotoCapture`) | `camera/model/PhotoCaptureSessionPolicy.kt` | — | a photo rebuilds the camera session only while no photo, stream or recording holds it — the first acquire of a keep-alive span and the release that ends it; a photo joining a held, live session rides it (CameraX queues overlapping captures itself) — every photo rebuilding twice is how a background auto-photo used to fail the user's in-flight shutter press |
-| RecordingService destroy rescue | `onDestroy` | `capture/RecordingService.kt` | — | a destroy during Recording runs the same rescue as the Finalizing path (session ladder + `onServiceStopped` + temp delete) — the controller and the camera session cannot outlive the service |
-| `LoopState` | `ContinuousRecordingController` (lock-confined, the only writer) | `capture/ContinuousRecordingController.kt` | Dormant / Maintaining(ours, graceIdleSinceMs) / Suppressing(untilMs) | the armed/armedByUs/suppressedUntilMs/idleSinceMs cluster as one machine; the `ours` update formula keeps its deliberate `\|\|` (a foreign takeover over an ours-chain still reads ours — the disable-time teardown then stops the foreign recording — and a config-equal recording adopts the loop's own late repeat re-start); entering Maintaining drops a suppression stamp, provably decision-identical (post-wave-6 a pending rearm always targets the current stamp, so the only armed-side stamp read — tryArm's rider — sees ≤0 remaining); `rearmJob`/`graceJob` stay beside it (`rearmJob` deliberately outlives Suppressing: its fire over a live user recording is the quiet no-op that keeps exactly one wake-up) |
+| RecordingService destroy rescue | `onDestroy` | `capture/RecordingService.kt` | — | sets `retired = true` first, then `Phase.Recording` and `Phase.Finalizing` share one teardown ladder (stop recorder only when not already stopping, delete temp, `releaseHolds()`, report `onServiceStopped` once); any late `onFinalized` while `retired` logs and returns without touching holds, files, or controller (clip history still unwritten, as today) |
+| `LoopState` | `ContinuousRecordingController` (lock-confined, the only writer) | `capture/ContinuousRecordingController.kt` | Dormant / Maintaining(ours, graceIdleSinceMs) / Suppressing(untilMs) | the armed/armedByUs/suppressedUntilMs/idleSinceMs cluster as one machine; the `ours` update formula keeps its deliberate `\|\|` (a foreign takeover over an ours-chain still reads ours — the disable-time teardown then stops the foreign recording — and a config-equal recording adopts the loop's own late repeat re-start); entering Maintaining drops a suppression stamp, provably decision-identical (post-wave-6 a pending rearm always targets the current stamp, so the only armed-side stamp read — tryArm's rider — sees ≤0 remaining); `rearmJob`/`graceJob` stay beside it (`rearmJob` deliberately outlives Suppressing: its fire over a live user recording is the quiet no-op that keeps exactly one wake-up); `ours` is claimed only on an accepted start — the start commit and `tryArm` write it after `start` answered `RecordingStart.Accepted`, so a refused arm never makes a user's recording the loop's to stop |
 | RecordingService `Phase` | `RecordingService` (private, main-thread-written) | `capture/RecordingService.kt` | Idle / Recording / Finalizing | the boolean cluster's shadow of `RecordingController.state` (the service never holds Scheduled); (Recording ∧ Finalizing) is unreachable by construction, so the onDestroy rescue and the stopRecording guard are exhaustive `when`s with exactly the old predicates — stop during Finalizing still re-reports `onServiceStopped` (the idempotent no-op that keeps a stale stop from wedging the controller); `pendingTempFile` stays a plain field (its IO-coroutine writes are deliberate, not machine state) |
+| Recording hold ledger | `RecordingService.holds` (private `EnumSet`, main-thread-written) | `capture/RecordingService.kt` | a subset of RECORDING_AUDIO / KEEP_ALIVE / EXCLUSIVE_SESSION / RECORDING_BIND | what this recording took and has not given back: each hold is recorded as it is taken (the bind BEFORE `bindRecording()`, because a refused bind leaves the standard session unbound), and `releaseHolds()` — the one ladder a finish, a failed start, and a destroy mid-recording or mid-drain share — gives back exactly the ledger, each step best-effort, so a re-run is a no-op; Idle means an empty ledger. Issue #30: the unconditional ladder dropped the live stream's keep-alive, ended a session it never began, and rebound the stream's camera on a start that never touched the camera |
 | `MotionEpisodeTracker` | `MotionGridPipeline` (single-threaded by contract: the detector's frame thread, or the replay harness) | `capture/motion/MotionEpisodeTracker.kt` | inactive / active (`active`) | opened by 2 hits in the last 3 samples, closed by 3 quiet samples in a row; `reset()` clears the hit history too, so a re-seed — a new frame shape, `reset()`, or the detector's way in from disabled — never opens on stale hits. A START edge is the only moment motion is reported to the coordinator (see Motion Detection), which folds the episodes of one visit into a session — the former detector fired on every frame whose tile delta breached the threshold outside the cooldown, so a continuous mover re-fired once per cooldown window |
 | `MotionGateTracker` | `MotionGateTracker` (single-threaded by contract: every transition under the Detection Coordinator's `mlLock`) | `capture/model/MotionGateTracker.kt` | idle / a look (booked or in flight, 0–1 strikes), optionally with a re-check armed beside it | two misses in a row suppress and arm a re-check, and every suppressed re-check arms the next; a look with no verdict passes unlabelled; a newly admitted episode takes a booked or in-flight look over; `onCheck` lends an open motion session that same look, or none when one is already under way; every step carries its look's token, so a stale frame result or timer does nothing (see Motion Gate Tracker) |
 | `MotionSessionTracker` | `MotionSessionTracker` (single-threaded by contract: every transition under the Detection Coordinator's `sessionLock`) | `capture/model/MotionSessionTracker.kt` | closed / open, with or without its deadline's look under way; one clip at a time (none, starting, live), outliving the session that started it | opens on the first motion that becomes an event and alerts once; a trusted arrival (gate off, or a pass) restarts the quiet time, an unverified one moves the clip only; at the deadline unverified motion gets one look — a pass starts a new quiet time, a miss closes — and the deadline is handed over once; a suppression closes; `closeNow` is the forced close, clip with it; a segment that ended on time rolls over while motion is still being seen; every timer carries a generation (see Motion Session Tracker) |
@@ -4360,7 +4506,7 @@ contracts.
 | AuthCard config mirror | `AuthCard` (`adminDirty`/`viewerDirty`) | `web/src/components/AuthCard.tsx` | Synced-with-server / Locally-dirty, per group | the 10 s poll overwrites a group only while synced — Save clears the bit and re-bases from server truth; the password fields are write-only drafts the poll never touches |
 | Gallery fetch generation | `Gallery.tsx` `fetchGallery` (generation counter) | `web/src/Gallery.tsx` | one fetch owner at a time | a superseded fetch drops its result — the filter/query/page trigger effects cannot race the grid into showing the abandoned request's items (RecordingTimeline's day-guard, generalized) |
 | Rule-editor dirty | `AutomationRuleEditor` derived memo | `web/src/components/AutomationRuleEditor.tsx` | clean / dirty = structural compare against the rule the editor opened with | dirty is derived, never tracked — a new mutator needs no bookkeeping; the memo reads `specsVersion` because the param records mutate in place |
-| Recording/interval status generations | `useAppState` per-lane counters (the Gallery fetch-generation shape) | `web/src/hooks/useAppState.ts` | one poll owner at a time, per lane | the four optimistic action handlers invalidate in-flight polls — a stale response used to resurrect a stopped recording's REC overlay (or kill a just-started one) for up to one poll interval |
+| Recording/interval status generations & pending settlement | `useAppState` per-lane counters + `recordingPending` / `intervalPending` (`lib/recordingSettle.ts`) | `web/src/hooks/useAppState.ts` | idle-settled / pending `'start'` / pending `'stop'` | accepted starts/stops set pending instead of writing flags optimistically, poll every 500 ms with a 15 s timeout, hold non-confirming reads, and settle on device confirmation or a newer `lastFailure.atMs` (first read seeds `seenRecordingFailureAtMs`); generation counters still discard stale in-flight GETs |
 | `sseLaneHealthy` | `web/src/hooks/sseHealth.ts` (pure); `sseHealthChecker` publishes it | `web/src/hooks/sseHealth.ts` | Fresh / alive-grace / Dead | open AND alive < 5 s AND events < SSE_STALE_MS — a closed socket is dead immediately (the old inline checker could overwrite onerror's false with its grace-window true for up to 5 s); its real cadence is two-sided (a closed poll-ladder gate leaves the counter saturated): ~1 s while healthy (consulted every tick), ~3 s while dead (the lane fires and resets) — the wave-6 note claimed ~3 s flat; the onopen/onerror writes make visible transitions instant and the checker is the half-open-socket backstop, so it was deliberately NOT made the only `sseConnected` writer (see Deliberately implicit) |
 | MJPEG retry ladder | `StreamPreview.previewRetryTimer` + `previewErrorCount` | `web/src/components/StreamPreview.tsx` | at most one pending retry timer; error budget resets on load | unmount cancels the timer and a successful load clears the budget — five lifetime transient errors used to permanently demote MJPEG to the ~10 s-latency HLS rung (or pin the 8 s backoff forever without HLS) |
 | PTT unmount teardown | `StreamPreview` onCleanup (hold generation + `stopPttCleanup`) | `web/src/components/StreamPreview.tsx` | — | an unmount mid-hold (session demoted or logged out) tears the mic/context/WS down — the hold used to leave a hot mic and an open socket behind the login screen |
@@ -4368,6 +4514,7 @@ contracts.
 | `PttPhase` | `StreamPreview` (`pttPhase` signal; `talking` is the derived `pttBusy` memo — every reader site untouched) | `web/src/lib/pttPhase.ts` | idle / arming / holding / draining (+ `teardown` → idle from anywhere) | the hold lifecycle as a closed transition table; Ws/Fallback were refuted as phases — `sendPcm` re-decides the transport per chunk from `readyState` and `onclose` flips it mid-hold, so transport stays the per-chunk verdict it always was; busy = {arming, holding, draining} is exactly the old boolean latch's true-set including the drain (the idle write stays after `await stopPttCleanup`); `pttHold` stays beside the phase as the async-liveness guard; the audioUp write is hold-guarded so a stale continuation cannot stomp a newer hold |
 | `SessionPhase` | `useAppState` (derived memo over the untouched auth signals) | `web/src/lib/sessionPhase.ts` | booting / open / locked / signedIn | Demoted was refuted as a resting variant — its resting field state is field-identical to an auth-on-no-session load and no consumer distinguishes them; demotion is the transition (`signOut({ demoted: true })`); one `signOut` reset merges the two hand-maintained ladders (both were six resets; the flagged list's "handleLogout four" was stale) with `demoted` additionally arming authRequired; `checkAuth`'s fail-open catch is documented, not changed; App's render gates still read the raw signals |
 | `RecordingPhaseKind` | `useAppState` (derived memo over `isRecording`/`isScheduled`) | `web/src/lib/recordingPhase.ts` | idle / scheduled / recording | recording wins (the same priority the stop-button label encodes); payloads stay in their own signals (`recordingElapsed`, `scheduledStartTimeMs`) and the three generation-guarded write sites are untouched — a signal-of-object refactor was evaluated and rejected: it would rewrite the wave-6 guards for zero render win and silently "fix" the stop branch's deliberate stale-elapsed quirk |
+| `errorReport` | `useAppState` (every non-empty `setError` publishes a new `{ message }`) | `web/src/hooks/useAppState.ts` | null / { message } | the banner text `error` is unchanged (classic shows it until the next action clears it); the console's toast keys on the report object, so the same failure twice is two toasts — a retried start the device refuses again after the hint said "try again" is never silent (issue #31) |
 | `PreviewRetryPolicy` | `StreamPreview`'s MJPEG `onError` (pure module; the `<img>` and the timer stay at the call site) | `web/src/hooks/previewRetryPolicy.ts` | budget `MAX_PREVIEW_ERRORS = 5`; backoff `previewRetryDelayMs` = 2 s·count capped at 8 s; demote `shouldDemoteToHls(count, hls)` | the ladder's constants byte-identical (`NO_HLS_RETRY_MS = 15_000` fixed arm vs the ~10 s HLS latency); the verdict replaces the old `nextPlayerMode('mjpeg', …) !== 'mjpeg'` probe — verdict-identical given playerLadder's ladder; the reset-at-exhaustion and the `playerMode() === 'mjpeg'` guard stay at the call site |
 | `TileRung` / `tileBadgeKind` | `CameraTile` (derived memos; the five primitives stay the written truth) | `web/src/lib/tileRung.ts` | auth-frame / live / snapshot; badge live / online / offline / loading | derived, never stored — the fetch/toggle/demotion writers keep writing the primitives under the wave-6 revoke/stale discipline, and the rung only reads them (revocation invalidates the browser resource, not the string); the persisted-vs-local `mode` divergence is deliberate (a silent MJPEG demotion lasts the session only and must not destroy the persisted preference; credential tiles are snapshot-locked); a loading tile still carries the offline badge styling — the stylesheet has no `-loading` rule, and the class map keeps that byte-identical |
 | Fullscreen mode | `useFullscreen` (`active`/`mode` signals; `cssOverlay` derived) | `web/src/hooks/useFullscreen.ts` | inactive / native / css-overlay | native `requestFullscreen` on the shared container; a rejected request sticks `nativeRejected` and falls back to the CSS fixed-overlay (iOS Safari); the active bit lifts to App's `overlayActive()` so higher overlays defer Escape; unmount releases the wake lock and exits native fullscreen |

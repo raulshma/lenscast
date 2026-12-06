@@ -5,6 +5,7 @@ import { createSignal } from 'solid-js'
 import settingsFixture from '../../../../../contract/settings.json'
 import statusFixture from '../../../../../contract/status.json'
 import type { NextState } from '../../NextState'
+import type { PendingAction } from '../../../../lib/recordingSettle'
 import type {
   AllSettings,
   CameraSettings,
@@ -115,6 +116,8 @@ function mountPanel(itemIds: readonly string[], options: MountOptions = {}) {
   const [scheduled, setScheduled] = createSignal(options.scheduled ?? false)
   const [intervalRunning, setIntervalRunning] = createSignal(options.intervalRunning ?? false)
   const [intervalCompleted, setIntervalCompleted] = createSignal(options.intervalCompleted ?? 0)
+  const [recordingPending, setRecordingPending] = createSignal<PendingAction | null>(null)
+  const [intervalPending, setIntervalPending] = createSignal<PendingAction | null>(null)
   const [captureMsg] = createSignal(options.captureMsg ?? '')
 
   const spies = {
@@ -150,8 +153,10 @@ function mountPanel(itemIds: readonly string[], options: MountOptions = {}) {
     intervalConfig,
     isRecording: recording,
     isScheduled: scheduled,
+    recordingPending,
     intervalRunning,
     intervalCompleted,
+    intervalPending,
     captureMsg,
     ...spies,
   } as unknown as NextState
@@ -179,8 +184,10 @@ function mountPanel(itemIds: readonly string[], options: MountOptions = {}) {
     setViewer,
     setRecording,
     setScheduled,
+    setRecordingPending,
     setIntervalRunning,
     setIntervalCompleted,
+    setIntervalPending,
   }
 }
 
@@ -507,6 +514,30 @@ describe('CustomSectionPanel recording, interval, and snapshot actions', () => {
     expect(panel.row('interval.start-stop').textContent).toContain(en['interval.running'].replace('{count}', '4'))
     fireEvent.click(panel.inRow('interval.start-stop').getByRole('button', { name: en['interval.stop'] }))
     expect(panel.handleStopIntervalCapture).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows disabled Starting… / Stopping… verbs while pending', () => {
+    const panel = mountPanel(['recording.start-stop', 'interval.start-stop'])
+
+    panel.setRecordingPending('start')
+    const recStarting = panel.inRow('recording.start-stop').getByRole('button', { name: en['recording.starting'] }) as HTMLButtonElement
+    expect(recStarting.disabled).toBe(true)
+    fireEvent.click(recStarting)
+    expect(panel.handleStartRecording).not.toHaveBeenCalled()
+
+    panel.setRecordingPending('stop')
+    const recStopping = panel.inRow('recording.start-stop').getByRole('button', { name: en['recording.stopping'] }) as HTMLButtonElement
+    expect(recStopping.disabled).toBe(true)
+
+    panel.setIntervalPending('start')
+    const intStarting = panel.inRow('interval.start-stop').getByRole('button', { name: en['interval.starting'] }) as HTMLButtonElement
+    expect(intStarting.disabled).toBe(true)
+    fireEvent.click(intStarting)
+    expect(panel.handleStartIntervalCapture).not.toHaveBeenCalled()
+
+    panel.setIntervalPending('stop')
+    const intStopping = panel.inRow('interval.start-stop').getByRole('button', { name: en['interval.stopping'] }) as HTMLButtonElement
+    expect(intStopping.disabled).toBe(true)
   })
 
   it('captures through NextState and displays the shared capture message with a real accessible action', () => {

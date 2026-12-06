@@ -1,5 +1,6 @@
 import { Show } from 'solid-js'
 import type { AllSettings, CameraSettings, DeviceStatus, IntervalCaptureConfig, RecordingConfig, NightVisionMode } from '../types'
+import type { PendingAction } from '../lib/recordingSettle'
 import { API_DEFAULTS } from '../api/defaults'
 import { t } from '../lib/i18n'
 import LensSelector from './LensSelector'
@@ -32,6 +33,7 @@ interface Props {
   setIntervalConfig: (v: IntervalCaptureConfig) => void
   intervalRunning: () => boolean
   intervalCompleted: () => number
+  intervalPending?: () => PendingAction | null
   handleStartIntervalCapture: () => void
   handleStopIntervalCapture: () => void
   // Recording
@@ -40,6 +42,7 @@ interface Props {
   isRecording: () => boolean
   isScheduled: () => boolean
   scheduledStartTimeMs: () => number | null
+  recordingPending?: () => PendingAction | null
   recordingTimer: { formatElapsed: () => string }
   handleStartRecording: () => void
   handleStopRecording: () => void
@@ -122,6 +125,7 @@ export default function SettingsPanel(props: Props) {
           setIntervalConfig={props.setIntervalConfig}
           intervalRunning={props.intervalRunning}
           intervalCompleted={props.intervalCompleted}
+          intervalPending={props.intervalPending}
           handleStartIntervalCapture={props.handleStartIntervalCapture}
           handleStopIntervalCapture={props.handleStopIntervalCapture}
         />
@@ -131,6 +135,7 @@ export default function SettingsPanel(props: Props) {
           isRecording={props.isRecording}
           isScheduled={props.isScheduled}
           scheduledStartTimeMs={props.scheduledStartTimeMs}
+          recordingPending={props.recordingPending}
           recordingTimer={props.recordingTimer}
           handleStartRecording={props.handleStartRecording}
           handleStopRecording={props.handleStopRecording}

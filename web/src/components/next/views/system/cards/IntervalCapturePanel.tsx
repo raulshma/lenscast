@@ -1,5 +1,6 @@
 import { Show } from 'solid-js'
 import type { FlashMode, IntervalCaptureConfig } from '../../../../../types'
+import { pendingVerbState, type PendingAction } from '../../../../../lib/recordingSettle'
 import { FLASH_MODE_LABELS } from '../../../../../types'
 import { t } from '../../../../../lib/i18n'
 import { Panel, SliderField, FieldRow, Select, Button, Led, type SelectOption } from '../../../ui'
@@ -17,6 +18,7 @@ interface Props {
   setIntervalConfig: (v: IntervalCaptureConfig) => void
   intervalRunning: () => boolean
   intervalCompleted: () => number
+  intervalPending?: () => PendingAction | null
   handleStartIntervalCapture: () => void
   handleStopIntervalCapture: () => void
 }
@@ -34,6 +36,18 @@ export default function IntervalCapturePanel(props: Props) {
     if (!readOnly()) props.setIntervalConfig(value)
   }
   const cfg = () => props.intervalConfig()
+  const verb = () => pendingVerbState(
+    props.intervalPending?.() ?? null,
+    props.intervalRunning(),
+    {
+      start: 'interval.start',
+      starting: 'interval.starting',
+      stop: 'interval.stop',
+      stopping: 'interval.stopping',
+    },
+  )
+  const isPending = () => verb().isPending
+  const verbLabel = () => t(verb().labelKey)
 
   const flashOptions = (): SelectOption[] =>
     Object.keys(FLASH_MODE_LABELS).map((k) => ({ value: k, label: t(FLASH_KEYS[k as FlashMode]) }))
@@ -62,7 +76,7 @@ export default function IntervalCapturePanel(props: Props) {
         min={1}
         max={3600}
         value={cfg().intervalSeconds}
-        disabled={props.intervalRunning() || readOnly()}
+        disabled={props.intervalRunning() || isPending() || readOnly()}
         onChange={(v) => setConfig({ ...cfg(), intervalSeconds: v })}
       />
 
@@ -73,7 +87,7 @@ export default function IntervalCapturePanel(props: Props) {
         min={1}
         max={1000}
         value={cfg().totalCaptures}
-        disabled={props.intervalRunning() || readOnly()}
+        disabled={props.intervalRunning() || isPending() || readOnly()}
         onChange={(v) => setConfig({ ...cfg(), totalCaptures: v })}
       />
 
@@ -82,7 +96,7 @@ export default function IntervalCapturePanel(props: Props) {
         <Select
           value={cfg().flashMode}
           options={flashOptions()}
-          disabled={props.intervalRunning() || readOnly()}
+          disabled={props.intervalRunning() || isPending() || readOnly()}
           onChange={(v) => setConfig({ ...cfg(), flashMode: v as FlashMode })}
           ariaLabel={t('interval.flash')}
         />
@@ -93,27 +107,19 @@ export default function IntervalCapturePanel(props: Props) {
       <SettingItem id="interval.start-stop">
       {/* Start/Stop — a quiet outline start: this rack pairs the verb with
           the recording panel's, and two amber primaries would shout. */}
-      {props.intervalRunning() ? (
-        <Button
-          variant="danger"
-          size="sm"
-          disabled={readOnly()}
-          onClick={() => { if (!readOnly()) props.handleStopIntervalCapture() }}
-          ariaLabel={t('interval.stop')}
-        >
-          {t('interval.stop')}
-        </Button>
-      ) : (
-        <Button
-          variant="secondary"
-          size="sm"
-          disabled={readOnly()}
-          onClick={() => { if (!readOnly()) props.handleStartIntervalCapture() }}
-          ariaLabel={t('interval.start')}
-        >
-          {t('interval.start')}
-        </Button>
-      )}
+      <Button
+        variant={verb().isStop ? 'danger' : 'secondary'}
+        size="sm"
+        disabled={readOnly() || isPending()}
+        onClick={() => {
+          if (readOnly() || isPending()) return
+          if (props.intervalRunning()) props.handleStopIntervalCapture()
+          else props.handleStartIntervalCapture()
+        }}
+        ariaLabel={verbLabel()}
+      >
+        {verbLabel()}
+      </Button>
       </SettingItem>
     </Panel>
   )

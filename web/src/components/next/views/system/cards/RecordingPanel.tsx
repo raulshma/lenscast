@@ -1,5 +1,6 @@
 import { Show, createSignal } from 'solid-js'
 import type { RecordingConfig, RecordingQuality } from '../../../../../types'
+import { pendingVerbState, type PendingAction } from '../../../../../lib/recordingSettle'
 import { RECORDING_QUALITY_LABELS } from '../../../../../types'
 import { formatTime, t } from '../../../../../lib/i18n'
 import { Panel, ToggleField, SliderField, FieldRow, Field, Select, TextInput, Button, Badge, Led, type SelectOption } from '../../../ui'
@@ -18,6 +19,7 @@ interface Props {
   isRecording: () => boolean
   isScheduled: () => boolean
   scheduledStartTimeMs: () => number | null
+  recordingPending?: () => PendingAction | null
   recordingTimer: { formatElapsed: () => string }
   handleStartRecording: () => void
   handleStopRecording: () => void
@@ -38,6 +40,18 @@ export default function RecordingPanel(props: Props) {
   }
   const cfg = () => props.recordingConfig()
   const [scheduleTimeStr, setScheduleTimeStr] = createSignal('')
+  const verb = () => pendingVerbState(
+    props.recordingPending?.() ?? null,
+    props.isRecording() || props.isScheduled(),
+    {
+      start: scheduleTimeStr() ? 'recording.schedule' : 'recording.start',
+      starting: 'recording.starting',
+      stop: props.isRecording() ? 'recording.stop' : 'recording.stopScheduled',
+      stopping: 'recording.stopping',
+    },
+  )
+  const isPending = () => verb().isPending
+  const verbLabel = () => t(verb().labelKey)
 
   const qualityOptions = (): SelectOption[] =>
     Object.keys(RECORDING_QUALITY_LABELS).map((k) => ({ value: k, label: t(QUALITY_KEYS[k as RecordingQuality]) }))
@@ -103,7 +117,7 @@ export default function RecordingPanel(props: Props) {
       <ToggleField
         label={t('recording.audio')}
         checked={cfg().includeAudio}
-        disabled={props.isRecording() || readOnly()}
+        disabled={props.isRecording() || isPending() || readOnly()}
         onChange={() => setConfig({ ...cfg(), includeAudio: !cfg().includeAudio })}
       />
       </SettingItem>
@@ -113,7 +127,7 @@ export default function RecordingPanel(props: Props) {
         <Select
           value={cfg().quality}
           options={qualityOptions()}
-          disabled={props.isRecording() || readOnly()}
+          disabled={props.isRecording() || isPending() || readOnly()}
           onChange={(v) => setConfig({ ...cfg(), quality: v as RecordingQuality })}
           ariaLabel={t('recording.quality')}
         />
@@ -129,7 +143,7 @@ export default function RecordingPanel(props: Props) {
         min={0}
         max={3600}
         value={cfg().durationSeconds}
-        disabled={props.isRecording() || readOnly()}
+        disabled={props.isRecording() || isPending() || readOnly()}
         onChange={(v) => setConfig({ ...cfg(), durationSeconds: v })}
       />
 
@@ -140,7 +154,7 @@ export default function RecordingPanel(props: Props) {
         min={0}
         max={3600}
         value={cfg().repeatIntervalSeconds}
-        disabled={props.isRecording() || props.isScheduled() || readOnly()}
+        disabled={props.isRecording() || props.isScheduled() || isPending() || readOnly()}
         onChange={(v) => setConfig({ ...cfg(), repeatIntervalSeconds: v })}
       />
 
@@ -149,7 +163,7 @@ export default function RecordingPanel(props: Props) {
         <TextInput
           type="time"
           value={scheduleTimeStr()}
-          disabled={props.isRecording() || props.isScheduled() || readOnly()}
+          disabled={props.isRecording() || props.isScheduled() || isPending() || readOnly()}
           onInput={setScheduleTimeStr}
           ariaLabel={t('recording.scheduleTime')}
         />
@@ -161,27 +175,22 @@ export default function RecordingPanel(props: Props) {
       {/* Start/Stop — the start verb rides a quiet outline key: the
           Scheduled rack pairs it with interval capture, and a rack with
           two competing verbs has no one primary (the labels say it). */}
-      {props.isRecording() || props.isScheduled() ? (
-        <Button
-          variant="danger"
-          size="sm"
-          disabled={readOnly()}
-          onClick={() => { if (!readOnly()) props.handleStopRecording() }}
-          ariaLabel={props.isRecording() ? t('recording.stop') : t('recording.stopScheduled')}
-        >
-          {props.isRecording() ? t('recording.stop') : t('recording.stopScheduled')}
-        </Button>
-      ) : (
-        <Button
-          variant="secondary"
-          size="sm"
-          disabled={readOnly()}
-          onClick={handleStartAction}
-          ariaLabel={scheduleTimeStr() ? t('recording.schedule') : t('recording.start')}
-        >
-          {scheduleTimeStr() ? t('recording.schedule') : t('recording.start')}
-        </Button>
-      )}
+      <Button
+        variant={verb().isStop ? 'danger' : 'secondary'}
+        size="sm"
+        disabled={readOnly() || isPending()}
+        onClick={() => {
+          if (readOnly() || isPending()) return
+          if (props.isRecording() || props.isScheduled()) {
+            props.handleStopRecording()
+          } else {
+            handleStartAction()
+          }
+        }}
+        ariaLabel={verbLabel()}
+      >
+        {verbLabel()}
+      </Button>
       </SettingItem>
     </Panel>
   )

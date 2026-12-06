@@ -359,7 +359,9 @@ export const en: Record<string, string> = {
   'interval.total': 'Total Captures',
   'interval.flash': 'Flash',
   'interval.start': 'Start Interval Capture',
+  'interval.starting': 'Starting…',
   'interval.stop': 'Stop Interval Capture',
+  'interval.stopping': 'Stopping…',
 
   // ── Recording card ──
   'recording.title': 'Recording',
@@ -374,9 +376,21 @@ export const en: Record<string, string> = {
   'recording.none': 'None',
   'recording.scheduleTime': 'Schedule Time (Optional)',
   'recording.stop': 'Stop Recording',
+  'recording.stopping': 'Stopping…',
   'recording.stopScheduled': 'Stop Scheduled',
   'recording.schedule': 'Schedule Recording',
   'recording.start': 'Start Recording',
+  'recording.starting': 'Starting…',
+  // A start the device refused (issue #31) — one sentence per reason.
+  'recording.startDenied.active': 'A recording is already in progress. Stop it before starting another.',
+  'recording.startDenied.finalizing': 'The previous recording is still being saved. Try again in a moment.',
+  'recording.startDenied.blocked': 'The device did not allow the recording to start. Open LensCast on the device and try again.',
+  'recording.startDenied.generic': 'The device did not accept the recording start. Check the device and try again.',
+  // Late failures arriving on status after a start was accepted.
+  'recording.failed.start': 'Recording failed to start. Check the device and try again.',
+  'recording.failed.recording': 'Recording stopped with an error.',
+  'recording.failed.dropped': 'The device dropped the recording start because another recording is active.',
+  'recording.failed.generic': 'Recording failed. Check the device and try again.',
   'option.quality.high': 'High',
   'option.quality.medium': 'Medium',
   'option.quality.low': 'Low',

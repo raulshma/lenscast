@@ -6,6 +6,9 @@ import android.os.Build
 import android.util.Log
 import com.raulshma.lenscast.capture.model.RecordingConfig
 import com.raulshma.lenscast.capture.model.RecordingDurationPolicy
+import com.raulshma.lenscast.capture.model.RecordingFailure
+import com.raulshma.lenscast.capture.model.RecordingFailurePolicy
+import com.raulshma.lenscast.capture.model.RecordingFailureReason
 import com.raulshma.lenscast.capture.model.RecordingTriggerPolicy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -42,6 +45,27 @@ sealed interface RecordingState {
 }
 
 /**
+ * What a start became. Everything but [Accepted] is a refusal: no intent
+ * left, and nothing about the live recording was touched. The service drops
+ * a START that reaches it while a recording is live or draining (it guards
+ * on its own phase), so a start issued then used to be reported as taken
+ * and produce no file (issue #31).
+ */
+sealed interface RecordingStart {
+    /** The start is on its way to the service, or armed for its scheduled time. */
+    data object Accepted : RecordingStart
+
+    /** A recording is live — or another start, or a fired schedule, is already on its way. */
+    data object AlreadyActive : RecordingStart
+
+    /** The previous recording is on its way out: its stop was requested, or its drain is reported. */
+    data object StillFinalizing : RecordingStart
+
+    /** The system refused to launch the service; nothing is on its way. */
+    data object StartDenied : RecordingStart
+}
+
+/**
  * Single owner of recording choreography: intent construction for
  * [RecordingService], delay-until scheduling, and the observable
  * [RecordingState]. The service reports what actually happened through the
@@ -65,17 +89,32 @@ class RecordingController(
         .map { it is RecordingState.Recording }
         .stateIn(scope, SharingStarted.Eagerly, false)
 
+    private val _lastFailure = MutableStateFlow<RecordingFailure?>(null)
+    val lastFailure: StateFlow<RecordingFailure?> = _lastFailure.asStateFlow()
+
     private var scheduledJob: Job? = null
     private var durationJob: Job? = null
     private var repeatJob: Job? = null
 
     // Set from the moment a START intent leaves until the service confirms
-    // it: inside that window [extendTo] has no armed job to re-aim, so its
-    // deadline waits in [pendingStopAtMs] and the confirmation arms to it
-    // instead of to the config's own duration. Every START launch clears the
+    // or stops it: inside that window [extendTo] has no armed job to re-aim,
+    // so its deadline waits in [pendingStopAtMs] and the confirmation arms to
+    // it instead of to the config's own duration. Every START launch clears the
     // pending deadline, so one never lands on a recording it was not aimed at.
+    // It is also [start]'s second busy verdict — a start on its way is taken
+    // like a live one — so it must never outlive what it marks: the service's
+    // Stopped report retires it (a failed start never reports Started, and
+    // [stop] keeps it marked beside [stopRequested] until Stopped lands), and
+    // so does a launch the system refuses.
     private var startInFlight = false
     private var pendingStopAtMs: Long? = null
+
+    // Set by [stop] over a live recording or an unconfirmed start on its way,
+    // until the service reports it stopped. The state stays Recording (or Idle
+    // while in flight) through that window (reports are the only state
+    // writers), so this is what tells a start landing in it that the stop is
+    // still draining rather than ready for a new take.
+    private var stopRequested = false
 
     // Bumped on every user-initiated stop()/start(). The policy compares it
     // under [lock] before arming its repeat, closing the window where a stop
@@ -89,32 +128,59 @@ class RecordingController(
     private var policyStopPending = false
 
     /**
-     * Start recording with [config]. When [startAtMs] (or the config's own
+     * Start recording with [config] and say what became of it
+     * ([RecordingStart]). When [startAtMs] (or the config's own
      * `startTimeMs`) is in the future, the state becomes [RecordingState.Scheduled]
      * and the service is launched once that time arrives. A pending schedule
      * is always superseded.
+     *
+     * A start over a live or draining recording, or over one already on its
+     * way, is refused — the service would drop the intent. Verdict,
+     * bookkeeping, and launch are one lock turn, so a refused start cancels
+     * nothing: not the live recording's armed auto-stop or repeat.
      */
-    override fun start(config: RecordingConfig, startAtMs: Long?) {
+    override fun start(config: RecordingConfig, startAtMs: Long?): RecordingStart {
         val scheduledStartAtMs = (startAtMs ?: config.startTimeMs)
             ?.takeIf { it > System.currentTimeMillis() }
-        synchronized(lock) {
+        return synchronized(lock) {
+            (_state.value as? RecordingState.Recording)?.let { live ->
+                val draining = live.finalizing || stopRequested
+                return@synchronized refuse(
+                    if (draining) RecordingStart.StillFinalizing else RecordingStart.AlreadyActive,
+                )
+            }
+            if (stopRequested) return@synchronized refuse(RecordingStart.StillFinalizing)
+            if (startInFlight) return@synchronized refuse(RecordingStart.AlreadyActive)
             policyEpoch++
             cancelScheduleLocked()
             // A brand-new start supersedes any pending auto-stop/repeat cycle.
             cancelDurationPolicyLocked()
             // ...and owns its own duration: no extension survives from before it.
             pendingStopAtMs = null
-            startInFlight = scheduledStartAtMs == null
-        }
-        if (scheduledStartAtMs != null) {
-            schedule(config, scheduledStartAtMs)
-        } else {
-            launchService(startIntent(config), foreground = true)
+            if (scheduledStartAtMs != null) {
+                startInFlight = false
+                schedule(config, scheduledStartAtMs)
+                RecordingStart.Accepted
+            } else if (launchStartLocked(config)) {
+                RecordingStart.Accepted
+            } else {
+                RecordingStart.StartDenied
+            }
         }
     }
 
     /** Start now — the same start through the concrete class, where an override carries no default. */
     fun start(config: RecordingConfig) = start(config, null)
+
+    /**
+     * A refused [start]. Logged because the callers that ignore the verdict
+     * — the camera screen's toggle, the capture control, an automation — go
+     * visibly nowhere, and this is the only trace of why.
+     */
+    private fun refuse(verdict: RecordingStart): RecordingStart {
+        Log.i(TAG, "Recording start refused: $verdict")
+        return verdict
+    }
 
     /**
      * Re-aims the end of a bounded recording to [stopAtMs] — a motion
@@ -137,7 +203,7 @@ class RecordingController(
             armDurationPolicyLocked(config, stopAtMs, policyEpoch)
             return true
         }
-        if (!startInFlight) return false
+        if (stopRequested || !startInFlight) return false
         pendingStopAtMs = stopAtMs
         true
     }
@@ -146,6 +212,7 @@ class RecordingController(
     fun stop() {
         synchronized(lock) {
             policyEpoch++
+            stopRequested = _state.value is RecordingState.Recording || startInFlight
             if (_state.value is RecordingState.Scheduled) {
                 cancelScheduleLocked()
             }
@@ -153,7 +220,6 @@ class RecordingController(
             // cause ([RecordingDurationPolicy.StopCause.USER]) no armed step
             // survives, cancelled here rather than at the stop report.
             cancelDurationPolicyLocked()
-            startInFlight = false
             pendingStopAtMs = null
         }
         // Always send the stop intent, even straight after a cancel: the
@@ -181,7 +247,7 @@ class RecordingController(
             startInFlight = false
             val pendingStopAtMs = pendingStopAtMs
             this.pendingStopAtMs = null
-            if (RecordingDurationPolicy.shouldArm(config)) {
+            if (!stopRequested && RecordingDurationPolicy.shouldArm(config)) {
                 armDurationPolicyLocked(
                     requireNotNull(config),
                     RecordingDurationPolicy.stopAtMs(config, startedAtMs, pendingStopAtMs),
@@ -240,10 +306,7 @@ class RecordingController(
                             )
                             if (fire) {
                                 repeatJob = null
-                                // A fresh start on its way: it owns its duration.
-                                pendingStopAtMs = null
-                                startInFlight = true
-                                launchService(startIntent(config), foreground = true)
+                                launchAsyncStartLocked(config)
                             }
                         }
                     }
@@ -268,12 +331,30 @@ class RecordingController(
         }
     }
 
+    fun onServiceFailed(reason: RecordingFailureReason, detail: String? = null) {
+        synchronized(lock) {
+            recordFailureLocked(reason, detail)
+        }
+    }
+
+    private fun recordFailureLocked(reason: RecordingFailureReason, detail: String?) {
+        val now = System.currentTimeMillis()
+        val prev = _lastFailure.value?.atMs ?: 0L
+        val atMs = if (now > prev) now else prev + 1
+        _lastFailure.value = RecordingFailure(reason = reason, detail = detail, atMs = atMs)
+    }
+
     fun onServiceStopped() {
         synchronized(lock) {
             scheduledJob?.cancel()
             scheduledJob = null
             durationJob?.cancel()
             durationJob = null
+            // The service holds no start of ours any more. A failed start
+            // reports Stopped without ever reporting Started (issue #30's
+            // shape); nothing else would retire its in-flight mark.
+            startInFlight = false
+            stopRequested = false
             // A policy-initiated stop marked itself in [policyStopPending]
             // before sending its intent; every other stop report — a user
             // stop already handled in [stop], an error, service death — is
@@ -333,13 +414,39 @@ class RecordingController(
                 // same fire-time re-check discipline as the #14 grace window).
                 synchronized(lock) {
                     if (scheduledJob === self) {
-                        pendingStopAtMs = null
-                        startInFlight = true
-                        launchService(startIntent(scheduled), foreground = true)
+                        if (!launchAsyncStartLocked(scheduled)) {
+                            // The time came and nothing could be launched, so
+                            // no report will ever arrive for this schedule.
+                            // Back to Idle: a Scheduled state with no job
+                            // behind it would sit there until cancelled, and
+                            // the continuous loop reads it as "leave alone".
+                            _state.value = RecordingState.Idle
+                        }
                     }
                 }
             }
         }
+    }
+
+    private fun launchStartLocked(config: RecordingConfig): Boolean {
+        pendingStopAtMs = null
+        startInFlight = true
+        val launched = launchService(startIntent(config), foreground = true)
+        if (!launched) {
+            // Nothing is on its way, so no report will ever retire the mark —
+            // left standing it would refuse every later start as busy.
+            startInFlight = false
+        }
+        return launched
+    }
+
+    private fun launchAsyncStartLocked(config: RecordingConfig): Boolean {
+        if (launchStartLocked(config)) return true
+        recordFailureLocked(
+            RecordingFailureReason.START_FAILED,
+            RecordingFailurePolicy.DETAIL_LAUNCH_REFUSED,
+        )
+        return false
     }
 
     private fun startIntent(config: RecordingConfig): Intent =
@@ -353,15 +460,14 @@ class RecordingController(
             action = RecordingService.ACTION_STOP
         }
 
-    private fun launchService(intent: Intent, foreground: Boolean) {
-        runCatching {
+    /** False when the system threw on the launch (logged) — nothing is on its way then. */
+    private fun launchService(intent: Intent, foreground: Boolean): Boolean = runCatching {
             if (foreground && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
             } else {
                 context.startService(intent)
             }
-        }.onFailure { Log.e(TAG, "Failed to launch RecordingService", it) }
-    }
+        }.onFailure { Log.e(TAG, "Failed to launch RecordingService", it) }.isSuccess
 
     companion object {
         private const val TAG = "RecordingController"

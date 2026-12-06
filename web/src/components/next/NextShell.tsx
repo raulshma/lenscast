@@ -130,10 +130,11 @@ export default function NextShell(props: Props) {
   }
 
   // Action failures and capture confirmations surface as toasts — the
-  // console never fails silently (classic shows these in a banner).
+  // console never fails silently (classic shows these in a banner). The
+  // toast keys on the report, not the text: the same failure twice is two.
   createEffect(() => {
-    const error = state.error()
-    if (error) pushToast('danger', error)
+    const report = state.errorReport()
+    if (report) pushToast('danger', report.message)
   })
 
   createEffect(() => {

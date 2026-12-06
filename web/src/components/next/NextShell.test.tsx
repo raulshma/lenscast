@@ -5,6 +5,7 @@ import { createSignal } from 'solid-js'
 import type { DeviceStatus } from '../../types'
 import type { PlayerMode } from '../../video/playerLadder'
 import { streamStatsOverlayStore } from '../../lib/streamStatsOverlay'
+import { clearToasts, toastList } from './ui/toast'
 import type { NextState } from './NextState'
 import NextShell from './NextShell'
 
@@ -49,7 +50,8 @@ function renderShell(status: Record<string, unknown>) {
   const state = {
     status: statusSignal,
     playerMode,
-    error: () => null,
+    error: () => '',
+    errorReport: () => null,
     captureMsg: () => '',
     authRequired: () => false,
     isRecording: () => false,
@@ -124,5 +126,50 @@ describe('NextShell — the TX/FPS chips', () => {
     expect(streamChips()).toEqual(['TX 1.7M', '24FPS'])
     overlay.set('off')
     expect(streamChips()).toEqual([])
+  })
+})
+
+// An action that fails twice with the same words (issue #31: a retried
+// recording start the device refuses again) must answer twice. The error
+// text does not change between the two, so the shell toasts the report.
+describe('NextShell — action failures', () => {
+  afterEach(() => {
+    cleanup()
+    clearToasts()
+  })
+
+  it('toasts the same failure twice — a retried action is never silent', async () => {
+    const [error, setError] = createSignal('')
+    const [errorReport, setErrorReport] = createSignal<{ message: string } | null>(null)
+    const state = {
+      status: () => undefined,
+      playerMode: () => 'whep',
+      error,
+      errorReport,
+      captureMsg: () => '',
+      authRequired: () => false,
+      isRecording: () => false,
+      isViewer: () => false,
+      saving: () => false,
+      showShortcuts: () => false,
+      setShowShortcuts: () => {},
+      connectionLost: () => false,
+      handleLogout: () => {},
+      recordingTimer: { formatElapsed: () => '00:00' },
+    } as unknown as NextState
+    render(() => <NextShell state={state} theme={() => 'dark'} toggleTheme={() => {}} />)
+    const report = (message: string) => {
+      setError(message)
+      setErrorReport({ message })
+    }
+    const messages = () => toastList().map((toast) => toast.message)
+
+    report('The device did not allow the recording to start.')
+    await vi.waitFor(() => expect(messages()).toHaveLength(1))
+    // The toast is gone; the action is retried; the device says the same thing.
+    clearToasts()
+    report('The device did not allow the recording to start.')
+    await vi.waitFor(() => expect(messages()).toEqual(['The device did not allow the recording to start.']))
+    expect(error()).toBe('The device did not allow the recording to start.')
   })
 })

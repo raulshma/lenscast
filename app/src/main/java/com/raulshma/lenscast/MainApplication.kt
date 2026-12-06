@@ -29,6 +29,7 @@ import com.raulshma.lenscast.capture.EventsSource
 import com.raulshma.lenscast.capture.LocalEventsSource
 import com.raulshma.lenscast.capture.PhotoCaptureManager
 import com.raulshma.lenscast.capture.RecordingController
+import com.raulshma.lenscast.capture.RecordingHost
 import com.raulshma.lenscast.capture.SuppressedEpisodeStore
 import com.raulshma.lenscast.capture.TamperMonitor
 import com.raulshma.lenscast.capture.TamperResponsePolicy
@@ -99,7 +100,7 @@ import kotlinx.coroutines.launch
 import android.os.SystemClock
 import kotlin.system.exitProcess
 
-class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, ReliabilityRelay {
+class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, ReliabilityRelay, RecordingHost {
     override val cameraService: CameraService by lazy { CameraService(this) }
     override val lightSensorMonitor: LightSensorMonitor by lazy { LightSensorMonitor(this, scope = appScope) }
 

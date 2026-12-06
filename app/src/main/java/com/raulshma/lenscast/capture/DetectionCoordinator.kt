@@ -533,9 +533,12 @@ class DetectionCoordinator(
             recordingActive = recordingController.state.value is RecordingState.Recording,
         )
         if (action != DetectionEventPolicy.RecordingAction.START) return
+        // Taken only when the controller launched the start: a recorder
+        // already live or on its way (the state read above can lag a start
+        // by a dispatch) means there is no clip of this session's.
         val started = runCatching { startBoundedRecording(durationSeconds = seconds.toLong()) }
             .onFailure { Log.w(TAG, "Session clip start failed: ${it.message}") }
-            .isSuccess
+            .getOrNull() == RecordingStart.Accepted
         if (!started) return
         sessions.onClipStarted(nowMs(), stopAtMs)
         watchSessionClip()
@@ -1181,11 +1184,13 @@ class DetectionCoordinator(
             // its alert fan-out) still fires and is still logged.
             when (action) {
                 DetectionEventPolicy.RecordingAction.START -> {
-                    // Claimed only when the start command reached the
-                    // controller without throwing.
+                    // Claimed only when the controller took the start: over
+                    // a recorder already live or on its way, the service
+                    // would have dropped it, and the clip link would have
+                    // waited on a file that never existed.
                     val started = runCatching { startBoundedRecording(isSound = isSound) }
                         .onFailure { Log.w(TAG, "Bounded recording start failed: ${it.message}") }
-                        .isSuccess
+                        .getOrNull() == RecordingStart.Accepted
                     if (started) {
                         dispatchedActions.add(DetectionEventAction.RECORDING)
                         // The event is already on disk when the clip link
@@ -1378,21 +1383,24 @@ class DetectionCoordinator(
     }
 
     /**
-     * Issues the bounded-recording start on the caller's thread: the
-     * controller's start is itself a non-blocking intent dispatch, and the
-     * dispatch verdict must be known here so the event log claims the action
-     * only when it ran. A sound clip runs the persisted post-roll; a motion
-     * session's segment runs as long as the session says, its end being a
-     * deadline the session keeps moving ([ClipRecorder.extendTo]).
+     * Issues the bounded-recording start on the caller's thread and hands
+     * back its verdict: the controller's start is itself a non-blocking
+     * intent dispatch, and the dispatch verdict must be known here so the
+     * event log claims the action only when it ran — the recorder may be
+     * taken or draining, in which case the service would have dropped the
+     * start and the clip would never have existed. A sound clip runs the
+     * persisted post-roll; a motion session's segment runs as long as the
+     * session says, its end being a deadline the session keeps moving
+     * ([ClipRecorder.extendTo]).
      */
-    private fun startBoundedRecording(isSound: Boolean = false, durationSeconds: Long? = null) {
+    private fun startBoundedRecording(isSound: Boolean = false, durationSeconds: Long? = null): RecordingStart {
         val store = settingsDataStore
         // The store clamps the persisted range (0..120); a clip still needs a
         // positive length, so zero post-roll floors at the minimum clip.
         val postRoll = store.motionPostRollSeconds.value
         val duration = durationSeconds
             ?: (if (postRoll < MIN_CLIP_SECONDS) MIN_CLIP_SECONDS else postRoll).toLong()
-        recordingController.start(
+        return recordingController.start(
             RecordingConfig(
                 durationSeconds = duration,
                 repeatIntervalSeconds = 0,

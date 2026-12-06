@@ -18,11 +18,12 @@ import androidx.camera.video.Recording
 import androidx.camera.video.VideoCapture
 import androidx.camera.video.VideoRecordEvent
 import androidx.core.content.ContextCompat
-import com.raulshma.lenscast.AppGraph
 import com.raulshma.lenscast.capture.model.CaptureMediaFormat
 import com.raulshma.lenscast.core.ForegroundNotifications
 import com.raulshma.lenscast.core.MicAccess
 import com.raulshma.lenscast.capture.model.RecordingConfig
+import com.raulshma.lenscast.capture.model.RecordingFailurePolicy
+import com.raulshma.lenscast.capture.model.RecordingFailureReason
 import com.raulshma.lenscast.capture.model.RecordingQuality
 import com.raulshma.lenscast.capture.model.RecordingTrigger
 import kotlinx.coroutines.CoroutineScope
@@ -33,12 +34,16 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Date
+import java.util.EnumSet
 
 /**
  * The foreground service that holds the live recording. It owns no public
  * state: every transition is reported to the app-scoped [RecordingController],
  * which all consumers observe. Camera binding goes through
  * CameraService's `bindRecording` seam — never through the provider directly.
+ * What the service takes from the camera and the stream it keeps on a
+ * ledger ([holds]) and gives back exactly, so a start that fails partway
+ * never tears down what was holding the camera before it (issue #30).
  *
  * The write seam: plaintext recordings go straight to MediaStore through
  * CameraX's [MediaStoreOutputOptions]. With media encryption on, the Recorder
@@ -55,23 +60,52 @@ class RecordingService : Service() {
      * The service's shadow of RecordingController.state (Idle/Recording/
      * Finalizing — the service never holds Scheduled; scheduling lives in the
      * controller). Main-thread-written only; the controller's state remains
-     * the only public truth — reports (:234/:344/:328/:378) unchanged.
+     * the only public truth — the reports (Started on the camera's Start
+     * event, Finalizing on the stop intent, Stopped from the teardown ladder
+     * and from onDestroy) go there.
      */
     private enum class Phase { Idle, Recording, Finalizing }
 
     private var phase = Phase.Idle
+    private var retired = false
     private var startTimeMs: Long = 0
     private var recordingConfig: RecordingConfig? = null
-    private var capturedRecordingAudioExclusively = false
     private var activeRecording: Recording? = null
+
+    /**
+     * A hold this recording can take from the camera and the stream, in the
+     * order a start takes it.
+     */
+    private enum class Hold { RECORDING_AUDIO, KEEP_ALIVE, EXCLUSIVE_SESSION, RECORDING_BIND }
+
+    /**
+     * Everything this recording currently holds and has not given back. A
+     * start records each hold as it takes it; the teardown releases only
+     * what is here. The old teardown ran the whole ladder unconditionally,
+     * so a start whose foreground promotion Android refused (issue #30) —
+     * before it touched the camera at all — still dropped the live stream's
+     * keep-alive, ended a session it never began, and rebound the stream's
+     * camera: the camera closed the moment a background start was refused.
+     */
+    private val holds = EnumSet.noneOf(Hold::class.java)
 
     /** Drains the encrypted Finalize promotion off the main executor. */
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    /** The encrypted path's in-flight CameraX temp output, if any. */
-    private var pendingTempFile: File? = null
+    /** The encrypted/MediaStore output target for the active recording, if any. */
+    private data class PendingOutput(
+        val tempFile: File?,
+        val contentValues: ContentValues,
+        val fileName: String,
+    )
 
-    private val app: AppGraph by lazy { applicationContext as AppGraph }
+    private var pendingOutput: PendingOutput? = null
+
+    /**
+     * The ONE cast the service makes into the app: the narrow
+     * [RecordingHost], never the full graph — see the interface for why.
+     */
+    private val app: RecordingHost by lazy { applicationContext as RecordingHost }
     private val recordingController: RecordingController by lazy { app.recordingController }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -82,35 +116,25 @@ class RecordingService : Service() {
     }
 
     override fun onDestroy() {
-        // Destroy mid-recording (external stopService / system teardown): no
-        // stop intent will ever drain this session — stop the recorder
-        // best-effort and run the same rescue as the Finalizing path plus the
-        // session ladder, so the camera session and the controller cannot
-        // outlive the service. Any late Finalize lands after onDestroy: the
-        // saved-clip promotion no-ops against the cancelled scope (clip lost —
-        // the same bargain the Finalizing rescue already makes) and the error
-        // branch's teardownSession re-runs an idempotent ladder.
+        // Retire first so any late CameraX Finalize landing on Main after
+        // onDestroy logs and returns without touching holds or the controller.
+        retired = true
         when (phase) {
-            Phase.Recording -> {
+            // Destroy mid-recording or mid-drain: no stop intent or promotion
+            // will finish this session. Stop the recorder if it is not already
+            // stopping, delete any temp plaintext, give back every hold, and
+            // report stopped once so the controller and camera session cannot
+            // outlive the service. Unchanged cost: the clip's history entry
+            // is not written.
+            Phase.Recording, Phase.Finalizing -> {
+                val alreadyStopping = phase == Phase.Finalizing
                 phase = Phase.Idle
-                runCatching { activeRecording?.stop() }
-                pendingTempFile?.delete()
-                pendingTempFile = null
-                releaseExclusiveRecordingAudio()
-                app.cameraService.endExclusiveSession()
-                app.cameraService.releaseKeepAlive()
-                app.cameraService.unbindRecording()
+                if (!alreadyStopping) {
+                    runCatching { activeRecording?.stop() }
+                }
+                clearPendingOutput(deleteTemp = true)
+                releaseHolds()
                 recordingController.onServiceStopped()
-            }
-            // Destroy mid-drain (system teardown while the encrypted promotion is
-            // in flight): the clip is lost with the cancelled scope, but the
-            // controller must never stay wedged in Finalizing and the temp
-            // plaintext must not outlive the service.
-            Phase.Finalizing -> {
-                pendingTempFile?.delete()
-                pendingTempFile = null
-                recordingController.onServiceStopped()
-                phase = Phase.Idle
             }
             Phase.Idle -> {}
         }
@@ -134,8 +158,13 @@ class RecordingService : Service() {
     private fun startRecording(config: RecordingConfig?) {
         // A start while the previous recording is still draining would
         // overwrite activeRecording and lose the session when the pending
-        // Finalize fires — drop it instead (the repeat policy re-issues).
-        if (phase != Phase.Idle) return
+        // Finalize fires — drop it instead (the repeat policy re-issues) and
+        // surface the dropped start on status.
+        if (phase != Phase.Idle) {
+            Log.w(TAG, "Dropping start intent while phase=$phase")
+            recordingController.onServiceFailed(RecordingFailureReason.START_DROPPED)
+            return
+        }
         recordingConfig = config
         // The old `isFinalizingRecording = false` here is subsumed: the Idle
         // guard above already guarantees the phase is not Finalizing.
@@ -156,7 +185,7 @@ class RecordingService : Service() {
         try {
             if (audioEnabled) {
                 app.streamingManager.setRecordingAudioCaptureActive(true)
-                capturedRecordingAudioExclusively = true
+                holds += Hold.RECORDING_AUDIO
             }
 
             ForegroundNotifications.startCameraForeground(
@@ -164,7 +193,9 @@ class RecordingService : Service() {
             )
 
             cameraService.acquireKeepAlive()
+            holds += Hold.KEEP_ALIVE
             cameraService.beginExclusiveSession()
+            holds += Hold.EXCLUSIVE_SESSION
 
             val contentValues = ContentValues().apply {
                 put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
@@ -186,7 +217,7 @@ class RecordingService : Service() {
             } else {
                 null
             }
-            pendingTempFile = tempFile
+            pendingOutput = PendingOutput(tempFile, contentValues, fileName)
 
             val quality = when (config?.quality ?: RecordingQuality.HIGH) {
                 RecordingQuality.HIGH -> Quality.HIGHEST
@@ -206,9 +237,14 @@ class RecordingService : Service() {
             // without any transcode.
             videoCapture.targetRotation = cameraService.captureTargetRotation()
 
+            // On the ledger BEFORE the bind: the camera seam's ladder unbinds
+            // the standard session before each attempt, so a bind it refuses
+            // leaves that session down — and only the teardown's unbind (the
+            // standard rebind) puts it back.
+            holds += Hold.RECORDING_BIND
             if (!cameraService.bindRecording(videoCapture)) {
                 Log.e(TAG, "Could not bind camera for recording")
-                cleanupFailedStart()
+                cleanupFailedStart(RecordingFailurePolicy.DETAIL_CAMERA_BIND_REFUSED)
                 return
             }
 
@@ -249,76 +285,7 @@ class RecordingService : Service() {
                             val savedUri = event.outputResults.outputUri.takeIf {
                                 it.toString().isNotBlank()
                             }
-                            // The duration is a Finalize-time fact; the
-                            // encrypted promotion below only spends IO time.
-                            // [pendingTempFile] stays set through the drain so
-                            // a service teardown can clean the plaintext temp.
-                            val duration = System.currentTimeMillis() - startTimeMs
-
-                            if (!event.hasError() && (savedUri != null || tempFile != null)) {
-                                serviceScope.launch {
-                                    val filePath: String
-                                    val fileSizeBytes: Long
-                                    if (tempFile != null) {
-                                        // One encrypt-on-write seam for both
-                                        // capture types: the temp recording
-                                        // streams into the new MediaStore row
-                                        // as ciphertext; any failure removes
-                                        // the row (a lost clip, never a broken
-                                        // one).
-                                        val saved = EncryptedMediaSink(
-                                            contentResolver,
-                                            app.mediaKeyProvider!!,
-                                        ).writeFileToMediaStore(
-                                            MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                                            contentValues,
-                                            tempFile,
-                                        )
-                                        tempFile.delete()
-                                        pendingTempFile = null
-                                        if (saved == null) {
-                                            Log.e(TAG, "Encrypted recording promotion failed; clip discarded")
-                                            withContext(Dispatchers.Main) { finishRecordingSession() }
-                                            return@launch
-                                        }
-                                        filePath = saved.uriString
-                                        fileSizeBytes = saved.storedSizeBytes
-                                    } else {
-                                        pendingTempFile = null
-                                        filePath = savedUri!!.toString()
-                                        fileSizeBytes = queryMediaSize(savedUri)
-                                    }
-                                    val entry = app.captureHistoryStore.createVideoEntry(
-                                        fileName = fileName,
-                                        filePath = filePath,
-                                        fileSizeBytes = fileSizeBytes,
-                                        durationMs = duration,
-                                        // Provenance stamped at creation: the
-                                        // config's trigger (folded to SCHEDULED
-                                        // by the controller's schedule path,
-                                        // MOTION/SOUND by the detection
-                                        // coordinator, CONTINUOUS_LOOP by the
-                                        // loop controller) — never reconstructed.
-                                        trigger = recordingConfig?.trigger ?: RecordingTrigger.MANUAL,
-                                    )
-                                    app.captureHistoryStore.add(entry)
-                                    BackupWorker.enqueue(applicationContext, filePath)
-                                    Log.d(TAG, "Recording saved: $fileName at $filePath ($fileSizeBytes bytes)")
-                                    withContext(Dispatchers.Main) { finishRecordingSession() }
-                                }
-                            } else {
-                                Log.e(TAG, "Recording error: ${event.error}, uri=$savedUri")
-                                tempFile?.delete()
-                                pendingTempFile = null
-                                savedUri?.let { failedUri ->
-                                    runCatching {
-                                        contentResolver.delete(failedUri, null, null)
-                                    }.onFailure { deleteError ->
-                                        Log.w(TAG, "Failed to clean up incomplete recording $failedUri", deleteError)
-                                    }
-                                }
-                                finishRecordingSession()
-                            }
+                            onFinalized(event.error, savedUri)
                         }
                     }
                 }
@@ -327,7 +294,15 @@ class RecordingService : Service() {
             phase = Phase.Recording
         } catch (e: Exception) {
             Log.e(TAG, "Failed to start recording", e)
-            cleanupFailedStart()
+            val cause = if (
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                e is android.app.ForegroundServiceStartNotAllowedException
+            ) {
+                RecordingFailurePolicy.DETAIL_FOREGROUND_START_REFUSED
+            } else {
+                e.javaClass.simpleName.takeIf { it.isNotBlank() }
+            }
+            cleanupFailedStart(cause)
         }
     }
 
@@ -360,34 +335,112 @@ class RecordingService : Service() {
         currentRecording.stop()
     }
 
+    internal fun onFinalized(error: Int, savedUri: android.net.Uri?) {
+        if (retired) {
+            Log.d(TAG, "Ignoring late Finalize after destroy (error=$error, uri=$savedUri)")
+            return
+        }
+        val output = pendingOutput
+        val tempFile = output?.tempFile
+        // The duration is a Finalize-time fact; the encrypted promotion below
+        // only spends IO time. [pendingOutput] keeps `tempFile` through the
+        // drain so a service teardown can clean the plaintext temp.
+        val duration = System.currentTimeMillis() - startTimeMs
+
+        if (error == VideoRecordEvent.Finalize.ERROR_NONE && (savedUri != null || tempFile != null)) {
+            serviceScope.launch {
+                val filePath: String
+                val fileSizeBytes: Long
+                val fileName = output?.fileName.orEmpty()
+                if (tempFile != null) {
+                    // One encrypt-on-write seam for both capture types: the
+                    // temp recording streams into the new MediaStore row as
+                    // ciphertext; any failure removes the row (a lost clip,
+                    // never a broken one).
+                    val saved = EncryptedMediaSink(
+                        contentResolver,
+                        app.mediaKeyProvider!!,
+                    ).writeFileToMediaStore(
+                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                        output.contentValues,
+                        tempFile,
+                    )
+                    clearPendingOutput(deleteTemp = true)
+                    if (saved == null) {
+                        Log.e(TAG, "Encrypted recording promotion failed; clip discarded")
+                        withContext(Dispatchers.Main) { finishRecordingSession() }
+                        return@launch
+                    }
+                    filePath = saved.uriString
+                    fileSizeBytes = saved.storedSizeBytes
+                } else {
+                    clearPendingOutput(deleteTemp = false)
+                    filePath = savedUri!!.toString()
+                    fileSizeBytes = queryMediaSize(savedUri)
+                }
+                val entry = app.captureHistoryStore.createVideoEntry(
+                    fileName = fileName,
+                    filePath = filePath,
+                    fileSizeBytes = fileSizeBytes,
+                    durationMs = duration,
+                    // Provenance stamped at creation: the config's trigger
+                    // (folded to SCHEDULED by the controller's schedule path,
+                    // MOTION/SOUND by the detection coordinator, CONTINUOUS_LOOP
+                    // by the loop controller) — never reconstructed.
+                    trigger = recordingConfig?.trigger ?: RecordingTrigger.MANUAL,
+                )
+                app.captureHistoryStore.add(entry)
+                BackupWorker.enqueue(applicationContext, filePath)
+                Log.d(TAG, "Recording saved: $fileName at $filePath ($fileSizeBytes bytes)")
+                withContext(Dispatchers.Main) { finishRecordingSession() }
+            }
+        } else {
+            Log.e(TAG, "Recording error: $error, uri=$savedUri")
+            clearPendingOutput(deleteTemp = true)
+            savedUri?.let { failedUri ->
+                runCatching {
+                    contentResolver.delete(failedUri, null, null)
+                }.onFailure { deleteError ->
+                    Log.w(TAG, "Failed to clean up incomplete recording $failedUri", deleteError)
+                }
+            }
+            finishRecordingSession()
+            recordingController.onServiceFailed(
+                RecordingFailureReason.RECORDING_ERROR,
+                RecordingFailurePolicy.cameraXErrorName(error),
+            )
+        }
+    }
+
     /** A completed recording: leave Finalizing, then the shared teardown. */
     private fun finishRecordingSession() {
+        if (retired) return
         phase = Phase.Idle
         teardownSession()
     }
 
-    /** A start that never came live: back to Idle, then the shared teardown. */
-    private fun cleanupFailedStart() {
+    /** A start that never came live: back to Idle, teardown, then record the failure. */
+    private fun cleanupFailedStart(cause: String? = null) {
         phase = Phase.Idle
         // A failed start never promotes the encrypted temp output.
-        pendingTempFile?.delete()
-        pendingTempFile = null
+        clearPendingOutput(deleteTemp = true)
         teardownSession()
+        recordingController.onServiceFailed(RecordingFailureReason.START_FAILED, cause)
+    }
+
+    private fun clearPendingOutput(deleteTemp: Boolean) {
+        if (deleteTemp) pendingOutput?.tempFile?.delete()
+        pendingOutput = null
     }
 
     /**
-     * The one teardown ladder both a normal finish and a failed start run,
-     * in exactly this order: drop the recording, release audio/camera
-     * session/keep-alive/binding, report stopped, then retire the service.
+     * The one teardown ladder both a normal finish and a failed start run:
+     * give back what the recording holds ([releaseHolds]), report stopped,
+     * then retire the service.
      */
     private fun teardownSession() {
-        activeRecording = null
-
-        val cameraService = app.cameraService
-        releaseExclusiveRecordingAudio()
-        cameraService.endExclusiveSession()
-        cameraService.releaseKeepAlive()
-        cameraService.unbindRecording()
+        clearPendingOutput(deleteTemp = false)
+        releaseHolds()
 
         recordingController.onServiceStopped()
 
@@ -401,10 +454,35 @@ class RecordingService : Service() {
         stopSelf()
     }
 
-    private fun releaseExclusiveRecordingAudio() {
-        if (!capturedRecordingAudioExclusively) return
-        capturedRecordingAudioExclusively = false
-        app.streamingManager.setRecordingAudioCaptureActive(false)
+    /**
+     * Give back exactly what this recording took, in the teardown's order —
+     * audio, exclusive session, keep-alive, binding — and only what the
+     * ledger still holds, so a re-run is a no-op and a start that died before
+     * the camera never touches the camera. The exclusive session ends before
+     * the binding is restored: the camera seam skips a rebind while an
+     * exclusive session is active. Each step is best-effort — one release
+     * throwing must not leave the rest held, nor the controller unreported.
+     */
+    private fun releaseHolds() {
+        activeRecording = null
+
+        fun giveBack(hold: Hold, what: String, release: () -> Unit) {
+            if (!holds.remove(hold)) return
+            runCatching(release).onFailure { Log.w(TAG, "Failed to $what", it) }
+        }
+
+        giveBack(Hold.RECORDING_AUDIO, "give the mic back to the stream") {
+            app.streamingManager.setRecordingAudioCaptureActive(false)
+        }
+        giveBack(Hold.EXCLUSIVE_SESSION, "end the recording's exclusive session") {
+            app.cameraService.endExclusiveSession()
+        }
+        giveBack(Hold.KEEP_ALIVE, "release the recording's keep-alive") {
+            app.cameraService.releaseKeepAlive()
+        }
+        giveBack(Hold.RECORDING_BIND, "restore the standard camera binding") {
+            app.cameraService.unbindRecording()
+        }
     }
 
     private fun queryMediaSize(uri: android.net.Uri): Long {
