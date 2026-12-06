@@ -328,12 +328,13 @@ phone's own sampling.
 
 ### The committed fixtures
 
-`app/src/test/resources/motion/` holds ten synthetic scenes, each a
-grid-only capture (`<name>.lcmf`) beside a sidecar (`<name>.json`) stating
-what the detector must make of it. `MotionFixtureReplayTest` replays all ten
-on every unit-test run, so a change to the detector that alters an answer
-fails until its sidecar is amended — on purpose: the answer *is* the
-behaviour, and amending it should be a deliberate act.
+`app/src/test/resources/motion/` holds eleven scenes — ten synthetic, one
+captured off a real phone — each a grid-only capture (`<name>.lcmf`) beside
+a sidecar (`<name>.json`) stating what the detector must make of it.
+`MotionFixtureReplayTest` replays all eleven on every unit-test run, so a
+change to the detector that alters an answer fails until its sidecar is
+amended — on purpose: the answer *is* the behaviour, and amending it
+should be a deliberate act.
 
 | Fixture | Scene | The sidecar demands | What it replays as |
 |---|---|---|---|
@@ -347,9 +348,13 @@ behaviour, and amending it should be a deliberate act.
 | `lamp-on` | A lamp is switched on in the corner of a room and stays on | 1 episode, opening within 3 s, lasting under 1.5 s, nothing from 4 s | 2.10 → 2.60 s, peak 53 |
 | `camera-bump` | The camera is knocked on its mount: a detailed picture jumps by a few cells | 0 episodes, exactly 1 re-baseline | 0 episodes, 1 re-baseline |
 | `camera-nudge` | The camera is nudged: the room's picture slides a few cells and stays there | 1 episode, opening within 3 s, lasting under 6 s, nothing from 8 s | 2.10 → 7.30 s, peak 150 |
+| `torch-shelf` | A phone lies face-up in a dark room pointing at a shelf of bags and papers; its own torch switches on at two seconds and off at six — real sensor, portrait 90 × 120 | 1 episode, opening within 3 s, lasting under 5 s, nothing from 7 s | 2.30 → 6.53 s, peak 177 |
 
-The scenes are painted in code (`SyntheticMotionScenes`), and a second test
-regenerates them and checks every sample's grid against the committed file.
+The synthetic scenes are painted in code (`SyntheticMotionScenes`), and a
+second test regenerates them and checks every sample's grid against the
+committed file. `torch-shelf` is the real one: recorded through the
+capture route on a device pass (the torch flipped over HTTP is the scene
+switch a script can drive) and cut with `:app:deriveMotionFixture`.
 
 ### Sidecars
 
@@ -431,24 +436,32 @@ gate on, a lamp and a nudge show no allowed class, are looked at twice, and
 are dropped. Their motion is over within a few seconds, sooner than a
 re-check comes due, so nothing looks again.
 
-## Not measured on a phone yet
+## What the device pass measured
 
-The fixtures are synthetic: flat luma, clean edges, no sensor behind them.
-They say nothing about:
+The synthetic fixtures say nothing about a real sensor; a device pass over
+the running phone — an older mid-range one, portrait-locked, face-up in a
+dark room — measured what they could not:
 
-- **sensor noise** — low-light noise raises the frame's measured spread and
-  the threshold with it, but only up to 40: once the noise reaches a
-  standard deviation of about 10 luma the cap binds, and noise beyond that
-  begins to count as change;
-- **light flicker** — LED lamps and IR illuminators pulse at twice the
-  mains frequency, and whether that beats against the 100 ms sampling shows
-  only on a device;
-- **the camera pipeline** — a phone's sharpening and noise reduction move
-  edges from frame to frame;
-- **rotation on a real mount** — the sampler is tested against the
-  pipeline's own rotation, but no landscape-locked phone has been captured
-  yet;
-- **cost** — how long one sample takes on the phone.
-
-A device pass with real captures is the next step; each scene worth pinning
-becomes a committed fixture through `:app:deriveMotionFixture`.
+- **cost** — one sample costs about 10 ms of CPU on the sampler thread at
+  the 100 ms beat, a tenth of one core, and the cost is flat: a
+  full-frame episode (5,900 changed cells, mask packed, zones counted)
+  costs the same as a still scene. The gate adds two inferences per look
+  at about 10 ms each, during episodes only.
+- **rotation on a real mount** — a portrait phone gives a 90 × 120 grid at
+  rotation 90: the sampler sizes the grid to the frame, the overlay's
+  cells land on the picture's objects, and the gate's boxes come back as
+  sane upright fractions. The fixtures' 160 × 90 was an assumption of the
+  synthetic scenes, not of the sampler.
+- **sensor noise** — a dark room holds: the threshold sits at 12 and no
+  episode opens from noise alone. What the dark does produce, after large
+  illumination steps, is exposure hunting: for a few minutes the camera
+  stepped the whole frame every sixteen seconds or so — six episodes,
+  every one suppressed by the gate (a lit shelf of bags scores under the
+  floor), then quiet. Without the gate that rhythm is a false alert every
+  sixteen seconds; with it, six entries on the suppression record and
+  nothing on the event log — the deaf-detector-from-the-working-gate case
+  the diagnostics were built to tell apart.
+- **the beat** — a 14-second capture held 121 samples, about 8.6 per
+  second against the nominal 10, on a phone also serving the MJPEG lane.
+- **light flicker** — the phone's own torch, a DC-driven LED, produced
+  none. A mains-powered lamp or an IR illuminator is still untested.

@@ -1,0 +1,11 @@
+{
+  "name": "torch-shelf",
+  "scene": "A phone lies face-up in a dark room, pointing at a shelf of bags and papers; its own torch is switched on at two seconds and off again at six.",
+  "light": "dark room, lit only by the phone's torch during the step",
+  "sensitivity": 0.5,
+  "episodes": 1,
+  "detectWithinSec": 3.0,
+  "maxEpisodeSec": 5.0,
+  "quietFromSec": 7.0,
+  "note": "The first real-sensor fixture, and the only portrait one: 90x120 at rotation 90, captured on a phone lying face-up. The torch is a full-frame luma step - the threshold rides its cap (40) through the episode and sits at 12 in the dark - and the fast background absorbs both edges inside half a second with no re-baseline. On the phone the ML gate dropped this scene (no allowed class on a shelf); this fixture pins the detector beneath that verdict."
+}
