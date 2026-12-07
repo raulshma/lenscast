@@ -447,6 +447,8 @@
     <string name="detection_motion_sensitivity">Sensibilidade (%)</string>
     <string name="detection_event_cooldown">Tempo de espera entre eventos (segundos)</string>
     <string name="detection_record_on_motion">Gravar ao detectar movimento</string>
+    <string name="detection_pre_roll">Pré-gravação (segundos)</string>
+    <string name="detection_pre_roll_description">Segundos mantidos antes do movimento (usa qualidade do stream e mantém o codificador ativo)</string>
     <string name="detection_post_roll">Pós-gravação (segundos)</string>
     <string name="detection_motion_cooldown_description">Quanto tempo sem movimento encerra um evento — movimento dentro desse prazo é o mesmo evento</string>
     <string name="detection_post_roll_description">Por quanto tempo o clipe continua depois que o movimento para</string>

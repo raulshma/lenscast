@@ -82,6 +82,7 @@ class SettingsViewModel(
     val motionSensitivityPercent: StateFlow<Int> = source.motionSensitivityPercent
     val motionRecordingEnabled: StateFlow<Boolean> = source.motionRecordingEnabled
     val motionPostRollSeconds: StateFlow<Int> = source.motionPostRollSeconds
+    val motionPreRollSeconds: StateFlow<Int> = source.motionPreRollSeconds
     val motionArmScheduleEnabled: StateFlow<Boolean> = source.motionArmScheduleEnabled
     val motionArmStartMinute: StateFlow<Int> = source.motionArmStartMinute
     val motionArmEndMinute: StateFlow<Int> = source.motionArmEndMinute
@@ -259,6 +260,8 @@ class SettingsViewModel(
         source.updateMotionRecordingEnabled(enabled)
 
     fun updateMotionPostRollSeconds(seconds: Int) = source.updateMotionPostRollSeconds(seconds)
+
+    fun updateMotionPreRollSeconds(seconds: Int) = source.updateMotionPreRollSeconds(seconds)
 
     fun updateMotionArmScheduleEnabled(enabled: Boolean) =
         source.updateMotionArmScheduleEnabled(enabled)

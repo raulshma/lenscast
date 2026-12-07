@@ -1,12 +1,7 @@
 package com.raulshma.lenscast.capture
 
-import android.content.ContentValues
 import android.content.Context
-import android.net.Uri
-import android.os.Build
-import android.provider.MediaStore
 import android.util.Log
-import com.raulshma.lenscast.capture.model.CaptureMediaFormat
 import com.raulshma.lenscast.capture.model.RecordingTrigger
 import com.raulshma.lenscast.data.CaptureHistoryStore
 import java.io.File
@@ -106,7 +101,13 @@ class TimelapseComposer(
             if (!ok) {
                 return Result.NotSaved(Reason.ASSEMBLY_FAILED)
             }
-            val published = publish(outName, outFile)
+            val published = CaptureVideoPublisher.publish(
+                context = context,
+                fileName = outName,
+                sourceFile = outFile,
+                encrypt = encryptionEnabled(),
+                mediaKeyProvider = mediaKeyProvider,
+            )
             if (published == null) {
                 Result.NotSaved(Reason.PUBLISH_FAILED)
             } else {
@@ -130,59 +131,6 @@ class TimelapseComposer(
         } finally {
             outFile.delete()
         }
-    }
-
-    /** A landed publish: the MediaStore URI string and the at-rest size. */
-    private data class Published(val uriString: String, val sizeBytes: Long)
-
-    /**
-     * The publish seam: MediaStore Movies/LensCast row, encrypted through
-     * [EncryptedMediaSink] when the toggle is on (and a key exists), plain
-     * bytes otherwise — mirroring RecordingService's write ladder. Pre-Q
-     * devices fall back to the legacy public folder file path.
-     */
-    private fun publish(fileName: String, assembled: File): Published? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            val dir = CaptureMediaFormat.videoDir(
-                android.os.Environment.getExternalStoragePublicDirectory(
-                    android.os.Environment.DIRECTORY_MOVIES,
-                )
-            ).apply { mkdirs() }
-            val target = File(dir, fileName)
-            if (!assembled.renameTo(target) && !assembled.copyTo(target, overwrite = true).exists()) {
-                return null
-            }
-            return Published(target.absolutePath, target.length())
-        }
-        val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
-            put(MediaStore.MediaColumns.MIME_TYPE, CaptureMediaFormat.MIME_VIDEO)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, CaptureMediaFormat.VIDEOS_WRITE_RELATIVE_PATH)
-        }
-        val collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
-        if (encryptionEnabled() && mediaKeyProvider != null) {
-            val saved = EncryptedMediaSink(context.contentResolver, mediaKeyProvider)
-                .writeFileToMediaStore(collection, values, assembled)
-                ?: return null
-            return Published(saved.uriString, saved.storedSizeBytes)
-        }
-        // Hoisted so a failed copy can still remove the half-written row (the
-        // EncryptedMediaSink contract: MediaStore never keeps a partial capture).
-        var insertedUri: Uri? = null
-        return runCatching {
-            val uri: Uri = context.contentResolver.insert(collection, values) ?: return null
-            insertedUri = uri
-            context.contentResolver.openOutputStream(uri)?.use { out ->
-                assembled.inputStream().use { it.copyTo(out) }
-            } ?: error("MediaStore output stream unavailable")
-            val size = context.contentResolver.query(
-                uri, arrayOf(MediaStore.MediaColumns.SIZE), null, null, null,
-            )?.use { c -> if (c.moveToFirst()) c.getLong(0) else 0L } ?: 0L
-            Published(uri.toString(), size)
-        }.onFailure { cause ->
-            Log.e(TAG, "Timelapse publish failed", cause)
-            insertedUri?.let { runCatching { context.contentResolver.delete(it, null, null) } }
-        }.getOrNull()
     }
 
     companion object {

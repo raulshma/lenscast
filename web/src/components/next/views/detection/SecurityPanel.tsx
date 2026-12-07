@@ -299,6 +299,17 @@ export default function SecurityPanel(props: Props) {
           />
           <Show when={motionRecordingOn()}>
             <SliderField
+              label={t('security.preRoll')}
+              hint={t('security.preRollHint')}
+              display={`${stream()?.motionPreRollSeconds ?? API_DEFAULTS.motionPreRollSeconds}s`}
+              min={0}
+              max={15}
+              step={1}
+              disabled={readOnly()}
+              value={stream()?.motionPreRollSeconds ?? API_DEFAULTS.motionPreRollSeconds}
+              onChange={(v) => saveDebounced({ motionPreRollSeconds: v })}
+            />
+            <SliderField
               label={t('security.postRoll')}
               hint={t('security.postRollHint')}
               display={`${stream()?.motionPostRollSeconds ?? API_DEFAULTS.motionPostRollSeconds}s`}

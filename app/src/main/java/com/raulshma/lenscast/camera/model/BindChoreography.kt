@@ -304,10 +304,14 @@ object BindChoreography {
         imageCaptureBound: Boolean,
         imageAnalysisBound: Boolean,
     ): RecordingBindPlan {
+        // ImageAnalysis outranks ImageCapture during a recording: dropping
+        // analysis kills Web/RTSP streaming and live motion detection for the
+        // entire clip, whereas still capture cannot run mid-exclusive session
+        // anyway (issue #34).
         val base = listOfNotNull(
             if (previewBound) BindSlot.Preview else null,
-            if (imageCaptureBound) BindSlot.ImageCapture else null,
             if (imageAnalysisBound) BindSlot.ImageAnalysis else null,
+            if (imageCaptureBound) BindSlot.ImageCapture else null,
         )
         return RecordingBindPlan(
             listOf(

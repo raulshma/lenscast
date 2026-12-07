@@ -382,6 +382,51 @@ class SettingsApplier(
             }
         }
 
+        // Pre-event recording arming: pushes motion-recording + pre-roll +
+        // schedule + recording-audio inputs onto StreamingManager so
+        // EncodedStreamHub and the mic capture spin up/down with them.
+        scope.launch {
+            val motionPreRollFlow = combine(
+                settingsDataStore.motionDetectionEnabled,
+                settingsDataStore.motionRecordingEnabled,
+                settingsDataStore.motionPreRollSeconds,
+                settingsDataStore.recordingAudioEnabled,
+            ) { motionEnabled, recordingEnabled, preRollSeconds, recordingAudioEnabled ->
+                PreRollArmingCore(motionEnabled, recordingEnabled, preRollSeconds, recordingAudioEnabled)
+            }
+            val scheduleFlow = combine(
+                settingsDataStore.motionArmScheduleEnabled,
+                settingsDataStore.motionArmStartMinute,
+                settingsDataStore.motionArmEndMinute,
+                settingsDataStore.motionArmDaysMask,
+            ) { scheduleEnabled, startMinute, endMinute, daysMask ->
+                PreRollSchedule(scheduleEnabled, startMinute, endMinute, daysMask)
+            }
+            combine(motionPreRollFlow, scheduleFlow) { core, schedule ->
+                PreRecordingConfig(
+                    motionEnabled = core.motionEnabled,
+                    motionRecordingEnabled = core.motionRecordingEnabled,
+                    preRollSeconds = core.preRollSeconds,
+                    recordingAudioEnabled = core.recordingAudioEnabled,
+                    armScheduleEnabled = schedule.scheduleEnabled,
+                    armStartMinute = schedule.startMinute,
+                    armEndMinute = schedule.endMinute,
+                    armDaysMask = schedule.daysMask,
+                )
+            }.collectLatest { preRec ->
+                streamingManager.setPreRecordingConfig(
+                    motionEnabled = preRec.motionEnabled,
+                    motionRecordingEnabled = preRec.motionRecordingEnabled,
+                    preRollSeconds = preRec.preRollSeconds,
+                    recordingAudioEnabled = preRec.recordingAudioEnabled,
+                    armScheduleEnabled = preRec.armScheduleEnabled,
+                    armStartMinute = preRec.armStartMinute,
+                    armEndMinute = preRec.armEndMinute,
+                    armDaysMask = preRec.armDaysMask,
+                )
+            }
+        }
+
         // Preferred microphone: applied live to the capture record.
         scope.launch {
             settingsDataStore.audioDeviceId.collectLatest { id ->
@@ -747,6 +792,31 @@ class SettingsApplier(
         val enabled: Boolean,
         val sensitivityPercent: Int,
         val zones: List<com.raulshma.lenscast.camera.model.MotionZone>,
+    )
+
+    private data class PreRollArmingCore(
+        val motionEnabled: Boolean,
+        val motionRecordingEnabled: Boolean,
+        val preRollSeconds: Int,
+        val recordingAudioEnabled: Boolean,
+    )
+
+    private data class PreRollSchedule(
+        val scheduleEnabled: Boolean,
+        val startMinute: Int,
+        val endMinute: Int,
+        val daysMask: Int,
+    )
+
+    private data class PreRecordingConfig(
+        val motionEnabled: Boolean,
+        val motionRecordingEnabled: Boolean,
+        val preRollSeconds: Int,
+        val recordingAudioEnabled: Boolean,
+        val armScheduleEnabled: Boolean,
+        val armStartMinute: Int,
+        val armEndMinute: Int,
+        val armDaysMask: Int,
     )
 
     private data class SoundSettings(

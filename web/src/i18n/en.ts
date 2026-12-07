@@ -595,6 +595,8 @@ export const en: Record<string, string> = {
   'security.sensitivity': 'Sensitivity',
   'security.cooldown': 'Event Cooldown',
   'security.recordOnMotion': 'Record on Motion',
+  'security.preRoll': 'Pre-roll',
+  'security.preRollHint': 'Seconds buffered before motion triggers (uses stream quality & keeps encoder active)',
   'security.postRoll': 'Post-roll',
   'security.motionCooldownHint': 'How long without motion ends an event — motion inside that time is the same event',
   'security.postRollHint': 'How long the clip runs on after motion stops',

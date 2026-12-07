@@ -1655,6 +1655,25 @@ class DetectionCoordinatorTest {
         assertEquals(listOf("recording", "webhook"), entry.dispatchedActions)
     }
 
+    @Test
+    fun `motion pre-roll setting populates RecordingConfig preRollSeconds and usePreRollMuxer`() {
+        setFlag(store.motionDetectionEnabled) { store.saveMotionDetectionEnabled(true) }
+        setFlag(store.motionRecordingEnabled) { store.saveMotionRecordingEnabled(true) }
+        setInt(store.motionPreRollSeconds, 8) { store.saveMotionPreRollSeconds(8) }
+        val fakeRecorder = FakeClipRecorder()
+        val coordinator = coordinator(
+            sinks = listOf(FakeSink(DetectionEventAction.WEBHOOK)),
+            recorder = fakeRecorder,
+        )
+
+        coordinator.onMotion(30.0)
+
+        awaitUntil("pre-roll recording did not start") { fakeRecorder.starts.isNotEmpty() }
+        val started = fakeRecorder.starts.single().config
+        assertEquals(8, started.preRollSeconds)
+        assertTrue(started.usePreRollMuxer)
+    }
+
     // ── harness ──
 
     private fun coordinator(

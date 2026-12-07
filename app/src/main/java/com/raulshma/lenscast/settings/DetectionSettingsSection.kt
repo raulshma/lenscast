@@ -47,6 +47,7 @@ fun DetectionSettingsSection(viewModel: SettingsViewModel, onOpenEventLog: (() -
     val motionDetectionEnabled by viewModel.motionDetectionEnabled.collectAsState()
     val motionSensitivity by viewModel.motionSensitivityPercent.collectAsState()
     val motionRecordingEnabled by viewModel.motionRecordingEnabled.collectAsState()
+    val motionPreRoll by viewModel.motionPreRollSeconds.collectAsState()
     val motionPostRoll by viewModel.motionPostRollSeconds.collectAsState()
     val armScheduleEnabled by viewModel.motionArmScheduleEnabled.collectAsState()
     val armStartMinute by viewModel.motionArmStartMinute.collectAsState()
@@ -119,6 +120,18 @@ fun DetectionSettingsSection(viewModel: SettingsViewModel, onOpenEventLog: (() -
                 onCheckedChange = { viewModel.updateMotionRecordingEnabled(it) }
             )
             if (motionRecordingEnabled) {
+                SliderSetting(
+                    title = stringResource(R.string.detection_pre_roll),
+                    value = motionPreRoll.toFloat(),
+                    range = StreamDefaultsRange.MOTION_PRE_ROLL,
+                    steps = StreamDefaultsRange.MOTION_PRE_ROLL_STEPS,
+                    onValueChange = { viewModel.updateMotionPreRollSeconds(it.toInt()) }
+                )
+                Text(
+                    text = stringResource(R.string.detection_pre_roll_description),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 SliderSetting(
                     title = stringResource(R.string.detection_post_roll),
                     value = motionPostRoll.toFloat(),
@@ -759,6 +772,10 @@ internal object StreamDefaultsRange {
         StreamDefaults.MOTION_SENSITIVITY_MIN.toFloat()..StreamDefaults.MOTION_SENSITIVITY_MAX.toFloat()
     val MOTION_POST_ROLL =
         StreamDefaults.MOTION_POST_ROLL_MIN_SECONDS.toFloat()..StreamDefaults.MOTION_POST_ROLL_MAX_SECONDS.toFloat()
+    val MOTION_PRE_ROLL =
+        StreamDefaults.MOTION_PRE_ROLL_MIN_SECONDS.toFloat()..StreamDefaults.MOTION_PRE_ROLL_MAX_SECONDS.toFloat()
+    val MOTION_PRE_ROLL_STEPS =
+        (StreamDefaults.MOTION_PRE_ROLL_MAX_SECONDS - StreamDefaults.MOTION_PRE_ROLL_MIN_SECONDS) - 1
     val MINUTE_OF_DAY = 0f..(StreamDefaults.MINUTES_PER_DAY - 1).toFloat()
     val SOUND_THRESHOLD =
         StreamDefaults.SOUND_THRESHOLD_MIN.toFloat()..StreamDefaults.SOUND_THRESHOLD_MAX.toFloat()

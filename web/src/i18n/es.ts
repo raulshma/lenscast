@@ -581,6 +581,8 @@ export const es: Partial<Record<MessageKey, string>> = {
   'security.sensitivity': 'Sensibilidad',
   'security.cooldown': 'Enfriamiento de evento',
   'security.recordOnMotion': 'Grabar con movimiento',
+  'security.preRoll': 'Pre-roll',
+  'security.preRollHint': 'Segundos guardados antes del movimiento (usa calidad de transmisión y mantiene activo el codificador)',
   'security.postRoll': 'Post-roll',
   'security.motionCooldownHint': 'Cuánto tiempo sin movimiento pone fin a un evento — el movimiento dentro de ese tiempo es el mismo evento',
   'security.postRollHint': 'Cuánto tiempo sigue grabando el clip después de que cese el movimiento',

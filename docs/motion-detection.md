@@ -103,6 +103,7 @@ blind.
 | Sensitivity | The minimum area a hit needs — see the ladder below. Higher means smaller changes count. |
 | Detection zones | Only changed cells inside the enabled zones count toward the minimum area, and only they are named. |
 | Event cooldown | The **quiet time** that ends a motion session: the session closes when this long has passed without motion, and the motion after it is a new event. It is also the least gap between two events. |
+| Pre-roll | How many seconds (`0..15`, default `0`) before a trigger are kept in memory via the shared stream encoder (`EncodedPreRollBuffer`) and prepended when a motion or sound clip starts; `0` uses CameraX `VideoCapture`. |
 | Post-roll | How long a motion clip runs on after the last motion — within a session, the clip follows every episode and ends this long after the final one (5 s at the shortest; a clip that would pass 3 minutes is cut into segments). |
 | Arm schedule | Outside the armed window the coordinator dispatches no motion event. |
 | ML object detection | An episode alerts only if one of two frames, about a second apart, shows an allowed class. A dropped episode is looked at again once per cooldown while its motion lasts. A missing model or a failed classification never suppresses an alert. Inside an open session a pass holds it and a drop closes it, and at the session's quiet time the scene gets one look. |

@@ -94,6 +94,10 @@ data class RecordingConfig(
     val startTimeMs: Long? = null,
     /** Provenance stamp carried onto the finalized capture's history entry. */
     val trigger: RecordingTrigger = RecordingTrigger.MANUAL,
+    /** Pre-event buffer seconds to prepend (0 for rollover or non-buffered takes). */
+    val preRollSeconds: Int = 0,
+    /** Whether to route this take through the EncodedStreamHub + MediaMuxer backend. */
+    val usePreRollMuxer: Boolean = preRollSeconds > 0,
 ) {
     companion object {
         // The bounded-recording ceilings the capture screen's sliders offer;

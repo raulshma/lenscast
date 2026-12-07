@@ -177,6 +177,29 @@ controller to Idle (for a schedule) and writes `lastFailure` instead of sitting
 silent. `lastFailure: StateFlow<RecordingFailure?>` records post-accept
 failures (`onServiceFailed` from the service, or refused schedule/repeat
 launches) with monotonic `atMs` timestamps and is never cleared.
+`RecordingBackend` abstracts the active take's transport between the default
+`RecordingService` intent backend and an optional `preRollBackendFactory`
+(used when `RecordingConfig.usePreRollMuxer` is true, issue #35): both report
+through `onServiceStarted`/`Finalizing`/`Failed`/`Stopped` and obey the same
+lock, state, `extendTo`, `stop`, and `ContinuousRecordingController` arbitration.
+
+### Pre-Roll Muxer Recorder
+**`capture/PreRollMuxerRecorder.kt`** — in-process `RecordingBackend` for
+pre-event + post-event motion/sound clips (`motionPreRollSeconds > 0`):
+captures an atomic pre-roll snapshot and live AU tap from `EncodedPreRollBuffer`,
+writes Annex-B H.264/H.265 video + AAC audio via `MediaMuxer` on a dedicated
+`PreRollMuxer` writer thread (never stalling encoder drain threads on disk I/O),
+rebases A/V timestamps via `MuxerPtsTimeline` from the first video IDR, rolls
+cleanly at mid-clip encoder config changes, and publishes via
+`CaptureVideoPublisher` before reporting `onStopped` so `linkClip` always
+finds the history entry.
+
+### Capture Video Publisher
+**`capture/CaptureVideoPublisher.kt`** — shared temp-MP4 publish ladder for
+`TimelapseComposer` and `PreRollMuxerRecorder`: promotes assembled `.mp4` files
+through `EncryptedMediaSink` when media encryption is enabled, plain MediaStore
+`Movies/LensCast/` on API 29+, or the legacy public Movies directory pre-Q,
+deleting partial MediaStore rows on write failure.
 
 ### ClipRecorder
 **`capture/ClipRecorder.kt`** — the slice of the Recording Controller that
@@ -475,7 +498,13 @@ a clock that runs backwards re-seeds the backgrounds on the next sample; a
 new frame size or rotation, `reset()`, and the way in from disabled forget
 an open episode as well — `enabled` re-seeds on its false→true edge only,
 because the Settings Applier re-applies `true` for every sensitivity or
-zones write, and that must not blind the detector. Every constant lives in
+zones write, and that must not blind the detector. `onCameraRebind()`
+(triggered via `CameraService.setCameraRebindListener` on session teardown
+and bind) clears any open episode immediately and keeps backgrounds
+re-seeding across `MotionDetectorPolicy.REBIND_SETTLE_MS` (1.5 s from the
+first post-rebind sample, without inflating `rebaseCount`) so Camera2
+AE/AWB startup transients cannot cause an infinite trigger loop when
+`motionCooldownSeconds <= motionPostRollSeconds` (issue #34). Every constant lives in
 `MotionDetectorPolicy` — none is a setting — and that is the file to edit
 before replaying the fixtures. The committed fixtures measure what the first
 stage admits: a lamp switched on (one half-second episode) and a small
@@ -939,7 +968,22 @@ fan-out records every AU's (timestamp, bytes) into the encoded lane's
 `SlidingRateWindow` before delivery, and `encodedStreamStatus()` reads the
 encoder output's measured bitrate/fps from it (see Stream Stats) — so
 `/api/status`'s `encodedStream` block is what the encoder produced, not
-what it was configured to produce.
+what it was configured to produce. When `preRecordingArmed` is true in
+`EncodedStreamPolicy.Inputs`, the hub encodes into `EncodedPreRollBuffer`
+(sharing `elapsedRealtimeNanos / 1000` timestamps across video and audio),
+while keeping live stream audio fan-out (`streamAudioWanted`) isolated from
+pre-roll recording audio (`preRollAudioWanted`) so `recordingAudioEnabled`
+never leaks mic audio onto RTSP/HLS/RTMP/SRT when stream audio is off.
+
+### Encoded Pre-Roll Buffer
+**`streaming/EncodedPreRollBuffer.kt`** — pure GOP-aligned ring buffer for
+`EncodedStreamHub`: retains complete IDR-anchored GOPs (and aligned AAC frames)
+within both `motionPreRollSeconds` (0..15 s) and a 32 MiB byte cap, resets
+incompatible epochs on codec/dimension/CSD flips, provides an atomic
+`startCapture(sink)` snapshot + live tap under one lock (zero dropped or
+duplicated frames at the pre-roll → live boundary), and houses Annex-B packing
+(`packVideoAccessUnitAnnexB`), CSD builders, and `MuxerPtsTimeline` PTS
+rebasing/monotonicity.
 
 ### Encoded Orientation Policy
 **`streaming/EncodedOrientationPolicy.kt`** — the pure orientation mapper
@@ -2187,7 +2231,10 @@ JVM-tested instead of being device-only behavior.
 recording entry point on the camera module. One shared ladder
 (`bindLargestCompatible`) backs both preview-start and recording-start, so
 they fall back identically on constraint-limited devices; callers never pull
-use-case getters or call the provider directly. Callers bracket a recording
+use-case getters or call the provider directly. `BindChoreography.recordingBindPlan`
+orders `ImageAnalysis` ahead of `ImageCapture` so fallback on stream-limited
+devices keeps Web/RTSP streaming and motion detection alive during recording
+(issue #34). Callers bracket a recording
 with `acquireKeepAlive()` / `beginExclusiveSession()` and restore with
 `unbindRecording()`. The ladder unbinds the standard session before each
 attempt, so a refused `bindRecording()` leaves that session down too — the

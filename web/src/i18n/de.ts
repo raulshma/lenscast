@@ -583,6 +583,8 @@ export const de: Partial<Record<MessageKey, string>> = {
   'security.sensitivity': 'Empfindlichkeit',
   'security.cooldown': 'Abklingzeit',
   'security.recordOnMotion': 'Bei Bewegung aufzeichnen',
+  'security.preRoll': 'Vorlauf',
+  'security.preRollHint': 'Sekunden vor Auslösen gepuffert (nutzt Stream-Qualität & hält Encoder aktiv)',
   'security.postRoll': 'Nachlauf',
   'security.motionCooldownHint': 'Wie lange ohne Bewegung ein Ereignis beendet — Bewegung innerhalb dieser Zeit gehört zum selben Ereignis',
   'security.postRollHint': 'Wie lange der Clip nach dem Ende der Bewegung weiterläuft',

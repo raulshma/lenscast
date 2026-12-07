@@ -42,7 +42,8 @@ class MotionSessionTrackerTest {
         return step as MotionSessionTracker.Step.Closed
     }
 
-    private fun start(seconds: Int, stopAtMs: Long) = MotionSessionTracker.ClipCommand.Start(seconds, stopAtMs)
+    private fun start(seconds: Int, stopAtMs: Long, isRollover: Boolean = false) =
+        MotionSessionTracker.ClipCommand.Start(seconds, stopAtMs, isRollover)
 
     private fun extend(stopAtMs: Long) = MotionSessionTracker.ClipCommand.Extend(stopAtMs)
 
@@ -238,7 +239,7 @@ class MotionSessionTrackerTest {
 
         val rolled = held(tracker.onClipEnded(cap, timing))
 
-        assertEquals("the new segment runs to the post-roll after the last motion", start(seconds = 4, stopAtMs = cap + 4_000L), rolled.clip)
+        assertEquals("the new segment runs to the post-roll after the last motion", start(seconds = 4, stopAtMs = cap + 4_000L, isRollover = true), rolled.clip)
 
         // The motion ended with the segment: no new one.
         tracker.onClipStarted(cap, cap + 4_000L)
@@ -257,7 +258,7 @@ class MotionSessionTrackerTest {
 
         val rolled = held(tracker.onClipEnded(cap, longPostRoll))
 
-        assertEquals(start(seconds = 40, stopAtMs = 220_000L), rolled.clip)
+        assertEquals(start(seconds = 40, stopAtMs = 220_000L, isRollover = true), rolled.clip)
     }
 
     @Test

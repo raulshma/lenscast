@@ -448,6 +448,8 @@
     <string name="detection_motion_sensitivity">Motion Sensitivity (%)</string>
     <string name="detection_event_cooldown">Event Cooldown (seconds)</string>
     <string name="detection_record_on_motion">Record on Motion</string>
+    <string name="detection_pre_roll">Pre-roll (seconds)</string>
+    <string name="detection_pre_roll_description">Seconds buffered before motion triggers (uses stream quality &amp; keeps encoder active)</string>
     <string name="detection_post_roll">Post-roll (seconds)</string>
     <string name="detection_motion_cooldown_description">How long without motion ends an event — motion inside that time is the same event</string>
     <string name="detection_post_roll_description">How long the clip runs on after motion stops</string>

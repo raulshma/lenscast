@@ -157,6 +157,7 @@ interface SettingsSource {
     val motionSensitivityPercent: StateFlow<Int>
     val motionRecordingEnabled: StateFlow<Boolean>
     val motionPostRollSeconds: StateFlow<Int>
+    val motionPreRollSeconds: StateFlow<Int>
     val motionArmScheduleEnabled: StateFlow<Boolean>
     val motionArmStartMinute: StateFlow<Int>
     val motionArmEndMinute: StateFlow<Int>
@@ -327,6 +328,7 @@ interface SettingsSource {
     fun updateMotionSensitivity(percent: Int)
     fun updateMotionRecordingEnabled(enabled: Boolean)
     fun updateMotionPostRollSeconds(seconds: Int)
+    fun updateMotionPreRollSeconds(seconds: Int)
     fun updateMotionArmScheduleEnabled(enabled: Boolean)
     fun updateMotionArmStartMinute(minute: Int)
     fun updateMotionArmEndMinute(minute: Int)
@@ -630,6 +632,7 @@ class LocalSettingsSource(
     override val motionSensitivityPercent: StateFlow<Int> = settingsDataStore.motionSensitivity
     override val motionRecordingEnabled: StateFlow<Boolean> = settingsDataStore.motionRecordingEnabled
     override val motionPostRollSeconds: StateFlow<Int> = settingsDataStore.motionPostRollSeconds
+    override val motionPreRollSeconds: StateFlow<Int> = settingsDataStore.motionPreRollSeconds
     override val motionArmScheduleEnabled: StateFlow<Boolean> =
         settingsDataStore.motionArmScheduleEnabled
     override val motionArmStartMinute: StateFlow<Int> = settingsDataStore.motionArmStartMinute
@@ -859,6 +862,9 @@ class LocalSettingsSource(
 
     override fun updateMotionPostRollSeconds(seconds: Int) =
         save { settingsDataStore.saveMotionPostRollSeconds(seconds) }
+
+    override fun updateMotionPreRollSeconds(seconds: Int) =
+        save { settingsDataStore.saveMotionPreRollSeconds(seconds) }
 
     override fun updateMotionArmScheduleEnabled(enabled: Boolean) =
         save { settingsDataStore.saveMotionArmScheduleEnabled(enabled) }

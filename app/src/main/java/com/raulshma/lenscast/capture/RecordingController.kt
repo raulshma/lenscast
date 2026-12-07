@@ -66,11 +66,28 @@ sealed interface RecordingStart {
 }
 
 /**
+ * Backend transport for [RecordingController]: either [RecordingService]
+ * (CameraX VideoCapture) or an in-process muxer ([PreRollMuxerRecorder]).
+ * Both report transitions back through `onServiceStarted`/`Finalizing`/`Failed`/`Stopped`.
+ */
+interface RecordingBackend {
+    interface Callbacks {
+        fun onStarted(startedAtMs: Long, config: RecordingConfig)
+        fun onFinalizing()
+        fun onFailed(reason: RecordingFailureReason, detail: String? = null)
+        fun onStopped()
+    }
+
+    fun start(config: RecordingConfig): Boolean
+    fun stop()
+}
+
+/**
  * Single owner of recording choreography: intent construction for
- * [RecordingService], delay-until scheduling, and the observable
- * [RecordingState]. The service reports what actually happened through the
- * `onService*` callbacks — the controller never guesses live state; callers
- * only ever start/stop and observe.
+ * [RecordingService] (or an injected pre-roll [RecordingBackend]), delay-until
+ * scheduling, and the observable [RecordingState]. The backend reports what
+ * actually happened through the `onService*` callbacks — the controller never
+ * guesses live state; callers only ever start/stop and observe.
  *
  * All mutators are serialized on [lock]: they are called from Main (service,
  * ViewModels) and from the scheduler scope concurrently.
@@ -78,6 +95,7 @@ sealed interface RecordingStart {
 class RecordingController(
     private val context: Context,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    preRollBackendFactory: ((RecordingBackend.Callbacks) -> RecordingBackend)? = null,
 ) : ClipRecorder {
 
     private val lock = Any()
@@ -126,6 +144,31 @@ class RecordingController(
     // that makes them sound.
     private var policyEpoch = 0
     private var policyStopPending = false
+
+    private val serviceBackend = object : RecordingBackend {
+        override fun start(config: RecordingConfig): Boolean =
+            launchService(startIntent(config), foreground = true)
+
+        override fun stop() {
+            launchService(stopIntent(), foreground = false)
+        }
+    }
+
+    private val preRollBackend: RecordingBackend? = preRollBackendFactory?.invoke(
+        object : RecordingBackend.Callbacks {
+            override fun onStarted(startedAtMs: Long, config: RecordingConfig) =
+                onServiceStarted(startedAtMs, config)
+
+            override fun onFinalizing() = onServiceFinalizing()
+
+            override fun onFailed(reason: RecordingFailureReason, detail: String?) =
+                onServiceFailed(reason, detail)
+
+            override fun onStopped() = onServiceStopped()
+        },
+    )
+
+    private var activeBackend: RecordingBackend? = null
 
     /**
      * Start recording with [config] and say what became of it
@@ -210,6 +253,7 @@ class RecordingController(
 
     /** Stop any live recording and cancel any pending scheduled start. */
     fun stop() {
+        val targetBackend: RecordingBackend
         synchronized(lock) {
             policyEpoch++
             stopRequested = _state.value is RecordingState.Recording || startInFlight
@@ -221,14 +265,11 @@ class RecordingController(
             // survives, cancelled here rather than at the stop report.
             cancelDurationPolicyLocked()
             pendingStopAtMs = null
+            targetBackend = activeBackend ?: serviceBackend
         }
-        // Always send the stop intent, even straight after a cancel: the
-        // scheduled job may have already fired (cancel no-ops past its delay
-        // point), and the queued STOP then lands after the START in the
-        // service's serialized onStartCommand. The service reports
-        // Finalizing/Stopped as it drains — no optimistic writes here, so a
-        // stop aimed at a dead service cannot wedge the state either.
-        launchService(stopIntent(), foreground = false)
+        // Always dispatch stop even straight after a cancel: the scheduled job
+        // may have already fired, and the backend serializes or ignores idle stops.
+        targetBackend.stop()
     }
 
     /** Cancel a pending scheduled start without touching a live recording. */
@@ -275,6 +316,7 @@ class RecordingController(
             val self = kotlin.coroutines.coroutineContext[Job]
             val remainMs = RecordingDurationPolicy.autoStopDelayMs(stopAtMs, System.currentTimeMillis())
             if (remainMs > 0) delay(remainMs)
+            val targetBackend: RecordingBackend
             synchronized(lock) {
                 if (!RecordingDurationPolicy.shouldFireAutoStop(
                         autoStopJobIsCurrent = durationJob === self,
@@ -283,10 +325,11 @@ class RecordingController(
                 ) return@launch
                 durationJob = null
                 policyStopPending = true
+                targetBackend = activeBackend ?: serviceBackend
             }
-            // Stop through the service intent — not [stop] — so this job's own
+            // Stop through the active backend — not [stop] — so this job's own
             // repeat follow-up survives.
-            launchService(stopIntent(), foreground = false)
+            targetBackend.stop()
 
             synchronized(lock) {
                 if (RecordingDurationPolicy.shouldArmRepeatAfterAutoStop(
@@ -355,6 +398,7 @@ class RecordingController(
             // shape); nothing else would retire its in-flight mark.
             startInFlight = false
             stopRequested = false
+            activeBackend = null
             // A policy-initiated stop marked itself in [policyStopPending]
             // before sending its intent; every other stop report — a user
             // stop already handled in [stop], an error, service death — is
@@ -431,11 +475,18 @@ class RecordingController(
     private fun launchStartLocked(config: RecordingConfig): Boolean {
         pendingStopAtMs = null
         startInFlight = true
-        val launched = launchService(startIntent(config), foreground = true)
+        val backend = if (config.usePreRollMuxer && preRollBackend != null) {
+            preRollBackend
+        } else {
+            serviceBackend
+        }
+        activeBackend = backend
+        val launched = backend.start(config)
         if (!launched) {
             // Nothing is on its way, so no report will ever retire the mark —
             // left standing it would refuse every later start as busy.
             startInFlight = false
+            activeBackend = null
         }
         return launched
     }

@@ -198,6 +198,7 @@ data class StreamingSettingsDto(
     val motionSensitivityPercent: Int = StreamDefaults.MOTION_SENSITIVITY_PERCENT_DEFAULT,
     val motionZones: List<MotionZoneDto> = emptyList(),
     val motionRecordingEnabled: Boolean = false,
+    val motionPreRollSeconds: Int = StreamDefaults.MOTION_PRE_ROLL_SECONDS_DEFAULT,
     val motionPostRollSeconds: Int = StreamDefaults.MOTION_POST_ROLL_SECONDS_DEFAULT,
     val motionArmScheduleEnabled: Boolean = false,
     val motionArmStartMinute: Int = StreamDefaults.MOTION_ARM_START_MINUTE_DEFAULT,

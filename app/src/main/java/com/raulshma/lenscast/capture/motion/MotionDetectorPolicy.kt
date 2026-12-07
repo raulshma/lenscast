@@ -53,6 +53,14 @@ object MotionDetectorPolicy {
     /** A sampling gap longer than this (stream pause, stalled app) re-seeds both backgrounds. */
     const val GAP_RESEED_MS = 2_000f
 
+    /**
+     * Settle window after a camera session rebind (`bindUseCases` /
+     * `bindRecording` / `unbindRecording`), anchored on the first post-rebind
+     * sample: backgrounds re-seed continuously while AE/AWB ramp so camera
+     * restarts cannot open false episodes or loop when cooldown <= post-roll.
+     */
+    const val REBIND_SETTLE_MS = 1_500L
+
     /** More changed cells than this fraction of the grid is a scene change: re-baseline, report nothing. */
     const val REBASELINE_FRACTION = 0.6f
 

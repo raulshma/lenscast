@@ -463,6 +463,8 @@
     <string name="detection_motion_sensitivity">Чувствительность (%)</string>
     <string name="detection_event_cooldown">Пауза между событиями (в секундах)</string>
     <string name="detection_record_on_motion">Записывать при движении</string>
+    <string name="detection_pre_roll">Предзапись (в секундах)</string>
+    <string name="detection_pre_roll_description">Буфер до срабатывания (качество потока; кодер остаётся активным)</string>
     <string name="detection_post_roll">Пост-ролл (в секундах)</string>
     <string name="detection_motion_cooldown_description">Сколько времени без движения завершает событие — движение в этот промежуток относится к тому же событию</string>
     <string name="detection_post_roll_description">Сколько клип продолжается после прекращения движения</string>

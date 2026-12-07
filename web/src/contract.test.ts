@@ -763,6 +763,7 @@ describe('API_DEFAULTS lockstep with the fixtures', () => {
     expect(streaming.motionSensitivityPercent).toBe(API_DEFAULTS.motionSensitivityPercent)
     expect(Array.isArray(streaming.motionZones)).toBe(true)
     expect(streaming.motionRecordingEnabled).toBe(API_DEFAULTS.motionRecordingEnabled)
+    expect(streaming.motionPreRollSeconds).toBe(API_DEFAULTS.motionPreRollSeconds)
     expect(streaming.motionPostRollSeconds).toBe(API_DEFAULTS.motionPostRollSeconds)
     expect(streaming.motionArmScheduleEnabled).toBe(API_DEFAULTS.motionArmScheduleEnabled)
     expect(streaming.motionArmStartMinute).toBe(API_DEFAULTS.motionArmStartMinute)

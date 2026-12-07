@@ -564,4 +564,36 @@ class MotionDetectorTest {
         assertTrue(rig.events.isEmpty())
         assertFalse(rig.detector.episodeActive)
     }
+
+    @Test
+    fun `camera rebind clears open episode, settles AE changes, and fires no spike at settle end`() {
+        val rig = Rig()
+        rig.detector.enabled = true
+        rig.warm()
+        rig.openEpisode()
+        assertEquals(1, rig.events.size)
+        assertTrue(rig.detector.episodeActive)
+
+        // Recording unbind/rebind clears the episode immediately and absorbs
+        // AE/exposure shifts across the full REBIND_SETTLE_MS window.
+        val rebaselinesBefore = rig.detector.rebaseCount()
+        rig.detector.onCameraRebind()
+        assertFalse(rig.detector.episodeActive)
+
+        val settleTicks = (MotionDetectorPolicy.REBIND_SETTLE_MS / STEP_MS).toInt()
+        // First half of settle shows old brightness; second half shifts to a new AE brightness.
+        repeat(settleTicks / 2) { rig.feed(topLeftHand()) }
+        val bright = ByteArray(WIDTH * HEIGHT) { 180.toByte() }
+        repeat(settleTicks - settleTicks / 2) { rig.feed(bright) }
+        // Even immediately after settle ends, the settled bright frame is the baseline.
+        rig.feed(bright)
+        rig.feed(bright)
+        assertEquals("settle ramp must not trigger a post-rebind episode", 1, rig.events.size)
+        assertEquals(rebaselinesBefore, rig.detector.rebaseCount())
+
+        // Real motion after settle opens normally against the new baseline.
+        rig.feed(topLeftHand())
+        rig.feed(topRightHand())
+        assertEquals(2, rig.events.size)
+    }
 }

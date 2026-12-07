@@ -119,6 +119,14 @@ internal class EncodedStreamHub(
     private val overlayCompositor: EncodedOverlayCompositor = EncodedOverlayCompositor(),
     /** Injected clock — the measured-output window reads time only through it. */
     private val nowMs: () -> Long = System::currentTimeMillis,
+    /** Whether live viewer-facing audio sinks (RTSP/HLS/RTMP/SRT) want AAC fan-out right now. */
+    private val streamAudioWanted: () -> Boolean = { true },
+    /** Whether pre-roll ring buffer / active muxer clips want AAC audio right now. */
+    private val preRollAudioWanted: () -> Boolean = { true },
+    /** Monotonic microsecond clock shared across A/V tracks in [preRollBuffer]. */
+    private val nowUs: () -> Long = { android.os.SystemClock.elapsedRealtimeNanos() / 1_000L },
+    /** Shared GOP-aligned ring buffer for pre-event motion recording. */
+    internal val preRollBuffer: EncodedPreRollBuffer = EncodedPreRollBuffer(),
 ) : EncodedSource {
 
     /** The fan-out's no-op sink — the default keeps every existing construction site compiling. */
@@ -770,10 +778,34 @@ internal class EncodedStreamHub(
             fanOut("RTMP video") { rtmpSink.feedVideo(nalUnits) }
             fanOut("SRT video") { srtSink.feedVideo(nalUnits) }
         }
+        if (preRollBuffer.isArmedOrCapturing()) {
+            val producingEncoder = when (producingCodec) {
+                RtspVideoCodec.H264 -> h264Encoder
+                RtspVideoCodec.H265 -> h265Encoder
+            }
+            val cfg = EncodedPreRollBuffer.VideoConfig(
+                codec = producingCodec,
+                width = videoWidth,
+                height = videoHeight,
+                sps = producingEncoder?.sps,
+                pps = producingEncoder?.pps,
+                vps = producingEncoder?.vps,
+            )
+            preRollBuffer.onVideoFrame(nowUs(), nalUnits, cfg)
+        }
     }
 
     private fun fanOutAudio(aacData: ByteArray) {
         if (aacData.isEmpty()) return
+        if (preRollBuffer.isArmedOrCapturing() && preRollAudioWanted()) {
+            val acfg = EncodedPreRollBuffer.AudioConfig(
+                sampleRateHz = configuredSampleRateHz,
+                channelCount = configuredChannelCount,
+                audioSpecificConfig = aacEncoder.audioSpecificConfig,
+            )
+            preRollBuffer.onAudioFrame(nowUs(), aacData, acfg)
+        }
+        if (!streamAudioWanted()) return
         fanOut("RTSP audio") { rtspSink.feedAudio(aacData) }
         fanOut("HLS audio") { hlsSink.feedAudio(aacData) }
         fanOut("RTMP audio") { rtmpSink.feedAudio(aacData) }

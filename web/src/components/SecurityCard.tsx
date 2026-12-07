@@ -258,6 +258,23 @@ export default function SecurityCard(props: Props) {
             checked={motionRecordingOn()}
             onToggle={() => props.updateStreamingAndSave({ motionRecordingEnabled: !motionRecordingOn() })}
           />
+          <Show when={motionRecordingOn()}>
+            <div class="field-row">
+              <span class="field-label">{t('security.preRoll')}</span>
+              <span class="field-value">{stream()?.motionPreRollSeconds ?? API_DEFAULTS.motionPreRollSeconds}s</span>
+            </div>
+            <input
+              id="motion-preroll-slider"
+              type="range"
+              class="custom-range"
+              min={0}
+              max={15}
+              step={1}
+              value={stream()?.motionPreRollSeconds ?? API_DEFAULTS.motionPreRollSeconds}
+              onInput={(e) => props.updateStreamingDebounced({ motionPreRollSeconds: parseInt(e.currentTarget.value) })}
+            />
+            <p class="field-hint">{t('security.preRollHint')}</p>
+          </Show>
           <div class="field-row">
             <span class="field-label">{t('security.postRoll')}</span>
             <span class="field-value">{stream()?.motionPostRollSeconds ?? API_DEFAULTS.motionPostRollSeconds}s</span>

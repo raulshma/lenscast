@@ -93,6 +93,17 @@ describe('SecurityPanel inspector bindings', () => {
     expect(updateStreamingDebounced).toHaveBeenCalledWith({ motionSensitivityPercent: 72 })
   })
 
+  it('reveals and forwards motionPreRollSeconds when motion recording is enabled', () => {
+    const { updateStreamingDebounced } = mount(false, [], null, [], {
+      motionRecordingEnabled: true,
+      motionPreRollSeconds: 3,
+    })
+    const slider = screen.getByRole('slider', { name: en['security.preRoll'] }) as HTMLInputElement
+    expect(slider.value).toBe('3')
+    fireEvent.input(slider, { target: { value: '10' } })
+    expect(updateStreamingDebounced).toHaveBeenCalledWith({ motionPreRollSeconds: 10 })
+  })
+
   it('disables and guards mutations in a read-only inspector', () => {
     const { updateStreamingAndSave, updateStreamingDebounced } = mount(true)
     const motion = screen.getByRole('checkbox', { name: en['security.motion'] }) as HTMLInputElement

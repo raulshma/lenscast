@@ -581,6 +581,8 @@ export const zh: Partial<Record<MessageKey, string>> = {
   'security.sensitivity': '灵敏度',
   'security.cooldown': '事件冷却时间',
   'security.recordOnMotion': '侦测到移动时录像',
+  'security.preRoll': '预录时长',
+  'security.preRollHint': '移动触发前保留的缓冲秒数（采用推流画质并保持编码器运行）',
   'security.postRoll': '事件后录制',
   'security.motionCooldownHint': '无运动持续多久后事件结束——这段时间内的运动属于同一事件',
   'security.postRollHint': '运动停止后短片继续录制的时间',

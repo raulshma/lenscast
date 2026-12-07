@@ -151,6 +151,7 @@ class CameraService internal constructor(
     private var lifecycleOwner: LifecycleOwner? = null
     private var frameListener: ((ByteArray, Int, Int, Int) -> Unit)? = null
     private var timestampedFrameListener: ((ByteArray, Int, Int, Int, Long) -> Unit)? = null
+    private var cameraRebindListener: (() -> Unit)? = null
 
     // Second frame consumer: the pro-tools analyzer (histogram / zebras /
     // peaking), registered while the camera screen shows the preview. Rides
@@ -949,6 +950,11 @@ class CameraService internal constructor(
         timestampedFrameListener = listener
     }
 
+    /** Notified on Camera2 session teardown and bind so downstream detectors can settle AE/AWB transients. */
+    fun setCameraRebindListener(listener: (() -> Unit)?) {
+        cameraRebindListener = listener
+    }
+
     /**
      * Registers the pro-tools frame consumer (histogram / zebras / focus
      * peaking). Receives the same tightly-packed NV21 frames as the
@@ -1407,6 +1413,7 @@ class CameraService internal constructor(
 
         return when (action) {
             CameraSessionArbiter.BindingAction.Unbind -> {
+                cameraRebindListener?.invoke()
                 provider.unbindAll()
                 clearBoundUseCases()
                 Log.d(TAG, "rebindUseCases: unbound camera because there is no active demand")
@@ -1494,6 +1501,7 @@ class CameraService internal constructor(
             for (step in plan.steps) {
                 when (step) {
                     is BindChoreography.RecordingBindStep.DetachObservations -> {
+                        cameraRebindListener?.invoke()
                         synchronized(torchLock) {
                             torchSettlePending = true
                             pendingHardwareTorchTarget = null
@@ -1818,6 +1826,7 @@ class CameraService internal constructor(
             // Detach the previous session's torch observation first: the old
             // camera's live data dies with the unbind below, and the attach
             // must follow the new bind (main-thread posts stay in order).
+            cameraRebindListener?.invoke()
             stopTorchObservation()
             stopCameraOpenObservation()
             provider.unbindAll()
@@ -2066,6 +2075,7 @@ class CameraService internal constructor(
             // observations at this instance too, not the dead predecessor.
             liveCamera = boundCamera
             bindGeneration++
+            cameraRebindListener?.invoke()
 
             if (writeBack) {
                 preview = useCases.filterIsInstance<Preview>().firstOrNull()

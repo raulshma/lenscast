@@ -365,13 +365,13 @@ class BindChoreographyTest {
 
         assertEquals(
             listOf(
-                listOf(BindSlot.Preview, BindSlot.ImageCapture, BindSlot.ImageAnalysis, BindSlot.VideoCapture),
-                listOf(BindSlot.Preview, BindSlot.ImageCapture, BindSlot.VideoCapture),
+                listOf(BindSlot.Preview, BindSlot.ImageAnalysis, BindSlot.ImageCapture, BindSlot.VideoCapture),
                 listOf(BindSlot.Preview, BindSlot.ImageAnalysis, BindSlot.VideoCapture),
-                listOf(BindSlot.ImageCapture, BindSlot.ImageAnalysis, BindSlot.VideoCapture),
+                listOf(BindSlot.Preview, BindSlot.ImageCapture, BindSlot.VideoCapture),
+                listOf(BindSlot.ImageAnalysis, BindSlot.ImageCapture, BindSlot.VideoCapture),
                 listOf(BindSlot.Preview, BindSlot.VideoCapture),
-                listOf(BindSlot.ImageCapture, BindSlot.VideoCapture),
                 listOf(BindSlot.ImageAnalysis, BindSlot.VideoCapture),
+                listOf(BindSlot.ImageCapture, BindSlot.VideoCapture),
                 listOf(BindSlot.VideoCapture),
             ),
             attempts,
@@ -388,9 +388,9 @@ class BindChoreographyTest {
 
         assertEquals(
             listOf(
-                listOf(BindSlot.ImageCapture, BindSlot.ImageAnalysis, BindSlot.VideoCapture),
-                listOf(BindSlot.ImageCapture, BindSlot.VideoCapture),
+                listOf(BindSlot.ImageAnalysis, BindSlot.ImageCapture, BindSlot.VideoCapture),
                 listOf(BindSlot.ImageAnalysis, BindSlot.VideoCapture),
+                listOf(BindSlot.ImageCapture, BindSlot.VideoCapture),
                 listOf(BindSlot.VideoCapture),
             ),
             attempts,
@@ -418,8 +418,8 @@ class BindChoreographyTest {
                 for (analysis in listOf(false, true)) {
                     val base = listOfNotNull(
                         if (preview) BindSlot.Preview else null,
-                        if (capture) BindSlot.ImageCapture else null,
                         if (analysis) BindSlot.ImageAnalysis else null,
+                        if (capture) BindSlot.ImageCapture else null,
                     )
                     assertEquals(
                         "preview=$preview capture=$capture analysis=$analysis",

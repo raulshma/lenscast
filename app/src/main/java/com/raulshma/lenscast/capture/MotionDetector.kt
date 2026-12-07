@@ -10,6 +10,7 @@ import com.raulshma.lenscast.capture.motion.MotionEpisodeFacts
 import com.raulshma.lenscast.capture.motion.MotionGridPipeline
 import com.raulshma.lenscast.capture.motion.MotionSampleView
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The first-stage motion detector on the frame path: samples the newest
@@ -94,6 +95,9 @@ class MotionDetector(
     private val pipeline = MotionGridPipeline()
 
     @Volatile private var resetRequested = false
+    private val rebindSeq = AtomicInteger(0)
+    private var handledRebindSeq = 0
+    private var settleUntilMs: Long = NO_SAMPLE
 
     // Published for other threads: whether an episode is open, and when the
     // last sample landed ([episodeActive] reads both).
@@ -121,9 +125,23 @@ class MotionDetector(
         try {
             val last = lastSampleMs
             if (last != NO_SAMPLE && nowMs - last < MotionDetectorPolicy.SAMPLE_INTERVAL_MS) return
-            if (resetRequested) {
+            val currentRebindSeq = rebindSeq.get()
+            if (currentRebindSeq != handledRebindSeq) {
+                handledRebindSeq = currentRebindSeq
+                settleUntilMs = nowMs + MotionDetectorPolicy.REBIND_SETTLE_MS
                 resetRequested = false
                 reseed()
+            } else if (resetRequested) {
+                resetRequested = false
+                reseed()
+            }
+            val settling = settleUntilMs != NO_SAMPLE && nowMs < settleUntilMs
+            if (settling) {
+                // Re-seed every sample while AE/AWB settle so normal diffing
+                // starts from the settled scene rather than a stale first frame.
+                reseed()
+            } else {
+                settleUntilMs = NO_SAMPLE
             }
             val rotation = this.rotation
             var target = grid
@@ -145,7 +163,7 @@ class MotionDetector(
             // asks (the ML gate) finds the episode it was just told about.
             episodeOpen = enabled && pipeline.active
             sink?.invoke(MotionCaptureFrame(yuv, width, height, rotation, target, sample, nowMs))
-            if (sample.rebaselined) rebaselines++
+            if (sample.rebaselined && !settling) rebaselines++
             // The episode's peak runs while the episode is sampled and stays
             // with it once it is over; the next episode starts its own.
             if (sample.started) {
@@ -203,6 +221,18 @@ class MotionDetector(
     /** Forgets the backgrounds and any open episode; the next sample re-seeds. */
     fun reset() {
         resetRequested = true
+        episodeOpen = false
+    }
+
+    /**
+     * Marks a Camera2 session rebind (recording bind/unbind, lens switch,
+     * preview rebind): clears any open episode immediately and keeps the
+     * backgrounds re-seeding across [MotionDetectorPolicy.REBIND_SETTLE_MS]
+     * from the first post-rebind sample so AE/AWB startup transients cannot
+     * trigger false motion.
+     */
+    fun onCameraRebind() {
+        rebindSeq.incrementAndGet()
         episodeOpen = false
     }
 

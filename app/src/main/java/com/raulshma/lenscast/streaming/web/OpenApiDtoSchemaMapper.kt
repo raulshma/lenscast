@@ -160,6 +160,9 @@ internal object OpenApiDtoSchemaMapper {
                 StreamDefaults.WATCHDOG_CHECK_INTERVAL_MAX_SECONDS
             ),
         "motionSensitivityPercent" to (StreamDefaults.MOTION_SENSITIVITY_MIN to StreamDefaults.MOTION_SENSITIVITY_MAX),
+        "motionPreRollSeconds" to (
+            StreamDefaults.MOTION_PRE_ROLL_MIN_SECONDS to StreamDefaults.MOTION_PRE_ROLL_MAX_SECONDS
+            ),
         "motionPostRollSeconds" to (
             StreamDefaults.MOTION_POST_ROLL_MIN_SECONDS to StreamDefaults.MOTION_POST_ROLL_MAX_SECONDS
             ),

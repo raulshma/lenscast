@@ -99,6 +99,13 @@ private val rtspTlsEnabled = MutableStateFlow(false)
     private val motionDetectionEnabled = MutableStateFlow(false)
     private val motionSensitivity = MutableStateFlow(50)
     private val motionZones = MutableStateFlow(emptyList<MotionZone>())
+    private val motionRecordingEnabled = MutableStateFlow(false)
+    private val motionPreRollSeconds = MutableStateFlow(0)
+    private val recordingAudioEnabled = MutableStateFlow(true)
+    private val motionArmScheduleEnabled = MutableStateFlow(false)
+    private val motionArmStartMinute = MutableStateFlow(0)
+    private val motionArmEndMinute = MutableStateFlow(1439)
+    private val motionArmDaysMask = MutableStateFlow(127)
     private val motionCooldownSeconds = MutableStateFlow(10)
     private val audioDeviceId = MutableStateFlow("")
     private val soundDetectionEnabled = MutableStateFlow(false)
@@ -200,6 +207,13 @@ private val rtspTlsEnabled = MutableStateFlow(false)
         every { settingsDataStore.motionDetectionEnabled } returns motionDetectionEnabled
         every { settingsDataStore.motionSensitivity } returns motionSensitivity
         every { settingsDataStore.motionZones } returns motionZones
+        every { settingsDataStore.motionRecordingEnabled } returns motionRecordingEnabled
+        every { settingsDataStore.motionPreRollSeconds } returns motionPreRollSeconds
+        every { settingsDataStore.recordingAudioEnabled } returns recordingAudioEnabled
+        every { settingsDataStore.motionArmScheduleEnabled } returns motionArmScheduleEnabled
+        every { settingsDataStore.motionArmStartMinute } returns motionArmStartMinute
+        every { settingsDataStore.motionArmEndMinute } returns motionArmEndMinute
+        every { settingsDataStore.motionArmDaysMask } returns motionArmDaysMask
         every { settingsDataStore.motionCooldownSeconds } returns motionCooldownSeconds
         every { settingsDataStore.audioDeviceId } returns audioDeviceId
         every { settingsDataStore.soundDetectionEnabled } returns soundDetectionEnabled

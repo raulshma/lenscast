@@ -444,6 +444,8 @@
     <string name="detection_motion_sensitivity">Empfindlichkeit (%)</string>
     <string name="detection_event_cooldown">Abklingzeit (Sekunden)</string>
     <string name="detection_record_on_motion">Bei Bewegung aufzeichnen</string>
+    <string name="detection_pre_roll">Vorlauf (Sekunden)</string>
+    <string name="detection_pre_roll_description">Sekunden vor Auslösen gepuffert (nutzt Stream-Qualität &amp; hält Encoder aktiv)</string>
     <string name="detection_post_roll">Nachlauf (Sekunden)</string>
     <string name="detection_motion_cooldown_description">Wie lange ohne Bewegung ein Ereignis beendet — Bewegung innerhalb dieser Zeit gehört zum selben Ereignis</string>
     <string name="detection_post_roll_description">Wie lange der Clip nach dem Ende der Bewegung weiterläuft</string>

@@ -7,6 +7,7 @@ import com.raulshma.lenscast.camera.model.CameraState
 import com.raulshma.lenscast.camera.model.OutputRotationPolicy
 import com.raulshma.lenscast.camera.model.OverlaySettings
 import com.raulshma.lenscast.AppGraph
+import com.raulshma.lenscast.capture.MotionArmingPolicy
 import com.raulshma.lenscast.capture.motion.MotionEpisodeFacts
 import com.raulshma.lenscast.capture.motion.MotionSampleView
 import com.raulshma.lenscast.core.NetworkQualityMonitor
@@ -15,6 +16,7 @@ import com.raulshma.lenscast.core.EcoIdlePolicy
 import com.raulshma.lenscast.core.StreamDefaults
 import com.raulshma.lenscast.core.StreamFacts
 import com.raulshma.lenscast.core.ThermalMonitor
+import com.raulshma.lenscast.core.LocalWallClock
 import com.raulshma.lenscast.core.SirenPlayer
 import com.raulshma.lenscast.core.ThermalState
 import com.raulshma.lenscast.data.SettingsDataStore
@@ -97,15 +99,52 @@ class StreamingManager(
     // is active (RTSP output, RTMP push output, HLS ring, WS video clients —
     // the [EncodedStreamPolicy] verdict), and fanning its encoded access units
     // out to every sink. Its rtsp sink forwards to whatever server instance
+    // Pre-recording arming state pushed by SettingsApplier; evaluated live
+    // against wall-clock schedule so arm-window boundaries flip the encoder
+    // automatically without requiring a settings write.
+    @Volatile private var preRecMotionEnabled = false
+    @Volatile private var preRecMotionRecordingEnabled = false
+    @Volatile private var preRecSeconds = 0
+    @Volatile private var preRecAudioEnabled = true
+    @Volatile private var preRecScheduleEnabled = false
+    @Volatile private var preRecStartMinute = StreamDefaults.MOTION_ARM_START_MINUTE_DEFAULT
+    @Volatile private var preRecEndMinute = StreamDefaults.MOTION_ARM_END_MINUTE_DEFAULT
+    @Volatile private var preRecDaysMask = StreamDefaults.MOTION_ARM_DAYS_MASK_DEFAULT
+    @Volatile private var preRollRecordingActive = false
+
+    private fun isPreRecordingArmedNow(): Boolean {
+        if (!preRecMotionRecordingEnabled || preRecSeconds <= 0) return false
+        val cal = java.util.Calendar.getInstance()
+        return MotionArmingPolicy.isArmed(
+            detectionEnabled = preRecMotionEnabled,
+            scheduleEnabled = preRecScheduleEnabled,
+            startMinute = preRecStartMinute,
+            endMinute = preRecEndMinute,
+            minuteOfDay = LocalWallClock.minuteOfDay(cal),
+            daysMask = preRecDaysMask,
+            isoDayIndex = LocalWallClock.isoDayIndex(cal),
+        )
+    }
+
+    private fun streamAudioWantedNow(): Boolean =
+        streamAudioEnabled.get() && !recordingAudioCaptureActive && !ecoIdleActive
+
+    private fun preRollAudioWantedNow(): Boolean =
+        preRecAudioEnabled && !recordingAudioCaptureActive &&
+            (isPreRecordingArmedNow() || preRollRecordingActive)
+
     // the RTSP output currently holds, so the output stays a sink consumer —
     // never the only encode trigger.
     private val encodedHub: EncodedStreamHub = EncodedStreamHub(
         policyInputs = ::encodedStreamInputs,
         audio = audioStreamingManager,
         audioConfig = ::audioConfig,
-        // Eco idle counts as audio-not-wanted: with the mode dropped in there
-        // are no consumers by definition, so the hub stops the AAC encoder.
-        audioWanted = { streamAudioEnabled.get() && !recordingAudioCaptureActive && !ecoIdleActive },
+        // Encodes AAC when either viewer-facing streams or armed pre-recording
+        // needs it; live stream sinks stay gated by [streamAudioWantedNow] so
+        // pre-roll audio never leaks onto RTSP/HLS/RTMP/SRT when stream audio is off.
+        audioWanted = { streamAudioWantedNow() || preRollAudioWantedNow() },
+        streamAudioWanted = ::streamAudioWantedNow,
+        preRollAudioWanted = ::preRollAudioWantedNow,
         audioBitrateKbps = { streamAudioBitrateKbps.get() },
         rtspSink = object : EncodedSink {
             override fun feedVideo(nalUnits: List<EncodedNalUnit>) {
@@ -151,7 +190,29 @@ class StreamingManager(
         wsVideoClients = webTransport.videoClientCount(),
         rtmpActive = rtmpOutput.isActive(),
         srtActive = srtOutput.isActive(),
+        preRecordingArmed = isPreRecordingArmedNow() || preRollRecordingActive,
     )
+
+    internal fun preRollBuffer(): EncodedPreRollBuffer = encodedHub.preRollBuffer
+
+    internal fun setPreRollRecordingActive(active: Boolean) {
+        if (preRollRecordingActive == active) return
+        val wasMicWanted = MicArbitrationPolicy.detectionWantsMic(micArbitrationInputs())
+        preRollRecordingActive = active
+        val nowMicWanted = MicArbitrationPolicy.detectionWantsMic(micArbitrationInputs())
+        if (nowMicWanted != wasMicWanted) {
+            if (nowMicWanted) {
+                refreshAudioStreamingState()
+                encodedHub.refresh()
+            } else {
+                encodedHub.refresh()
+                refreshAudioStreamingState()
+            }
+        } else {
+            encodedHub.refresh()
+        }
+        evaluateEcoIdle(System.currentTimeMillis())
+    }
 
     /**
      * The active-client count the MQTT telemetry sensor publishes — the same
@@ -564,7 +625,7 @@ class StreamingManager(
                     // exactly like motion does. The hub's audioWanted
                     // verdict still stops the AAC encoder.
                     if (audioStreamingManager.isRunning()) {
-                        if (!soundDetector.enabled) {
+                        if (!MicArbitrationPolicy.detectionWantsMic(micArbitrationInputs())) {
                             audioStreamingManager.stop()
                         }
                         clearWebAudioState()
@@ -606,7 +667,8 @@ class StreamingManager(
         val hls = if (HlsManager.isHot()) 1 else 0
         val rtmp = if (rtmpOutput.isActive()) 1 else 0
         val whip = if (whipOutput.isActive()) 1 else 0
-        return http + rtsp + ws + hls + rtmp + whip
+        val preRollClip = if (preRollRecordingActive) 1 else 0
+        return http + rtsp + ws + hls + rtmp + whip + preRollClip
     }
 
     init {
@@ -916,6 +978,49 @@ class StreamingManager(
 
     fun setMotionDetectionEnabled(on: Boolean) {
         motionDetector.enabled = on
+    }
+
+    /** Updates pre-event ring-buffer arming state and refreshes the encode/mic pipelines. */
+    fun setPreRecordingConfig(
+        motionEnabled: Boolean,
+        motionRecordingEnabled: Boolean,
+        preRollSeconds: Int,
+        recordingAudioEnabled: Boolean,
+        armScheduleEnabled: Boolean,
+        armStartMinute: Int,
+        armEndMinute: Int,
+        armDaysMask: Int,
+    ) {
+        val wasMicWanted = MicArbitrationPolicy.detectionWantsMic(micArbitrationInputs())
+        preRecMotionEnabled = motionEnabled
+        preRecMotionRecordingEnabled = motionRecordingEnabled
+        preRecSeconds = preRollSeconds.coerceIn(
+            StreamDefaults.MOTION_PRE_ROLL_MIN_SECONDS,
+            StreamDefaults.MOTION_PRE_ROLL_MAX_SECONDS,
+        )
+        preRecAudioEnabled = recordingAudioEnabled
+        preRecScheduleEnabled = armScheduleEnabled
+        preRecStartMinute = armStartMinute
+        preRecEndMinute = armEndMinute
+        preRecDaysMask = armDaysMask
+        encodedHub.preRollBuffer.configure(preRecSeconds, isPreRecordingArmedNow())
+        val nowMicWanted = MicArbitrationPolicy.detectionWantsMic(micArbitrationInputs())
+        if (nowMicWanted != wasMicWanted) {
+            if (nowMicWanted) {
+                refreshAudioStreamingState()
+                encodedHub.refresh()
+            } else {
+                encodedHub.refresh()
+                refreshAudioStreamingState()
+            }
+        } else {
+            encodedHub.refresh()
+        }
+    }
+
+    /** Notifies the motion detector that the underlying Camera2 session was unbound/rebound. */
+    fun onCameraRebind() {
+        motionDetector.onCameraRebind()
     }
 
     fun setMotionSensitivity(sensitivity01: Float) {
@@ -1637,6 +1742,7 @@ class StreamingManager(
         recordingAudioCaptureActive = recordingAudioCaptureActive,
         ecoIdleActive = ecoIdleActive,
         soundDetectionEnabled = soundDetector.enabled,
+        preRecordingWantsAudio = preRollAudioWantedNow(),
     )
 
     /**

@@ -50,7 +50,7 @@ internal class MotionSessionTracker(private val newEventId: () -> String) {
     /** What a step wants done with the clip, before anything else the step asks. */
     sealed interface ClipCommand {
         /** Start a segment [seconds] long that ends at [stopAtMs]. */
-        data class Start(val seconds: Int, val stopAtMs: Long) : ClipCommand
+        data class Start(val seconds: Int, val stopAtMs: Long, val isRollover: Boolean = false) : ClipCommand
 
         /** The live segment runs on until [stopAtMs]. */
         data class Extend(val stopAtMs: Long) : ClipCommand
@@ -291,7 +291,7 @@ internal class MotionSessionTracker(private val newEventId: () -> String) {
         val untilMs = open.lastArrivalMs + postRollMs(timing.postRollMs)
         if (nowMs < live.stopAtMs || untilMs <= nowMs) return Step.None
         val stopAtMs = minOf(untilMs, nowMs + CLIP_SEGMENT_MAX_MS)
-        return Step.Held(ClipCommand.Start(secondsUntil(nowMs, stopAtMs), stopAtMs))
+        return Step.Held(ClipCommand.Start(secondsUntil(nowMs, stopAtMs), stopAtMs, isRollover = true))
     }
 
     private fun touchClip(nowMs: Long, timing: Timing, eventId: String): ClipCommand? {

@@ -79,6 +79,7 @@ export const API_DEFAULTS = {
   motionDetectionEnabled: false,
   motionSensitivityPercent: 50,
   motionRecordingEnabled: false,
+  motionPreRollSeconds: 0,
   motionPostRollSeconds: 10,
   motionArmScheduleEnabled: false,
   motionArmStartMinute: 0,

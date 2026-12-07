@@ -1168,6 +1168,53 @@ class RecordingControllerTest {
         assertEquals(1, serviceIntents(RecordingService.ACTION_STOP).size)
     }
 
+    @Test
+    fun `pre-roll configs route to the pre-roll backend instead of RecordingService and honor extendTo and stop`() {
+        val startedConfigs = mutableListOf<RecordingConfig>()
+        var stopCalls = 0
+        lateinit var callbacksRef: RecordingBackend.Callbacks
+        val preRollController = RecordingController(
+            context = context,
+            scope = testScope,
+            preRollBackendFactory = { cb ->
+                callbacksRef = cb
+                object : RecordingBackend {
+                    override fun start(config: RecordingConfig): Boolean {
+                        startedConfigs += config
+                        return true
+                    }
+
+                    override fun stop() {
+                        stopCalls++
+                    }
+                }
+            },
+        )
+
+        val config = RecordingConfig(
+            durationSeconds = 10,
+            trigger = RecordingTrigger.MOTION,
+            preRollSeconds = 5,
+            usePreRollMuxer = true,
+        )
+        assertEquals(RecordingStart.Accepted, preRollController.start(config))
+        assertEquals(listOf(config), startedConfigs)
+        assertTrue("RecordingService must not be launched for pre-roll takes", serviceIntents(RecordingService.ACTION_START).isEmpty())
+
+        callbacksRef.onStarted(System.currentTimeMillis(), config)
+        assertTrue(preRollController.state.value is RecordingState.Recording)
+        assertTrue(preRollController.extendTo(System.currentTimeMillis() + 5_000L))
+
+        preRollController.stop()
+        assertEquals(1, stopCalls)
+        assertTrue("stop must target the active pre-roll backend, not RecordingService", serviceIntents(RecordingService.ACTION_STOP).isEmpty())
+
+        callbacksRef.onFinalizing()
+        assertTrue((preRollController.state.value as RecordingState.Recording).finalizing)
+        callbacksRef.onStopped()
+        assertEquals(RecordingState.Idle, preRollController.state.value)
+    }
+
     // ── harness ──
 
     /**

@@ -58,6 +58,7 @@ import com.raulshma.lenscast.data.motionArmStartMinutePref
 import com.raulshma.lenscast.data.motionCooldownSecondsPref
 import com.raulshma.lenscast.data.motionDetectionEnabledPref
 import com.raulshma.lenscast.data.motionPostRollSecondsPref
+import com.raulshma.lenscast.data.motionPreRollSecondsPref
 import com.raulshma.lenscast.data.motionRecordingEnabledPref
 import com.raulshma.lenscast.data.motionSensitivityPref
 import com.raulshma.lenscast.data.motionZonesPref
@@ -459,6 +460,7 @@ internal object StreamingFieldCatalog {
         Plain(motionSensitivityPref, "motionSensitivityPercent") { it.motionSensitivityPercent },
         MotionZones(motionZonesPref, "motionZones") { it.motionZones },
         Plain(motionRecordingEnabledPref, "motionRecordingEnabled") { it.motionRecordingEnabled },
+        Plain(motionPreRollSecondsPref, "motionPreRollSeconds") { it.motionPreRollSeconds },
         Plain(motionPostRollSecondsPref, "motionPostRollSeconds") { it.motionPostRollSeconds },
         Plain(motionArmScheduleEnabledPref, "motionArmScheduleEnabled") { it.motionArmScheduleEnabled },
         Plain(motionArmStartMinutePref, "motionArmStartMinute") { it.motionArmStartMinute },

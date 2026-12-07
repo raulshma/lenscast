@@ -74,6 +74,7 @@
       }
     ],
     "motionRecordingEnabled": true,
+    "motionPreRollSeconds": 5,
     "motionPostRollSeconds": 20,
     "motionArmScheduleEnabled": true,
     "motionArmStartMinute": 1320,

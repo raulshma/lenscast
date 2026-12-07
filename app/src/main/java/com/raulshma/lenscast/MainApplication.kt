@@ -231,7 +231,22 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
             scope = appScope,
         )
     }
-    override val recordingController: RecordingController by lazy { RecordingController(this) }
+    override val recordingController: RecordingController by lazy {
+        RecordingController(
+            context = this,
+            preRollBackendFactory = { callbacks ->
+                com.raulshma.lenscast.capture.PreRollMuxerRecorder(
+                    context = this,
+                    cameraService = { cameraService },
+                    streamingManager = { streamingManager },
+                    settingsDataStore = settingsDataStore,
+                    captureHistoryStore = captureHistoryStore,
+                    mediaKeyProvider = { mediaKeyProvider },
+                    callbacks = callbacks,
+                )
+            },
+        )
+    }
     // The one timelapse pipeline, shared by the capture screen's manual
     // assembly and the interval worker's on-completion auto-assembly — one
     // place owns the MediaStore + encryption publish seam.
@@ -1016,6 +1031,9 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
     private fun wireFramePump() {
         cameraService.setTimestampedFrameListener { yuvData, width, height, rotation, timestampNs ->
             streamingManager.pushFrame(yuvData, width, height, rotation, timestampNs)
+        }
+        cameraService.setCameraRebindListener {
+            streamingManager.onCameraRebind()
         }
         // Detection events (motion + sound) dispatch through the coordinator:
         // schedule arming, bounded motion recording or the legacy auto-photo,

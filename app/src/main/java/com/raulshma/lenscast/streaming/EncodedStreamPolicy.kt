@@ -20,11 +20,13 @@ object EncodedStreamPolicy {
         val rtmpActive: Boolean,
         /** The SRT push output is live — the RTMP push's twin encode trigger. */
         val srtActive: Boolean = false,
+        /** Motion pre-event ring buffering is armed — keeps the shared encode running with no viewer. */
+        val preRecordingArmed: Boolean = false,
     )
 
     fun shouldRun(inputs: Inputs): Boolean =
         inputs.rtspActive || inputs.rtmpActive || inputs.srtActive || inputs.hlsRequested ||
-            (inputs.webActive && inputs.wsVideoClients > 0)
+            (inputs.webActive && inputs.wsVideoClients > 0) || inputs.preRecordingArmed
 
     /**
      * The hub's audio (re)attach verdict: a capture that is running wins a

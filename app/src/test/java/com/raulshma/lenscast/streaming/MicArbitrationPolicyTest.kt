@@ -20,6 +20,7 @@ class MicArbitrationPolicyTest {
         recordingAudioCaptureActive: Boolean = false,
         ecoIdleActive: Boolean = false,
         soundDetectionEnabled: Boolean = false,
+        preRecordingWantsAudio: Boolean = false,
     ) = MicArbitrationPolicy.Inputs(
         webStreamingActive = webStreamingActive,
         webStreamingEnabled = webStreamingEnabled,
@@ -27,6 +28,7 @@ class MicArbitrationPolicyTest {
         recordingAudioCaptureActive = recordingAudioCaptureActive,
         ecoIdleActive = ecoIdleActive,
         soundDetectionEnabled = soundDetectionEnabled,
+        preRecordingWantsAudio = preRecordingWantsAudio,
     )
 
     // ── viewer-facing web audio (the historical verdict, unchanged) ──
@@ -69,6 +71,18 @@ class MicArbitrationPolicyTest {
     @Test
     fun `disarmed sound detection wants no mic`() {
         assertFalse(MicArbitrationPolicy.detectionWantsMic(inputs(soundDetectionEnabled = false)))
+    }
+
+    @Test
+    fun `pre-recording with recording audio keeps mic alive even with stream audio off and eco idle on`() {
+        val i = inputs(
+            streamAudioEnabled = false,
+            ecoIdleActive = true,
+            soundDetectionEnabled = false,
+            preRecordingWantsAudio = true,
+        )
+        assertTrue(MicArbitrationPolicy.detectionWantsMic(i))
+        assertFalse(MicArbitrationPolicy.webAudioWanted(i))
     }
 
     // ── WHIP push arbitration ──

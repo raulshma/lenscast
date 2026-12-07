@@ -167,6 +167,7 @@ data class StreamingSettings(
     val motionSensitivityPercent: Int = 50,
     val motionZones: List<RemoteMotionZone> = emptyList(),
     val motionRecordingEnabled: Boolean = false,
+    val motionPreRollSeconds: Int = 0,
     val motionPostRollSeconds: Int = 10,
     val motionArmScheduleEnabled: Boolean = false,
     /** Minute of day, 0..1439. */

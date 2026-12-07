@@ -196,6 +196,7 @@ export interface StreamingSettings {
   motionSensitivityPercent: number
   motionZones: MotionZone[]
   motionRecordingEnabled: boolean
+  motionPreRollSeconds: number
   motionPostRollSeconds: number
   motionArmScheduleEnabled: boolean
   motionArmStartMinute: number

@@ -98,6 +98,22 @@ class EncodedStreamPolicyTest {
         )
     }
 
+    @Test
+    fun `armed pre-recording alone runs the pipeline`() {
+        assertTrue(
+            EncodedStreamPolicy.shouldRun(
+                EncodedStreamPolicy.Inputs(
+                    webActive = false,
+                    rtspActive = false,
+                    hlsRequested = false,
+                    wsVideoClients = 0,
+                    rtmpActive = false,
+                    preRecordingArmed = true,
+                )
+            )
+        )
+    }
+
     // ── shouldAttachAudio: the hub's AAC (re)attach ladder ──
 
     @Test

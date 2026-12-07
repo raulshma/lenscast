@@ -444,6 +444,8 @@
     <string name="detection_motion_sensitivity">Sensibilidad (%)</string>
     <string name="detection_event_cooldown">Enfriamiento de evento (segundos)</string>
     <string name="detection_record_on_motion">Grabar con movimiento</string>
+    <string name="detection_pre_roll">Pre-roll (segundos)</string>
+    <string name="detection_pre_roll_description">Segundos guardados antes del movimiento (usa calidad de transmisión y mantiene activo el codificador)</string>
     <string name="detection_post_roll">Post-roll (segundos)</string>
     <string name="detection_motion_cooldown_description">Cuánto tiempo sin movimiento pone fin a un evento — el movimiento dentro de ese tiempo es el mismo evento</string>
     <string name="detection_post_roll_description">Cuánto tiempo sigue grabando el clip después de que cese el movimiento</string>

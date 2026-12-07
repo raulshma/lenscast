@@ -582,6 +582,8 @@ export const ru: Partial<Record<MessageKey, string>> = {
   'security.sensitivity': 'Чувствительность',
   'security.cooldown': 'Пауза между событиями',
   'security.recordOnMotion': 'Записывать при движении',
+  'security.preRoll': 'Предзапись',
+  'security.preRollHint': 'Буфер до срабатывания (качество потока; кодер остаётся активным)',
   'security.postRoll': 'Пост-ролл',
   'security.motionCooldownHint': 'Сколько времени без движения завершает событие — движение в этот промежуток относится к тому же событию',
   'security.postRollHint': 'Сколько клип продолжается после прекращения движения',

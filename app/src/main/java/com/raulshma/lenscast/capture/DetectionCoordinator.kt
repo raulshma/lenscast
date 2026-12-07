@@ -501,7 +501,7 @@ class DetectionCoordinator(
         while (command != null) {
             command = when (command) {
                 is MotionSessionTracker.ClipCommand.Start -> {
-                    startSessionClip(command.seconds, command.stopAtMs)
+                    startSessionClip(command.seconds, command.stopAtMs, command.isRollover)
                     null
                 }
 
@@ -522,7 +522,7 @@ class DetectionCoordinator(
      * NVR-style loop, a recording the user started) means the session has no
      * clip; the next episode asks again.
      */
-    private fun startSessionClip(seconds: Int, stopAtMs: Long) {
+    private fun startSessionClip(seconds: Int, stopAtMs: Long, isRollover: Boolean = false) {
         val store = settingsDataStore
         val action = DetectionEventPolicy.recordingAction(
             motionRecordingEnabled = store.motionRecordingEnabled.value,
@@ -536,7 +536,9 @@ class DetectionCoordinator(
         // Taken only when the controller launched the start: a recorder
         // already live or on its way (the state read above can lag a start
         // by a dispatch) means there is no clip of this session's.
-        val started = runCatching { startBoundedRecording(durationSeconds = seconds.toLong()) }
+        val started = runCatching {
+            startBoundedRecording(durationSeconds = seconds.toLong(), isRollover = isRollover)
+        }
             .onFailure { Log.w(TAG, "Session clip start failed: ${it.message}") }
             .getOrNull() == RecordingStart.Accepted
         if (!started) return
@@ -1393,13 +1395,27 @@ class DetectionCoordinator(
      * session says, its end being a deadline the session keeps moving
      * ([ClipRecorder.extendTo]).
      */
-    private fun startBoundedRecording(isSound: Boolean = false, durationSeconds: Long? = null): RecordingStart {
+    private fun startBoundedRecording(
+        isSound: Boolean = false,
+        durationSeconds: Long? = null,
+        isRollover: Boolean = false,
+    ): RecordingStart {
         val store = settingsDataStore
         // The store clamps the persisted range (0..120); a clip still needs a
         // positive length, so zero post-roll floors at the minimum clip.
         val postRoll = store.motionPostRollSeconds.value
         val duration = durationSeconds
             ?: (if (postRoll < MIN_CLIP_SECONDS) MIN_CLIP_SECONDS else postRoll).toLong()
+        val configuredPreRoll = store.motionPreRollSeconds.value
+        val preRollArmedForClip = if (isSound) {
+            configuredPreRoll > 0 &&
+                store.motionDetectionEnabled.value &&
+                store.motionRecordingEnabled.value &&
+                motionArmedNow()
+        } else {
+            configuredPreRoll > 0
+        }
+        val preRollSeconds = if (preRollArmedForClip && !isRollover) configuredPreRoll else 0
         return recordingController.start(
             RecordingConfig(
                 durationSeconds = duration,
@@ -1410,6 +1426,8 @@ class DetectionCoordinator(
                 // with it the timeline) attributes to the event kind that
                 // started it.
                 trigger = if (isSound) RecordingTrigger.SOUND else RecordingTrigger.MOTION,
+                preRollSeconds = preRollSeconds,
+                usePreRollMuxer = preRollArmedForClip,
             ),
         )
     }

@@ -382,6 +382,9 @@ class RemoteSettingsSource(
     override val motionPostRollSeconds: StateFlow<Int> =
         streaming.map { it.motionPostRollSeconds }
             .stateIn(scope, WhileSubscribed, StreamingSettings().motionPostRollSeconds)
+    override val motionPreRollSeconds: StateFlow<Int> =
+        streaming.map { it.motionPreRollSeconds }
+            .stateIn(scope, WhileSubscribed, StreamingSettings().motionPreRollSeconds)
     override val motionArmScheduleEnabled: StateFlow<Boolean> =
         streaming.map { it.motionArmScheduleEnabled }.stateIn(scope, WhileSubscribed, false)
     override val motionArmStartMinute: StateFlow<Int> =
@@ -808,6 +811,9 @@ class RemoteSettingsSource(
 
     override fun updateMotionPostRollSeconds(seconds: Int) =
         putStreaming { it.copy(motionPostRollSeconds = seconds) }
+
+    override fun updateMotionPreRollSeconds(seconds: Int) =
+        putStreaming { it.copy(motionPreRollSeconds = seconds) }
 
     override fun updateMotionArmScheduleEnabled(enabled: Boolean) =
         putStreaming { it.copy(motionArmScheduleEnabled = enabled) }

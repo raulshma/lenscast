@@ -180,6 +180,7 @@ private object Keys {
     val MOTION_ZONES = stringPreferencesKey("motion_zones")
     val MOTION_RECORDING_ENABLED = stringPreferencesKey("motion_recording_enabled")
     val MOTION_POST_ROLL_SECONDS = intPreferencesKey("motion_post_roll_seconds")
+    val MOTION_PRE_ROLL_SECONDS = intPreferencesKey("motion_pre_roll_seconds")
     val MOTION_ARM_SCHEDULE_ENABLED = stringPreferencesKey("motion_arm_schedule_enabled")
     val MOTION_ARM_START_MINUTE = intPreferencesKey("motion_arm_start_minute")
     val MOTION_ARM_END_MINUTE = intPreferencesKey("motion_arm_end_minute")
@@ -602,6 +603,12 @@ internal val motionPostRollSecondsPref = intPref(
     Keys.MOTION_POST_ROLL_SECONDS,
     StreamDefaults.MOTION_POST_ROLL_SECONDS_DEFAULT,
     IntBounds(StreamDefaults.MOTION_POST_ROLL_MIN_SECONDS, StreamDefaults.MOTION_POST_ROLL_MAX_SECONDS),
+)
+
+internal val motionPreRollSecondsPref = intPref(
+    Keys.MOTION_PRE_ROLL_SECONDS,
+    StreamDefaults.MOTION_PRE_ROLL_SECONDS_DEFAULT,
+    IntBounds(StreamDefaults.MOTION_PRE_ROLL_MIN_SECONDS, StreamDefaults.MOTION_PRE_ROLL_MAX_SECONDS),
 )
 
 internal val motionArmScheduleEnabledPref = boolPref(Keys.MOTION_ARM_SCHEDULE_ENABLED, defaultTrue = false)
@@ -1655,6 +1662,8 @@ class SettingsDataStore(
 
     val motionPostRollSeconds: StateFlow<Int> = motionPostRollSecondsPref.shared()
 
+    val motionPreRollSeconds: StateFlow<Int> = motionPreRollSecondsPref.shared()
+
     val motionArmScheduleEnabled: StateFlow<Boolean> = motionArmScheduleEnabledPref.shared()
 
     val motionArmStartMinute: StateFlow<Int> = motionArmStartMinutePref.shared()
@@ -2014,6 +2023,8 @@ class SettingsDataStore(
     suspend fun saveEcoIdleFpsEnabled(enabled: Boolean) = ecoIdleFpsEnabledPref.save(enabled)
 
     suspend fun saveMotionPostRollSeconds(seconds: Int) = motionPostRollSecondsPref.save(seconds)
+
+    suspend fun saveMotionPreRollSeconds(seconds: Int) = motionPreRollSecondsPref.save(seconds)
 
     suspend fun saveMotionArmScheduleEnabled(enabled: Boolean) = motionArmScheduleEnabledPref.save(enabled)
 

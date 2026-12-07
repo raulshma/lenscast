@@ -15,6 +15,7 @@ object MicArbitrationPolicy {
         val recordingAudioCaptureActive: Boolean,
         val ecoIdleActive: Boolean,
         val soundDetectionEnabled: Boolean,
+        val preRecordingWantsAudio: Boolean = false,
     )
 
     /**
@@ -35,7 +36,7 @@ object MicArbitrationPolicy {
      * while it holds the mic, nobody else captures.
      */
     fun detectionWantsMic(inputs: Inputs): Boolean =
-        inputs.soundDetectionEnabled && !inputs.recordingAudioCaptureActive
+        (inputs.soundDetectionEnabled || inputs.preRecordingWantsAudio) && !inputs.recordingAudioCaptureActive
 
     /**
      * The WHIP publisher's audio verdict: a dedicated AudioRecord may join
