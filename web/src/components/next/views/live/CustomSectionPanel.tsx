@@ -8,6 +8,8 @@ import type {
   HdrMode,
   NightVisionMode,
   OutputRotation,
+  PhotoAspectRatio,
+  PhotoResolution,
   RecordingConfig,
   RecordingQuality,
   Resolution,
@@ -155,6 +157,8 @@ export default function CustomSectionPanel(props: CustomSectionPanelProps) {
     whip: streamToggle(streaming, 'whipEnabled', streamingWrite),
     rtmp: streamToggle(streaming, 'rtmpEnabled', streamingWrite),
     keepAwake: streamToggle(streaming, 'keepAwakeEnabled', streamingWrite),
+    photoMaximizeQuality: streamToggle(streaming, 'photoMaximizeQuality', streamingWrite),
+    rawCaptureEnabled: streamToggle(streaming, 'rawCaptureEnabled', streamingWrite),
     motion: streamToggle(streaming, 'motionDetectionEnabled', streamingWrite),
     sound: streamToggle(streaming, 'soundDetectionEnabled', streamingWrite),
     ml: streamToggle(streaming, 'mlDetectionEnabled', streamingWrite),
@@ -541,6 +545,78 @@ export default function CustomSectionPanel(props: CustomSectionPanelProps) {
             />
           </Field>
         )
+
+      case 'photoCapture.resolution':
+        return (
+          <Field label={t('photoCapture.resolution')}>
+            <Select
+              disabled={streamingDisabled()}
+              value={streaming()?.photoResolution ?? API_DEFAULTS.photoResolution}
+              options={[
+                { value: 'MAX', label: t('photoCapture.resolutionMax') },
+                { value: 'MATCH_STREAM', label: t('photoCapture.resolutionMatchStream') },
+              ]}
+              ariaLabel={t('photoCapture.resolution')}
+              onChange={(value) => streamingWrite({ photoResolution: value as PhotoResolution })}
+            />
+          </Field>
+        )
+
+      case 'photoCapture.aspectRatio':
+        return (
+          <Field label={t('photoCapture.aspectRatio')}>
+            <Select
+              disabled={streamingDisabled()}
+              value={streaming()?.photoAspectRatio ?? API_DEFAULTS.photoAspectRatio}
+              options={[
+                { value: 'R16_9', label: t('photoCapture.aspect16_9') },
+                { value: 'R4_3', label: t('photoCapture.aspect4_3') },
+              ]}
+              ariaLabel={t('photoCapture.aspectRatio')}
+              onChange={(value) => streamingWrite({ photoAspectRatio: value as PhotoAspectRatio })}
+            />
+          </Field>
+        )
+
+      case 'photoCapture.jpegQuality':
+        return (
+          <SliderField
+            label={t('photoCapture.jpegQuality')}
+            display={`${streaming()?.photoJpegQuality ?? API_DEFAULTS.photoJpegQuality}%`}
+            min={API_DEFAULTS.photoJpegQualityMin}
+            max={API_DEFAULTS.photoJpegQualityMax}
+            step={1}
+            value={streaming()?.photoJpegQuality ?? API_DEFAULTS.photoJpegQuality}
+            disabled={streamingDisabled()}
+            onChange={(value) => streamingWriteDebounced({ photoJpegQuality: value })}
+          />
+        )
+
+      case 'photoCapture.maximizeQuality':
+        return (
+          <ToggleField
+            label={t('photoCapture.maximizeQuality')}
+            checked={streamToggles.photoMaximizeQuality.checked()}
+            disabled={streamingDisabled()}
+            onChange={streamToggles.photoMaximizeQuality.onToggle}
+          />
+        )
+
+      case 'photoCapture.rawEnabled': {
+        const rawUnsupported =
+          streamToggles.rawCaptureEnabled.checked() &&
+          state.status() != null &&
+          state.status()?.rawCaptureSupported === false
+        return (
+          <ToggleField
+            label={t('photoCapture.rawEnabled')}
+            hint={rawUnsupported ? t('photoCapture.rawUnsupported') : undefined}
+            checked={streamToggles.rawCaptureEnabled.checked()}
+            disabled={streamingDisabled()}
+            onChange={streamToggles.rawCaptureEnabled.onToggle}
+          />
+        )
+      }
 
       case 'channels.status': {
         const channels = createMemo(() => channelStates(state.status()))

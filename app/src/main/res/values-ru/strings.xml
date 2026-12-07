@@ -289,6 +289,9 @@
     <string name="settings_photo_aspect_ratio">Соотношение сторон фото</string>
     <string name="settings_photo_aspect_16_9">16:9</string>
     <string name="settings_photo_aspect_4_3">4:3</string>
+    <string name="settings_photo_resolution">Разрешение фото</string>
+    <string name="settings_photo_resolution_max">Полный сенсор</string>
+    <string name="settings_photo_resolution_match_stream">Как в потоке</string>
     <string name="settings_gps_geotag">Геометки GPS (EXIF)</string>
     <string name="settings_gps_geotag_degraded">Доступ к местоположению не выдан; фотографии получают EXIF-теги только с указанием авторства, без GPS.</string>
     <string name="settings_section_night_vision">Ночное зрение / ИК</string>

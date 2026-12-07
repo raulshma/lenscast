@@ -272,6 +272,9 @@
     <string name="settings_photo_aspect_ratio">Photo Aspect Ratio</string>
     <string name="settings_photo_aspect_16_9">16:9</string>
     <string name="settings_photo_aspect_4_3">4:3</string>
+    <string name="settings_photo_resolution">Photo Resolution</string>
+    <string name="settings_photo_resolution_max">Full sensor</string>
+    <string name="settings_photo_resolution_match_stream">Match stream</string>
     <string name="settings_gps_geotag">GPS Geotag (EXIF)</string>
     <string name="settings_gps_geotag_degraded">Location permission not granted; photos get credit-only EXIF tags without GPS.</string>
     <string name="settings_section_night_vision">Night Vision / IR</string>

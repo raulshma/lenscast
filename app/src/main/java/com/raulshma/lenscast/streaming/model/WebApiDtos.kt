@@ -7,6 +7,9 @@ import com.raulshma.lenscast.capture.ml.DetectionModelStore
 import com.raulshma.lenscast.camera.model.MaskingZone
 import com.raulshma.lenscast.camera.model.MotionZone
 import com.raulshma.lenscast.camera.model.OverlaySettings
+import com.raulshma.lenscast.camera.model.PhotoAspectRatio
+import com.raulshma.lenscast.camera.model.PhotoCapturePlan
+import com.raulshma.lenscast.camera.model.PhotoResolution
 import com.raulshma.lenscast.core.BackupTargetPolicy
 import com.raulshma.lenscast.core.StreamDefaults
 import com.raulshma.lenscast.streaming.rtsp.RtspResolution
@@ -372,6 +375,16 @@ data class StreamingSettingsDto(
      * first client, charger, or thermal event restores the full rate.
      */
     val ecoIdleFpsEnabled: Boolean = false,
+    /** Photo resolution mode: `"MAX"` (full standard sensor) | `"MATCH_STREAM"` (video-tier bound). */
+    val photoResolution: String = PhotoResolution.MAX.name,
+    /** Photo frame aspect ratio: `"R16_9"` | `"R4_3"`. */
+    val photoAspectRatio: String = PhotoAspectRatio.R16_9.name,
+    /** Still photo JPEG encoder quality (60–100). */
+    val photoJpegQuality: Int = PhotoCapturePlan.PHOTO_JPEG_QUALITY_DEFAULT,
+    /** Prioritize still image quality over capture latency. */
+    val photoMaximizeQuality: Boolean = false,
+    /** Capture DNG RAW alongside JPEG when supported by the bound camera. */
+    val rawCaptureEnabled: Boolean = false,
 )
 
 @JsonClass(generateAdapter = true)
@@ -577,6 +590,8 @@ data class StatusResponseDto(
     val illuminanceLux: Int? = null,
     /** Whether the device exposes an ambient-light sensor. */
     val lightSensorAvailable: Boolean = false,
+    /** Whether the bound camera supports RAW+JPEG still capture (`OUTPUT_FORMAT_RAW_JPEG`). */
+    val rawCaptureSupported: Boolean = false,
 )
 
 /** A device control range, min inclusive / max inclusive. */

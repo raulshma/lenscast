@@ -21,13 +21,34 @@ object PhotoCapturePlan {
         val maximizeQuality: Boolean = false,
         val rawRequested: Boolean = false,
         /**
-         * The photo frame's aspect (16:9 default — the historical behavior;
-         * 4:3 re-binds the ImageCapture onto the wider full-sensor-ish crop
-         * through [PhotoAspectRatioPolicy.captureTargetSize]). Part of the
-         * config, so an aspect flip rebinds through the same needsRebind rule.
+         * The photo frame's aspect (16:9 default; 4:3 uses the native 4:3 sensor
+         * aspect). Part of the config, so an aspect flip rebinds through the
+         * same [needsRebind] rule.
          */
         val aspect: PhotoAspectRatio = PhotoAspectRatio.R16_9,
+        /**
+         * Whether stills use the full standard sensor resolution ([PhotoResolution.MAX],
+         * default — issue #33) or follow the video/stream resolution tier
+         * ([PhotoResolution.MATCH_STREAM]). Part of the config, so a mode flip
+         * rebinds through [needsRebind].
+         */
+        val resolution: PhotoResolution = PhotoResolution.MAX,
     )
+
+    /** The CameraX resolution strategy decision for `ImageCapture.Builder`. */
+    sealed interface ResolutionPlan {
+        val aspect: PhotoAspectRatio
+
+        /** Highest standard sensor output size matching [aspect]. */
+        data class HighestAvailable(override val aspect: PhotoAspectRatio) : ResolutionPlan
+
+        /** Bounded to the active video/stream tier mapped to [aspect]. */
+        data class Bounded(
+            override val aspect: PhotoAspectRatio,
+            val width: Int,
+            val height: Int,
+        ) : ResolutionPlan
+    }
 
     /** The image files a shot produces. */
     enum class PhotoOutputFormat { JPEG, RAW_JPEG }
@@ -54,6 +75,29 @@ object PhotoCapturePlan {
     fun captureMode(effectiveConfig: PhotoCaptureConfig): CaptureMode =
         if (effectiveConfig.maximizeQuality) CaptureMode.MAXIMIZE_QUALITY
         else CaptureMode.MINIMIZE_LATENCY
+
+    /**
+     * Pure resolution-selector decision for `ImageCapture.Builder`:
+     * - [PhotoResolution.MAX] requests `HIGHEST_AVAILABLE_STRATEGY` at the
+     *   chosen [PhotoAspectRatio], decoupling stills from video resolution.
+     * - [PhotoResolution.MATCH_STREAM] bounds stills to the active video
+     *   tier via [PhotoAspectRatioPolicy.captureBound].
+     */
+    fun resolutionPlan(
+        effectiveConfig: PhotoCaptureConfig,
+        videoWidth: Int,
+        videoHeight: Int,
+    ): ResolutionPlan = when (effectiveConfig.resolution) {
+        PhotoResolution.MAX -> ResolutionPlan.HighestAvailable(effectiveConfig.aspect)
+        PhotoResolution.MATCH_STREAM -> {
+            val (width, height) = PhotoAspectRatioPolicy.captureBound(
+                effectiveConfig.aspect,
+                videoWidth,
+                videoHeight,
+            )
+            ResolutionPlan.Bounded(effectiveConfig.aspect, width, height)
+        }
+    }
 
     /** The CameraX capture-mode names, kept as pure data for the plan's tests. */
     enum class CaptureMode { MAXIMIZE_QUALITY, MINIMIZE_LATENCY }

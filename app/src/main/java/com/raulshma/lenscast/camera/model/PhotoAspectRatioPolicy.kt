@@ -3,13 +3,24 @@ package com.raulshma.lenscast.camera.model
 import android.util.Size
 
 /**
- * The photo aspect ratio as a persisted setting: 16:9 (the historical
- * behavior — the photo use case rode the same 16:9 resolution selector as
- * the video stream) or 4:3 (the full-sensor-ish width most cameras natively
- * produce, wider than the 16:9 crop).
+ * The photo aspect ratio as a persisted setting: 16:9 (matching wide stream
+ * framing) or 4:3 (the native full-sensor aspect on most camera sensors).
  */
 enum class PhotoAspectRatio {
     R16_9, R4_3
+}
+
+/**
+ * The photo capture resolution mode as a persisted setting:
+ * - [MAX]: full standard sensor resolution for the chosen [PhotoAspectRatio]
+ *   via CameraX `ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY`, completely
+ *   independent of the video/streaming resolution (issue #33).
+ * - [MATCH_STREAM]: bounded to the active video/stream resolution tier via
+ *   [PhotoAspectRatioPolicy.captureTargetSize] (useful for lighter/faster
+ *   interval captures or `/snapshot?highres=1` over constrained links).
+ */
+enum class PhotoResolution {
+    MAX, MATCH_STREAM
 }
 
 /**

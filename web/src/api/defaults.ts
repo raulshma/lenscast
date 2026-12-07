@@ -169,6 +169,14 @@ export const API_DEFAULTS = {
   // Eco idle-fps mode: drop to the eco floor (StreamDefaults.ECO_IDLE_FPS = 5)
   // while on battery with no stream consumers.
   ecoIdleFpsEnabled: false,
+  // Photo capture knobs (StreamingSettingsDto / PhotoCapturePlan).
+  photoResolution: 'MAX',
+  photoAspectRatio: 'R16_9',
+  photoJpegQuality: 90,
+  photoJpegQualityMin: 60,
+  photoJpegQualityMax: 100,
+  photoMaximizeQuality: false,
+  rawCaptureEnabled: false,
   // Privacy-masking master and the sound-trigger master
   // (StreamingSettingsDto.maskingEnabled / soundTriggerEnabled, both false).
   maskingEnabled: false,
@@ -276,4 +284,5 @@ export const API_DEFAULTS = {
   // The pre-answer verdict is "no answer", never "no sensor" — a known false
   // is the only absence claim (lib/illuminance.ts's one-verdict rule).
   lightSensorAvailable: null,
+  rawCaptureSupported: false,
 } as const

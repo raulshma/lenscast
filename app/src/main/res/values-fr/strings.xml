@@ -273,6 +273,9 @@
     <string name="settings_photo_aspect_ratio">Format photo</string>
     <string name="settings_photo_aspect_16_9">16:9</string>
     <string name="settings_photo_aspect_4_3">4:3</string>
+    <string name="settings_photo_resolution">Résolution photo</string>
+    <string name="settings_photo_resolution_max">Capteur complet</string>
+    <string name="settings_photo_resolution_match_stream">Identique au flux</string>
     <string name="settings_gps_geotag">Géotag GPS (EXIF)</string>
     <string name="settings_gps_geotag_degraded">Autorisation de localisation non accordée ; les photos sont étiquetées en EXIF avec la seule mention de crédit, sans GPS.</string>
     <string name="settings_section_night_vision">Vision nocturne / IR</string>

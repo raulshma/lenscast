@@ -298,6 +298,7 @@ describe('DTO contract fixtures', () => {
     expectKeys(status.whepStream as unknown as Record<string, unknown>, keysOf(statusFixture.whepStream))
     expect(status.illuminanceLux).toBe(320)
     expect(status.lightSensorAvailable).toBe(true)
+    expect(status.rawCaptureSupported).toBe(true)
     // The pre-answer defaults hold the unknown verdict, not an absence claim.
     expect(API_DEFAULTS.illuminanceLux).toBeNull()
     expect(API_DEFAULTS.lightSensorAvailable).toBeNull()

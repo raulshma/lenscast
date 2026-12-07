@@ -6,6 +6,7 @@ import com.raulshma.lenscast.camera.model.MotionZone
 import com.raulshma.lenscast.camera.model.OverlaySettings
 import com.raulshma.lenscast.camera.model.PhotoAspectRatio
 import com.raulshma.lenscast.camera.model.PhotoCapturePlan
+import com.raulshma.lenscast.camera.model.PhotoResolution
 import com.raulshma.lenscast.camera.model.StreamAspect
 import com.raulshma.lenscast.camera.model.StreamTarget
 import com.raulshma.lenscast.core.FsiResumeController
@@ -37,6 +38,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.newSingleThreadContext
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -86,6 +89,7 @@ private val rtspTlsEnabled = MutableStateFlow(false)
     private val photoMaximizeQuality = MutableStateFlow(false)
     private val rawCaptureEnabled = MutableStateFlow(false)
     private val photoAspectRatio = MutableStateFlow(PhotoAspectRatio.R16_9)
+    private val photoResolution = MutableStateFlow(PhotoResolution.MAX)
     private val webStreamingEnabled = MutableStateFlow(true)
     private val mdnsEnabled = MutableStateFlow(true)
     private val adaptiveBitrateEnabled = MutableStateFlow(false)
@@ -144,6 +148,10 @@ private val rtspTlsEnabled = MutableStateFlow(false)
 
     @Before
     fun setUp() {
+        // The photo-config rule hops to Main before a rebind (CameraX binds
+        // are main-thread-only). Point Main at the applier's own lane so the
+        // JVM test sees the same synchronous call order as the device.
+        Dispatchers.setMain(applierThread)
         coEvery { cameraService.applySettings(any()) } returns Unit
 
         every { streamingManager.isWebStreamingActive } returns isWebStreamingActive
@@ -182,6 +190,7 @@ private val rtspTlsEnabled = MutableStateFlow(false)
         every { settingsDataStore.photoMaximizeQuality } returns photoMaximizeQuality
         every { settingsDataStore.rawCaptureEnabled } returns rawCaptureEnabled
         every { settingsDataStore.photoAspectRatio } returns photoAspectRatio
+        every { settingsDataStore.photoResolution } returns photoResolution
         every { settingsDataStore.webStreamingEnabled } returns webStreamingEnabled
         every { settingsDataStore.mdnsEnabled } returns mdnsEnabled
         every { settingsDataStore.adaptiveBitrateEnabled } returns adaptiveBitrateEnabled
@@ -235,6 +244,7 @@ private val rtspTlsEnabled = MutableStateFlow(false)
     @After
     fun tearDown() {
         scope.cancel()
+        Dispatchers.resetMain()
         applierThread.close()
     }
 
@@ -664,15 +674,28 @@ private val rtspTlsEnabled = MutableStateFlow(false)
     fun `photo knobs fold into one immutable PhotoCaptureConfig per emission`() {
         eventually {
             verify(exactly = 1) {
-                cameraService.applyPhotoCaptureConfig(PhotoCapturePlan.PhotoCaptureConfig(70, false, false, PhotoAspectRatio.R16_9))
+                cameraService.applyPhotoCaptureConfig(
+                    PhotoCapturePlan.PhotoCaptureConfig(70, false, false, PhotoAspectRatio.R16_9, PhotoResolution.MAX)
+                )
             }
         }
         photoJpegQuality.value = 85
         eventually {
             verify(exactly = 1) {
-                cameraService.applyPhotoCaptureConfig(PhotoCapturePlan.PhotoCaptureConfig(85, false, false, PhotoAspectRatio.R16_9))
+                cameraService.applyPhotoCaptureConfig(
+                    PhotoCapturePlan.PhotoCaptureConfig(85, false, false, PhotoAspectRatio.R16_9, PhotoResolution.MAX)
+                )
             }
             verify(exactly = 2) { cameraService.applyPhotoCaptureConfig(any()) }
+        }
+        photoResolution.value = PhotoResolution.MATCH_STREAM
+        eventually {
+            verify(exactly = 1) {
+                cameraService.applyPhotoCaptureConfig(
+                    PhotoCapturePlan.PhotoCaptureConfig(85, false, false, PhotoAspectRatio.R16_9, PhotoResolution.MATCH_STREAM)
+                )
+            }
+            verify(exactly = 3) { cameraService.applyPhotoCaptureConfig(any()) }
         }
     }
 

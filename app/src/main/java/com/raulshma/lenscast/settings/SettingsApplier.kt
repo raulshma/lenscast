@@ -18,6 +18,7 @@ import com.raulshma.lenscast.streaming.rtsp.RtspVideoCodec
 import com.raulshma.lenscast.streaming.srt.SrtStatus
 import com.raulshma.lenscast.streaming.whip.WhipStatus
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
@@ -28,6 +29,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -295,10 +297,10 @@ class SettingsApplier(
             }
         }
 
-        // Photo capture quality/aspect/RAW: the four persisted knobs fold into
-        // the one immutable PhotoCaptureConfig the CameraService's
+        // Photo capture quality/aspect/resolution/RAW: the five persisted knobs
+        // fold into the one immutable PhotoCaptureConfig the CameraService's
         // ImageCapture builder consumes — the plan (not this applier) owns the
-        // quality clamp, the capture-mode choice, the aspect→bound-size
+        // quality clamp, the capture-mode choice, the resolution/aspect strategy
         // mapping, and the device RAW capability fold; a change that alters
         // the bound builder triggers the service's own RebindIfFree rebind.
         scope.launch {
@@ -307,10 +309,22 @@ class SettingsApplier(
                 settingsDataStore.photoMaximizeQuality,
                 settingsDataStore.rawCaptureEnabled,
                 settingsDataStore.photoAspectRatio,
-            ) { jpegQuality, maximizeQuality, rawRequested, aspect ->
-                PhotoCapturePlan.PhotoCaptureConfig(jpegQuality, maximizeQuality, rawRequested, aspect)
+                settingsDataStore.photoResolution,
+            ) { jpegQuality, maximizeQuality, rawRequested, aspect, resolution ->
+                PhotoCapturePlan.PhotoCaptureConfig(
+                    jpegQuality,
+                    maximizeQuality,
+                    rawRequested,
+                    aspect,
+                    resolution,
+                )
             }.collectLatest { config ->
-                cameraService.applyPhotoCaptureConfig(config)
+                // CameraX binds (and PreviewView.getSurfaceProvider) are
+                // main-thread-only: this collector runs on Default, so hop
+                // before the apply can reach executeBinding's rebind.
+                withContext(Dispatchers.Main) {
+                    cameraService.applyPhotoCaptureConfig(config)
+                }
             }
         }
 

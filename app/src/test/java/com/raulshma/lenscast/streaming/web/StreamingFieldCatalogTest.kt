@@ -255,6 +255,8 @@ internal object StreamingFieldProbes {
         "rtspInputFormat" -> "NV21"
         "rtspResolution" -> "1080p"
         "rtspVideoCodec" -> "h265"
+        "photoResolution" -> "MATCH_STREAM"
+        "photoAspectRatio" -> "R4_3"
         "backupTarget" -> "telegram"
         "overlayPosition" -> "BOTTOM_RIGHT"
         "timestampFormat" -> "HH:mm:ss"

@@ -61,6 +61,7 @@ import com.raulshma.lenscast.camera.model.QuickSettingRanges
 import com.raulshma.lenscast.camera.model.QuickSettingType
 import com.raulshma.lenscast.camera.model.PhotoCapturePlan
 import com.raulshma.lenscast.camera.model.PhotoAspectRatio
+import com.raulshma.lenscast.camera.model.PhotoResolution
 import com.raulshma.lenscast.camera.model.SelfTimerMode
 import com.raulshma.lenscast.camera.model.WhiteBalance
 import com.raulshma.lenscast.camera.model.chipLabel
@@ -128,6 +129,7 @@ fun CameraSettingsScreen(
     val photoMaximizeQuality by viewModel.photoMaximizeQuality.collectAsState()
     val rawCaptureEnabled by viewModel.rawCaptureEnabled.collectAsState()
     val photoAspectRatio by viewModel.photoAspectRatio.collectAsState()
+    val photoResolution by viewModel.photoResolution.collectAsState()
     val rawCaptureSupported by viewModel.isRawCaptureSupported.collectAsState()
     val geotagEnabled by viewModel.geotagEnabled.collectAsState()
 
@@ -377,18 +379,35 @@ fun CameraSettingsScreen(
                 }
             }
 
-            // The photo-capture knobs have no settings-wire carrier — the
-            // section degrades to hidden against a paired device (the P5
-            // wire-lacks-a-carrier precedent; the local backend renders it).
             if (capabilities.photoCaptureSection) item {
+                val canEdit = capabilities.canEdit
                 SettingsSection(title = stringResource(R.string.settings_section_photo_capture)) {
                     SliderSetting(
                         title = stringResource(R.string.settings_jpeg_quality),
                         value = photoJpegQuality.toFloat(),
                         range = PhotoCapturePlan.PHOTO_JPEG_QUALITY_MIN.toFloat()..
                                 PhotoCapturePlan.PHOTO_JPEG_QUALITY_MAX.toFloat(),
-                        onValueChange = { viewModel.updatePhotoJpegQuality(it.toInt()) }
+                        onValueChange = { viewModel.updatePhotoJpegQuality(it.toInt()) },
+                        enabled = canEdit,
                     )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = stringResource(R.string.settings_photo_resolution),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        PhotoResolution.entries.forEach { resolution ->
+                            FilterChip(
+                                label = photoResolutionChipLabel(resolution),
+                                selected = resolution == photoResolution,
+                                onClick = { viewModel.updatePhotoResolution(resolution) },
+                                enabled = canEdit,
+                            )
+                        }
+                    }
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = stringResource(R.string.settings_photo_aspect_ratio),
@@ -402,7 +421,8 @@ fun CameraSettingsScreen(
                             FilterChip(
                                 label = photoAspectChipLabel(aspect),
                                 selected = aspect == photoAspectRatio,
-                                onClick = { viewModel.updatePhotoAspectRatio(aspect) }
+                                onClick = { viewModel.updatePhotoAspectRatio(aspect) },
+                                enabled = canEdit,
                             )
                         }
                     }
@@ -410,13 +430,15 @@ fun CameraSettingsScreen(
                     SwitchSetting(
                         title = stringResource(R.string.settings_maximize_quality),
                         checked = photoMaximizeQuality,
-                        onCheckedChange = { viewModel.updatePhotoMaximizeQuality(it) }
+                        onCheckedChange = { viewModel.updatePhotoMaximizeQuality(it) },
+                        enabled = canEdit,
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     SwitchSetting(
                         title = stringResource(R.string.settings_raw_jpeg),
                         checked = rawCaptureEnabled,
-                        onCheckedChange = { viewModel.updateRawCaptureEnabled(it) }
+                        onCheckedChange = { viewModel.updateRawCaptureEnabled(it) },
+                        enabled = canEdit,
                     )
                     if (rawCaptureEnabled && !rawCaptureSupported) {
                         Spacer(modifier = Modifier.height(4.dp))
@@ -426,36 +448,38 @@ fun CameraSettingsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    SwitchSetting(
-                        title = stringResource(R.string.settings_gps_geotag),
-                        checked = geotagEnabled,
-                        onCheckedChange = { enabled ->
-                            // Enabling without the location permission asks
-                            // first and persists only on grant; a denial
-                            // leaves the setting off. Disabling (and enabling
-                            // with the permission already in hand) persists
-                            // immediately.
-                            if (enabled && !locationGranted) {
-                                locationPermissionLauncher.launch(
-                                    Manifest.permission.ACCESS_COARSE_LOCATION
-                                )
-                            } else {
-                                viewModel.updateGeotagEnabled(enabled)
+                    if (capabilities.geotagRow) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        SwitchSetting(
+                            title = stringResource(R.string.settings_gps_geotag),
+                            checked = geotagEnabled,
+                            onCheckedChange = { enabled ->
+                                // Enabling without the location permission asks
+                                // first and persists only on grant; a denial
+                                // leaves the setting off. Disabling (and enabling
+                                // with the permission already in hand) persists
+                                // immediately.
+                                if (enabled && !locationGranted) {
+                                    locationPermissionLauncher.launch(
+                                        Manifest.permission.ACCESS_COARSE_LOCATION
+                                    )
+                                } else {
+                                    viewModel.updateGeotagEnabled(enabled)
+                                }
                             }
-                        }
-                    )
-                    // The legacy degraded state: geotag persisted on but the
-                    // permission never granted (or since revoked) — captures
-                    // fall back to credit-only EXIF. Says so instead of
-                    // degrading silently.
-                    if (geotagEnabled && !locationGranted) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = stringResource(R.string.settings_gps_geotag_degraded),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        // The legacy degraded state: geotag persisted on but the
+                        // permission never granted (or since revoked) — captures
+                        // fall back to credit-only EXIF. Says so instead of
+                        // degrading silently.
+                        if (geotagEnabled && !locationGranted) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = stringResource(R.string.settings_gps_geotag_degraded),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }
@@ -665,6 +689,12 @@ fun SwitchSetting(
 internal fun photoAspectChipLabel(aspect: PhotoAspectRatio): String = when (aspect) {
     PhotoAspectRatio.R4_3 -> stringResource(R.string.settings_photo_aspect_4_3)
     PhotoAspectRatio.R16_9 -> stringResource(R.string.settings_photo_aspect_16_9)
+}
+
+@Composable
+internal fun photoResolutionChipLabel(resolution: PhotoResolution): String = when (resolution) {
+    PhotoResolution.MAX -> stringResource(R.string.settings_photo_resolution_max)
+    PhotoResolution.MATCH_STREAM -> stringResource(R.string.settings_photo_resolution_match_stream)
 }
 
 @Composable

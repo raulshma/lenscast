@@ -139,6 +139,11 @@
     "continuousRecording": false,
     "continuousSegmentMinutes": 15,
     "onvifEnabled": false,
-    "ecoIdleFpsEnabled": false
+    "ecoIdleFpsEnabled": false,
+    "photoResolution": "MAX",
+    "photoAspectRatio": "R16_9",
+    "photoJpegQuality": 90,
+    "photoMaximizeQuality": false,
+    "rawCaptureEnabled": false
   }
 }

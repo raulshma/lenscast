@@ -95,6 +95,7 @@ object StatusSnapshotBuilder {
         val exposureCompensationMax: Int?,
         val isoMin: Int?,
         val isoMax: Int?,
+        val rawCaptureSupported: Boolean = false,
     )
 
     data class BatteryInputs(
@@ -297,6 +298,7 @@ object StatusSnapshotBuilder {
             cameraBlockedByLock = cameraBlockedByLock,
             illuminanceLux = illuminanceLux,
             lightSensorAvailable = lightSensorAvailable,
+            rawCaptureSupported = camera?.rawCaptureSupported ?: false,
             zoomRatio = camera?.zoomRatio ?: 1.0,
             lensId = camera?.lensId,
             lensLabel = camera?.lensLabel,

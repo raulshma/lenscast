@@ -250,6 +250,7 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
             captureHistoryStore,
             encryptionEnabled = { settingsDataStore.mediaEncryptionEnabled.value },
             mediaKeyProvider = mediaKeyProvider,
+            rawRequested = { cameraService.isRawPhotoOutput() },
         )
     }
     override val powerManager: PowerManager by lazy { PowerManager(this) }

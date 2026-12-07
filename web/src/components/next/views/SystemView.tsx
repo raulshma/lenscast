@@ -13,6 +13,7 @@ import WhiteBalancePanel from './system/cards/WhiteBalancePanel'
 import ZoomFramePanel from './system/cards/ZoomFramePanel'
 import EffectsPanel from './system/cards/EffectsPanel'
 import NightVisionPanel from './system/cards/NightVisionPanel'
+import PhotoCapturePanel from './system/cards/PhotoCapturePanel'
 import OverlayPanel from './system/cards/OverlayPanel'
 import PrivacyMaskingPanel from './system/cards/PrivacyMaskingPanel'
 // The one predicate Privacy Masking's way into the visual editor gates on.
@@ -185,6 +186,14 @@ export default function SystemView(props: { state: NextState }) {
               />
             </Rack>
             <Show when={state.settings()?.streaming}>
+              <Rack id={sectionId('photo-capture')} title={t('photoCapture.title')} single>
+                <PhotoCapturePanel
+                  settings={state.settings}
+                  status={state.status}
+                  updateStreamingAndSave={state.updateStreamingAndSave}
+                  updateStreamingDebounced={state.updateStreamingDebounced}
+                />
+              </Rack>
               <Rack id={sectionId('overlays')} title={t('system.section.overlays')}>
                 <OverlayPanel
                   streaming={() => state.settings()!.streaming}

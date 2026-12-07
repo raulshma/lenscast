@@ -9,6 +9,7 @@ import com.raulshma.lenscast.camera.CameraSettingsEditor
 import com.raulshma.lenscast.camera.model.CameraSettings
 import com.raulshma.lenscast.camera.model.GridStyle
 import com.raulshma.lenscast.camera.model.PhotoAspectRatio
+import com.raulshma.lenscast.camera.model.PhotoResolution
 import com.raulshma.lenscast.camera.model.QuickSettingCatalog
 import com.raulshma.lenscast.camera.model.QuickSettingType
 import com.raulshma.lenscast.camera.model.SelfTimerMode
@@ -58,7 +59,7 @@ import kotlinx.coroutines.sync.withLock
  * |---------------|---------|----------------|
  * | device-side   | `settings` (the wire camera section), every streaming/output/detection/integration/storage/reliability member, `authSettings`, the model-state reads and their downloads | the `GET /api/settings` document (writes: whole-section GET-merge-PUT; auth: the `/api/auth/config` merge); gated by [SettingsCapabilities.canEdit] |
  * | viewer-local  | `showPreview`, `dynamicThemingEnabled`, `gridStyle`, `selfTimer`, `spiritLevelEnabled`, `histogramEnabled`, `zebrasEnabled`, `peakingEnabled` | STAYS on this phone's [SettingsDataStore] even in remote mode — they render THIS app's viewfinder/theming, not the device's capture config (the [com.raulshma.lenscast.companion.console.DeviceConsoleViewModel] wave-3 precedent), and their writes ignore [SettingsCapabilities.canEdit] (a viewer still themes their own app) |
- * | phone-only    | the battery-optimization trio, the camera-service live ranges, `isRawCaptureSupported` | meaningful only against this phone; the remote backend pins safe values and the [SettingsCapabilities] flags hide the rows that cannot render remotely |
+ * | phone-only    | the battery-optimization trio, the camera-service live ranges, `geotagEnabled` | meaningful only against this phone; the remote backend pins safe values and the [SettingsCapabilities] flags hide the rows that cannot render remotely |
  *
  * A viewer-role pairing pins [SettingsCapabilities.canEdit] false; every
  * device-side write is a no-op at the source (the P4/P5 hide-write decision —
@@ -91,20 +92,18 @@ interface SettingsSource {
     val availableExposureRange: StateFlow<ClosedRange<Int>>
 
     /**
-     * The bound camera's live RAW verdict (the RAW row's capability note).
-     * No wire carrier — the remote backend pins true (the row's section is
-     * wire-degraded hidden remotely anyway, so the value never renders).
+     * The bound camera's live RAW verdict (the RAW row's capability note),
+     * carried locally by CameraService and remotely by `/api/status`.
      */
     val isRawCaptureSupported: StateFlow<Boolean>
 
-    // ── Photo capture knobs: device capture config with NO settings-wire
-    // carrier — the remote backend pins the app defaults and the whole
-    // section is capability-hidden ([SettingsCapabilities.photoCaptureSection]).
+    // ── Photo capture knobs (device-side via StreamingSettings; geotag stays phone-only) ──
 
     val photoJpegQuality: StateFlow<Int>
     val photoMaximizeQuality: StateFlow<Boolean>
     val rawCaptureEnabled: StateFlow<Boolean>
     val photoAspectRatio: StateFlow<PhotoAspectRatio>
+    val photoResolution: StateFlow<PhotoResolution>
     val geotagEnabled: StateFlow<Boolean>
 
     // ── Phone-local resume levers (no wire carrier) ──
@@ -393,12 +392,13 @@ interface SettingsSource {
     /** No wire carrier — the remote backend no-ops and the row is capability-hidden. */
     fun updateFsiCameraResume(enabled: Boolean)
 
-    // ── Writes: photo capture knobs (no settings-wire carrier remotely) ──
+    // ── Writes: photo capture knobs (device-side via StreamingSettings; geotag stays phone-only) ──
 
     fun updatePhotoJpegQuality(quality: Int)
     fun updatePhotoMaximizeQuality(enabled: Boolean)
     fun updateRawCaptureEnabled(enabled: Boolean)
     fun updatePhotoAspectRatio(aspect: PhotoAspectRatio)
+    fun updatePhotoResolution(resolution: PhotoResolution)
     fun updateGeotagEnabled(enabled: Boolean)
 
     // ── Writes: the device's web-auth credentials (rides /api/auth/config) ──
@@ -447,12 +447,18 @@ data class SettingsCapabilities(
     val canEdit: Boolean,
 
     /**
-     * The photo-capture knob section (photo JPEG quality, aspect ratio,
-     * maximize-quality, RAW, EXIF geotag): local true; remote false — the
-     * settings wire carries none of them, so the section degrades to hidden
-     * (the P5 wire-lacks-a-carrier precedent).
+     * The photo-capture knob section (photo JPEG quality, resolution, aspect
+     * ratio, maximize-quality, RAW+JPEG): carried over the settings wire so
+     * both local and remote backends render it.
      */
     val photoCaptureSection: Boolean,
+
+    /**
+     * The EXIF GPS geotag row inside Photo Capture: triggers Android's
+     * runtime location permission prompt on THIS phone only, so it stays
+     * local-only (`false` remotely).
+     */
+    val geotagRow: Boolean,
 
     /** This app's self-update section: phone-only, hidden against a device. */
     val selfUpdate: Boolean,
@@ -504,6 +510,7 @@ data class SettingsCapabilities(
         fun local(): SettingsCapabilities = SettingsCapabilities(
             canEdit = true,
             photoCaptureSection = true,
+            geotagRow = true,
             selfUpdate = true,
             batteryOptimizationRow = true,
             resumeOnBootRow = true,
@@ -521,7 +528,8 @@ data class SettingsCapabilities(
          */
         fun remote(canEdit: Boolean): SettingsCapabilities = SettingsCapabilities(
             canEdit = canEdit,
-            photoCaptureSection = false,
+            photoCaptureSection = true,
+            geotagRow = false,
             selfUpdate = false,
             batteryOptimizationRow = false,
             resumeOnBootRow = false,
@@ -578,11 +586,12 @@ class LocalSettingsSource(
     override val availableExposureRange = cameraService.availableExposureRange
     override val isRawCaptureSupported = cameraService.isRawCaptureSupported
 
-    // Photo capture knobs (no wire carrier remotely): the store, verbatim.
+    // Photo capture knobs: local store passthrough.
     override val photoJpegQuality: StateFlow<Int> = settingsDataStore.photoJpegQuality
     override val photoMaximizeQuality: StateFlow<Boolean> = settingsDataStore.photoMaximizeQuality
     override val rawCaptureEnabled: StateFlow<Boolean> = settingsDataStore.rawCaptureEnabled
     override val photoAspectRatio: StateFlow<PhotoAspectRatio> = settingsDataStore.photoAspectRatio
+    override val photoResolution: StateFlow<PhotoResolution> = settingsDataStore.photoResolution
     override val geotagEnabled: StateFlow<Boolean> = settingsDataStore.geotagEnabled
 
     override val fsiCameraResume: StateFlow<Boolean> = settingsDataStore.fsiCameraResume
@@ -761,6 +770,9 @@ class LocalSettingsSource(
 
     override fun updatePhotoAspectRatio(aspect: PhotoAspectRatio) =
         save { settingsDataStore.savePhotoAspectRatio(aspect) }
+
+    override fun updatePhotoResolution(resolution: PhotoResolution) =
+        save { settingsDataStore.savePhotoResolution(resolution) }
 
     override fun updateGeotagEnabled(enabled: Boolean) =
         save { settingsDataStore.saveGeotagEnabled(enabled) }

@@ -42,6 +42,12 @@ class PhotoCaptureManager(
     private val encryptionEnabled: () -> Boolean = { false },
     /** The key seam for the encrypted destination; required only while encrypting. */
     private val mediaKeyProvider: com.raulshma.lenscast.core.MediaCrypto.KeyProvider? = null,
+    /**
+     * Live RAW+JPEG gate, read per capture from the camera's effective photo
+     * config (the device capability fold included). CameraX throws unless a
+     * simultaneous RAW capture gets its own OutputFileOptions.
+     */
+    private val rawRequested: () -> Boolean = { false },
 ) {
 
     // Read-back goes through the same transparent decrypt as every other
@@ -75,9 +81,9 @@ class PhotoCaptureManager(
         imageCapture.flashMode = flashMode
         val fileName = generateFileName()
         val destination = destinationFor(fileName)
-        imageCapture.takePicture(
-            destination.outputOptions,
-            ContextCompat.getMainExecutor(context),
+        takePicture(
+            imageCapture,
+            destination,
             takePictureCallback(
                 destination,
                 onSaved = { filePath, fileSizeBytes ->
@@ -181,9 +187,9 @@ class PhotoCaptureManager(
         withTimeoutOrNull(SNAPSHOT_TIMEOUT_MS) {
             try {
                 suspendCancellableCoroutine { cont ->
-                    imageCapture.takePicture(
-                        destination.outputOptions,
-                        ContextCompat.getMainExecutor(context),
+                    takePicture(
+                        imageCapture,
+                        destination,
                         takePictureCallback(
                             destination,
                             onSaved = { filePath, fileSizeBytes ->
@@ -199,6 +205,26 @@ class PhotoCaptureManager(
                 destination.cleanup()
             }
         }
+
+    /**
+     * The one take-picture dispatch: RAW+JPEG needs the two-output-options
+     * overload (CameraX throws `Simultaneous capture RAW and JPEG needs two
+     * output file options` otherwise). A destination without a raw sink stays
+     * on the single-output overload even if the setting asks for RAW.
+     */
+    private fun takePicture(
+        imageCapture: ImageCapture,
+        destination: PhotoDestination,
+        callback: ImageCapture.OnImageSavedCallback,
+    ) {
+        val executor = ContextCompat.getMainExecutor(context)
+        val rawOptions = destination.rawOutputOptions
+        if (rawRequested() && rawOptions != null) {
+            imageCapture.takePicture(destination.outputOptions, rawOptions, executor, callback)
+        } else {
+            imageCapture.takePicture(destination.outputOptions, executor, callback)
+        }
+    }
 
     private fun takePictureCallback(
         destination: PhotoDestination,
@@ -225,6 +251,9 @@ class PhotoCaptureManager(
     private sealed interface PhotoDestination {
         val outputOptions: ImageCapture.OutputFileOptions
 
+        /** The DNG sink, present when this destination can hold a RAW file. */
+        val rawOutputOptions: ImageCapture.OutputFileOptions? get() = null
+
         /**
          * The one post-save hook: maps the saved output onto the path + size
          * the history records. The encrypted destination promotes its temp
@@ -237,14 +266,22 @@ class PhotoCaptureManager(
     }
 
     private inner class MediaStoreDestination(fileName: String) : PhotoDestination {
+        private fun contentValues(name: String, mime: String) = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, CaptureMediaFormat.PHOTOS_WRITE_RELATIVE_PATH)
+        }
+
         override val outputOptions = ImageCapture.OutputFileOptions.Builder(
             context.contentResolver,
             MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-            ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
-                put(MediaStore.MediaColumns.MIME_TYPE, CaptureMediaFormat.MIME_PHOTO)
-                put(MediaStore.MediaColumns.RELATIVE_PATH, CaptureMediaFormat.PHOTOS_WRITE_RELATIVE_PATH)
-            },
+            contentValues(fileName, CaptureMediaFormat.MIME_PHOTO),
+        ).build()
+
+        override val rawOutputOptions = ImageCapture.OutputFileOptions.Builder(
+            context.contentResolver,
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            contentValues(rawName(fileName), CaptureMediaFormat.MIME_RAW),
         ).build()
 
         override fun saved(output: ImageCapture.OutputFileResults): SavedPhoto {
@@ -262,11 +299,20 @@ class PhotoCaptureManager(
     }
 
     private class FileDestination(val file: File) : PhotoDestination {
+        private val rawFile = File(file.parentFile, file.nameWithoutExtension + ".dng")
+
         override val outputOptions: ImageCapture.OutputFileOptions =
             ImageCapture.OutputFileOptions.Builder(file).build()
 
+        override val rawOutputOptions: ImageCapture.OutputFileOptions =
+            ImageCapture.OutputFileOptions.Builder(rawFile).build()
+
         override fun saved(output: ImageCapture.OutputFileResults): SavedPhoto =
             SavedPhoto(file.absolutePath, file.length())
+
+        override fun cleanup() {
+            rawFile.delete()
+        }
     }
 
     private fun destinationFor(fileName: String): PhotoDestination =
@@ -286,6 +332,7 @@ class PhotoCaptureManager(
      */
     private inner class EncryptedMediaStoreDestination(fileName: String) : PhotoDestination {
         private val tempFile = File.createTempFile("lenscast_enc_", ".jpg", context.cacheDir)
+        private val rawTempFile = File.createTempFile("lenscast_enc_", ".dng", context.cacheDir)
         private val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
             put(MediaStore.MediaColumns.MIME_TYPE, CaptureMediaFormat.MIME_PHOTO)
@@ -298,6 +345,12 @@ class PhotoCaptureManager(
         override val outputOptions: ImageCapture.OutputFileOptions =
             ImageCapture.OutputFileOptions.Builder(tempFile).build()
 
+        // The RAW sibling stays a cacheDir temp file: the encrypted sink
+        // promotes only the JPEG, and cleanup removes this before it can
+        // land as plaintext in shared storage.
+        override val rawOutputOptions: ImageCapture.OutputFileOptions =
+            ImageCapture.OutputFileOptions.Builder(rawTempFile).build()
+
         override fun saved(output: ImageCapture.OutputFileResults): SavedPhoto {
             promote()
             return SavedPhoto(promoted?.uriString.orEmpty(), promoted?.storedSizeBytes ?: 0L)
@@ -305,6 +358,7 @@ class PhotoCaptureManager(
 
         override fun cleanup() {
             tempFile.delete()
+            rawTempFile.delete()
         }
 
         private fun promote() {
@@ -319,6 +373,7 @@ class PhotoCaptureManager(
                 )
             }.getOrNull()
             tempFile.delete()
+            rawTempFile.delete()
         }
     }
 
@@ -361,8 +416,14 @@ class PhotoCaptureManager(
     companion object {
         private const val TAG = "PhotoCaptureManager"
         private const val ACQUIRE_TIMEOUT_MS = 2_000L
-        private const val SNAPSHOT_TIMEOUT_MS = 5_000L
+        // Full-sensor MAXIMIZE_QUALITY + RAW+JPEG captures on HALs with
+        // multi-frame HDR/MFNR can take several seconds before writing JPEG.
+        private const val SNAPSHOT_TIMEOUT_MS = 15_000L
 
         internal fun generateFileName(): String = MediaFileNaming.photoName(Date())
+
+        /** The DNG sibling of a generated JPEG name (RAW+JPEG capture). */
+        internal fun rawName(fileName: String): String =
+            fileName.substringBeforeLast('.', fileName) + ".dng"
     }
 }

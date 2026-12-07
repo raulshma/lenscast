@@ -142,6 +142,7 @@ class DtoContractFixtureTest {
             torchOn = false,
             illuminanceLux = 320,
             lightSensorAvailable = true,
+            rawCaptureSupported = true,
             zoomRatio = 1.75,
             lensId = "0",
             lensLabel = "Wide",

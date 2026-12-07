@@ -75,6 +75,7 @@ class CoreDtosFixtureTest {
         assertEquals(2_000_000, status.encodedVideoBitrate)
         assertEquals(320, status.illuminanceLux)
         assertEquals(true, status.lightSensorAvailable)
+        assertEquals(true, status.rawCaptureSupported)
     }
 
     @Test

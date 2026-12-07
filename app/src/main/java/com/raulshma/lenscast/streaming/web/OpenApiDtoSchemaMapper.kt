@@ -5,6 +5,9 @@ import com.raulshma.lenscast.camera.model.MaskingZone
 import com.raulshma.lenscast.camera.model.MotionZone
 import com.raulshma.lenscast.camera.model.OverlayPosition
 import com.raulshma.lenscast.camera.model.OverlaySettings
+import com.raulshma.lenscast.camera.model.PhotoAspectRatio
+import com.raulshma.lenscast.camera.model.PhotoCapturePlan
+import com.raulshma.lenscast.camera.model.PhotoResolution
 import com.raulshma.lenscast.capture.ml.DetectionModelStore
 import com.raulshma.lenscast.core.AppJson
 import com.raulshma.lenscast.core.BackupTarget
@@ -183,6 +186,7 @@ internal object OpenApiDtoSchemaMapper {
         "autoDeterrenceCooldownSeconds" to (
             StreamDefaults.AUTO_DETERRENCE_COOLDOWN_MIN_SECONDS to StreamDefaults.AUTO_DETERRENCE_COOLDOWN_MAX_SECONDS
             ),
+        "photoJpegQuality" to (PhotoCapturePlan.PHOTO_JPEG_QUALITY_MIN to PhotoCapturePlan.PHOTO_JPEG_QUALITY_MAX),
         "mqttBrokerPort" to (StreamDefaults.MQTT_PORT_MIN to StreamDefaults.MQTT_PORT_MAX),
         "captureRetentionDays" to (StreamDefaults.RETENTION_DAYS_MIN to StreamDefaults.RETENTION_DAYS_MAX),
         "eventRetentionDays" to (StreamDefaults.RETENTION_DAYS_MIN to StreamDefaults.RETENTION_DAYS_MAX),
@@ -213,6 +217,8 @@ internal object OpenApiDtoSchemaMapper {
         "rtspVideoCodec" to RtspVideoCodec.entries.map { it.wireName },
         "backupTarget" to BackupTarget.entries.map { it.wireName },
         "overlayPosition" to OverlayPosition.entries.map { it.name },
+        "photoResolution" to PhotoResolution.entries.map { it.name },
+        "photoAspectRatio" to PhotoAspectRatio.entries.map { it.name },
         "mlModelState" to listOf(
             DetectionModelStore.STATE_NOT_DOWNLOADED,
             DetectionModelStore.STATE_DOWNLOADING,

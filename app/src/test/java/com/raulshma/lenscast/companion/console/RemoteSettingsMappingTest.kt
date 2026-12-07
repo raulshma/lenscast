@@ -125,6 +125,7 @@ class RemoteSettingsMappingTest {
         val local = SettingsCapabilities.local()
         assertTrue(local.canEdit)
         assertTrue(local.photoCaptureSection)
+        assertTrue(local.geotagRow)
         assertTrue(local.selfUpdate)
         assertTrue(local.batteryOptimizationRow)
         assertTrue(local.resumeOnBootRow)
@@ -140,9 +141,10 @@ class RemoteSettingsMappingTest {
         // An admin pairing: the wire-carried sections render…
         val admin = SettingsCapabilities.remote(canEdit = true)
         assertTrue(admin.canEdit)
+        assertTrue(admin.photoCaptureSection)
         assertTrue(admin.securitySection) // /api/auth/config is an admin-only read
         // …and every phone-only / wire-lacks-a-carrier lane hides.
-        assertFalse(admin.photoCaptureSection)
+        assertFalse(admin.geotagRow)
         assertFalse(admin.selfUpdate)
         assertFalse(admin.batteryOptimizationRow)
         assertFalse(admin.resumeOnBootRow)
@@ -156,7 +158,8 @@ class RemoteSettingsMappingTest {
         val viewer = SettingsCapabilities.remote(canEdit = false)
         assertFalse(viewer.canEdit)
         assertFalse(viewer.securitySection)
-        assertFalse(viewer.photoCaptureSection)
+        assertTrue(viewer.photoCaptureSection)
+        assertFalse(viewer.geotagRow)
     }
 
     // ── the diagnostics page rule ──

@@ -12,8 +12,14 @@ export type RtspInputFormat = 'AUTO' | 'NV21' | 'NV12' | 'I420'
 /** The RTSP output resolution wire names, mirroring the server's RtspResolution mapper. */
 export type RtspResolution = '480p' | '720p' | '720p43' | '1080p' | '1080p43'
 
-/** The RTSP output codec wire names, mirroring the server's RtspVideoCodec mapper. */
+  /** The RTSP output codec wire names, mirroring the server's RtspVideoCodec mapper. */
 export type RtspVideoCodec = 'h264' | 'h265'
+
+/** Still photo capture resolution mode (`PhotoResolution`). */
+export type PhotoResolution = 'MAX' | 'MATCH_STREAM'
+
+/** Still photo frame aspect ratio (`PhotoAspectRatio`). */
+export type PhotoAspectRatio = 'R16_9' | 'R4_3'
 
 // Stream auth contract: the web client sends the password as PLAINTEXT over
 // the wire (e.g. POST /api/auth/login {username, password}); the server never
@@ -324,6 +330,16 @@ export interface StreamingSettings {
    * encoding pauses; the first client, charger, or thermal event restores.
    */
   ecoIdleFpsEnabled: boolean
+  /** Still photo resolution mode: 'MAX' (full standard sensor) or 'MATCH_STREAM'. */
+  photoResolution: PhotoResolution
+  /** Still photo frame aspect ratio: 'R16_9' or 'R4_3'. */
+  photoAspectRatio: PhotoAspectRatio
+  /** Still photo JPEG encoder quality (60–100). */
+  photoJpegQuality: number
+  /** Prioritize still image quality over capture latency. */
+  photoMaximizeQuality: boolean
+  /** Capture DNG RAW alongside JPEG when supported by the bound camera. */
+  rawCaptureEnabled: boolean
 }
 
 /** The DetectionModelStore wire names the settings DTO carries for mlModelState. */
@@ -485,6 +501,8 @@ export interface DeviceStatus {
    * pre-issue-25 firmware.
    */
   whepStream?: WhepStreamStatus
+  /** Whether the bound camera supports RAW+JPEG still capture. */
+  rawCaptureSupported?: boolean
 }
 
 /**

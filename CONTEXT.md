@@ -796,7 +796,23 @@ behind one internal `PhotoDestination` seam and one `takePictureAwait`
 primitive serving disk and memory; a single bounded Main-hop acquire seam
 serves both entry points. Whether a photo's acquire/release rebuilds the
 camera session or rides the standing one is the Photo Capture Session
-verdict; snapshots never fire the flash.
+verdict; snapshots never fire the flash (`SNAPSHOT_TIMEOUT_MS = 15_000L` to
+cover full-sensor `MAXIMIZE_QUALITY` / `RAW+JPEG` shots). Still-photo
+resolution and aspect (`PhotoResolution.MAX` default via
+`HIGHEST_AVAILABLE_STRATEGY` vs `MATCH_STREAM` bounded to the video tier,
+with explicit `AspectRatioStrategy` and
+`PREFER_CAPTURE_RATE_OVER_HIGHER_RESOLUTION`) live in the pure
+`PhotoCapturePlan` + `PhotoAspectRatioPolicy` (issue #33). SettingsApplier
+folds the five persisted photo knobs into one config and applies it on
+`Dispatchers.Main` — a changed config rebinds CameraX, and binds (including
+`PreviewView.getSurfaceProvider`) are main-thread-only. RAW+JPEG is a
+take-picture-time decision: `CameraService.isRawPhotoOutput()` reports the
+effective config to PhotoCaptureManager, which selects the two-output-options
+overload so CameraX gets a separate DNG sink per destination (the encrypted
+destination keeps its RAW temp in cacheDir and discards it). A HAL that
+advertises RAW but rejects CameraX's RAW stream config falls back once per
+process: the failed bind retracts `rawCaptureSupported` and rebinds plain
+JPEG instead of retrying forever.
 
 ### Capture Media Format
 **`capture/model/CaptureMediaFormat.kt`** — the capture-media identity
@@ -1182,7 +1198,8 @@ edits torch, and defaulting them here turned a dashboard save into a
 persisted torch=false that killed a scheduled LED, issue #16a), `StatusWebHandler` (status
 aggregation, plus the live camera-control truth — torch, zoom, selected
 lens, and the device's real control ranges — so the dashboard mirrors the
-device instead of hardcoding bounds), `StreamWebHandler`
+device instead of hardcoding bounds — plus `rawCaptureSupported` for the
+photo RAW+JPEG fallback note), `StreamWebHandler`
 (lifecycle), `CaptureWebHandler`, `AutomationWebHandler`
 (GET/PUT `/api/automation` — the rule's ONE declaration: the state
 document embeds the domain `AutomationRule`s directly, decorated only

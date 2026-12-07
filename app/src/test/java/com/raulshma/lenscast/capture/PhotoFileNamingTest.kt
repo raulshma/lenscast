@@ -29,6 +29,12 @@ class PhotoFileNamingTest {
     }
 
     @Test
+    fun `raw name is the photo name with a dng suffix`() {
+        val photo = MediaFileNaming.photoName(Date(1_700_000_000_000L))
+        assertEquals(photo.removeSuffix(".jpg") + ".dng", PhotoCaptureManager.rawName(photo))
+    }
+
+    @Test
     fun `videoName carries VID prefix and mp4 suffix`() {
         val name = MediaFileNaming.videoName(Date())
         assertTrue(name.startsWith("VID_"))

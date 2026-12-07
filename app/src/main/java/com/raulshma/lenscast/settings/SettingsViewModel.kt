@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModelProvider
 import com.raulshma.lenscast.camera.model.CameraSettings
 import com.raulshma.lenscast.camera.model.GridStyle
 import com.raulshma.lenscast.camera.model.PhotoAspectRatio
+import com.raulshma.lenscast.camera.model.PhotoResolution
 import com.raulshma.lenscast.camera.model.QuickSettingType
 import com.raulshma.lenscast.camera.model.SelfTimerMode
 import com.raulshma.lenscast.capture.ml.AudioModelStore
@@ -65,6 +66,7 @@ class SettingsViewModel(
     val photoMaximizeQuality: StateFlow<Boolean> = source.photoMaximizeQuality
     val rawCaptureEnabled: StateFlow<Boolean> = source.rawCaptureEnabled
     val photoAspectRatio: StateFlow<PhotoAspectRatio> = source.photoAspectRatio
+    val photoResolution: StateFlow<PhotoResolution> = source.photoResolution
     val geotagEnabled: StateFlow<Boolean> = source.geotagEnabled
 
     // ── Audio ──
@@ -204,6 +206,8 @@ class SettingsViewModel(
     fun updateRawCaptureEnabled(enabled: Boolean) = source.updateRawCaptureEnabled(enabled)
 
     fun updatePhotoAspectRatio(aspect: PhotoAspectRatio) = source.updatePhotoAspectRatio(aspect)
+
+    fun updatePhotoResolution(resolution: PhotoResolution) = source.updatePhotoResolution(resolution)
 
     fun updateGeotagEnabled(enabled: Boolean) = source.updateGeotagEnabled(enabled)
 

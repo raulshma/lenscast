@@ -5,6 +5,8 @@ import com.raulshma.lenscast.camera.model.MaskingType
 import com.raulshma.lenscast.camera.model.MaskingZone
 import com.raulshma.lenscast.camera.model.MotionZone
 import com.raulshma.lenscast.camera.model.OverlaySettings
+import com.raulshma.lenscast.camera.model.PhotoAspectRatio
+import com.raulshma.lenscast.camera.model.PhotoResolution
 import com.raulshma.lenscast.core.AppJson
 import com.raulshma.lenscast.core.BackupTargetPolicy
 import com.raulshma.lenscast.core.Secret
@@ -69,7 +71,12 @@ import com.raulshma.lenscast.data.mqttTlsPref
 import com.raulshma.lenscast.data.mqttUsernamePref
 import com.raulshma.lenscast.data.onvifEnabledPref
 import com.raulshma.lenscast.data.overlaySettingsPref
+import com.raulshma.lenscast.data.photoAspectRatioPref
+import com.raulshma.lenscast.data.photoJpegQualityPref
+import com.raulshma.lenscast.data.photoMaximizeQualityPref
+import com.raulshma.lenscast.data.photoResolutionPref
 import com.raulshma.lenscast.data.pushEnabledPref
+import com.raulshma.lenscast.data.rawCaptureEnabledPref
 import com.raulshma.lenscast.data.recordingAudioEnabledPref
 import com.raulshma.lenscast.data.rtmpEnabledPref
 import com.raulshma.lenscast.data.rtmpUrlPref
@@ -520,6 +527,17 @@ internal object StreamingFieldCatalog {
         Plain(continuousSegmentMinutesPref, "continuousSegmentMinutes") { it.continuousSegmentMinutes },
         Plain(onvifEnabledPref, "onvifEnabled") { it.onvifEnabled },
         Plain(ecoIdleFpsEnabledPref, "ecoIdleFpsEnabled") { it.ecoIdleFpsEnabled },
+        EnumTolerant(
+            photoResolutionPref, "photoResolution", { it.photoResolution }, { it.name },
+            { name -> parseEnumOrNull<PhotoResolution>(name) },
+        ),
+        EnumTolerant(
+            photoAspectRatioPref, "photoAspectRatio", { it.photoAspectRatio }, { it.name },
+            { name -> parseEnumOrNull<PhotoAspectRatio>(name) },
+        ),
+        Plain(photoJpegQualityPref, "photoJpegQuality") { it.photoJpegQuality },
+        Plain(photoMaximizeQualityPref, "photoMaximizeQuality") { it.photoMaximizeQuality },
+        Plain(rawCaptureEnabledPref, "rawCaptureEnabled") { it.rawCaptureEnabled },
     )
 
     /**

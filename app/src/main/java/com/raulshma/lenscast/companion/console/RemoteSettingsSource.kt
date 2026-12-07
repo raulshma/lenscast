@@ -6,6 +6,7 @@ import com.raulshma.lenscast.camera.model.CameraSettings
 import com.raulshma.lenscast.camera.model.GridStyle
 import com.raulshma.lenscast.camera.model.PhotoCapturePlan
 import com.raulshma.lenscast.camera.model.PhotoAspectRatio
+import com.raulshma.lenscast.camera.model.PhotoResolution
 import com.raulshma.lenscast.camera.model.QuickSettingCatalog
 import com.raulshma.lenscast.camera.model.QuickSettingType
 import com.raulshma.lenscast.camera.model.SelfTimerMode
@@ -74,12 +75,12 @@ import java.util.concurrent.CopyOnWriteArrayList
  *   their own app). The network surface therefore exposes only device-side
  *   members; the screens read the viewer-local lanes through this source and
  *   stay branch-free.
- * - **Phone-only** facts degrade honestly: the camera control ranges ride a
- *   `GET /api/status` fetch on the same beat (mapped through
- *   [DeviceStatusMappers], the shared fallback spans before the first
+ * - **Phone-only** facts degrade honestly: the camera control ranges and RAW
+ *   capability ride a `GET /api/status` fetch on the same beat (mapped
+ *   through [DeviceStatusMappers], the shared fallback spans before the first
  *   answer), the battery-optimization state pins false with a no-op request
- *   (the row is capability-hidden), and the photo-capture knob writes
- *   (quality/aspect/RAW/geotag — no wire carrier) are gated no-ops.
+ *   (the row is capability-hidden), and the local GPS geotag toggle stays
+ *   phone-only (gated no-op remotely).
  * - **The motion counters** ride `GET /api/detection/stats` (`motion`) on
  *   their own WhileSubscribed beat: only the object-detection row subscribes,
  *   so the other settings screens never ask for it.
@@ -155,6 +156,7 @@ class RemoteSettingsSource(
     private val _isoRange = MutableStateFlow(DeviceStatusMappers.isoRange(null))
     private val _exposureRange =
         MutableStateFlow(DeviceStatusMappers.exposureCompensationRange(null))
+    private val _rawCaptureSupported = MutableStateFlow(false)
 
     /** Monotonic beat tick: each fetch bumps it, so the StateFlow never conflates two beats. */
     private val beat: StateFlow<Long> = flow {
@@ -270,6 +272,7 @@ class RemoteSettingsSource(
         _isoRange.value = DeviceStatusMappers.isoRange(status.isoRange)
         _exposureRange.value =
             DeviceStatusMappers.exposureCompensationRange(status.exposureCompensationRange)
+        _rawCaptureSupported.value = status.rawCaptureSupported ?: false
     }
 
     // ── Device-side reads (the document, mapped) ──
@@ -282,17 +285,26 @@ class RemoteSettingsSource(
     override val availableIsoRange: StateFlow<ClosedRange<Int>> = _isoRange
     override val availableExposureRange: StateFlow<ClosedRange<Int>> = _exposureRange
 
-    // No RAW verdict carrier on the wire; the photo section is hidden remotely.
-    override val isRawCaptureSupported: StateFlow<Boolean> = MutableStateFlow(true)
+    override val isRawCaptureSupported: StateFlow<Boolean> =
+        merge(beat, _rawCaptureSupported)
+            .map { _rawCaptureSupported.value }
+            .stateIn(scope, WhileSubscribed, false)
 
-    // Photo capture knobs: no settings-wire carrier — pinned at the app
-    // defaults (the section is capability-hidden remotely; the writes no-op).
+    // Photo capture knobs: carried over the settings wire (`StreamingSettings`),
+    // except geotagEnabled which requires this phone's location permission.
     override val photoJpegQuality: StateFlow<Int> =
-        MutableStateFlow(PhotoCapturePlan.PHOTO_JPEG_QUALITY_DEFAULT)
-    override val photoMaximizeQuality: StateFlow<Boolean> = MutableStateFlow(false)
-    override val rawCaptureEnabled: StateFlow<Boolean> = MutableStateFlow(false)
+        streaming.map { PhotoCapturePlan.clampedQuality(it.photoJpegQuality) }
+            .stateIn(scope, WhileSubscribed, PhotoCapturePlan.PHOTO_JPEG_QUALITY_DEFAULT)
+    override val photoMaximizeQuality: StateFlow<Boolean> =
+        streaming.map { it.photoMaximizeQuality }.stateIn(scope, WhileSubscribed, false)
+    override val rawCaptureEnabled: StateFlow<Boolean> =
+        streaming.map { it.rawCaptureEnabled }.stateIn(scope, WhileSubscribed, false)
     override val photoAspectRatio: StateFlow<PhotoAspectRatio> =
-        MutableStateFlow(PhotoAspectRatio.R16_9)
+        streaming.map { parseEnum(it.photoAspectRatio, PhotoAspectRatio.R16_9) }
+            .stateIn(scope, WhileSubscribed, PhotoAspectRatio.R16_9)
+    override val photoResolution: StateFlow<PhotoResolution> =
+        streaming.map { parseEnum(it.photoResolution, PhotoResolution.MAX) }
+            .stateIn(scope, WhileSubscribed, PhotoResolution.MAX)
     override val geotagEnabled: StateFlow<Boolean> = MutableStateFlow(false)
 
     override val streamingPort: StateFlow<Int> =
@@ -1053,12 +1065,23 @@ class RemoteSettingsSource(
         scope.launch { localSettings.savePeakingEnabled(enabled) }
     }
 
-    // ── Wire-lacks-a-carrier camera writes (the photo-capture knobs) ──
+    // ── Photo capture writes (carried on StreamingSettings; geotag stays local-only) ──
 
-    override fun updatePhotoJpegQuality(quality: Int) = Unit
-    override fun updatePhotoMaximizeQuality(enabled: Boolean) = Unit
-    override fun updateRawCaptureEnabled(enabled: Boolean) = Unit
-    override fun updatePhotoAspectRatio(aspect: PhotoAspectRatio) = Unit
+    override fun updatePhotoJpegQuality(quality: Int) =
+        putStreaming { it.copy(photoJpegQuality = PhotoCapturePlan.clampedQuality(quality)) }
+
+    override fun updatePhotoMaximizeQuality(enabled: Boolean) =
+        putStreaming { it.copy(photoMaximizeQuality = enabled) }
+
+    override fun updateRawCaptureEnabled(enabled: Boolean) =
+        putStreaming { it.copy(rawCaptureEnabled = enabled) }
+
+    override fun updatePhotoAspectRatio(aspect: PhotoAspectRatio) =
+        putStreaming { it.copy(photoAspectRatio = aspect.name) }
+
+    override fun updatePhotoResolution(resolution: PhotoResolution) =
+        putStreaming { it.copy(photoResolution = resolution.name) }
+
     override fun updateGeotagEnabled(enabled: Boolean) = Unit
 
     companion object {

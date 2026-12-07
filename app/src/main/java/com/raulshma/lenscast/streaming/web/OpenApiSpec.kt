@@ -173,6 +173,11 @@ object OpenApiSpec {
         "keepAwakeEnabled" to "Keep the CPU awake for the process's whole life (the security-phone posture); released on quit",
         "motionZones" to "Detection areas as normalized rects of the upright picture the stream shows (0..1, top-left origin); empty = the whole frame detects",
         "fsiCameraResumeEnabled" to "Opt-in, default off: after a process death or reboot lands the app back in the server-only state, post a full-screen-intent prompt (content-tap heads-up when the FSI permission is revoked) that restarts the journal-recorded outputs while visible — the only unattended camera restore; lights the screen by design",
+        "photoResolution" to "`MAX` (full standard sensor resolution) | `MATCH_STREAM` (bounded to the video resolution tier)",
+        "photoAspectRatio" to "`R16_9` | `R4_3`",
+        "photoJpegQuality" to "Still photo JPEG encoder quality (60–100)",
+        "photoMaximizeQuality" to "Prioritize still image quality over capture latency",
+        "rawCaptureEnabled" to "Capture DNG RAW alongside JPEG when supported by the bound camera",
     )
 
     private fun stringSchema(description: String? = null): Map<String, Any?> =
@@ -1183,6 +1188,7 @@ object OpenApiSpec {
                 "description" to "Smoothed ambient illuminance in lux; null while unsampled",
             ),
             "lightSensorAvailable" to boolSchema("Whether the device exposes an ambient-light sensor"),
+            "rawCaptureSupported" to boolSchema("Whether the bound camera supports RAW+JPEG still capture"),
             "cameraBlockedByLock" to boolSchema(
                 "A live stream's camera bind is being denied because the device is locked — outputs run, no frames flow"
             ),

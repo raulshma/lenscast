@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.preferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import com.raulshma.lenscast.camera.model.PhotoAspectRatio
+import com.raulshma.lenscast.camera.model.PhotoResolution
 import com.raulshma.lenscast.capture.model.FlashMode
 import com.raulshma.lenscast.capture.model.SoundClassPolicy
 import org.junit.Assert.assertEquals
@@ -23,6 +24,7 @@ class CaptureSettingsPrefsTest {
 
     private val flashKey = stringPreferencesKey("flash_mode")
     private val aspectKey = stringPreferencesKey("photo_aspect_ratio")
+    private val photoResolutionKey = stringPreferencesKey("photo_resolution")
     private val autoTimelapseKey = stringPreferencesKey("auto_timelapse_enabled")
     private val triggerClassesKey = stringSetPreferencesKey("sound_trigger_classes")
 
@@ -50,6 +52,19 @@ class CaptureSettingsPrefsTest {
             photoAspectRatioPref.decode(preferencesOf(aspectKey to "1:1")),
         )
         assertEquals("R4_3", photoAspectRatioPref.encodeTo(PhotoAspectRatio.R4_3)[aspectKey])
+    }
+
+    @Test
+    fun `photo resolution defaults to MAX round trips and unknown values fold to MAX`() {
+        assertEquals(PhotoResolution.MAX, photoResolutionPref.decode(emptyPreferences()))
+        PhotoResolution.entries.forEach { mode ->
+            assertEquals(mode, photoResolutionPref.decode(preferencesOf(photoResolutionKey to mode.name)))
+        }
+        assertEquals(
+            PhotoResolution.MAX,
+            photoResolutionPref.decode(preferencesOf(photoResolutionKey to "8K")),
+        )
+        assertEquals("MATCH_STREAM", photoResolutionPref.encodeTo(PhotoResolution.MATCH_STREAM)[photoResolutionKey])
     }
 
     @Test

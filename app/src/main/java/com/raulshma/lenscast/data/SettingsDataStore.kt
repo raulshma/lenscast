@@ -27,6 +27,7 @@ import com.raulshma.lenscast.camera.model.MotionZone
 import com.raulshma.lenscast.camera.model.OverlayPosition
 import com.raulshma.lenscast.camera.model.OverlaySettings
 import com.raulshma.lenscast.camera.model.PhotoAspectRatio
+import com.raulshma.lenscast.camera.model.PhotoResolution
 import com.raulshma.lenscast.camera.model.Resolution
 import com.raulshma.lenscast.camera.model.WhiteBalance
 import com.raulshma.lenscast.camera.model.PhotoCapturePlan
@@ -108,6 +109,7 @@ private object Keys {
     val GEOTAG_ENABLED = stringPreferencesKey("geotag_enabled")
     val FLASH_MODE = stringPreferencesKey("flash_mode")
     val PHOTO_ASPECT_RATIO = stringPreferencesKey("photo_aspect_ratio")
+    val PHOTO_RESOLUTION = stringPreferencesKey("photo_resolution")
     val AUTO_TIMELAPSE_ENABLED = stringPreferencesKey("auto_timelapse_enabled")
     val HDR_MODE = stringPreferencesKey("hdr_mode")
     val SCENE_MODE = stringPreferencesKey("scene_mode")
@@ -370,6 +372,12 @@ internal val flashModePref = enumPref(Keys.FLASH_MODE, FlashMode.OFF)
  * onto the ImageCapture bind through [com.raulshma.lenscast.camera.model.PhotoAspectRatioPolicy].
  */
 internal val photoAspectRatioPref = enumPref(Keys.PHOTO_ASPECT_RATIO, PhotoAspectRatio.R16_9)
+
+/**
+ * The photo capture resolution mode: MAX (full standard sensor resolution,
+ * decoupled from the video stream) or MATCH_STREAM (bounded to the video tier).
+ */
+internal val photoResolutionPref = enumPref(Keys.PHOTO_RESOLUTION, PhotoResolution.MAX)
 
 /**
  * Auto-assemble a timelapse when an interval series completes — the
@@ -1560,6 +1568,8 @@ class SettingsDataStore(
 
     val photoAspectRatio: StateFlow<PhotoAspectRatio> = photoAspectRatioPref.shared()
 
+    val photoResolution: StateFlow<PhotoResolution> = photoResolutionPref.shared()
+
     val autoTimelapseEnabled: StateFlow<Boolean> = autoTimelapseEnabledPref.shared()
 
     val streamAudioEnabled: StateFlow<Boolean> = streamAudioEnabledPref.shared()
@@ -1904,6 +1914,8 @@ class SettingsDataStore(
     suspend fun saveFlashMode(mode: FlashMode) = flashModePref.save(mode)
 
     suspend fun savePhotoAspectRatio(aspect: PhotoAspectRatio) = photoAspectRatioPref.save(aspect)
+
+    suspend fun savePhotoResolution(resolution: PhotoResolution) = photoResolutionPref.save(resolution)
 
     suspend fun saveAutoTimelapseEnabled(enabled: Boolean) = autoTimelapseEnabledPref.save(enabled)
 

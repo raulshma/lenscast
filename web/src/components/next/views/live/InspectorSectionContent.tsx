@@ -10,6 +10,7 @@ import WhiteBalancePanel from '../system/cards/WhiteBalancePanel'
 import ZoomFramePanel from '../system/cards/ZoomFramePanel'
 import EffectsPanel from '../system/cards/EffectsPanel'
 import NightVisionPanel from '../system/cards/NightVisionPanel'
+import PhotoCapturePanel from '../system/cards/PhotoCapturePanel'
 import OverlayPanel from '../system/cards/OverlayPanel'
 import PrivacyMaskingPanel from '../system/cards/PrivacyMaskingPanel'
 import IntervalCapturePanel from '../system/cards/IntervalCapturePanel'
@@ -113,6 +114,17 @@ export default function InspectorSectionContent(props: Props): JSX.Element {
           value={state.settings()?.camera?.nightVisionMode ?? API_DEFAULTS.cameraNightVisionMode}
           onChange={(mode: NightVisionMode) => state.updateCamera({ nightVisionMode: mode })}
         />
+      )
+    case 'photo-capture':
+      return (
+        <Show when={state.settings()?.streaming}>
+          <PhotoCapturePanel
+            settings={state.settings}
+            status={state.status}
+            updateStreamingAndSave={state.updateStreamingAndSave}
+            updateStreamingDebounced={state.updateStreamingDebounced}
+          />
+        </Show>
       )
     case 'overlay':
       return (

@@ -155,6 +155,8 @@ data class DeviceStatus(
     val illuminanceLux: Int? = null,
     /** Whether the paired device exposes an ambient-light sensor. */
     val lightSensorAvailable: Boolean? = null,
+    /** Whether the paired device's bound camera supports RAW+JPEG capture. */
+    val rawCaptureSupported: Boolean? = null,
 )
 
 /** The battery detail block of GET /api/system. */

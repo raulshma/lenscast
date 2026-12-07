@@ -193,6 +193,7 @@ class StatusWebHandler(
             exposureCompensationMax = exposureRange?.endInclusive,
             isoMin = isoRange?.start,
             isoMax = isoRange?.endInclusive,
+            rawCaptureSupported = runCatching { cameraService.isRawCaptureSupported.value }.getOrDefault(false),
         )
     }
 }

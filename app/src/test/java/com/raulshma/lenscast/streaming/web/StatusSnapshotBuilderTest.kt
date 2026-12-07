@@ -583,4 +583,40 @@ class StatusSnapshotBuilderTest {
             ).streaming.rtmpActive,
         )
     }
+
+    @Test
+    fun `rawCaptureSupported maps from camera inputs and defaults to false`() {
+        val unsupported = StatusSnapshotBuilder.build(
+            streaming = streaming(),
+            thermal = thermal(),
+            battery = battery(),
+            watchdog = watchdog(),
+            adaptive = adaptive(),
+            network = network(),
+        )
+        assertFalse(unsupported.rawCaptureSupported)
+
+        val supported = StatusSnapshotBuilder.build(
+            streaming = streaming(),
+            thermal = thermal(),
+            battery = battery(),
+            camera = StatusSnapshotBuilder.CameraInputs(
+                torchOn = false,
+                zoomRatio = 1.0,
+                lensId = "0",
+                lensLabel = "Main",
+                zoomMin = 1.0,
+                zoomMax = 8.0,
+                exposureCompensationMin = -12,
+                exposureCompensationMax = 12,
+                isoMin = 100,
+                isoMax = 3200,
+                rawCaptureSupported = true,
+            ),
+            watchdog = watchdog(),
+            adaptive = adaptive(),
+            network = network(),
+        )
+        assertTrue(supported.rawCaptureSupported)
+    }
 }

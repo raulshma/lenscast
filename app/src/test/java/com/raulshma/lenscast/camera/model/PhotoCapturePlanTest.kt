@@ -11,7 +11,15 @@ class PhotoCapturePlanTest {
         jpegQuality: Int = PhotoCapturePlan.PHOTO_JPEG_QUALITY_DEFAULT,
         maximizeQuality: Boolean = false,
         rawRequested: Boolean = false,
-    ) = PhotoCapturePlan.PhotoCaptureConfig(jpegQuality, maximizeQuality, rawRequested)
+        aspect: PhotoAspectRatio = PhotoAspectRatio.R16_9,
+        resolution: PhotoResolution = PhotoResolution.MAX,
+    ) = PhotoCapturePlan.PhotoCaptureConfig(
+        jpegQuality = jpegQuality,
+        maximizeQuality = maximizeQuality,
+        rawRequested = rawRequested,
+        aspect = aspect,
+        resolution = resolution,
+    )
 
     // ── the quality clamp ──
 
@@ -99,5 +107,52 @@ class PhotoCapturePlanTest {
         assertTrue(PhotoCapturePlan.needsRebind(previous = config(jpegQuality = 90), next = config(jpegQuality = 95)))
         assertTrue(PhotoCapturePlan.needsRebind(previous = config(), next = config(maximizeQuality = true)))
         assertTrue(PhotoCapturePlan.needsRebind(previous = config(), next = config(rawRequested = true)))
+        assertTrue(PhotoCapturePlan.needsRebind(previous = config(), next = config(aspect = PhotoAspectRatio.R4_3)))
+        assertTrue(PhotoCapturePlan.needsRebind(previous = config(), next = config(resolution = PhotoResolution.MATCH_STREAM)))
+    }
+
+    // ── the resolution selector plan ──
+
+    @Test
+    fun `default config uses highest available at 16x9`() {
+        val defaultConfig = PhotoCapturePlan.PhotoCaptureConfig()
+        assertEquals(PhotoResolution.MAX, defaultConfig.resolution)
+        assertEquals(PhotoAspectRatio.R16_9, defaultConfig.aspect)
+        assertEquals(
+            PhotoCapturePlan.ResolutionPlan.HighestAvailable(PhotoAspectRatio.R16_9),
+            PhotoCapturePlan.resolutionPlan(defaultConfig, videoWidth = 1920, videoHeight = 1080),
+        )
+    }
+
+    @Test
+    fun `max resolution ignores the video tier for both aspects`() {
+        assertEquals(
+            PhotoCapturePlan.ResolutionPlan.HighestAvailable(PhotoAspectRatio.R4_3),
+            PhotoCapturePlan.resolutionPlan(
+                config(aspect = PhotoAspectRatio.R4_3, resolution = PhotoResolution.MAX),
+                videoWidth = 1280,
+                videoHeight = 720,
+            ),
+        )
+    }
+
+    @Test
+    fun `match stream delegates to the aspect-ratio bound at the active video tier`() {
+        assertEquals(
+            PhotoCapturePlan.ResolutionPlan.Bounded(PhotoAspectRatio.R4_3, 1440, 1080),
+            PhotoCapturePlan.resolutionPlan(
+                config(aspect = PhotoAspectRatio.R4_3, resolution = PhotoResolution.MATCH_STREAM),
+                videoWidth = 1920,
+                videoHeight = 1080,
+            ),
+        )
+        assertEquals(
+            PhotoCapturePlan.ResolutionPlan.Bounded(PhotoAspectRatio.R16_9, 3840, 2160),
+            PhotoCapturePlan.resolutionPlan(
+                config(aspect = PhotoAspectRatio.R16_9, resolution = PhotoResolution.MATCH_STREAM),
+                videoWidth = 3840,
+                videoHeight = 2160,
+            ),
+        )
     }
 }

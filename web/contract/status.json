@@ -103,5 +103,6 @@
     "height": 800
   },
   "illuminanceLux": 320,
-  "lightSensorAvailable": true
+  "lightSensorAvailable": true,
+  "rawCaptureSupported": true
 }

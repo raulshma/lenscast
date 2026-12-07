@@ -268,6 +268,9 @@
     <string name="settings_photo_aspect_ratio">照片宽高比</string>
     <string name="settings_photo_aspect_16_9">16:9</string>
     <string name="settings_photo_aspect_4_3">4:3</string>
+    <string name="settings_photo_resolution">照片分辨率</string>
+    <string name="settings_photo_resolution_max">全传感器</string>
+    <string name="settings_photo_resolution_match_stream">匹配推流</string>
     <string name="settings_gps_geotag">GPS 地理标记 (EXIF)</string>
     <string name="settings_gps_geotag_degraded">未授予位置权限；照片将仅写入不含 GPS 的署名 EXIF 标签。</string>
     <string name="settings_section_night_vision">夜视 / 红外</string>

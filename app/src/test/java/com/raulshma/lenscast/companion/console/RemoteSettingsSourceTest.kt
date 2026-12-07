@@ -1,5 +1,7 @@
 package com.raulshma.lenscast.companion.console
 
+import com.raulshma.lenscast.camera.model.PhotoAspectRatio
+import com.raulshma.lenscast.camera.model.PhotoResolution
 import com.raulshma.lenscast.camera.model.QuickSettingType
 import com.raulshma.lenscast.capture.motion.MotionCounters
 import com.raulshma.lenscast.companion.client.LenscastApiClient
@@ -310,7 +312,8 @@ class RemoteSettingsSourceTest {
         "\"camera\":\"ready\",\"torchOn\":false,\"sirenActive\":false,\"zoomRatio\":1.0," +
         "\"zoomRange\":{\"min\":1.0,\"max\":6.0}," +
         "\"isoRange\":{\"min\":100.0,\"max\":1600.0}," +
-        "\"exposureCompensationRange\":{\"min\":-6.0,\"max\":6.0}}"
+        "\"exposureCompensationRange\":{\"min\":-6.0,\"max\":6.0}," +
+        "\"rawCaptureSupported\":true}"
 
     private fun newScope(parent: Job): CoroutineScope =
         CoroutineScope(SupervisorJob(parent) + Dispatchers.IO).also { parentScopes.add(it) }
@@ -788,6 +791,39 @@ class RemoteSettingsSourceTest {
             // and the confirmed document adopted it.
             docJson.set(docJson.get().replace("\"focusDistance\":5.5", "\"focusDistance\":null"))
             assertNull(withTimeout(5_000) { src.settings.first { it.focusDistance == null } }.focusDistance)
+        } finally {
+            parent.cancel()
+        }
+    }
+
+    @Test
+    fun `photo capture settings and raw capability sync across the wire`() = runBlocking {
+        val parent = Job()
+        val src = source(parent)
+        try {
+            withTimeout(5_000) { src.isRawCaptureSupported.first { it } }
+            assertEquals(PhotoResolution.MAX, src.photoResolution.value)
+            assertEquals(PhotoAspectRatio.R16_9, src.photoAspectRatio.value)
+
+            src.updatePhotoResolution(PhotoResolution.MATCH_STREAM)
+            src.updatePhotoAspectRatio(PhotoAspectRatio.R4_3)
+            src.updatePhotoJpegQuality(96)
+            src.updatePhotoMaximizeQuality(true)
+            src.updateRawCaptureEnabled(true)
+
+            withTimeout(5_000) { src.photoResolution.first { it == PhotoResolution.MATCH_STREAM } }
+            withTimeout(5_000) { src.photoAspectRatio.first { it == PhotoAspectRatio.R4_3 } }
+            withTimeout(5_000) { src.photoJpegQuality.first { it == 96 } }
+            withTimeout(5_000) { src.photoMaximizeQuality.first { it } }
+            withTimeout(5_000) { src.rawCaptureEnabled.first { it } }
+            awaitBody("photo capture PUTs") { it.contains("\"rawCaptureEnabled\":true") }
+
+            val readBack = readBackClient().getSettings().streaming
+            assertEquals("MATCH_STREAM", readBack.photoResolution)
+            assertEquals("R4_3", readBack.photoAspectRatio)
+            assertEquals(96, readBack.photoJpegQuality)
+            assertTrue(readBack.photoMaximizeQuality)
+            assertTrue(readBack.rawCaptureEnabled)
         } finally {
             parent.cancel()
         }

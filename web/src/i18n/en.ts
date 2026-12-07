@@ -352,6 +352,19 @@ export const en: Record<string, string> = {
   'nightvision.descAuto': 'Automatically adapts to lighting conditions with auto flash.',
   'nightvision.descOff': 'Standard camera behavior without low-light enhancements.',
 
+  // ── Photo capture card ──
+  'photoCapture.title': 'Photo Capture',
+  'photoCapture.resolution': 'Photo Resolution',
+  'photoCapture.resolutionMax': 'Full sensor',
+  'photoCapture.resolutionMatchStream': 'Match stream',
+  'photoCapture.aspectRatio': 'Aspect Ratio',
+  'photoCapture.aspect16_9': '16:9',
+  'photoCapture.aspect4_3': '4:3',
+  'photoCapture.jpegQuality': 'JPEG Quality',
+  'photoCapture.maximizeQuality': 'Maximize Quality',
+  'photoCapture.rawEnabled': 'RAW+JPEG Capture',
+  'photoCapture.rawUnsupported': 'This camera does not support RAW+JPEG; captures save as JPEG.',
+
   // ── Interval capture card ──
   'interval.title': 'Interval Capture',
   'interval.running': 'Running — {count} captures completed',

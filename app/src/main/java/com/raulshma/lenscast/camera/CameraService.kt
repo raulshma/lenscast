@@ -24,6 +24,7 @@ import androidx.camera.core.SurfaceOrientedMeteringPointFactory
 // fact; this import stays for CameraX's torch-state constant.
 import androidx.camera.core.TorchState as CameraXTorchState
 import androidx.camera.core.CameraState as CameraXCameraState
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -56,7 +57,7 @@ import com.raulshma.lenscast.camera.model.FrameErrorPolicy
 import com.raulshma.lenscast.camera.model.PhotoCapturePlan
 import com.raulshma.lenscast.camera.model.PhotoCaptureSessionPolicy
 import com.raulshma.lenscast.camera.model.OutputRotationPolicy
-import com.raulshma.lenscast.camera.model.PhotoAspectRatioPolicy
+import com.raulshma.lenscast.camera.model.PhotoAspectRatio
 import com.raulshma.lenscast.camera.model.SelectedLens
 import com.raulshma.lenscast.camera.model.SessionDemand
 import com.raulshma.lenscast.camera.model.StreamAspect
@@ -166,6 +167,10 @@ class CameraService internal constructor(
     @Volatile
     private var photoConfig = PhotoCapturePlan.PhotoCaptureConfig()
     private var boundPhotoConfig: PhotoCapturePlan.PhotoCaptureConfig? = null
+    // A HAL that advertises RAW but rejects CameraX's RAW stream config gets
+    // one fallback per process: later binds keep reporting JPEG capability
+    // instead of retrying the failing config forever.
+    private var rawBindFallback = false
 
     /** Set when a fresh bind's capability query invalidates the config it just built. */
     private var correctivePhotoConfigRebind = false
@@ -737,6 +742,21 @@ class CameraService internal constructor(
                         },
                         plan.verdict,
                     )
+                    // Some HALs advertise RAW but reject CameraX's two
+                    // RAW_SENSOR stream configuration (endConfigure ENOSYS).
+                    // A failed RAW bind must not kill stills: fold RAW off,
+                    // which also retracts the status/UI capability fact, and
+                    // let the normal rebind (or one scheduled below for a
+                    // verdict that has no rebind) come back on plain JPEG.
+                    val rawBindRequested = PhotoCapturePlan.outputFormat(
+                        PhotoCapturePlan.effective(photoConfig, _isRawCaptureSupported.value)
+                    ) == PhotoCapturePlan.PhotoOutputFormat.RAW_JPEG
+                    if (rawBindRequested) {
+                        Log.w(TAG, "RAW+JPEG bind failed (code=${plan.errorCode}) — falling back to JPEG stills")
+                        rawBindFallback = true
+                        _isRawCaptureSupported.value = false
+                        boundPhotoConfig = null
+                    }
                     when (plan.followUp) {
                         BindChoreography.ErrorFollowUp.PostRebind -> {
                             errorRebindAttempts.incrementAndGet()
@@ -752,8 +772,14 @@ class CameraService internal constructor(
                         BindChoreography.ErrorFollowUp.WaitCameraAdded -> registerCameraAddedWait()
                         // CAMERAX_HANDLES — CameraX's own retry (or the device
                         // policy / user toggle) owns the fix; REBOOT_REQUIRED —
-                        // no sanctioned in-process lever exists. Both report only.
-                        BindChoreography.ErrorFollowUp.ReportOnly -> {}
+                        // no sanctioned in-process lever exists. Both report only,
+                        // except a RAW bind we just folded to JPEG: that one has
+                        // a sanctioned fix, so rebind once on the plain config.
+                        BindChoreography.ErrorFollowUp.ReportOnly -> {
+                            if (rawBindRequested) {
+                                controlsHandler.post { rebindUseCases() }
+                            }
+                        }
                     }
                 }
                 is BindChoreography.OpenStatePlan.StateObservation -> {
@@ -952,6 +978,16 @@ class CameraService internal constructor(
             }
         }
     }
+
+    /**
+     * Whether the applied photo config currently binds RAW+JPEG output. The
+     * capture manager reads this at take-picture time to supply the second
+     * OutputFileOptions CameraX requires for simultaneous RAW+JPEG.
+     */
+    fun isRawPhotoOutput(): Boolean =
+        PhotoCapturePlan.outputFormat(
+            PhotoCapturePlan.effective(photoConfig, _isRawCaptureSupported.value)
+        ) == PhotoCapturePlan.PhotoOutputFormat.RAW_JPEG
 
     suspend fun initialize(): Result<Unit> = withContext(Dispatchers.Main) {
         try {
@@ -1628,20 +1664,36 @@ class CameraService internal constructor(
         // this builder only translates them onto CameraX.
         val effectivePhotoConfig = PhotoCapturePlan.effective(photoConfig, _isRawCaptureSupported.value)
 
-        // The photo use case gets its own resolution selector: the video
-        // resolution for 16:9 (the historical behavior), the same tier widened
-        // to 4:3 for the full-sensor-ish aspect — the pure Photo Aspect Ratio
-        // Policy's mapping, with CameraX's closest-lower-then-higher fallback
-        // ladder absorbing devices without the exact size.
-        val captureResolutionSelector = ResolutionSelector.Builder()
-            .setResolutionStrategy(
+        // The photo use case's resolution selector is decoupled from the video
+        // stream by default (PhotoResolution.MAX → HIGHEST_AVAILABLE_STRATEGY
+        // at the chosen AspectRatioStrategy) so still captures use full
+        // standard sensor resolution (issue #33). PhotoResolution.MATCH_STREAM
+        // keeps the legacy video-tier bound via PhotoAspectRatioPolicy.
+        // PREFER_CAPTURE_RATE_OVER_HIGHER_RESOLUTION keeps 3-use-case binding
+        // reliable and avoids stalling live streaming/preview.
+        val resolutionPlan = PhotoCapturePlan.resolutionPlan(
+            effectivePhotoConfig,
+            currentResolution.width,
+            currentResolution.height,
+        )
+        val aspectStrategy = when (resolutionPlan.aspect) {
+            PhotoAspectRatio.R4_3 -> AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
+            PhotoAspectRatio.R16_9 -> AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
+        }
+        val resolutionStrategy = when (resolutionPlan) {
+            is PhotoCapturePlan.ResolutionPlan.HighestAvailable ->
+                ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY
+            is PhotoCapturePlan.ResolutionPlan.Bounded ->
                 ResolutionStrategy(
-                    PhotoAspectRatioPolicy.captureTargetSize(
-                        effectivePhotoConfig.aspect,
-                        currentResolution,
-                    ),
-                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER
+                    Size(resolutionPlan.width, resolutionPlan.height),
+                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER,
                 )
+        }
+        val captureResolutionSelector = ResolutionSelector.Builder()
+            .setAspectRatioStrategy(aspectStrategy)
+            .setResolutionStrategy(resolutionStrategy)
+            .setAllowedResolutionMode(
+                ResolutionSelector.PREFER_CAPTURE_RATE_OVER_HIGHER_RESOLUTION
             )
             .build()
         val analysisResolutionSelector = ResolutionSelector.Builder()
@@ -1804,7 +1856,7 @@ class CameraService internal constructor(
                 // have been built (first bind starts with no camera to
                 // query), one self-correcting rebind lands the right config
                 // after this bind finishes its control apply.
-                _isRawCaptureSupported.value = rawCaptureSupported(cam.cameraInfo)
+                _isRawCaptureSupported.value = rawCaptureSupported(cam.cameraInfo) && !rawBindFallback
                 boundPhotoConfig = PhotoCapturePlan.effective(photoConfig, _isRawCaptureSupported.value)
                 if (boundPhotoConfig != effectivePhotoConfig) {
                     Log.d(TAG, "bindUseCases: RAW capability changed the effective photo config; rebinding")

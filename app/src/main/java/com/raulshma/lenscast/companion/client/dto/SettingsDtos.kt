@@ -253,6 +253,11 @@ data class StreamingSettings(
     val continuousSegmentMinutes: Int = 15,
     val onvifEnabled: Boolean = false,
     val ecoIdleFpsEnabled: Boolean = false,
+    val photoResolution: String = "MAX",
+    val photoAspectRatio: String = "R16_9",
+    val photoJpegQuality: Int = 90,
+    val photoMaximizeQuality: Boolean = false,
+    val rawCaptureEnabled: Boolean = false,
 )
 
 /**

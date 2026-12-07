@@ -12,6 +12,9 @@ object CaptureMediaFormat {
     const val MIME_PHOTO = "image/jpeg"
     const val MIME_VIDEO = "video/mp4"
 
+    /** The Adobe DNG mime CameraX RAW+JPEG writes alongside the JPEG. */
+    const val MIME_RAW = "image/x-adobe-dng"
+
     /** The shared capture folder name under the public Pictures/Movies roots. */
     const val PHOTO_DIR_NAME = "LensCast"
     const val VIDEO_DIR_NAME = "LensCast"

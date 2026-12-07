@@ -10,6 +10,7 @@ import WhiteBalanceCard from './WhiteBalanceCard'
 import ZoomFrameCard from './ZoomFrameCard'
 import EffectsCard from './EffectsCard'
 import { NightVisionCard } from './NightVisionCard'
+import PhotoCaptureCard from './PhotoCaptureCard'
 import IntervalCaptureCard from './IntervalCaptureCard'
 import RecordingCard from './RecordingCard'
 import OverlayCard from './OverlayCard'
@@ -110,6 +111,12 @@ export default function SettingsPanel(props: Props) {
           onChange={(mode: NightVisionMode) => props.updateCamera({ nightVisionMode: mode })}
         />
         <Show when={props.settings()?.streaming}>
+          <PhotoCaptureCard
+            settings={props.settings}
+            status={props.status}
+            updateStreamingAndSave={props.updateStreamingAndSave}
+            updateStreamingDebounced={props.updateStreamingDebounced}
+          />
           <OverlayCard
             streaming={() => props.settings()!.streaming}
             status={props.status}
