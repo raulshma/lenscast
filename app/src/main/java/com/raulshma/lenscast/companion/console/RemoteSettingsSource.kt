@@ -156,7 +156,13 @@ class RemoteSettingsSource(
     private val _isoRange = MutableStateFlow(DeviceStatusMappers.isoRange(null))
     private val _exposureRange =
         MutableStateFlow(DeviceStatusMappers.exposureCompensationRange(null))
-    private val _rawCaptureSupported = MutableStateFlow(false)
+
+    /**
+     * The camera's RAW capability. "No unsupported claim" until the status
+     * answer says otherwise — and a device on older firmware that omits the
+     * field never says it: an absent answer is unknown, not unsupported.
+     */
+    private val _rawCaptureSupported = MutableStateFlow(true)
 
     /** Monotonic beat tick: each fetch bumps it, so the StateFlow never conflates two beats. */
     private val beat: StateFlow<Long> = flow {
@@ -272,7 +278,7 @@ class RemoteSettingsSource(
         _isoRange.value = DeviceStatusMappers.isoRange(status.isoRange)
         _exposureRange.value =
             DeviceStatusMappers.exposureCompensationRange(status.exposureCompensationRange)
-        _rawCaptureSupported.value = status.rawCaptureSupported ?: false
+        _rawCaptureSupported.value = status.rawCaptureSupported ?: true
     }
 
     // ── Device-side reads (the document, mapped) ──
@@ -284,16 +290,12 @@ class RemoteSettingsSource(
     override val availableZoomRange: StateFlow<ClosedFloatingPointRange<Float>> = _zoomRange
     override val availableIsoRange: StateFlow<ClosedRange<Int>> = _isoRange
     override val availableExposureRange: StateFlow<ClosedRange<Int>> = _exposureRange
-
-    override val isRawCaptureSupported: StateFlow<Boolean> =
-        merge(beat, _rawCaptureSupported)
-            .map { _rawCaptureSupported.value }
-            .stateIn(scope, WhileSubscribed, false)
+    override val isRawCaptureSupported: StateFlow<Boolean> = _rawCaptureSupported
 
     // Photo capture knobs: carried over the settings wire (`StreamingSettings`),
     // except geotagEnabled which requires this phone's location permission.
     override val photoJpegQuality: StateFlow<Int> =
-        streaming.map { PhotoCapturePlan.clampedQuality(it.photoJpegQuality) }
+        streaming.map { it.photoJpegQuality }
             .stateIn(scope, WhileSubscribed, PhotoCapturePlan.PHOTO_JPEG_QUALITY_DEFAULT)
     override val photoMaximizeQuality: StateFlow<Boolean> =
         streaming.map { it.photoMaximizeQuality }.stateIn(scope, WhileSubscribed, false)
@@ -1068,7 +1070,7 @@ class RemoteSettingsSource(
     // ── Photo capture writes (carried on StreamingSettings; geotag stays local-only) ──
 
     override fun updatePhotoJpegQuality(quality: Int) =
-        putStreaming { it.copy(photoJpegQuality = PhotoCapturePlan.clampedQuality(quality)) }
+        putStreaming { it.copy(photoJpegQuality = quality) }
 
     override fun updatePhotoMaximizeQuality(enabled: Boolean) =
         putStreaming { it.copy(photoMaximizeQuality = enabled) }

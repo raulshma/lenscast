@@ -789,30 +789,52 @@ past a toggle.
 ### Photo Capture
 **`capture/PhotoCaptureManager.kt`** — owns the photo choreography (acquire
 use case → take photo → record in history → release). Interface: `captureToGallery()`
-(callback-based) and `captureSnapshot(saveToDisk)` (suspend, returns JPEG
-bytes). CameraViewModel, CaptureViewModel, and the Web API Capture Handler are
-one-call clients. The save destinations (MediaStore vs legacy file) live
-behind one internal `PhotoDestination` seam and one `takePictureAwait`
-primitive serving disk and memory; a single bounded Main-hop acquire seam
-serves both entry points. Whether a photo's acquire/release rebuilds the
+(callback-based for UI/automation callers), `captureToGalleryAwait()` (suspend,
+returns `GalleryCaptureResult` only once `takePicture` lands or fails, bounded
+under `StreamingServer`'s 10 s dispatch cap at `GALLERY_CAPTURE_TIMEOUT_MS = 7_500L`),
+and `captureSnapshot(saveToDisk)` (suspend, returns JPEG bytes). CameraViewModel,
+CaptureViewModel, and the Web API Capture Handler are one-call clients (`CaptureWebHandler`
+uses `captureToGalleryAwait()`, so `POST /api/capture` never reports success if an
+in-flight `takePicture` fails mid-rebind with `Camera is closed`). The save destinations
+(MediaStore vs legacy file) live behind one internal `PhotoDestination` seam, one
+shared `withAcquiredUseCase` acquire/release seam (`NonCancellable` release), and one
+`takePictureAwait` primitive serving disk and memory; a single bounded Main-hop acquire
+seam serves all entry points. Whether a photo's acquire/release rebuilds the
 camera session or rides the standing one is the Photo Capture Session
 verdict; snapshots never fire the flash (`SNAPSHOT_TIMEOUT_MS = 15_000L` to
 cover full-sensor `MAXIMIZE_QUALITY` / `RAW+JPEG` shots). Still-photo
 resolution and aspect (`PhotoResolution.MAX` default via
 `HIGHEST_AVAILABLE_STRATEGY` vs `MATCH_STREAM` bounded to the video tier,
-with explicit `AspectRatioStrategy` and
-`PREFER_CAPTURE_RATE_OVER_HIGHER_RESOLUTION`) live in the pure
-`PhotoCapturePlan` + `PhotoAspectRatioPolicy` (issue #33). SettingsApplier
-folds the five persisted photo knobs into one config and applies it on
-`Dispatchers.Main` — a changed config rebinds CameraX, and binds (including
-`PreviewView.getSurfaceProvider`) are main-thread-only. RAW+JPEG is a
-take-picture-time decision: `CameraService.isRawPhotoOutput()` reports the
-effective config to PhotoCaptureManager, which selects the two-output-options
-overload so CameraX gets a separate DNG sink per destination (the encrypted
-destination keeps its RAW temp in cacheDir and discards it). A HAL that
-advertises RAW but rejects CameraX's RAW stream config falls back once per
-process: the failed bind retracts `rawCaptureSupported` and rebinds plain
-JPEG instead of retrying forever.
+both with explicit `AspectRatioStrategy`) live in the pure
+`PhotoCapturePlan` + `PhotoAspectRatioPolicy` (issue #33). The selector's
+allowed-resolution mode is the plan's call too
+(`ResolutionPlan.highResolutionSizes`): on most cameras the full-sensor
+outputs are listed only as the HAL's high-resolution sizes, which CameraX
+offers a still use case only in `PREFER_HIGHER_RESOLUTION_OVER_CAPTURE_RATE`
+— the default capture-rate mode left `HIGHEST_AVAILABLE_STRATEGY` at
+1440×1080. So MAX takes the higher-resolution mode (a capture on one of
+those sizes can slow the session's other use cases) and MATCH_STREAM keeps
+the default. "Full sensor" at the 16:9 default is still the sensor's widest
+crop; every settings surface says so, and only 4:3 keeps every row.
+SettingsApplier folds the five persisted photo knobs into one config and
+applies it on `Dispatchers.Main` — a changed config rebinds CameraX, and
+binds (including `PreviewView.getSurfaceProvider`) are main-thread-only.
+RAW+JPEG is a take-picture-time decision:
+`CameraService.isRawPhotoOutput()` reports the effective config to
+PhotoCaptureManager, which selects the two-output-options overload so
+CameraX gets a separate DNG sink per destination (the encrypted
+destination keeps its RAW temp in cacheDir and discards it — the settings
+surfaces warn that an encrypted RAW capture keeps the JPEG only). A HAL
+that advertises RAW but rejects CameraX's RAW stream config falls back once
+per RAW request: the failed bind — judged on the config the bound
+ImageCapture was built with, not the current request — retracts
+`rawCaptureSupported` and rebinds plain JPEG instead of retrying forever;
+turning RAW+JPEG off and on re-arms the fallback
+(`PhotoCapturePlan.rearmsRaw`). `rawCaptureSupported` is a positive fact
+only: an omitted field (older firmware) or no status yet is unknown, never
+"unsupported" — `RemoteSettingsSource` and the web's
+`rawCaptureUnsupported` (lib/photoCapture.ts) treat a known false as the
+one unsupported claim.
 
 ### Capture Media Format
 **`capture/model/CaptureMediaFormat.kt`** — the capture-media identity

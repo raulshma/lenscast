@@ -78,6 +78,90 @@ describe('PhotoCapturePanel', () => {
       />
     ))
     expect(screen.queryByText('This camera does not support RAW+JPEG; captures save as JPEG.')).toBeNull()
+    cleanup()
+
+    // An older firmware omits the field: no answer, never "unsupported".
+    const silentStatus = cloneStatus()
+    delete silentStatus.rawCaptureSupported
+    render(() => (
+      <PhotoCapturePanel
+        settings={() => settings}
+        status={() => silentStatus}
+        updateStreamingAndSave={vi.fn()}
+        updateStreamingDebounced={vi.fn()}
+      />
+    ))
+    expect(screen.queryByText('This camera does not support RAW+JPEG; captures save as JPEG.')).toBeNull()
+  })
+
+  it('warns that capture encryption keeps only the JPEG while RAW+JPEG is on', () => {
+    const ENCRYPTED = 'With capture encryption on, only the JPEG is kept; the RAW (DNG) file is not saved.'
+    const settings = cloneSettings()
+    settings.streaming.rawCaptureEnabled = true
+    settings.streaming.mediaEncryptionEnabled = true
+    const supportedStatus = cloneStatus()
+    supportedStatus.rawCaptureSupported = true
+
+    render(() => (
+      <PhotoCapturePanel
+        settings={() => settings}
+        status={() => supportedStatus}
+        updateStreamingAndSave={vi.fn()}
+        updateStreamingDebounced={vi.fn()}
+      />
+    ))
+    expect(screen.getByText(ENCRYPTED)).toBeTruthy()
+    cleanup()
+
+    // No answer yet is still a JPEG-only outcome (the DNG is dropped if there is one).
+    render(() => (
+      <PhotoCapturePanel
+        settings={() => settings}
+        status={() => null}
+        updateStreamingAndSave={vi.fn()}
+        updateStreamingDebounced={vi.fn()}
+      />
+    ))
+    expect(screen.getByText(ENCRYPTED)).toBeTruthy()
+    cleanup()
+
+    settings.streaming.rawCaptureEnabled = false
+    render(() => (
+      <PhotoCapturePanel
+        settings={() => settings}
+        status={() => supportedStatus}
+        updateStreamingAndSave={vi.fn()}
+        updateStreamingDebounced={vi.fn()}
+      />
+    ))
+    expect(screen.queryByText(ENCRYPTED)).toBeNull()
+  })
+
+  it('says Full sensor at 16:9 is a crop, and stops saying it at 4:3', () => {
+    const CROP = '16:9 saves a wide crop of the sensor; 4:3 uses the whole sensor.'
+    const settings = cloneSettings()
+    // The fixture's defaults: Full sensor at 16:9.
+    render(() => (
+      <PhotoCapturePanel
+        settings={() => settings}
+        status={() => null}
+        updateStreamingAndSave={vi.fn()}
+        updateStreamingDebounced={vi.fn()}
+      />
+    ))
+    expect(screen.getByText(CROP)).toBeTruthy()
+    cleanup()
+
+    settings.streaming.photoAspectRatio = 'R4_3'
+    render(() => (
+      <PhotoCapturePanel
+        settings={() => settings}
+        status={() => null}
+        updateStreamingAndSave={vi.fn()}
+        updateStreamingDebounced={vi.fn()}
+      />
+    ))
+    expect(screen.queryByText(CROP)).toBeNull()
   })
 
   it('blocks writes when inspector readOnly is true', () => {

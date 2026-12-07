@@ -364,6 +364,8 @@ export const en: Record<string, string> = {
   'photoCapture.maximizeQuality': 'Maximize Quality',
   'photoCapture.rawEnabled': 'RAW+JPEG Capture',
   'photoCapture.rawUnsupported': 'This camera does not support RAW+JPEG; captures save as JPEG.',
+  'photoCapture.rawEncrypted': 'With capture encryption on, only the JPEG is kept; the RAW (DNG) file is not saved.',
+  'photoCapture.fullSensorCrop': '16:9 saves a wide crop of the sensor; 4:3 uses the whole sensor.',
 
   // ── Interval capture card ──
   'interval.title': 'Interval Capture',

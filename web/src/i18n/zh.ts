@@ -350,6 +350,21 @@ export const zh: Partial<Record<MessageKey, string>> = {
   'nightvision.descAuto': '通过自动闪光自动适应光线条件。',
   'nightvision.descOff': '不启用弱光增强的标准相机行为。',
 
+  // ── Photo capture card ──
+  'photoCapture.title': '照片拍摄',
+  'photoCapture.resolution': '照片分辨率',
+  'photoCapture.resolutionMax': '全传感器',
+  'photoCapture.resolutionMatchStream': '匹配推流',
+  'photoCapture.aspectRatio': '照片宽高比',
+  'photoCapture.aspect16_9': '16:9',
+  'photoCapture.aspect4_3': '4:3',
+  'photoCapture.jpegQuality': 'JPEG 画质',
+  'photoCapture.maximizeQuality': '最高画质',
+  'photoCapture.rawEnabled': 'RAW+JPEG 拍摄',
+  'photoCapture.rawUnsupported': '此相机不支持 RAW+JPEG；照片将保存为 JPEG。',
+  'photoCapture.rawEncrypted': '开启拍摄内容加密后仅保留 JPEG；RAW (DNG) 文件不会保存。',
+  'photoCapture.fullSensorCrop': '16:9 仅保存传感器的宽幅裁切；4:3 使用整个传感器。',
+
   // ── Interval capture card ──
   'interval.title': '间隔拍摄',
   'interval.running': '进行中——已完成 {count} 次拍摄',

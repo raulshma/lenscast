@@ -168,8 +168,9 @@ class CameraService internal constructor(
     private var photoConfig = PhotoCapturePlan.PhotoCaptureConfig()
     private var boundPhotoConfig: PhotoCapturePlan.PhotoCaptureConfig? = null
     // A HAL that advertises RAW but rejects CameraX's RAW stream config gets
-    // one fallback per process: later binds keep reporting JPEG capability
-    // instead of retrying the failing config forever.
+    // one fallback per RAW request: later binds keep reporting JPEG capability
+    // instead of retrying the failing config forever, until the user turns
+    // RAW+JPEG off and on again ([applyPhotoCaptureConfig] lifts it).
     private var rawBindFallback = false
 
     /** Set when a fresh bind's capability query invalidates the config it just built. */
@@ -748,9 +749,11 @@ class CameraService internal constructor(
                     // which also retracts the status/UI capability fact, and
                     // let the normal rebind (or one scheduled below for a
                     // verdict that has no rebind) come back on plain JPEG.
-                    val rawBindRequested = PhotoCapturePlan.outputFormat(
-                        PhotoCapturePlan.effective(photoConfig, _isRawCaptureSupported.value)
-                    ) == PhotoCapturePlan.PhotoOutputFormat.RAW_JPEG
+                    // The config the bound ImageCapture was built with
+                    // decides, not the current request: a JPEG bind failing
+                    // for its own reasons right after the user enabled RAW
+                    // must not spend the fallback on a stream never configured.
+                    val rawBindRequested = boundPhotoConfig?.rawRequested == true
                     if (rawBindRequested) {
                         Log.w(TAG, "RAW+JPEG bind failed (code=${plan.errorCode}) — falling back to JPEG stills")
                         rawBindFallback = true
@@ -965,9 +968,17 @@ class CameraService internal constructor(
      * translates and rebinds.
      */
     fun applyPhotoCaptureConfig(config: PhotoCapturePlan.PhotoCaptureConfig) {
+        // RAW turned back on lifts a spent bind fallback and forces the rebind
+        // an unchanged effective config would skip: the bind re-queries the
+        // camera's capability, so the toggle retries the refused config once.
+        val rearmsRaw = rawBindFallback && PhotoCapturePlan.rearmsRaw(photoConfig, config)
+        if (rearmsRaw) {
+            Log.d(TAG, "applyPhotoCaptureConfig: RAW re-armed — lifting the bind fallback")
+            rawBindFallback = false
+        }
         photoConfig = config
         val effective = PhotoCapturePlan.effective(config, _isRawCaptureSupported.value)
-        if (PhotoCapturePlan.needsRebind(boundPhotoConfig, effective)) {
+        if (rearmsRaw || PhotoCapturePlan.needsRebind(boundPhotoConfig, effective)) {
             when (
                 val action = CameraSessionArbiter.decide(
                     demandState(CameraSessionArbiter.Trigger.RebindIfFree)
@@ -1669,8 +1680,6 @@ class CameraService internal constructor(
         // at the chosen AspectRatioStrategy) so still captures use full
         // standard sensor resolution (issue #33). PhotoResolution.MATCH_STREAM
         // keeps the legacy video-tier bound via PhotoAspectRatioPolicy.
-        // PREFER_CAPTURE_RATE_OVER_HIGHER_RESOLUTION keeps 3-use-case binding
-        // reliable and avoids stalling live streaming/preview.
         val resolutionPlan = PhotoCapturePlan.resolutionPlan(
             effectivePhotoConfig,
             currentResolution.width,
@@ -1693,7 +1702,18 @@ class CameraService internal constructor(
             .setAspectRatioStrategy(aspectStrategy)
             .setResolutionStrategy(resolutionStrategy)
             .setAllowedResolutionMode(
-                ResolutionSelector.PREFER_CAPTURE_RATE_OVER_HIGHER_RESOLUTION
+                // The plan owns the why (ResolutionPlan.highResolutionSizes):
+                // the full-sensor sizes are the HAL's high-resolution output
+                // sizes, offered to a still use case only in the
+                // higher-resolution mode — the default capture-rate mode
+                // capped MAX at 1440×1080 (issue #33). The trade is the one
+                // the capture-rate mode was chosen for: a capture on those
+                // sizes can slow the session's other use cases while it runs.
+                if (resolutionPlan.highResolutionSizes) {
+                    ResolutionSelector.PREFER_HIGHER_RESOLUTION_OVER_CAPTURE_RATE
+                } else {
+                    ResolutionSelector.PREFER_CAPTURE_RATE_OVER_HIGHER_RESOLUTION
+                }
             )
             .build()
         val analysisResolutionSelector = ResolutionSelector.Builder()

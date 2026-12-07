@@ -286,9 +286,11 @@
     <string name="settings_maximize_quality">Максимальное качество</string>
     <string name="settings_raw_jpeg">Съёмка RAW+JPEG</string>
     <string name="settings_raw_unsupported">Эта камера не поддерживает RAW+JPEG; снимки сохраняются в JPEG.</string>
+    <string name="settings_raw_encrypted">При включённом шифровании снимков сохраняется только JPEG; файл RAW (DNG) не сохраняется.</string>
     <string name="settings_photo_aspect_ratio">Соотношение сторон фото</string>
     <string name="settings_photo_aspect_16_9">16:9</string>
     <string name="settings_photo_aspect_4_3">4:3</string>
+    <string name="settings_photo_full_sensor_crop">16:9 сохраняет широкий фрагмент сенсора; 4:3 использует полный сенсор.</string>
     <string name="settings_photo_resolution">Разрешение фото</string>
     <string name="settings_photo_resolution_max">Полный сенсор</string>
     <string name="settings_photo_resolution_match_stream">Как в потоке</string>

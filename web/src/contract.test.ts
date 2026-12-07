@@ -302,6 +302,7 @@ describe('DTO contract fixtures', () => {
     // The pre-answer defaults hold the unknown verdict, not an absence claim.
     expect(API_DEFAULTS.illuminanceLux).toBeNull()
     expect(API_DEFAULTS.lightSensorAvailable).toBeNull()
+    expect(API_DEFAULTS.rawCaptureSupported).toBeNull()
   })
 
   it('gallery fixture assigns to GalleryResponse', () => {

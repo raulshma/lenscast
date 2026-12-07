@@ -265,9 +265,11 @@
     <string name="settings_maximize_quality">最高画质</string>
     <string name="settings_raw_jpeg">RAW+JPEG 拍摄</string>
     <string name="settings_raw_unsupported">此相机不支持 RAW+JPEG；照片将保存为 JPEG。</string>
+    <string name="settings_raw_encrypted">开启拍摄内容加密后仅保留 JPEG；RAW (DNG) 文件不会保存。</string>
     <string name="settings_photo_aspect_ratio">照片宽高比</string>
     <string name="settings_photo_aspect_16_9">16:9</string>
     <string name="settings_photo_aspect_4_3">4:3</string>
+    <string name="settings_photo_full_sensor_crop">16:9 仅保存传感器的宽幅裁切；4:3 使用整个传感器。</string>
     <string name="settings_photo_resolution">照片分辨率</string>
     <string name="settings_photo_resolution_max">全传感器</string>
     <string name="settings_photo_resolution_match_stream">匹配推流</string>

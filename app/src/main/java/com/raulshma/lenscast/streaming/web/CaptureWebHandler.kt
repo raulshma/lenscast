@@ -11,15 +11,17 @@ class CaptureWebHandler(private val photoCaptureManager: PhotoCaptureManager) {
     private val responseAdapter by lazy { AppJson.moshi.adapter(CaptureResponse::class.java) }
 
     suspend fun capturePhoto(): String {
-        val fileName = photoCaptureManager.captureToGallery(
-            onSaved = { _, _ -> Log.d(TAG, "Photo captured via web") },
-            onError = { Log.e(TAG, "Web capture failed", it) },
-        )
-        return if (fileName == null) {
-            responseAdapter.toJson(CaptureResponse(success = false, error = "Camera not available"))
-        } else {
-            responseAdapter.toJson(CaptureResponse(success = true, fileName = fileName))
+        val response = when (val result = photoCaptureManager.captureToGalleryAwait()) {
+            is PhotoCaptureManager.GalleryCaptureResult.Success -> {
+                Log.d(TAG, "Photo captured via web: ${result.fileName}")
+                CaptureResponse(success = true, fileName = result.fileName)
+            }
+            is PhotoCaptureManager.GalleryCaptureResult.Error -> {
+                Log.w(TAG, "Web capture failed: ${result.message}")
+                CaptureResponse(success = false, error = result.message)
+            }
         }
+        return responseAdapter.toJson(response)
     }
 
     suspend fun highResSnapshot(saveToDisk: Boolean): PhotoCaptureManager.SnapshotResult =

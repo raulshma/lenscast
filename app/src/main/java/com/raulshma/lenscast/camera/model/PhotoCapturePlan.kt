@@ -35,19 +35,37 @@ object PhotoCapturePlan {
         val resolution: PhotoResolution = PhotoResolution.MAX,
     )
 
-    /** The CameraX resolution strategy decision for `ImageCapture.Builder`. */
+    /**
+     * The CameraX resolution strategy decision for `ImageCapture.Builder`.
+     * [highResolutionSizes] is the selector's allowed-resolution-mode half:
+     * on many cameras the full-sensor sizes are listed only as the HAL's
+     * high-resolution output sizes, and CameraX offers those to a still use
+     * case only in `PREFER_HIGHER_RESOLUTION_OVER_CAPTURE_RATE`. The default
+     * capture-rate mode leaves them out, so a highest-available strategy
+     * would top out at the last real-time size (1440×1080 at 4:3 on a
+     * 1080p-class list — issue #33's report).
+     */
     sealed interface ResolutionPlan {
         val aspect: PhotoAspectRatio
 
+        /** Whether CameraX may pick one of the HAL's slower high-resolution still sizes. */
+        val highResolutionSizes: Boolean
+
         /** Highest standard sensor output size matching [aspect]. */
-        data class HighestAvailable(override val aspect: PhotoAspectRatio) : ResolutionPlan
+        data class HighestAvailable(override val aspect: PhotoAspectRatio) : ResolutionPlan {
+            override val highResolutionSizes = true
+        }
 
         /** Bounded to the active video/stream tier mapped to [aspect]. */
         data class Bounded(
             override val aspect: PhotoAspectRatio,
             val width: Int,
             val height: Int,
-        ) : ResolutionPlan
+        ) : ResolutionPlan {
+            // The bound sits in the video tier, below every high-resolution
+            // size, so the selector keeps CameraX's default mode.
+            override val highResolutionSizes = false
+        }
     }
 
     /** The image files a shot produces. */
@@ -113,4 +131,13 @@ object PhotoCapturePlan {
         val bound = previous ?: return false
         return bound != next
     }
+
+    /**
+     * Whether applying [next] over [previous] turns RAW back on — the request
+     * arriving after being off. CameraService lifts its RAW bind fallback on
+     * this edge, so toggling RAW+JPEG off and on retries a config the HAL
+     * refused once instead of waiting for the process to restart.
+     */
+    fun rearmsRaw(previous: PhotoCaptureConfig, next: PhotoCaptureConfig): Boolean =
+        next.rawRequested && !previous.rawRequested
 }

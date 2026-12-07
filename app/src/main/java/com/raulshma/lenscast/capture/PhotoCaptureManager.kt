@@ -11,7 +11,9 @@ import androidx.camera.core.ImageCaptureException
 import androidx.core.content.ContextCompat
 import com.raulshma.lenscast.capture.model.CaptureMediaFormat
 import com.raulshma.lenscast.data.CaptureHistoryStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -80,33 +82,94 @@ class PhotoCaptureManager(
         }
         imageCapture.flashMode = flashMode
         val fileName = generateFileName()
-        val destination = destinationFor(fileName)
-        takePicture(
-            imageCapture,
-            destination,
-            takePictureCallback(
+        var destination: PhotoDestination? = null
+        try {
+            destination = destinationFor(fileName)
+            takePicture(
+                imageCapture,
                 destination,
-                onSaved = { filePath, fileSizeBytes ->
-                    try {
-                        recordInHistory(fileName, filePath, fileSizeBytes)
-                    } catch (e: Exception) {
-                        Log.w(TAG, "Failed to record capture in history", e)
-                    }
-                    // History is best-effort; the use-case release and the
-                    // caller's completion signal are unconditional — a throw
-                    // above must not leak the photo slot or strand the
-                    // caller's callback (AutomationReceiver's goAsync window
-                    // would hold until the OS timeout).
-                    cameraService.releasePhotoCapture()
-                    onSaved(filePath, fileSizeBytes)
-                },
-                onError = { exception ->
-                    cameraService.releasePhotoCapture()
-                    onError(exception)
-                },
-            ),
-        )
+                takePictureCallback(
+                    destination,
+                    onSaved = { filePath, fileSizeBytes ->
+                        try {
+                            recordInHistory(fileName, filePath, fileSizeBytes)
+                        } catch (e: Exception) {
+                            Log.w(TAG, "Failed to record capture in history", e)
+                        }
+                        // History is best-effort; the use-case release and the
+                        // caller's completion signal are unconditional — a throw
+                        // above must not leak the photo slot or strand the
+                        // caller's callback (AutomationReceiver's goAsync window
+                        // would hold until the OS timeout).
+                        cameraService.releasePhotoCapture()
+                        onSaved(filePath, fileSizeBytes)
+                    },
+                    onError = { exception ->
+                        cameraService.releasePhotoCapture()
+                        onError(exception)
+                    },
+                ),
+            )
+        } catch (t: Throwable) {
+            destination?.cleanup()
+            releasePhotoCaptureOnMain()
+            throw t
+        }
         return fileName
+    }
+
+    sealed class GalleryCaptureResult {
+        data class Success(val fileName: String) : GalleryCaptureResult()
+        data class Error(val message: String) : GalleryCaptureResult()
+    }
+
+    /**
+     * Suspend twin of [captureToGallery]: acquires the use case on Main,
+     * awaits `takePicture` completion (or failure/timeout), records history
+     * best-effort, and always releases the use-case slot before returning.
+     * Used by the Web API capture handler so `POST /api/capture` only reports
+     * success once the photo has actually landed.
+     */
+    suspend fun captureToGalleryAwait(
+        flashMode: Int = ImageCapture.FLASH_MODE_OFF,
+    ): GalleryCaptureResult = captureToGalleryAwait(flashMode, GALLERY_CAPTURE_TIMEOUT_MS)
+
+    internal suspend fun captureToGalleryAwait(
+        flashMode: Int,
+        timeoutMs: Long,
+    ): GalleryCaptureResult {
+        return try {
+            withAcquiredUseCase(
+                flashMode = flashMode,
+                unavailable = GalleryCaptureResult.Error("Camera not available"),
+            ) { imageCapture ->
+                val fileName = generateFileName()
+                val destination = destinationFor(fileName)
+                val (filePath, fileSizeBytes) = takePictureAwait(
+                    imageCapture,
+                    destination,
+                    timeoutMs,
+                ) ?: return@withAcquiredUseCase GalleryCaptureResult.Error("Capture timed out")
+
+                if (filePath.isEmpty()) {
+                    return@withAcquiredUseCase GalleryCaptureResult.Error("Photo could not be saved")
+                }
+
+                try {
+                    recordInHistory(fileName, filePath, fileSizeBytes)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to record capture in history", e)
+                }
+                GalleryCaptureResult.Success(fileName)
+            }
+        } catch (e: ImageCaptureException) {
+            GalleryCaptureResult.Error(errorMessage("Capture failed", e))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Gallery capture failed", e)
+            GalleryCaptureResult.Error(errorMessage("Capture error", e))
+        }
     }
 
     sealed class SnapshotResult {
@@ -123,25 +186,60 @@ class PhotoCaptureManager(
      */
     suspend fun captureSnapshot(saveToDisk: Boolean): SnapshotResult {
         return try {
-            val imageCapture = acquireUseCase()
-                ?: return SnapshotResult.Error("Camera not available")
-            imageCapture.flashMode = ImageCapture.FLASH_MODE_OFF
-
-            try {
+            withAcquiredUseCase(
+                flashMode = ImageCapture.FLASH_MODE_OFF,
+                unavailable = SnapshotResult.Error("Camera not available"),
+            ) { imageCapture ->
                 if (saveToDisk) {
                     captureSnapshotToDisk(imageCapture)
                 } else {
                     captureSnapshotToMemory(imageCapture)
                 }
-            } finally {
-                withContext(Dispatchers.Main) { cameraService.releasePhotoCapture() }
             }
         } catch (e: ImageCaptureException) {
             SnapshotResult.Error("Snapshot failed: ${e.message}")
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "High-res snapshot failed", e)
             SnapshotResult.Error("Snapshot error: ${e.message}")
         }
+    }
+
+    private suspend fun <T> withAcquiredUseCase(
+        flashMode: Int,
+        unavailable: T,
+        block: suspend (ImageCapture) -> T,
+    ): T {
+        val imageCapture = acquireUseCase() ?: return unavailable
+        return try {
+            imageCapture.flashMode = flashMode
+            block(imageCapture)
+        } finally {
+            // NonCancellable keeps the keep-alive ref from leaking when an
+            // outer timeout (e.g. StreamingServer's API dispatch cap) cancels
+            // the capture coroutine.
+            withContext(Dispatchers.Main + NonCancellable) {
+                cameraService.releasePhotoCapture()
+            }
+        }
+    }
+
+    private fun releasePhotoCaptureOnMain() {
+        if (android.os.Looper.getMainLooper().isCurrentThread) {
+            cameraService.releasePhotoCapture()
+        } else {
+            runBlocking {
+                withContext(Dispatchers.Main + NonCancellable) {
+                    cameraService.releasePhotoCapture()
+                }
+            }
+        }
+    }
+
+    private fun errorMessage(prefix: String, error: Throwable): String {
+        val detail = error.message?.takeIf { it.isNotBlank() }
+        return if (detail != null) "$prefix: $detail" else prefix
     }
 
     /**
@@ -183,8 +281,9 @@ class PhotoCaptureManager(
     private suspend fun takePictureAwait(
         imageCapture: ImageCapture,
         destination: PhotoDestination,
+        timeoutMs: Long = SNAPSHOT_TIMEOUT_MS,
     ): Pair<String, Long>? =
-        withTimeoutOrNull(SNAPSHOT_TIMEOUT_MS) {
+        withTimeoutOrNull(timeoutMs) {
             try {
                 suspendCancellableCoroutine { cont ->
                     takePicture(
@@ -193,9 +292,11 @@ class PhotoCaptureManager(
                         takePictureCallback(
                             destination,
                             onSaved = { filePath, fileSizeBytes ->
-                                cont.resume(filePath to fileSizeBytes)
+                                if (cont.isActive) cont.resume(filePath to fileSizeBytes)
                             },
-                            onError = { cont.resumeWithException(it) },
+                            onError = {
+                                if (cont.isActive) cont.resumeWithException(it)
+                            },
                         ),
                     )
                 }
@@ -416,6 +517,10 @@ class PhotoCaptureManager(
     companion object {
         private const val TAG = "PhotoCaptureManager"
         private const val ACQUIRE_TIMEOUT_MS = 2_000L
+        // Bounded under StreamingServer's 10 s API_DISPATCH_TIMEOUT_MS (together
+        // with ACQUIRE_TIMEOUT_MS) so a slow/wedged POST /api/capture returns a
+        // JSON CaptureResponse error instead of timing out as HTTP 504.
+        private const val GALLERY_CAPTURE_TIMEOUT_MS = 7_500L
         // Full-sensor MAXIMIZE_QUALITY + RAW+JPEG captures on HALs with
         // multi-frame HDR/MFNR can take several seconds before writing JPEG.
         private const val SNAPSHOT_TIMEOUT_MS = 15_000L

@@ -111,6 +111,32 @@ class PhotoCapturePlanTest {
         assertTrue(PhotoCapturePlan.needsRebind(previous = config(), next = config(resolution = PhotoResolution.MATCH_STREAM)))
     }
 
+    // ── the RAW re-arm edge ──
+
+    @Test
+    fun `raw turning back on re-arms it`() {
+        assertTrue(
+            PhotoCapturePlan.rearmsRaw(previous = config(rawRequested = false), next = config(rawRequested = true))
+        )
+    }
+
+    @Test
+    fun `raw staying on or turning off does not re-arm it`() {
+        assertFalse(
+            PhotoCapturePlan.rearmsRaw(previous = config(rawRequested = true), next = config(rawRequested = true))
+        )
+        assertFalse(
+            PhotoCapturePlan.rearmsRaw(previous = config(rawRequested = true), next = config(rawRequested = false))
+        )
+        // A sibling knob moving under a standing RAW request is not a re-arm.
+        assertFalse(
+            PhotoCapturePlan.rearmsRaw(
+                previous = config(rawRequested = true),
+                next = config(rawRequested = true, jpegQuality = 95),
+            )
+        )
+    }
+
     // ── the resolution selector plan ──
 
     @Test
@@ -153,6 +179,40 @@ class PhotoCapturePlanTest {
                 videoWidth = 3840,
                 videoHeight = 2160,
             ),
+        )
+    }
+
+    // The full-sensor sizes are high-resolution output sizes on many cameras,
+    // and CameraX offers them to a still use case only when the plan asks —
+    // without this the highest-available strategy stays at 1440×1080 (issue #33).
+
+    @Test
+    fun `max resolution admits the high resolution sizes for both aspects`() {
+        assertTrue(
+            PhotoCapturePlan.resolutionPlan(config(resolution = PhotoResolution.MAX), 1920, 1080)
+                .highResolutionSizes
+        )
+        assertTrue(
+            PhotoCapturePlan.resolutionPlan(
+                config(aspect = PhotoAspectRatio.R4_3, resolution = PhotoResolution.MAX),
+                videoWidth = 3840,
+                videoHeight = 2160,
+            ).highResolutionSizes
+        )
+    }
+
+    @Test
+    fun `match stream keeps the selector's default resolution mode`() {
+        assertFalse(
+            PhotoCapturePlan.resolutionPlan(config(resolution = PhotoResolution.MATCH_STREAM), 1920, 1080)
+                .highResolutionSizes
+        )
+        assertFalse(
+            PhotoCapturePlan.resolutionPlan(
+                config(aspect = PhotoAspectRatio.R4_3, resolution = PhotoResolution.MATCH_STREAM),
+                videoWidth = 3840,
+                videoHeight = 2160,
+            ).highResolutionSizes
         )
     }
 }

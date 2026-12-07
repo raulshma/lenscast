@@ -131,6 +131,7 @@ fun CameraSettingsScreen(
     val photoAspectRatio by viewModel.photoAspectRatio.collectAsState()
     val photoResolution by viewModel.photoResolution.collectAsState()
     val rawCaptureSupported by viewModel.isRawCaptureSupported.collectAsState()
+    val mediaEncryptionEnabled by viewModel.mediaEncryptionEnabled.collectAsState()
     val geotagEnabled by viewModel.geotagEnabled.collectAsState()
 
     // Opt-in GPS geotag: the runtime ask happens only on the setting's
@@ -426,6 +427,17 @@ fun CameraSettingsScreen(
                             )
                         }
                     }
+                    // "Full sensor" at 16:9 is the sensor's widest crop, not
+                    // the whole sensor: only 4:3 keeps every row. Said here
+                    // so the default pair doesn't read as more than it is.
+                    if (photoResolution == PhotoResolution.MAX && photoAspectRatio == PhotoAspectRatio.R16_9) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(R.string.settings_photo_full_sensor_crop),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     Spacer(modifier = Modifier.height(8.dp))
                     SwitchSetting(
                         title = stringResource(R.string.settings_maximize_quality),
@@ -444,6 +456,17 @@ fun CameraSettingsScreen(
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = stringResource(R.string.settings_raw_unsupported),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else if (rawCaptureEnabled && mediaEncryptionEnabled) {
+                        // The encrypted destination promotes only the JPEG
+                        // and drops the DNG it just captured, so a RAW
+                        // request under encryption yields no RAW file —
+                        // says so instead of degrading silently.
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = stringResource(R.string.settings_raw_encrypted),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

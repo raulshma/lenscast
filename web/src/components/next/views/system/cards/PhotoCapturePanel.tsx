@@ -1,5 +1,6 @@
 import type { AllSettings, DeviceStatus, PhotoAspectRatio, PhotoResolution } from '../../../../../types'
 import { API_DEFAULTS } from '../../../../../api/defaults'
+import { fullSensorCropHint, rawCaptureHint } from '../../../../../lib/photoCapture'
 import { t } from '../../../../../lib/i18n'
 import { Panel, FieldRow, Select, SliderField, ToggleField } from '../../../ui'
 import { SettingItem, useInspectorSection } from '../../../ui/SettingItem'
@@ -27,8 +28,6 @@ export default function PhotoCapturePanel(props: Props) {
   const aspectRatio = () => st()?.photoAspectRatio ?? API_DEFAULTS.photoAspectRatio
   const maximizeQuality = () => st()?.photoMaximizeQuality ?? API_DEFAULTS.photoMaximizeQuality
   const rawEnabled = () => st()?.rawCaptureEnabled ?? API_DEFAULTS.rawCaptureEnabled
-  const rawUnsupported = () =>
-    rawEnabled() && props.status() != null && props.status()?.rawCaptureSupported === false
 
   return (
     <Panel title={t('photoCapture.title')}>
@@ -48,7 +47,7 @@ export default function PhotoCapturePanel(props: Props) {
       </SettingItem>
 
       <SettingItem id="photoCapture.aspectRatio">
-        <FieldRow label={t('photoCapture.aspectRatio')}>
+        <FieldRow label={t('photoCapture.aspectRatio')} hint={fullSensorCropHint(st())}>
           <Select
             disabled={readOnly()}
             value={aspectRatio()}
@@ -89,7 +88,7 @@ export default function PhotoCapturePanel(props: Props) {
           disabled={readOnly()}
           label={t('photoCapture.rawEnabled')}
           checked={rawEnabled()}
-          hint={rawUnsupported() ? t('photoCapture.rawUnsupported') : undefined}
+          hint={rawCaptureHint(st(), props.status())}
           onChange={(v) => save({ rawCaptureEnabled: v })}
         />
       </SettingItem>

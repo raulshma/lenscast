@@ -30,8 +30,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okhttp3.mockwebserver.Dispatcher
@@ -95,6 +98,9 @@ class RemoteSettingsSourceTest {
 
     /** The detection stats the object-detection row reads its counters from. */
     private val statsJson = AtomicReference(detectionStatsJson())
+
+    /** The status the dispatcher serves for GET (the ranges lane's source). */
+    private val statusJson = AtomicReference(statusFixtureJson())
 
     /** Set to make the stats route fail — a read must never blank a shown value. */
     private val statsFails = AtomicBoolean(false)
@@ -213,7 +219,7 @@ class RemoteSettingsSourceTest {
                 request.method == "POST" && path == "/api/settings/audio-model/download" ->
                     ok("""{"success":true}""")
                 request.method == "POST" && path == "/api/camera/zoom" -> ok("""{"success":true}""")
-                request.method == "GET" && path == "/api/status" -> ok(statusJson())
+                request.method == "GET" && path == "/api/status" -> ok(statusJson.get())
                 request.method == "GET" && path == "/api/auth/config" -> ok(authConfigJson.get())
                 request.method == "GET" && path == "/api/detection/stats" ->
                     if (statsFails.get()) MockResponse().setResponseCode(500) else ok(statsJson.get())
@@ -302,8 +308,12 @@ class RemoteSettingsSourceTest {
         return adapter.fromJsonValue(merged) ?: stored
     }
 
-    /** The status read the ranges lane maps (DeviceStatus's required fields + ranges). */
-    private fun statusJson(): String = "{" +
+    /**
+     * The status read the ranges lane maps (DeviceStatus's required fields +
+     * ranges) — with [rawCaptureSupported] null, no such field at all, the
+     * answer of a device on firmware that predates it.
+     */
+    private fun statusFixtureJson(rawCaptureSupported: Boolean? = true): String = "{" +
         "\"streaming\":{\"isActive\":true,\"url\":\"http://x/stream\",\"webStreamingEnabled\":true," +
         "\"webStreamingActive\":true,\"clientCount\":0,\"audioEnabled\":true,\"audioUrl\":\"/audio\"," +
         "\"rtspEnabled\":false,\"rtspStreamingActive\":false,\"rtspUrl\":\"\"}," +
@@ -312,8 +322,9 @@ class RemoteSettingsSourceTest {
         "\"camera\":\"ready\",\"torchOn\":false,\"sirenActive\":false,\"zoomRatio\":1.0," +
         "\"zoomRange\":{\"min\":1.0,\"max\":6.0}," +
         "\"isoRange\":{\"min\":100.0,\"max\":1600.0}," +
-        "\"exposureCompensationRange\":{\"min\":-6.0,\"max\":6.0}," +
-        "\"rawCaptureSupported\":true}"
+        "\"exposureCompensationRange\":{\"min\":-6.0,\"max\":6.0}" +
+        (if (rawCaptureSupported != null) ",\"rawCaptureSupported\":$rawCaptureSupported" else "") +
+        "}"
 
     private fun newScope(parent: Job): CoroutineScope =
         CoroutineScope(SupervisorJob(parent) + Dispatchers.IO).also { parentScopes.add(it) }
@@ -800,10 +811,22 @@ class RemoteSettingsSourceTest {
     fun `photo capture settings and raw capability sync across the wire`() = runBlocking {
         val parent = Job()
         val src = source(parent)
+        // The status lane rides the poll beat, and the beat polls only while
+        // a document reader is subscribed — a settings screen always has one.
+        val beatKeeper = launch { src.settings.collect() }
         try {
-            withTimeout(5_000) { src.isRawCaptureSupported.first { it } }
             assertEquals(PhotoResolution.MAX, src.photoResolution.value)
             assertEquals(PhotoAspectRatio.R16_9, src.photoAspectRatio.value)
+            // No answer yet makes no unsupported claim…
+            assertTrue(src.isRawCaptureSupported.value)
+
+            // …the status answer does when the camera says so…
+            statusJson.set(statusFixtureJson(rawCaptureSupported = false))
+            awaitFlow(expected = false, flow = src.isRawCaptureSupported)
+
+            // …and neither does a device on firmware that predates the field.
+            statusJson.set(statusFixtureJson(rawCaptureSupported = null))
+            awaitFlow(expected = true, flow = src.isRawCaptureSupported)
 
             src.updatePhotoResolution(PhotoResolution.MATCH_STREAM)
             src.updatePhotoAspectRatio(PhotoAspectRatio.R4_3)
@@ -811,12 +834,21 @@ class RemoteSettingsSourceTest {
             src.updatePhotoMaximizeQuality(true)
             src.updateRawCaptureEnabled(true)
 
-            withTimeout(5_000) { src.photoResolution.first { it == PhotoResolution.MATCH_STREAM } }
-            withTimeout(5_000) { src.photoAspectRatio.first { it == PhotoAspectRatio.R4_3 } }
-            withTimeout(5_000) { src.photoJpegQuality.first { it == 96 } }
-            withTimeout(5_000) { src.photoMaximizeQuality.first { it } }
-            withTimeout(5_000) { src.rawCaptureEnabled.first { it } }
             awaitBody("photo capture PUTs") { it.contains("\"rawCaptureEnabled\":true") }
+            // One wait covers the readback: the five knobs ride one document.
+            withTimeout(5_000) {
+                combine(
+                    src.photoResolution,
+                    src.photoAspectRatio,
+                    src.photoJpegQuality,
+                    src.photoMaximizeQuality,
+                    src.rawCaptureEnabled,
+                ) { resolution, aspect, quality, maximize, raw ->
+                    listOf(resolution, aspect, quality, maximize, raw)
+                }.first {
+                    it == listOf(PhotoResolution.MATCH_STREAM, PhotoAspectRatio.R4_3, 96, true, true)
+                }
+            }
 
             val readBack = readBackClient().getSettings().streaming
             assertEquals("MATCH_STREAM", readBack.photoResolution)
@@ -825,6 +857,7 @@ class RemoteSettingsSourceTest {
             assertTrue(readBack.photoMaximizeQuality)
             assertTrue(readBack.rawCaptureEnabled)
         } finally {
+            beatKeeper.cancel()
             parent.cancel()
         }
     }

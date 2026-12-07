@@ -350,6 +350,21 @@ export const es: Partial<Record<MessageKey, string>> = {
   'nightvision.descAuto': 'Se adapta automáticamente a las condiciones de luz con flash automático.',
   'nightvision.descOff': 'Comportamiento estándar de la cámara sin mejoras para poca luz.',
 
+  // ── Photo capture card ──
+  'photoCapture.title': 'Captura de fotos',
+  'photoCapture.resolution': 'Resolución de foto',
+  'photoCapture.resolutionMax': 'Sensor completo',
+  'photoCapture.resolutionMatchStream': 'Igual que el stream',
+  'photoCapture.aspectRatio': 'Relación de aspecto de la foto',
+  'photoCapture.aspect16_9': '16:9',
+  'photoCapture.aspect4_3': '4:3',
+  'photoCapture.jpegQuality': 'Calidad JPEG',
+  'photoCapture.maximizeQuality': 'Maximizar calidad',
+  'photoCapture.rawEnabled': 'Captura RAW+JPEG',
+  'photoCapture.rawUnsupported': 'Esta cámara no admite RAW+JPEG; las capturas se guardan como JPEG.',
+  'photoCapture.rawEncrypted': 'Con el cifrado de capturas activado, solo se conserva el JPEG; el archivo RAW (DNG) no se guarda.',
+  'photoCapture.fullSensorCrop': '16:9 guarda un recorte ancho del sensor; 4:3 usa el sensor completo.',
+
   // ── Interval capture card ──
   'interval.title': 'Captura por intervalos',
   'interval.running': 'En marcha — {count} capturas completadas',

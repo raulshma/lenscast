@@ -269,9 +269,11 @@
     <string name="settings_maximize_quality">Maximize Quality</string>
     <string name="settings_raw_jpeg">RAW+JPEG Capture</string>
     <string name="settings_raw_unsupported">This camera doesn\'t support RAW+JPEG; captures save as JPEG.</string>
+    <string name="settings_raw_encrypted">With capture encryption on, only the JPEG is kept; the RAW (DNG) file is not saved.</string>
     <string name="settings_photo_aspect_ratio">Photo Aspect Ratio</string>
     <string name="settings_photo_aspect_16_9">16:9</string>
     <string name="settings_photo_aspect_4_3">4:3</string>
+    <string name="settings_photo_full_sensor_crop">16:9 saves a wide crop of the sensor; 4:3 uses the whole sensor.</string>
     <string name="settings_photo_resolution">Photo Resolution</string>
     <string name="settings_photo_resolution_max">Full sensor</string>
     <string name="settings_photo_resolution_match_stream">Match stream</string>

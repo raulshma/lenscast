@@ -2,6 +2,7 @@ import { Show } from 'solid-js'
 import SettingsCard from './SettingsCard'
 import type { AllSettings, DeviceStatus, PhotoAspectRatio, PhotoResolution } from '../types'
 import { API_DEFAULTS } from '../api/defaults'
+import { fullSensorCropHint, rawCaptureHint } from '../lib/photoCapture'
 import { t } from '../lib/i18n'
 
 interface Props {
@@ -18,8 +19,8 @@ export default function PhotoCaptureCard(props: Props) {
   const aspectRatio = () => st()?.photoAspectRatio ?? API_DEFAULTS.photoAspectRatio
   const maximizeQuality = () => st()?.photoMaximizeQuality ?? API_DEFAULTS.photoMaximizeQuality
   const rawEnabled = () => st()?.rawCaptureEnabled ?? API_DEFAULTS.rawCaptureEnabled
-  const rawUnsupported = () =>
-    rawEnabled() && props.status() != null && props.status()?.rawCaptureSupported === false
+  const rawHint = () => rawCaptureHint(st(), props.status())
+  const aspectHint = () => fullSensorCropHint(st())
 
   return (
     <SettingsCard
@@ -61,6 +62,9 @@ export default function PhotoCaptureCard(props: Props) {
           <option value="R16_9">{t('photoCapture.aspect16_9')}</option>
           <option value="R4_3">{t('photoCapture.aspect4_3')}</option>
         </select>
+        <Show when={aspectHint()}>
+          <div class="field-hint">{aspectHint()}</div>
+        </Show>
       </div>
 
       {/* JPEG Quality */}
@@ -111,8 +115,8 @@ export default function PhotoCaptureCard(props: Props) {
             <span class="toggle-slider" />
           </label>
         </div>
-        <Show when={rawUnsupported()}>
-          <div class="field-hint">{t('photoCapture.rawUnsupported')}</div>
+        <Show when={rawHint()}>
+          <div class="field-hint">{rawHint()}</div>
         </Show>
       </div>
     </SettingsCard>

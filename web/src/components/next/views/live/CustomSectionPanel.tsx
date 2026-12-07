@@ -31,6 +31,7 @@ import { t } from '../../../../lib/i18n'
 import { FOCUS_MODE_I18N_KEYS, WB_MODE_I18N_KEYS } from '../../../../lib/cameraLabels'
 import { clampExposureIndex, clampRatio, DEFAULT_EV_RANGE, zoomReadout } from '../../../../lib/cameraControlsPolicy'
 import { maskEditActive, startMaskEdit } from '../../../../lib/maskEditStore'
+import { fullSensorCropHint, rawCaptureHint } from '../../../../lib/photoCapture'
 import { pendingVerbState } from '../../../../lib/recordingSettle'
 import { streamToggle } from '../../../../lib/streamToggle'
 import { channelStates, type ChannelState } from '../../lib/telemetry'
@@ -564,7 +565,7 @@ export default function CustomSectionPanel(props: CustomSectionPanelProps) {
 
       case 'photoCapture.aspectRatio':
         return (
-          <Field label={t('photoCapture.aspectRatio')}>
+          <Field label={t('photoCapture.aspectRatio')} hint={fullSensorCropHint(streaming())}>
             <Select
               disabled={streamingDisabled()}
               value={streaming()?.photoAspectRatio ?? API_DEFAULTS.photoAspectRatio}
@@ -602,21 +603,16 @@ export default function CustomSectionPanel(props: CustomSectionPanelProps) {
           />
         )
 
-      case 'photoCapture.rawEnabled': {
-        const rawUnsupported =
-          streamToggles.rawCaptureEnabled.checked() &&
-          state.status() != null &&
-          state.status()?.rawCaptureSupported === false
+      case 'photoCapture.rawEnabled':
         return (
           <ToggleField
             label={t('photoCapture.rawEnabled')}
-            hint={rawUnsupported ? t('photoCapture.rawUnsupported') : undefined}
+            hint={rawCaptureHint(streaming(), state.status())}
             checked={streamToggles.rawCaptureEnabled.checked()}
             disabled={streamingDisabled()}
             onChange={streamToggles.rawCaptureEnabled.onToggle}
           />
         )
-      }
 
       case 'channels.status': {
         const channels = createMemo(() => channelStates(state.status()))

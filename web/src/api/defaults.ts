@@ -282,7 +282,9 @@ export const API_DEFAULTS = {
   clientCount: 0,
   illuminanceLux: null,
   // The pre-answer verdict is "no answer", never "no sensor" — a known false
-  // is the only absence claim (lib/illuminance.ts's one-verdict rule).
+  // is the only absence claim (lib/illuminance.ts's one-verdict rule). The
+  // RAW capability follows the same rule (lib/photoCapture.ts): an older
+  // firmware that omits the field has not said "unsupported".
   lightSensorAvailable: null,
-  rawCaptureSupported: false,
+  rawCaptureSupported: null,
 } as const

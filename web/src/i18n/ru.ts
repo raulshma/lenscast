@@ -351,6 +351,21 @@ export const ru: Partial<Record<MessageKey, string>> = {
   'nightvision.descAuto': 'Автоматически подстраивается под освещение с автоматической вспышкой.',
   'nightvision.descOff': 'Стандартное поведение камеры без улучшений для слабого освещения.',
 
+  // ── Photo capture card ──
+  'photoCapture.title': 'Фотосъёмка',
+  'photoCapture.resolution': 'Разрешение фото',
+  'photoCapture.resolutionMax': 'Полный сенсор',
+  'photoCapture.resolutionMatchStream': 'Как в потоке',
+  'photoCapture.aspectRatio': 'Соотношение сторон фото',
+  'photoCapture.aspect16_9': '16:9',
+  'photoCapture.aspect4_3': '4:3',
+  'photoCapture.jpegQuality': 'Качество JPEG',
+  'photoCapture.maximizeQuality': 'Максимальное качество',
+  'photoCapture.rawEnabled': 'Съёмка RAW+JPEG',
+  'photoCapture.rawUnsupported': 'Эта камера не поддерживает RAW+JPEG; снимки сохраняются в JPEG.',
+  'photoCapture.rawEncrypted': 'При включённом шифровании снимков сохраняется только JPEG; файл RAW (DNG) не сохраняется.',
+  'photoCapture.fullSensorCrop': '16:9 сохраняет широкий фрагмент сенсора; 4:3 использует полный сенсор.',
+
   // ── Interval capture card ──
   'interval.title': 'Интервальная съёмка',
   'interval.running': 'Выполняется — сделано снимков: {count}',
