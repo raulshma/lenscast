@@ -15,16 +15,20 @@ import com.raulshma.lenscast.streaming.model.TapFocusRequest
 import com.raulshma.lenscast.streaming.model.TorchRequest
 import com.raulshma.lenscast.streaming.model.ZoomRequest
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** /api/camera/... — lens enumeration/selection and tap-to-focus. */
 class LensWebHandler(
     private val cameraService: CameraService,
-    // Null in tests: set at the composition root so a remote zoom persists
-    // like the in-app one — otherwise the zoom silently reverts on restart
-    // while the status reports the (live) zoomed value.
+    // Null in tests: set at the composition root so remote zoom and torch
+    // persist like the in-app ones — otherwise they silently revert on
+    // restart or leave stale persisted intent behind.
     private val settingsDataStore: SettingsDataStore? = null,
 ) {
+
+    private val torchMutex = Mutex()
 
     private val lensesAdapter by lazy { AppJson.moshi.adapter(LensesResponseDto::class.java) }
     private val lensSelectAdapter by lazy { AppJson.moshi.adapter(LensSelectRequest::class.java) }
@@ -106,8 +110,15 @@ class LensWebHandler(
         val request = parseBodyOrThrow(parsed, "Invalid torch JSON (expected {\"enabled\": true})")
         val enabled = request.enabled
             ?: throw IllegalArgumentException("Invalid torch JSON (expected {\"enabled\": true})")
-        val ok = withContext(Dispatchers.Main) { cameraService.setTorchEnabled(enabled) }
-        if (!ok) throw IllegalStateException("Torch not available")
+        // Serialize live drive + disk persist so rapid on/off toggles cannot
+        // invert their DataStore commit order against the live hardware state.
+        torchMutex.withLock {
+            val ok = withContext(Dispatchers.Main) { cameraService.setTorchEnabled(enabled) }
+            if (!ok) throw IllegalStateException("Torch not available")
+            settingsDataStore?.let { store ->
+                runCatching { store.updateCameraSettings { it.copy(torchEnabled = enabled) } }
+            }
+        }
         return successAdapter.toJson(SuccessResponse())
     }
 

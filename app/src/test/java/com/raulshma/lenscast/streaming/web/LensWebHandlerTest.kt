@@ -145,6 +145,47 @@ class LensWebHandlerTest {
         assertEquals(8f, store.settingsFromDisk().zoomRatio)
     }
 
+    @Test
+    fun `setTorch persists enabled state onto disk truth and preserves sibling fields`() = runBlocking {
+        val store = SettingsDataStore(
+            RuntimeEnvironment.getApplication(),
+            CoroutineScope(SupervisorJob() + parkedDispatcher()),
+        )
+        store.saveSettings(CameraSettings(torchEnabled = true, iso = 1600, zoomRatio = 2.0f))
+        // Flow is still at default (torchEnabled = false) under parkedDispatcher.
+        assertEquals(CameraSettings(), store.settings.value)
+
+        every { cameraService.setTorchEnabled(false) } returns true
+        val torchHandler = LensWebHandler(cameraService, store)
+
+        val response = torchHandler.setTorch("""{"enabled":false}""")
+
+        assertTrue(response.contains("\"success\":true"))
+        val persisted = store.settingsFromDisk()
+        assertEquals(false, persisted.torchEnabled)
+        assertEquals(1600, persisted.iso)
+        assertEquals(2.0f, persisted.zoomRatio)
+    }
+
+    @Test
+    fun `setTorch true persists onto disk truth and false clears it again`() = runBlocking {
+        val store = SettingsDataStore(
+            RuntimeEnvironment.getApplication(),
+            CoroutineScope(SupervisorJob() + parkedDispatcher()),
+        )
+        store.saveSettings(CameraSettings(torchEnabled = false, iso = 800))
+        every { cameraService.setTorchEnabled(any()) } returns true
+        val torchHandler = LensWebHandler(cameraService, store)
+
+        torchHandler.setTorch("""{"enabled":true}""")
+        assertEquals(true, store.settingsFromDisk().torchEnabled)
+        assertEquals(800, store.settingsFromDisk().iso)
+
+        torchHandler.setTorch("""{"enabled":false}""")
+        assertEquals(false, store.settingsFromDisk().torchEnabled)
+        assertEquals(800, store.settingsFromDisk().iso)
+    }
+
     /** The one body-parse shape: a rejected body throws, the LED never moves. */
     private inline fun expectTorchError(body: () -> Unit) {
         try {

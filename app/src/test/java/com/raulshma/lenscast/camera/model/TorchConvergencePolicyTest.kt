@@ -69,7 +69,7 @@ class TorchConvergencePolicyTest {
     }
 
     @Test
-    fun `untouched write preserves live override even while bind is settling dark`() {
+    fun `untouched write preserves live override without persisting it to disk`() {
         val requested = CameraSettings(torchEnabled = false, iso = 400)
         val result = TorchConvergencePolicy.resolveApply(
             settings = requested,
@@ -83,9 +83,37 @@ class TorchConvergencePolicyTest {
             pendingHardwareTorchTarget = null,
         )
 
-        assertEquals(requested.copy(torchEnabled = true), result.effective)
-        assertEquals(true, result.persistTorchFact)
+        assertEquals(requested, result.effective)
+        assertNull(result.persistTorchFact)
         assertFalse(result.clearLiveTorchOverride)
+        assertEquals(
+            TorchConvergencePolicy.ControlTarget(enabled = true, strength = null),
+            TorchConvergencePolicy.resolveControlTarget(result.effective, liveTorchOverride = true),
+        )
+    }
+
+    @Test
+    fun `untouched write keeps persisted intent intact when live-off override is active`() {
+        val requested = CameraSettings(torchEnabled = true, iso = 400)
+        val result = TorchConvergencePolicy.resolveApply(
+            settings = requested,
+            boundSettings = CameraSettings(torchEnabled = true, iso = 100),
+            settingsEverApplied = true,
+            torchIntent = null,
+            hasBoundCamera = true,
+            liveTorchOn = false,
+            liveTorchOverride = false,
+            torchSettlePending = false,
+            pendingHardwareTorchTarget = null,
+        )
+
+        assertEquals(requested, result.effective)
+        assertNull(result.persistTorchFact)
+        assertFalse(result.clearLiveTorchOverride)
+        assertEquals(
+            TorchConvergencePolicy.ControlTarget(enabled = false, strength = null),
+            TorchConvergencePolicy.resolveControlTarget(result.effective, liveTorchOverride = false),
+        )
     }
 
     @Test

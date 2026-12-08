@@ -6,11 +6,12 @@ package com.raulshma.lenscast.camera.model
  *
  * Separating these rules from CameraX/Handler plumbing keeps the verdict
  * JVM-testable and prevents three classes of random on/off torch bugs:
- * 1. Live-only torch flips (`setTorchEnabled` via Web UI, deterrence, or
- *    `SET_TORCH`) diverge from persisted [CameraSettings.torchEnabled];
- *    rebinds (stream start/stop, recovery, lens/resolution/FPS changes) must
- *    preserve [liveTorchOverride] rather than snapping back to stale persisted
- *    settings.
+ * 1. Live-only torch flips (`setTorchEnabled` via deterrence or `SET_TORCH`)
+ *    diverge from persisted [CameraSettings.torchEnabled]; rebinds (stream
+ *    start/stop, recovery, lens/resolution/FPS changes) must preserve
+ *    [liveTorchOverride] rather than snapping back to stale persisted settings,
+ *    and unrelated settings writes must not promote that ephemeral override onto
+ *    disk.
  * 2. During a bind settle window ([torchSettlePending]) or an in-flight
  *    hardware torch transition ([pendingHardwareTorchTarget]), CameraX's
  *    `torchState` LiveData temporarily reports `OFF` after `unbindAll()`;
@@ -65,8 +66,19 @@ object TorchConvergencePolicy {
             )
         }
 
+        if (liveTorchOverride != null) {
+            // Live-only deterrence / broadcast overrides stay ephemeral:
+            // unrelated settings writes must neither stomp the active LED (via
+            // resolveControlTarget below) nor promote the live override onto
+            // persisted settings on disk.
+            return ApplyResolution(
+                effective = settings,
+                persistTorchFact = null,
+                clearLiveTorchOverride = false,
+            )
+        }
+
         val convergedEnabled = when {
-            liveTorchOverride != null -> liveTorchOverride
             !hasBoundCamera -> settings.torchEnabled
             torchSettlePending -> settings.torchEnabled
             pendingHardwareTorchTarget != null -> pendingHardwareTorchTarget

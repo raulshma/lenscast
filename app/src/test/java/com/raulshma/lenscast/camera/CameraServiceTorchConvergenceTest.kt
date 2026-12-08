@@ -331,4 +331,23 @@ class CameraServiceTorchConvergenceTest {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1500))
         assertFalse(service.isTorchOn())
     }
+
+    @Test
+    fun `unrelated settings apply while live deterrence torch is on keeps LED lit without persisting`() = runBlocking {
+        plantFlashEnabledRebindableProvider()
+        service.applySettings(CameraSettings(torchEnabled = false))
+        shadowOf(Looper.getMainLooper()).idle()
+
+        // Deterrence (autoTorch / SET_TORCH) lights the torch live-only.
+        assertTrue(service.setTorchEnabled(true))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(service.isTorchOn())
+
+        // Changing an unrelated setting (e.g. zoom/ISO) must keep the LED lit
+        // for this session WITHOUT promoting torchEnabled = true onto disk.
+        service.applySettings(CameraSettings(torchEnabled = false, zoomRatio = 2.0f))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(service.isTorchOn())
+        assertTrue(persistedFacts.isEmpty())
+    }
 }

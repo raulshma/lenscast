@@ -69,8 +69,8 @@ through the applier's own mutex. Its arm-time snapshot reads the store from
 disk (`settingsFromDisk`), not the shared flows' lagging `.value`, so a test
 armed right after another restore snapshots the restored world — with one
 deliberate exception: the torch toggle comes from the live CameraService
-fact (`isTorchOn`), because live-only writers (web torch route, deterrence
-coordinator) diverge from the stored intent by design, and a
+fact (`isTorchOn`), because live-only writers (deterrence coordinator,
+`SET_TORCH`) diverge from the stored intent by design, and a
 store-answering snapshot rewound the LED to the wrong state (the 0.2.2
 on-device repro); torch strength stays the stored intent, which no live
 flip ever carries. The RTSP
@@ -4203,8 +4203,10 @@ the camera session), `On(null)` lit at the device default brightness, and
 `On(level)` lit at a strength the service actually drove through the API
 33+ ladder. Distinct from the persisted
 `CameraSettings.torchEnabled`/`torchStrength` pair, which is INTENT: remote
-writers (the Web API's torch toggle, the deterrence coordinator) flip the
-live torch through `CameraService.setTorchEnabled` without ever persisting,
+writers (the deterrence coordinator, `SET_TORCH`, and tests) flip the
+live torch through `CameraService.setTorchEnabled` without persisting
+(the Web API's `/api/camera/torch` persists `torchEnabled` after driving
+the live torch, matching `/api/camera/zoom`),
 so a settings read must not be mistaken for the torch's state.
 CameraService is the only writer, fed from the bound camera's cameraInfo
 torchState observation plus the strength it last drove; the pure
@@ -4218,11 +4220,14 @@ rebind control-target verdicts behind `CameraService.applySettings`,
 `setTorchEnabled`, and `applyCameraControls`:
 - `resolveApply` decides whether an incoming `CameraSettings` apply touched
   the torch pair (`torchEnabled`/`torchStrength`, cold start, or an explicit
-  `torchIntent`) and, when untouched, preserves `liveTorchOverride` or skips
-  dark-side convergence while no camera is bound, while a bind settle window
-  (`torchSettlePending`, cleared only by a `forceFocusReapply = true`
-  post-bind rung / `OPEN` edge or an observed `ON`) is open, or while an
-  async hardware drive (`pendingHardwareTorchTarget`) is still in flight.
+  `torchIntent`) and, when untouched, leaves any active `liveTorchOverride`
+  ephemeral without promoting it to disk (keeping the live LED intact via
+  `resolveControlTarget` while never turning temporary deterrence into a
+  persisted startup state), or skips dark-side convergence while no camera is
+  bound, while a bind settle window (`torchSettlePending`, cleared only by a
+  `forceFocusReapply = true` post-bind rung / `OPEN` edge or an observed `ON`)
+  is open, or while an async hardware drive (`pendingHardwareTorchTarget`) is
+  still in flight.
 - `resolveControlTarget` lets live-only `setTorchEnabled` flips survive
   camera rebinds (stream start/stop, recovery, lens/resolution/FPS changes)
   at device-default brightness (`strength = null`), while clearing the
