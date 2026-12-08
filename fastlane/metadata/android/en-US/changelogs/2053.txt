@@ -1,0 +1,6 @@
+Since 0.2.4:
+• Motion detection: new luma-grid motion detector with two-frame gating, per-visit motion sessions with pre-roll clips, headless recording without rebind ghosting, and live grid overlay & event diagnostics
+• Photo capture: decoupled still-capture resolution mode, RAW+JPEG capture with automatic fallback and fixed argument order, and truthful capture status reporting
+• Onboarding: new first-run guide, unified setup checklist and status ladder, and replayable setup tour
+• Torch & deterrence: web/companion torch toggles now persist across restarts so turning the light off stays off, while temporary deterrence overrides no longer pollute saved settings
+• Reliability: boot receiver now respects the resume-on-boot setting, recording errors report refused starts clearly, and Keystore GCM nonce handling is fixed
