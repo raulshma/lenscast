@@ -321,7 +321,7 @@ class PhotoCaptureManager(
         val executor = ContextCompat.getMainExecutor(context)
         val rawOptions = destination.rawOutputOptions
         if (rawRequested() && rawOptions != null) {
-            imageCapture.takePicture(destination.outputOptions, rawOptions, executor, callback)
+            imageCapture.takePicture(rawOptions, destination.outputOptions, executor, callback)
         } else {
             imageCapture.takePicture(destination.outputOptions, executor, callback)
         }

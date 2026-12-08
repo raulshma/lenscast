@@ -213,4 +213,44 @@ class PhotoCaptureManagerTest {
         assertTrue(result is PhotoCaptureManager.GalleryCaptureResult.Success)
         verify(exactly = 1) { cameraService.releasePhotoCapture() }
     }
+
+    @Test
+    fun `captureToGalleryAwait with RAW+JPEG passes rawOutputFileOptions first and jpegOutputFileOptions second`() = runBlocking {
+        val rawManager = PhotoCaptureManager(
+            context = RuntimeEnvironment.getApplication(),
+            cameraService = cameraService,
+            captureHistoryStore = captureHistoryStore,
+            rawRequested = { true },
+        )
+        every { cameraService.acquirePhotoCapture() } returns imageCapture
+        val firstOptions = slot<ImageCapture.OutputFileOptions>()
+        val secondOptions = slot<ImageCapture.OutputFileOptions>()
+        val callbackSlot = slot<ImageCapture.OnImageSavedCallback>()
+        val outputResults = mockk<ImageCapture.OutputFileResults> {
+            every { savedUri } returns Uri.parse("content://media/external/images/media/77")
+        }
+        every {
+            imageCapture.takePicture(
+                capture(firstOptions),
+                capture(secondOptions),
+                any<Executor>(),
+                capture(callbackSlot),
+            )
+        } answers {
+            callbackSlot.captured.onImageSaved(outputResults)
+        }
+
+        val result = rawManager.captureToGalleryAwait()
+
+        assertTrue(result is PhotoCaptureManager.GalleryCaptureResult.Success)
+        assertEquals(
+            "image/x-adobe-dng",
+            firstOptions.captured.contentValues?.getAsString(android.provider.MediaStore.MediaColumns.MIME_TYPE),
+        )
+        assertEquals(
+            "image/jpeg",
+            secondOptions.captured.contentValues?.getAsString(android.provider.MediaStore.MediaColumns.MIME_TYPE),
+        )
+        verify(exactly = 1) { cameraService.releasePhotoCapture() }
+    }
 }

@@ -276,11 +276,26 @@ class GcmDecryptStream internal constructor(
  */
 class KeystoreMediaKeyProvider : MediaCrypto.KeyProvider {
 
+    @Volatile
+    private var cachedKey: SecretKey? = null
+
     @Synchronized
     override fun getOrCreateKey(): SecretKey {
+        cachedKey?.let { return it }
+
         val keyStore = java.security.KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
         (keyStore.getEntry(MediaCrypto.KEYSTORE_ALIAS, null) as? java.security.KeyStore.SecretKeyEntry)
-            ?.let { return it.secretKey }
+            ?.secretKey
+            ?.let { existing ->
+                if (acceptsCallerNonce(existing)) {
+                    cachedKey = existing
+                    return existing
+                }
+                // Keys generated before setRandomizedEncryptionRequired(false)
+                // reject the per-file GCM nonce and could never encrypt a file;
+                // replace the unusable entry so encryption recovers on upgrade.
+                keyStore.deleteEntry(MediaCrypto.KEYSTORE_ALIAS)
+            }
 
         val generator = KeyGenerator.getInstance(
             android.security.keystore.KeyProperties.KEY_ALGORITHM_AES,
@@ -295,10 +310,22 @@ class KeystoreMediaKeyProvider : MediaCrypto.KeyProvider {
                 .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
                 .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
                 .setKeySize(MediaCrypto.KEY_SIZE_BITS)
+                .setRandomizedEncryptionRequired(false)
                 .setUserAuthenticationRequired(false)
                 .build(),
         )
-        return generator.generateKey()
+        return generator.generateKey().also { cachedKey = it }
+    }
+
+    private fun acceptsCallerNonce(key: SecretKey): Boolean = try {
+        Cipher.getInstance(MediaCrypto.TRANSFORMATION).init(
+            Cipher.ENCRYPT_MODE,
+            key,
+            GCMParameterSpec(MediaCrypto.TAG_SIZE_BITS, ByteArray(MediaCrypto.NONCE_SIZE_BYTES)),
+        )
+        true
+    } catch (_: java.security.InvalidAlgorithmParameterException) {
+        false
     }
 
     companion object {
