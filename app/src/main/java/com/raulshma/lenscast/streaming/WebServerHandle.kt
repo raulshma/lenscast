@@ -51,6 +51,9 @@ internal interface WebServerHandle {
     /** The web-stream toggle lands on the MJPEG pump (a stopped pump serves 404s). */
     fun setWebStreamingEnabled(enabled: Boolean) {}
 
+    /** The MJPEG stale-client reap toggle lands on the pump (issue #38). */
+    fun setMjpegStaleReapEnabled(enabled: Boolean) {}
+
     /** The encoded hub's WS video fan-out (same-port `/ws/video` clients); no-op while stopped. */
     fun feedVideo(nalUnits: List<EncodedNalUnit>) {}
 

@@ -1126,7 +1126,17 @@ authenticate-then-CSRF gate onto the Web Auth Gate; the Asset Store owns the
 LRU cache, `..`/NUL path rejection, mime table, and index-then-control-page
 fallback; the MJPEG Pump owns frame state, client bookkeeping, the enabled
 flag, and the multipart stream; the Media Responder owns gallery files with
-video ranges, snapshots, and the PCM audio stream.
+video ranges, snapshots, and the PCM audio stream. Two issue-#38
+additions: the pump's kick (and its stale reap) terminates a client
+*abruptly* — reads throw `IOException` instead of returning -1, so
+NanoHTTPD abandons the chunked body without its terminating chunk — and
+viewers parked on a dead frame source are reaped after
+`StreamDefaults.MJPEG_STALE_CLIENT_TIMEOUT_MS` with no new frame version
+(grace floored at each stream's open time; the persisted
+`mjpegStaleReapEnabled` setting, default on, disables it). The Media
+Responder stamps each HLS playlist/segment serve with the viewer key
+(remote IP + user-agent) the ring counts inside its demand window — the
+roster's HLS lane, an address-window estimate, not a session registry.
 
 ### Transport Scheme Switch
 **`streaming/SseStatusStream.kt`**, **`web/src/lib/transportSwitch.ts`** - the
@@ -1355,7 +1365,11 @@ aggregation, plus the live camera-control truth — torch, zoom, selected
 lens, and the device's real control ranges — so the dashboard mirrors the
 device instead of hardcoding bounds — plus `rawCaptureSupported` for the
 photo RAW+JPEG fallback note), `StreamWebHandler`
-(lifecycle), `CaptureWebHandler`, `AutomationWebHandler`
+(lifecycle, plus the clients roster: `GET /api/stream/clients` publishes
+the MJPEG ids/count and the RTSP sessions alongside every other lane's
+count — WHEP sessions, `/ws/video` sockets, HLS viewer addresses, and the
+push lanes' connected-phase 0/1 — additive fields with 0 defaults, issue
+#38), `CaptureWebHandler`, `AutomationWebHandler`
 (GET/PUT `/api/automation` — the rule's ONE declaration: the state
 document embeds the domain `AutomationRule`s directly, decorated only
 with the fire-journal-derived `lastFiredAt`; PUT mints blank wire ids
@@ -1553,6 +1567,27 @@ publishes a fresh `errorReport` object beside the text: classic shows `error`
 until the next action clears it, while the console's toast (`NextShell`) keys
 on the report — the same failure twice is two toasts, so a start the device
 refuses again after the hint said "try again" is never silent.
+
+### MJPEG Fetch Reader
+**`web/src/lib/mjpegReader.ts`** — the dashboard MJPEG rung's transport
+(issue #38). A plain multipart `<img>` has no termination signal: Chromium
+fires no load/error event when the server ends the stream (clean chunked
+EOF or abrupt alike — verified on device), and removing the element
+without clearing `src` doesn't even cancel the load. Where fetch
+streaming exists (`mjpegFetchSupported`, a window-realm feature check),
+`StreamPreview` reads the same `/stream` body through fetch instead: the
+pure `extractJpegFrames` parser splits parts by `Content-Length` off the
+buffered tail, each read batch emits only its newest frame as a `Blob`,
+and the `<img>` is fed per-frame object URLs (its own error event is
+ignored in this mode — superseded loads fire one; the reader is the
+health signal). Body end or rejection while wanted is the termination
+event the existing error ladder (`handleMjpegError`: hide, back off,
+remount, demote after the budget) retries on; our own abort (rung switch,
+stage hide) is distinguished by the controller's signal and never counts.
+Engines without fetch streams keep the legacy direct-`<img>` path, whose
+teardown clears `src` on the detached node — the abort — whenever the rung
+leaves the stage. The MultiCam tile img clears `src` on unmount for the
+same reason.
 
 ### Recording Start Refusal
 **`web/src/lib/recordingStartRefusal.ts`** — pure vitest-pinned display

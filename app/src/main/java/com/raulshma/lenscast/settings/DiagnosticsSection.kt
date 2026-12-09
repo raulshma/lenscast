@@ -132,6 +132,16 @@ private fun ClientsRows(
 ) {
     var pendingKick by remember { mutableStateOf<String?>(null) }
 
+    // Lane counts (issue #38): every protocol's live count on one line —
+    // protocol names are data, the numbers ride the roster DTO.
+    Text(
+        text = "MJPEG ${clients.httpCount} · H264 ${clients.h264Count} · HLS ${clients.hlsCount} · " +
+            "WHEP ${clients.whepCount} · RTSP ${clients.rtspCount} · " +
+            "RTMP ${clients.rtmpCount} · WHIP ${clients.whipCount} · SRT ${clients.srtCount}",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+
     if (clients.httpClients.isEmpty() && clients.rtspClients.isEmpty()) {
         Text(
             text = stringResource(R.string.companion_clients_empty),

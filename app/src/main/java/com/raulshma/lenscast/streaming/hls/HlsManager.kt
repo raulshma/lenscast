@@ -86,6 +86,13 @@ object HlsManager : HlsVideoSink, HlsSegmentSource {
     // injectable clock) — the demand signal behind [isHot].
     @Volatile private var lastRequestMs = -1L
 
+    // Distinct HLS viewer addresses (remote IP + user-agent, stamped by the
+    // transport at serve time) inside the demand window — the clients
+    // roster's HLS lane (issue #38). HLS is stateless polling, so there is
+    // no session registry to count; the window is DEMAND_WINDOW_MS and
+    // viewers behind one address (NAT, another tab) collapse to one key.
+    private val viewerLastSeenMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
     // Both tracks share ONE anchor so audio and video PTS land on the same
     // timeline (a per-track anchor skews A/V by the audio-start offset).
     @Volatile private var videoAnchorMs = -1L
@@ -141,6 +148,7 @@ object HlsManager : HlsVideoSink, HlsSegmentSource {
         enabled && lastRequestMs >= 0 && clockMs() - lastRequestMs <= DEMAND_WINDOW_MS
 
     fun reset() {
+        viewerLastSeenMs.clear()
         synchronized(lock) {
             segments.clear()
             pending.clear()
@@ -323,4 +331,28 @@ object HlsManager : HlsVideoSink, HlsSegmentSource {
     override fun noteRequest() {
         lastRequestMs = clockMs()
     }
+
+    override fun noteViewer(viewerKey: String?) {
+        if (viewerKey.isNullOrBlank()) return
+        val now = clockMs()
+        viewerLastSeenMs[viewerKey] = now
+        // Bound the map: expired entries prune on the way through once it
+        // grows past a generous viewer ceiling, so a hostile churn of
+        // addresses cannot grow it without limit between reads.
+        if (viewerLastSeenMs.size > VIEWER_MAP_PRUNE_THRESHOLD) {
+            viewerLastSeenMs.entries.removeAll { now - it.value > DEMAND_WINDOW_MS }
+        }
+    }
+
+    /**
+     * Distinct viewer addresses seen inside the demand window (issue #38) —
+     * the HLS lane's client count. Expired keys prune on read.
+     */
+    fun viewerCount(): Int {
+        val now = clockMs()
+        viewerLastSeenMs.entries.removeAll { now - it.value > DEMAND_WINDOW_MS }
+        return viewerLastSeenMs.size
+    }
+
+    private const val VIEWER_MAP_PRUNE_THRESHOLD = 256
 }

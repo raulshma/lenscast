@@ -181,6 +181,9 @@ internal class WebTransport(
     /** The web-stream toggle lands on the intended instance's MJPEG pump. */
     fun setWebStreamingEnabled(enabled: Boolean) = server.setWebStreamingEnabled(enabled)
 
+    /** The MJPEG stale-client reap toggle lands on the intended instance's pump. */
+    fun setMjpegStaleReapEnabled(enabled: Boolean) = server.setMjpegStaleReapEnabled(enabled)
+
     // ── lifecycle ──
 
     /**

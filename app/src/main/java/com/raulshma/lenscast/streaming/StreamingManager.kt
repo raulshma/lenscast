@@ -916,6 +916,12 @@ class StreamingManager(
                 _clientCount.value
             },
             rtspClients = getRtspClientCount(),
+            whepClients = whepClientCount(),
+            wsVideoClients = wsVideoClientCount(),
+            hlsClients = hlsClientCount(),
+            rtmpClients = rtmpConnectedClientCount(),
+            whipClients = whipConnectedClientCount(),
+            srtClients = srtConnectedClientCount(),
         )
     }
 
@@ -1142,6 +1148,13 @@ class StreamingManager(
         val rtspUrl: String,
         val httpClients: Int,
         val rtspClients: Int,
+        /** Preview/push lane counts for the native sheets (issue #38); 0 defaults keep fakes terse. */
+        val whepClients: Int = 0,
+        val wsVideoClients: Int = 0,
+        val hlsClients: Int = 0,
+        val rtmpClients: Int = 0,
+        val whipClients: Int = 0,
+        val srtClients: Int = 0,
     )
 
     /** True when thermal CRITICAL asks the frame path to pause encoding. */
@@ -1740,6 +1753,30 @@ class StreamingManager(
         whepServer.sessionCount()
     } catch (_: Exception) {
         0
+    }
+
+    /** Live `/ws/video` (H264 preview) client count — the clients roster's H264 lane. */
+    fun wsVideoClientCount(): Int = try {
+        webTransport.videoClientCount()
+    } catch (_: Exception) {
+        0
+    }
+
+    /** Distinct HLS viewer addresses seen inside the demand window (issue #38). */
+    fun hlsClientCount(): Int = HlsManager.viewerCount()
+
+    /** 1 while the RTMP push holds a connected session, else 0 (connected-phase count). */
+    fun rtmpConnectedClientCount(): Int = if (rtmpPhase() == PushPhase.Connected) 1 else 0
+
+    /** 1 while the WHIP push holds a connected session, else 0 (connected-phase count). */
+    fun whipConnectedClientCount(): Int = if (whipPhase() == PushPhase.Connected) 1 else 0
+
+    /** 1 while the SRT push holds a connected session, else 0 (connected-phase count). */
+    fun srtConnectedClientCount(): Int = if (srtPhase() == PushPhase.Connected) 1 else 0
+
+    /** The persisted MJPEG stale-reap toggle's runtime landing (issue #38). */
+    fun setMjpegStaleReapEnabled(enabled: Boolean) {
+        webTransport.setMjpegStaleReapEnabled(enabled)
     }
 
     /**

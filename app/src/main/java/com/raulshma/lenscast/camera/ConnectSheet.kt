@@ -68,7 +68,7 @@ fun ConnectSheet(
         ConnectRow(
             label = stringResource(R.string.camera_connect_browser_hls),
             url = info.hlsUrl,
-            clients = null,
+            clients = info.hlsClients,
             onCopy = onCopyHls,
         )
         ConnectRow(
@@ -76,6 +76,31 @@ fun ConnectSheet(
             url = info.rtspUrl,
             clients = info.rtspClients,
             onCopy = onCopyRtsp,
+        )
+        // Remaining lanes (issue #38): preview rungs and push outputs carry
+        // counts only here — their endpoints are negotiated, not pasted.
+        CountRow(
+            label = stringResource(R.string.camera_connect_browser_whep),
+            clients = info.whepClients,
+        )
+        CountRow(
+            label = stringResource(R.string.camera_connect_browser_h264),
+            clients = info.wsVideoClients,
+        )
+        CountRow(
+            label = stringResource(R.string.settings_section_rtmp),
+            clients = info.rtmpClients,
+            watching = false,
+        )
+        CountRow(
+            label = stringResource(R.string.settings_section_whip),
+            clients = info.whipClients,
+            watching = false,
+        )
+        CountRow(
+            label = stringResource(R.string.settings_section_srt),
+            clients = info.srtClients,
+            watching = false,
         )
         // HTTPS trust toe-print: the viewer compares this digest against the
         // browser's certificate exception to rule out a man-in-the-middle.
@@ -113,5 +138,23 @@ private fun ConnectRow(label: String, url: String, clients: Int?, onCopy: () -> 
         }
         Text(url, style = MaterialTheme.typography.bodyMedium)
         Button(onClick = onCopy) { Text(stringResource(R.string.camera_copy)) }
+    }
+}
+
+/** A count-only lane row (issue #38): label left, count right, no URL. Push
+ *  lanes show the bare number (the device is the client there); preview
+ *  lanes show the watching plural. */
+@Composable
+private fun CountRow(label: String, clients: Int, watching: Boolean = true) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, style = MaterialTheme.typography.labelLarge)
+        Text(
+            if (watching) {
+                pluralStringResource(R.plurals.camera_viewers_watching, clients, clients)
+            } else {
+                clients.toString()
+            },
+            style = MaterialTheme.typography.bodySmall,
+        )
     }
 }

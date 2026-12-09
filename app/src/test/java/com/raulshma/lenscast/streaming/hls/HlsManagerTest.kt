@@ -248,4 +248,25 @@ class HlsManagerTest {
         val playlist = HlsManager.playlist()
         assertTrue(playlist.contains("#EXT-X-DISCONTINUITY"))
     }
+
+    @Test
+    fun `viewer count tracks distinct addresses inside the demand window`() {
+        // Issue #38: HLS polls are stateless, so the roster counts distinct
+        // viewer keys (IP+UA) seen within DEMAND_WINDOW_MS (15s).
+        HlsManager.noteViewer("192.168.1.5|SomeBrowser")
+        HlsManager.noteViewer("192.168.1.5|SomeBrowser")
+        HlsManager.noteViewer("192.168.1.9|VLC")
+        HlsManager.noteViewer(null)
+        HlsManager.noteViewer("")
+        assertEquals(2, HlsManager.viewerCount())
+
+        // One viewer refreshes inside the window; the other expires out.
+        nowMs += 10_000L
+        HlsManager.noteViewer("192.168.1.5|SomeBrowser")
+        nowMs += 10_000L
+        assertEquals(1, HlsManager.viewerCount())
+
+        nowMs += 20_000L
+        assertEquals(0, HlsManager.viewerCount())
+    }
 }

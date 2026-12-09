@@ -220,6 +220,7 @@ interface SettingsSource {
     val continuousRecording: StateFlow<Boolean>
     val continuousSegmentMinutes: StateFlow<Int>
     val watchdogEnabled: StateFlow<Boolean>
+    val mjpegStaleReapEnabled: StateFlow<Boolean>
     val watchdogMaxRetries: StateFlow<Int>
     val watchdogCheckIntervalSeconds: StateFlow<Int>
     val backupEnabled: StateFlow<Boolean>
@@ -378,6 +379,7 @@ interface SettingsSource {
     fun updateContinuousRecording(enabled: Boolean)
     fun updateContinuousSegmentMinutes(minutes: Int)
     fun updateWatchdogEnabled(enabled: Boolean)
+    fun updateMjpegStaleReapEnabled(enabled: Boolean)
     fun updateWatchdogMaxRetries(retries: Int)
     fun updateWatchdogCheckIntervalSeconds(seconds: Int)
     fun updateBackupEnabled(enabled: Boolean)
@@ -690,6 +692,7 @@ class LocalSettingsSource(
     override val continuousRecording: StateFlow<Boolean> = settingsDataStore.continuousRecording
     override val continuousSegmentMinutes: StateFlow<Int> = settingsDataStore.continuousSegmentMinutes
     override val watchdogEnabled: StateFlow<Boolean> = settingsDataStore.watchdogEnabled
+    override val mjpegStaleReapEnabled: StateFlow<Boolean> = settingsDataStore.mjpegStaleReapEnabled
     override val watchdogMaxRetries: StateFlow<Int> = settingsDataStore.watchdogMaxRetries
     override val watchdogCheckIntervalSeconds: StateFlow<Int> =
         settingsDataStore.watchdogCheckIntervalSeconds
@@ -971,6 +974,9 @@ class LocalSettingsSource(
 
     override fun updateWatchdogEnabled(enabled: Boolean) =
         save { settingsDataStore.saveWatchdogEnabled(enabled) }
+
+    override fun updateMjpegStaleReapEnabled(enabled: Boolean) =
+        save { settingsDataStore.saveMjpegStaleReapEnabled(enabled) }
 
     override fun updateWatchdogMaxRetries(retries: Int) =
         save { settingsDataStore.saveWatchdogMaxRetries(retries) }

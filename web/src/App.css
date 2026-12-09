@@ -2690,6 +2690,8 @@ html, body {
 .clients-count-row {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .clients-count-badge {

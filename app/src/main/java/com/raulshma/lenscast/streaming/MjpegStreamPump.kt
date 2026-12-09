@@ -4,9 +4,11 @@ import android.util.Log
 import com.raulshma.lenscast.core.NetworkQualityMonitor
 import com.raulshma.lenscast.core.StreamDefaults
 import com.raulshma.lenscast.streaming.HttpResult.ResponseBody.Stream
+import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.TimeUnit
 
 /**
  * The MJPEG stream pump: frame state, client bookkeeping, the enabled
@@ -17,6 +19,7 @@ import java.util.concurrent.atomic.AtomicInteger
 class MjpegStreamPump(
     private val networkQualityMonitor: NetworkQualityMonitor,
     private val boundary: String,
+    private val clockNanos: () -> Long = { System.nanoTime() },
 ) {
 
     private val clientCount = AtomicInteger(0)
@@ -37,6 +40,28 @@ class MjpegStreamPump(
     @Volatile private var latest: LatestFrame? = null
     @Volatile private var enabled = true
 
+    /**
+     * Stale-client reap (issue #38): when this long passes with no new frame
+     * version, parked viewer streams are terminated instead of waiting
+     * forever on a dead frame source. Toggled by the persisted
+     * `mjpegStaleReapEnabled` setting through the manager; disabling it
+     * restores the wait-forever behavior for viewers that prefer to sit
+     * through a long camera stall.
+     */
+    @Volatile private var staleReapEnabled = true
+
+    /** Monotonic stamp of the newest frame's arrival — the reap's reference. */
+    @Volatile private var lastFrameNanos = 0L
+
+    fun setStaleReapEnabled(enabled: Boolean) {
+        staleReapEnabled = enabled
+    }
+
+    fun isStaleReapEnabled(): Boolean = staleReapEnabled
+
+    private val staleTimeoutNanos =
+        TimeUnit.MILLISECONDS.toNanos(StreamDefaults.MJPEG_STALE_CLIENT_TIMEOUT_MS)
+
     fun setEnabled(enabled: Boolean) {
         this.enabled = enabled
     }
@@ -44,6 +69,7 @@ class MjpegStreamPump(
     fun isEnabled(): Boolean = enabled
 
     fun updateFrame(jpegData: ByteArray) {
+        lastFrameNanos = clockNanos()
         synchronized(frameLock) {
             latest = LatestFrame(jpegData, (latest?.version ?: 0L) + 1L)
             frameLock.notifyAll()
@@ -57,15 +83,17 @@ class MjpegStreamPump(
     /** Best-effort kick for the Web API: closing happens when the socket's stream closes. */
     fun clientIds(): List<String> = liveStreams.keys().toList()
 
-    /** True kick: closes the stream so NanoHTTPD's write fails and the socket drops. */
+    /**
+     * True kick: terminates the stream abruptly (see
+     * [MjpegInputStream.terminateAbruptly]) so the client treats the drop as
+     * a failed load and its retry ladder reconnects, instead of a clean
+     * chunked EOF that browsers paint over with the last frame forever
+     * (issue #38).
+     */
     fun kickClient(clientId: String): Boolean {
         val stream = liveStreams[clientId] ?: return false
-        return try {
-            stream.close()
-            true
-        } catch (_: Exception) {
-            false
-        }
+        stream.terminateAbruptly()
+        return true
     }
 
     fun openStream(maxClients: Int = StreamDefaults.MAX_HTTP_CLIENTS): HttpResult {
@@ -108,8 +136,26 @@ class MjpegStreamPump(
             // the kick closes it, then NanoHTTPD closes it again when the
             // write fails — and the count bookkeeping below must fire once.
             private val closed = AtomicBoolean(false)
+            // Set only by the kick / stale reap — never by the server's own
+            // teardown close. While set, reads throw instead of returning
+            // -1: NanoHTTPD then abandons the chunked body without its
+            // terminating chunk, and browsers surface that as an <img> error
+            // event (the dashboard's event-driven retry reconnects) instead
+            // of a clean EOF that freezes the last frame on screen (#38).
+            private val abruptTerminate = AtomicBoolean(false)
+            private val openedAtNanos = clockNanos()
             private var frameSendStartTime = 0L
             private var currentFrameTotalBytes = 0
+
+            /**
+             * Kick/stale-reap termination: flag first (reads throw from here
+             * on), then the ordinary idempotent close (counting, monitor
+             * unregister, waiters woken). Safe from any thread, any times.
+             */
+            fun terminateAbruptly() {
+                abruptTerminate.set(true)
+                close()
+            }
 
         override fun read(): Int {
             val buf = ByteArray(1)
@@ -118,6 +164,9 @@ class MjpegStreamPump(
         }
 
         override fun read(b: ByteArray, off: Int, len: Int): Int {
+            if (abruptTerminate.get()) {
+                throw IOException("MJPEG stream terminated by server (kick/stale reap)")
+            }
             if (closed.get()) return -1
             if (off < 0 || len < 0 || len > b.size - off) throw IndexOutOfBoundsException()
             if (len == 0) return 0
@@ -125,6 +174,9 @@ class MjpegStreamPump(
             var totalRead = 0
             while (totalRead < len) {
                 if (!ensureCurrentPart()) {
+                    if (abruptTerminate.get()) {
+                        throw IOException("MJPEG stream terminated by server (kick/stale reap)")
+                    }
                     return if (totalRead > 0) totalRead else -1
                 }
 
@@ -204,6 +256,25 @@ class MjpegStreamPump(
                         currentFrameTotalBytes = snapshot.jpeg.size + headerBytes.size + MJPEG_FOOTER.size
                         frameSendStartTime = System.currentTimeMillis()
                         return true
+                    }
+                    // Stale reap (issue #38): no new frame version within the
+                    // timeout — the source is dead or stalled and this viewer
+                    // would otherwise park here forever, its disconnect
+                    // unnoticeable because no write is ever attempted. The
+                    // reference is the newest frame's arrival, floored at
+                    // this stream's open time so a viewer joining mid-stall
+                    // gets a full timeout of grace instead of an instant reap.
+                    if (staleReapEnabled) {
+                        val reference = maxOf(lastFrameNanos, openedAtNanos)
+                        if (clockNanos() - reference > staleTimeoutNanos) {
+                            Log.w(
+                                TAG,
+                                "Reaping stale MJPEG client $clientId: no new frame within " +
+                                    "${StreamDefaults.MJPEG_STALE_CLIENT_TIMEOUT_MS}ms",
+                            )
+                            terminateAbruptly()
+                            return false
+                        }
                     }
                     frameLock.wait(250)
                 }

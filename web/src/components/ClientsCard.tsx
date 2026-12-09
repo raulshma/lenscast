@@ -8,6 +8,13 @@ interface ClientSummary {
   httpCount: number
   rtspCount: number
   maxHttp: number
+  // Remaining lane counts (issue #38); absent on older firmware.
+  whepCount?: number
+  h264Count?: number
+  hlsCount?: number
+  rtmpCount?: number
+  whipCount?: number
+  srtCount?: number
 }
 
 /**
@@ -79,7 +86,28 @@ export default function ClientsCard(props: { readOnly?: () => boolean } = {}) {
         }>
           <div class="clients-count-row">
             <span class="clients-count-badge" title={t('clients.slotsTitle')}>
-              {clients()!.httpCount}<span class="clients-count-sep">HTTP</span>{clients()!.rtspCount}<span class="clients-count-sep">RTSP</span>
+              {clients()!.httpCount}<span class="clients-count-sep">MJPEG</span>
+              <Show when={clients()!.h264Count !== undefined}>
+                {clients()!.h264Count}<span class="clients-count-sep">H264</span>
+              </Show>
+              <Show when={clients()!.hlsCount !== undefined}>
+                {clients()!.hlsCount}<span class="clients-count-sep">HLS</span>
+              </Show>
+              <Show when={clients()!.whepCount !== undefined}>
+                {clients()!.whepCount}<span class="clients-count-sep">WHEP</span>
+              </Show>
+            </span>
+            <span class="clients-count-badge" title={t('clients.slotsTitle')}>
+              {clients()!.rtspCount}<span class="clients-count-sep">RTSP</span>
+              <Show when={clients()!.whipCount !== undefined}>
+                {clients()!.whipCount}<span class="clients-count-sep">WHIP</span>
+              </Show>
+              <Show when={clients()!.rtmpCount !== undefined}>
+                {clients()!.rtmpCount}<span class="clients-count-sep">RTMP</span>
+              </Show>
+              <Show when={clients()!.srtCount !== undefined}>
+                {clients()!.srtCount}<span class="clients-count-sep">SRT</span>
+              </Show>
             </span>
           </div>
           <ul class="clients-list">

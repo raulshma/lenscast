@@ -407,7 +407,7 @@ object OpenApiSpec {
             "/api/stream/clients",
             "get" to operation(
                 listOf("stream"),
-                "List connected HTTP and RTSP clients",
+                "List connected clients on every lane (MJPEG ids, RTSP sessions, WHEP/H264/HLS counts, push connected-phase)",
                 mapOf("200" to ok("StreamClientsResponseDto")),
             ),
         )

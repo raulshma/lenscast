@@ -893,8 +893,8 @@ export const ru: Partial<Record<MessageKey, string>> = {
   // ── Connected clients card ──
   'clients.title': 'Подключённые клиенты',
   'clients.waiting': 'Ожидание данных о клиентах…',
-  'clients.slotsTitle': 'HTTP-/RTSP-зрители',
-  'clients.noHttp': 'Нет HTTP-зрителей',
+  'clients.slotsTitle': 'MJPEG-/RTSP-зрители',
+  'clients.noHttp': 'Нет MJPEG-зрителей',
   'clients.rtspCount_one': '{count} RTSP-клиент',
   'clients.rtspCount_few': '{count} RTSP-клиента',
   'clients.rtspCount_many': '{count} RTSP-клиентов',
@@ -903,7 +903,7 @@ export const ru: Partial<Record<MessageKey, string>> = {
   'clients.kicking': 'Отключение…',
   'clients.kicked': 'Отключён',
   'clients.readOnlyTitle': 'Сеанс только для чтения',
-  'clients.slotsInUse': 'Занято HTTP-мест зрителей: {used} из {max}',
+  'clients.slotsInUse': 'Занято MJPEG-мест зрителей: {used} из {max}',
   'clients.listFailed': 'Не удалось получить список клиентов',
   'clients.kickFailed': 'Не удалось отключить клиента',
 

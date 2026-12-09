@@ -107,6 +107,10 @@ function CameraTile(props: {
   const [tick, setTick] = createSignal(0)
   // The credential-carrying rung's rendered frame (an object URL).
   const [frameUrl, setFrameUrl] = createSignal<string | null>(null)
+  // The tile <img>: its ref exists so unmount can clear src — removing a
+  // multipart <img> without clearing src leaves the load (and the remote
+  // device's viewer slot) running in Chromium (issue #38).
+  const [tileImg, setTileImg] = createSignal<HTMLImageElement | null>(null)
 
   // The tile's own auto-refresh, at its configured period — only the
   // snapshot rung needs a tick. Paused like every poll lane while hidden.
@@ -180,6 +184,8 @@ function CameraTile(props: {
   })
   onCleanup(() => {
     tileDisposed = true
+    const img = tileImg()
+    if (img?.getAttribute('src')) img.removeAttribute('src')
     setFrameUrl((prev) => {
       if (prev) URL.revokeObjectURL(prev)
       return null
@@ -257,6 +263,7 @@ function CameraTile(props: {
     <div class="multicam-tile" classList={{ 'multicam-tile-offline': status() === 'offline' }}>
       <div class="multicam-tile-media">
         <img
+          ref={setTileImg}
           class="multicam-tile-img"
           alt={t('multicam.previewAlt', { name: props.camera.name })}
           src={rung().url}

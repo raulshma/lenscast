@@ -88,6 +88,8 @@
     <string name="camera_connect_title">Se connecter à cette caméra</string>
     <string name="camera_qr_code_cd">Code QR pour %1$s</string>
     <string name="camera_connect_browser_mjpeg">Navigateur (MJPEG)</string>
+    <string name="camera_connect_browser_whep">Navigateur (WHEP)</string>
+    <string name="camera_connect_browser_h264">Navigateur (H.264)</string>
     <string name="camera_connect_browser_hls">Navigateur (HLS)</string>
     <string name="camera_connect_vlc_obs">VLC / OBS (RTSP)</string>
     <string name="camera_copy">Copier</string>
@@ -538,6 +540,7 @@
     <!-- ── Paramètres du watchdog ── -->
     <string name="settings_section_watchdog">Surveillance des flux</string>
     <string name="settings_watchdog_enable">Activer la surveillance</string>
+    <string name="settings_mjpeg_reap_enable">Fermer les spectateurs MJPEG inactifs</string>
     <string name="settings_watchdog_max_retries">Nombre max. de tentatives</string>
     <string name="settings_watchdog_interval">Intervalle de vérification (secondes)</string>
 

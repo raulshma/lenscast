@@ -245,6 +245,12 @@ class StreamWebHandler(
                         framesSent = client.framesSent,
                     )
                 },
+                whepCount = streamingManager.whepClientCount(),
+                h264Count = streamingManager.wsVideoClientCount(),
+                hlsCount = streamingManager.hlsClientCount(),
+                rtmpCount = streamingManager.rtmpConnectedClientCount(),
+                whipCount = streamingManager.whipConnectedClientCount(),
+                srtCount = streamingManager.srtConnectedClientCount(),
             )
         )
     }

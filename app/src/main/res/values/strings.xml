@@ -541,6 +541,9 @@
     <!-- ── Watchdog settings ── -->
     <string name="settings_section_watchdog">Stream Watchdog</string>
     <string name="settings_watchdog_enable">Enable Watchdog</string>
+    <string name="settings_mjpeg_reap_enable">Reap stale MJPEG viewers</string>
+    <string name="camera_connect_browser_whep">Browser (WHEP)</string>
+    <string name="camera_connect_browser_h264">Browser (H.264)</string>
     <string name="settings_watchdog_max_retries">Max Retries</string>
     <string name="settings_watchdog_interval">Check Interval (seconds)</string>
 

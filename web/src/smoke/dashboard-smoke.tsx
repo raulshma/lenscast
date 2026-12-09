@@ -132,6 +132,12 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Res
       rtspCount: 1,
       maxHttp: 8,
       rtspClients: [],
+      whepCount: 1,
+      h264Count: 1,
+      hlsCount: 0,
+      rtmpCount: 1,
+      whipCount: 0,
+      srtCount: 0,
     })
   }
   if (route('/api/gallery')) return json(galleryFixture)

@@ -28,6 +28,14 @@ vi.mock('../../api/client', async (importOriginal) => ({
   getMotionLive: vi.fn(),
 }))
 
+// Pin the legacy direct-<img> MJPEG path (see StreamPreview.zoom.test.tsx):
+// the fetch reader's termination ladder would hide the stage on jsdom's
+// refused fetch and break the re-parenting contract under test.
+vi.mock('../../lib/mjpegReader', () => ({
+  mjpegFetchSupported: () => false,
+  streamMjpegFrames: vi.fn(),
+}))
+
 function fixtureState(opts: { streamOn?: boolean; isRecording?: boolean; elapsed?: string } = {}) {
   const [status, setStatus] = createSignal<unknown>(
     opts.streamOn === false

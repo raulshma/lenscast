@@ -148,12 +148,13 @@ class MediaResponder(
         }
     }
 
-    fun serveHlsPlaylist(enabled: Boolean): HttpResult {
+    fun serveHlsPlaylist(enabled: Boolean, viewerKey: String? = null): HttpResult {
         if (!enabled) return HttpResult.streamingDisabled()
         // Register demand before the cold-ring 503: the poll itself is the
         // hlsRequested signal that restarts the shared encoders, so the next
         // polls find a filling ring instead of deadlocking on 503 forever.
         hlsSegments.noteRequest()
+        hlsSegments.noteViewer(viewerKey)
         if (!hlsSegments.hasSegments()) {
             return HttpResult.plainText(503, "HLS starting — try again in a few seconds")
         }
@@ -167,8 +168,9 @@ class MediaResponder(
         )
     }
 
-    fun serveHlsSegment(name: String, enabled: Boolean): HttpResult {
+    fun serveHlsSegment(name: String, enabled: Boolean, viewerKey: String? = null): HttpResult {
         if (!enabled) return HttpResult.streamingDisabled()
+        hlsSegments.noteViewer(viewerKey)
         val bytes = hlsSegments.segment(name)
             ?: return HttpResult.plainText(404, "Segment not found")
         return HttpResult(

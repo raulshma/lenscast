@@ -123,6 +123,7 @@ class SettingsViewModel(
     val continuousRecording: StateFlow<Boolean> = source.continuousRecording
     val continuousSegmentMinutes: StateFlow<Int> = source.continuousSegmentMinutes
     val watchdogEnabled: StateFlow<Boolean> = source.watchdogEnabled
+    val mjpegStaleReapEnabled: StateFlow<Boolean> = source.mjpegStaleReapEnabled
     val watchdogMaxRetries: StateFlow<Int> = source.watchdogMaxRetries
     val watchdogCheckIntervalSeconds: StateFlow<Int> = source.watchdogCheckIntervalSeconds
     val backupEnabled: StateFlow<Boolean> = source.backupEnabled
@@ -338,6 +339,8 @@ class SettingsViewModel(
     fun updatePushVapidSubject(subject: String) = source.updatePushVapidSubject(subject)
 
     fun updateWatchdogEnabled(enabled: Boolean) = source.updateWatchdogEnabled(enabled)
+
+    fun updateMjpegStaleReapEnabled(enabled: Boolean) = source.updateMjpegStaleReapEnabled(enabled)
 
     fun updateWatchdogMaxRetries(retries: Int) = source.updateWatchdogMaxRetries(retries)
 

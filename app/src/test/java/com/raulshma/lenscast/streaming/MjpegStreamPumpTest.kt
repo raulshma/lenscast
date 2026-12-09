@@ -1,11 +1,16 @@
 package com.raulshma.lenscast.streaming
 
 import com.raulshma.lenscast.core.NetworkQualityMonitor
+import com.raulshma.lenscast.core.StreamDefaults
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 class MjpegStreamPumpTest {
 
@@ -83,5 +88,78 @@ class MjpegStreamPumpTest {
         val frame = byteArrayOf(1, 2, 3)
         pump.updateFrame(frame)
         assertTrue(pump.latestFrame() === frame)
+    }
+
+    @Test
+    fun `kick terminates abruptly - reads throw instead of a clean EOF`() {
+        // Issue #38: a clean EOF freezes the browser's last frame with no
+        // error event; the abrupt throw abandons the chunked body so the
+        // client's event-driven retry reconnects.
+        val pump = MjpegStreamPump(NetworkQualityMonitor(), "LensCastBoundary")
+        val result = pump.openStream()
+        val stream = (result.body as HttpResult.ResponseBody.Stream).stream
+        val clientId = pump.clientIds().single()
+        assertTrue(pump.kickClient(clientId))
+        assertEquals(0, pump.getClientCount())
+        assertThrows(IOException::class.java) { stream.read(ByteArray(16), 0, 16) }
+    }
+
+    @Test
+    fun `stale client with no frames is reaped once the timeout passes`() {
+        val now = AtomicLong(0)
+        val pump = MjpegStreamPump(NetworkQualityMonitor(), "LensCastBoundary") { now.get() }
+        val result = pump.openStream()
+        val stream = (result.body as HttpResult.ResponseBody.Stream).stream
+        assertEquals(1, pump.getClientCount())
+        now.set(TimeUnit.MILLISECONDS.toNanos(StreamDefaults.MJPEG_STALE_CLIENT_TIMEOUT_MS) + 1)
+        assertThrows(IOException::class.java) { stream.read(ByteArray(16), 0, 16) }
+        assertEquals(0, pump.getClientCount())
+    }
+
+    @Test
+    fun `a fresh frame inside the timeout is delivered not reaped`() {
+        val now = AtomicLong(0)
+        val pump = MjpegStreamPump(NetworkQualityMonitor(), "LensCastBoundary") { now.get() }
+        val result = pump.openStream()
+        val stream = (result.body as HttpResult.ResponseBody.Stream).stream
+        pump.updateFrame(byteArrayOf(1, 2, 3))
+        now.set(TimeUnit.MILLISECONDS.toNanos(StreamDefaults.MJPEG_STALE_CLIENT_TIMEOUT_MS) - 1)
+        // A read larger than one frame parks waiting for the next version;
+        // inside the timeout it must park, not reap. Close releases it with
+        // the partial frame already delivered.
+        val readResult = AtomicLong(-2)
+        val reader = Thread {
+            readResult.set(stream.read(ByteArray(1024), 0, 1024).toLong())
+        }
+        reader.start()
+        Thread.sleep(300)
+        assertTrue("reader parked for the next frame, not reaped", reader.isAlive)
+        assertEquals(1, pump.getClientCount())
+        stream.close()
+        reader.join(2_000)
+        assertEquals(false, reader.isAlive)
+        assertTrue("the fresh frame was delivered", readResult.get() > 0)
+    }
+
+    @Test
+    fun `reap disabled parks the stream until it is closed`() {
+        val now = AtomicLong(0)
+        val pump = MjpegStreamPump(NetworkQualityMonitor(), "LensCastBoundary") { now.get() }
+        pump.setStaleReapEnabled(false)
+        val result = pump.openStream()
+        val stream = (result.body as HttpResult.ResponseBody.Stream).stream
+        now.set(TimeUnit.MILLISECONDS.toNanos(StreamDefaults.MJPEG_STALE_CLIENT_TIMEOUT_MS) + 1)
+        val readResult = AtomicLong(-2)
+        val reader = Thread {
+            readResult.set(stream.read(ByteArray(16), 0, 16).toLong())
+        }
+        reader.start()
+        Thread.sleep(300)
+        assertTrue("reader still parked with the reap disabled", reader.isAlive)
+        stream.close()
+        reader.join(2_000)
+        assertEquals(false, reader.isAlive)
+        assertEquals(-1L, readResult.get())
+        assertEquals(0, pump.getClientCount())
     }
 }

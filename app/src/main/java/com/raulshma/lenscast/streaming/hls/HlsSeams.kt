@@ -43,4 +43,12 @@ interface HlsSegmentSource {
      * stays empty because the encoders are off because the ring is empty).
      */
     fun noteRequest() {}
+
+    /**
+     * Registers one HLS viewer's address (remote IP + user-agent) at serve
+     * time — the clients roster's HLS lane (issue #38). Default no-op for
+     * test fakes; the production ring counts distinct keys seen inside its
+     * demand window via `viewerCount`.
+     */
+    fun noteViewer(viewerKey: String?) {}
 }

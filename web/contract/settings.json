@@ -64,6 +64,7 @@
     "maskingEnabled": false,
     "maskingZones": [],
     "watchdogEnabled": false,
+    "mjpegStaleReapEnabled": false,
     "watchdogMaxRetries": 5,
     "watchdogCheckIntervalSeconds": 5,
     "fsiCameraResumeEnabled": false,

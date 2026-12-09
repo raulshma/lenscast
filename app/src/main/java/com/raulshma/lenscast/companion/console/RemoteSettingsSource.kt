@@ -509,6 +509,8 @@ class RemoteSettingsSource(
             .stateIn(scope, WhileSubscribed, StreamingSettings().continuousSegmentMinutes)
     override val watchdogEnabled: StateFlow<Boolean> =
         streaming.map { it.watchdogEnabled }.stateIn(scope, WhileSubscribed, false)
+    override val mjpegStaleReapEnabled: StateFlow<Boolean> =
+        streaming.map { it.mjpegStaleReapEnabled }.stateIn(scope, WhileSubscribed, false)
     override val watchdogMaxRetries: StateFlow<Int> =
         streaming.map { it.watchdogMaxRetries }
             .stateIn(scope, WhileSubscribed, StreamingSettings().watchdogMaxRetries)
@@ -938,6 +940,9 @@ class RemoteSettingsSource(
 
     override fun updateWatchdogEnabled(enabled: Boolean) =
         putStreaming { it.copy(watchdogEnabled = enabled) }
+
+    override fun updateMjpegStaleReapEnabled(enabled: Boolean) =
+        putStreaming { it.copy(mjpegStaleReapEnabled = enabled) }
 
     override fun updateWatchdogMaxRetries(retries: Int) =
         putStreaming { it.copy(watchdogMaxRetries = retries) }

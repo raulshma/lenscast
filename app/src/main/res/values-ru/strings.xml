@@ -90,6 +90,8 @@
     <string name="camera_connect_title">Подключиться к этой камере</string>
     <string name="camera_qr_code_cd">QR-код для %1$s</string>
     <string name="camera_connect_browser_mjpeg">Браузер (MJPEG)</string>
+    <string name="camera_connect_browser_whep">Браузер (WHEP)</string>
+    <string name="camera_connect_browser_h264">Браузер (H.264)</string>
     <string name="camera_connect_browser_hls">Браузер (HLS)</string>
     <string name="camera_connect_vlc_obs">VLC / OBS (RTSP)</string>
     <string name="camera_copy">Копировать</string>
@@ -555,6 +557,7 @@
     <!-- ── Настройки наблюдателя ── -->
     <string name="settings_section_watchdog">Контроль потока</string>
     <string name="settings_watchdog_enable">Включить контроль</string>
+    <string name="settings_mjpeg_reap_enable">Отключать устаревших MJPEG-зрителей</string>
     <string name="settings_watchdog_max_retries">Макс. число повторов</string>
     <string name="settings_watchdog_interval">Интервал проверки (в секундах)</string>
 

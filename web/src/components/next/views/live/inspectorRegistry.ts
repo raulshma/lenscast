@@ -30,7 +30,7 @@ export const INSPECTOR_SECTIONS: readonly InspectorSectionDefinition[] = [
   { id: 'privacy-masking', category: 'camera', titleKey: 'privacy.title', keywords: ['privacy', 'mask', 'zone', 'edit'], itemIds: ['masking.enabled', 'masking.zones', 'masking.edit'] },
   { id: 'interval-capture', category: 'capture', titleKey: 'interval.title', keywords: ['interval', 'timelapse', 'capture'], itemIds: ['interval.status', 'interval.config', 'interval.start-stop'] },
   { id: 'recording', category: 'capture', titleKey: 'recording.title', keywords: ['recording', 'record', 'audio', 'quality', 'duration'], itemIds: ['recording.status', 'recording.start-stop', 'recording.audio', 'recording.quality', 'recording.duration'] },
-  { id: 'watchdog', category: 'capture', titleKey: 'watchdog.title', keywords: ['watchdog', 'fsi', 'crash', 'heartbeat'], itemIds: ['watchdog.enabled', 'watchdog.fsiResume', 'watchdog.crashGuard', 'watchdog.heartbeat'] },
+  { id: 'watchdog', category: 'capture', titleKey: 'watchdog.title', keywords: ['watchdog', 'fsi', 'crash', 'heartbeat', 'mjpeg', 'reap', 'stale'], itemIds: ['watchdog.enabled', 'watchdog.fsiResume', 'watchdog.mjpegReap', 'watchdog.crashGuard', 'watchdog.heartbeat'] },
   { id: 'web-stream', category: 'streaming', titleKey: 'webstream.title', keywords: ['web', 'mjpeg', 'jpeg', 'quality', 'bitrate'], itemIds: ['streaming.webEnabled', 'streaming.webQuality', 'streaming.resolution', 'streaming.adaptiveBitrate'] },
   { id: 'audio', category: 'streaming', titleKey: 'audio.title', keywords: ['audio', 'microphone', 'sound'], itemIds: ['streaming.audioEnabled'] },
   { id: 'rtsp', category: 'streaming', titleKey: 'rtsp.title', keywords: ['rtsp', 'rtsps', 'server'], itemIds: ['streaming.rtspEnabled'] },

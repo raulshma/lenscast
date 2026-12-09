@@ -182,6 +182,8 @@ class StreamingServer(
 
     override fun setWebStreamingEnabled(enabled: Boolean) = mjpegPump.setEnabled(enabled)
 
+    override fun setMjpegStaleReapEnabled(enabled: Boolean) = mjpegPump.setStaleReapEnabled(enabled)
+
     /**
      * Tells every open dashboard that the listener about to replace this one
      * speaks [scheme] (http/https), so the page can reload onto it instead of
@@ -321,12 +323,13 @@ class StreamingServer(
             // outside the JSON router like every non-JSON contract.
             uri.startsWith(WHEP_OFFER_PATH) -> serveWhep(method, uri, session)
             uri == "/hls/playlist.m3u8" -> translate(
-                mediaResponder.serveHlsPlaylist(hlsRingEnabled()),
+                mediaResponder.serveHlsPlaylist(hlsRingEnabled(), hlsViewerKey(session)),
             )
             uri.startsWith("/hls/seg") && uri.endsWith(".ts") -> translate(
                 mediaResponder.serveHlsSegment(
                     name = uri.substringAfterLast("/"),
                     enabled = encodedStreamActive(),
+                    viewerKey = hlsViewerKey(session),
                 ),
             )
             uri.startsWith("/snapshot") -> translate(
@@ -411,6 +414,15 @@ class StreamingServer(
             onvifServer.handle(body.toString(Charsets.UTF_8)),
         ).apply { addSecurityHeaders() }
     }
+
+    /**
+     * The HLS viewer identity for the ring's address-window count (issue
+     * #38): remote IP + user-agent. HLS players poll statelessly, so this
+     * key is the only viewer identity a serve carries; two tabs behind one
+     * address collapse to one key, which the roster documents.
+     */
+    private fun hlsViewerKey(session: IHTTPSession): String =
+        "${session.remoteIpAddress.orEmpty()}|${session.headers["user-agent"].orEmpty()}"
 
     /**
      * The `/stream` viewer demand: awaits the start ladder on this request's

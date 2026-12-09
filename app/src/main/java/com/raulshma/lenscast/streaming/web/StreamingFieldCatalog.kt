@@ -45,6 +45,7 @@ import com.raulshma.lenscast.data.httpsEnabledPref
 import com.raulshma.lenscast.data.jpegQualityPref
 import com.raulshma.lenscast.data.keepAwakeEnabledPref
 import com.raulshma.lenscast.data.mdnsEnabledPref
+import com.raulshma.lenscast.data.mjpegStaleReapEnabledPref
 import com.raulshma.lenscast.data.mediaEncryptionEnabledPref
 import com.raulshma.lenscast.data.mlDetectionEnabledPref
 import com.raulshma.lenscast.data.mlIncludePetsPref
@@ -452,6 +453,7 @@ internal object StreamingFieldCatalog {
         Plain(hlsDvrSegmentsPref, "hlsDvrSegments") { it.hlsDvrSegments },
         OverlayComposite(overlaySettingsPref, OVERLAY_WIRE_KEYS),
         Plain(watchdogEnabledPref, "watchdogEnabled") { it.watchdogEnabled },
+        Plain(mjpegStaleReapEnabledPref, "mjpegStaleReapEnabled") { it.mjpegStaleReapEnabled },
         Plain(watchdogMaxRetriesPref, "watchdogMaxRetries") { it.watchdogMaxRetries },
         Plain(watchdogCheckIntervalSecondsPref, "watchdogCheckIntervalSeconds") { it.watchdogCheckIntervalSeconds },
         Plain(fsiCameraResumePref, "fsiCameraResumeEnabled") { it.fsiCameraResumeEnabled },

@@ -242,7 +242,7 @@ data class RtspClient(
     val framesSent: Long = 0,
 )
 
-/** GET /api/stream/clients — the HTTP viewer roster and RTSP session list. */
+/** GET /api/stream/clients — the HTTP viewer roster, RTSP session list, and lane counts (issue #38). */
 @JsonClass(generateAdapter = true)
 data class StreamClientsInfo(
     val httpClients: List<String>,
@@ -250,6 +250,13 @@ data class StreamClientsInfo(
     val rtspCount: Int,
     val maxHttp: Int,
     val rtspClients: List<RtspClient> = emptyList(),
+    /** Remaining lane counts; absent on older firmware (default 0). */
+    val whepCount: Int = 0,
+    val h264Count: Int = 0,
+    val hlsCount: Int = 0,
+    val rtmpCount: Int = 0,
+    val whipCount: Int = 0,
+    val srtCount: Int = 0,
 )
 
 /** One clip of a [RemoteDetectionEvent]: a segment of a motion session's recording. */

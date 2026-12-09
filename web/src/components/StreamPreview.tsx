@@ -22,6 +22,7 @@ import { API_DEFAULTS } from '../api/defaults'
 import { createH264Player, h264Supported, wsUrl } from '../video/h264Player'
 import { cyclePlayerMode, hlsPlaybackKind, hlsSupported, nextPlayerMode, type PlayerMode } from '../video/playerLadder'
 import { createWhepPlayer } from '../lib/whepClient'
+import { mjpegFetchSupported, streamMjpegFrames } from '../lib/mjpegReader'
 import { canShareFiles, shareSnapshotImage, snapshotFileName } from '../lib/share'
 import { PttFallbackUplink, floatChunkToPcm16 } from '../lib/pttFallback'
 import { previewActionsModeStore } from '../lib/previewActionsMode'
@@ -344,6 +345,14 @@ export default function StreamPreview(props: Props) {
     const el = hlsVideo()
     if (!hlsWanted() || !el) {
       teardownHls()
+      // Native-HLS teardown must also drop the source: a detached <video>
+      // keeps polling its playlist in Chromium (the MJPEG zombie class,
+      // issue #38) — clearing src is what aborts the load.
+      const stale = el ?? hlsVideo()
+      if (stale?.getAttribute('src')) {
+        stale.removeAttribute('src')
+        stale.load()
+      }
       return
     }
     // Chromium answers canPlayType() with "maybe" but cannot demux MPEG-TS,
@@ -393,7 +402,127 @@ export default function StreamPreview(props: Props) {
   // The MJPEG rung's <img> is the fourth media element; its ref exists for
   // the memo below, the same way the other three rungs' refs exist for
   // their players.
+  //
+  // Transport (issue #38): where fetch streaming exists, the rung reads the
+  // multipart body itself (lib/mjpegReader) and feeds the <img> per-frame
+  // object URLs — the body ending is then an event the error ladder below
+  // retries on, which a plain <img> never surfaces (Chromium fires no
+  // error on stream termination, clean or abrupt). The <img>'s own error
+  // event is ignored in this mode: swapping its src between frame URLs
+  // fires one per superseded load, and the reader is the health signal.
+  // The legacy direct-src
+  // <img> remains the fallback for engines without fetch streams, with the
+  // src-clear teardown that aborts its load (removing the element alone
+  // does not — verified against the device).
+  const useMjpegFetch = mjpegFetchSupported()
   const [mjpegImg, setMjpegImg] = createSignal<HTMLImageElement | null>(null)
+  const MJPEG_PLACEHOLDER = 'data:image/gif;base64,R0lGODlhAQABAAAAACw='
+  const [mjpegFrameUrl, setMjpegFrameUrl] = createSignal(MJPEG_PLACEHOLDER)
+  let mjpegAbort: AbortController | null = null
+  let mjpegFetchNonce = -1
+  let mjpegRun = 0
+
+  // The MJPEG error ladder, shared by the <img> error event (legacy path)
+  // and the fetch reader's termination event: hide the stage, back off,
+  // remount — and after the budget, demote down the ladder to HLS.
+  const handleMjpegError = () => {
+    // A stale img's error must not hide the stage another rung now owns
+    // (stopMjpeg clearing src on rung switch can surface one).
+    if (playerMode() !== 'mjpeg') return
+    // A newer error supersedes an older wait: at most one retry
+    // timer may be pending, so the previous one dies here.
+    if (previewRetryTimer) clearTimeout(previewRetryTimer)
+    const count = previewErrorCount() + 1
+    setPreviewErrorCount(count)
+    if (count >= MAX_PREVIEW_ERRORS) {
+      // MJPEG used up its retries: drop down the ladder to HLS
+      // (muxed A/V). With no HLS rung available, keep the slow
+      // MJPEG auto-retry so the stream isn't permanently stuck.
+      setPreviewErrorCount(0)
+      if (shouldDemoteToHls(count, hlsSupported())) {
+        if (playerMode() === 'mjpeg') {
+          setPlayerMode('hls')
+          if (isActive()) {
+            props.setPreviewVisible(true)
+          }
+        }
+      } else {
+        previewRetryTimer = setTimeout(() => {
+          if (isActive()) {
+            props.setPreviewVisible(true)
+          }
+        }, NO_HLS_RETRY_MS)
+      }
+      return
+    }
+    props.setPreviewVisible(false)
+    previewRetryTimer = setTimeout(() => {
+      if (isActive()) {
+        props.setPreviewVisible(true)
+      }
+    }, previewRetryDelayMs(count))
+  }
+
+  const stopMjpeg = () => {
+    mjpegRun++
+    mjpegAbort?.abort()
+    mjpegAbort = null
+    mjpegFetchNonce = -1
+    const url = mjpegFrameUrl()
+    if (url.startsWith('blob:')) URL.revokeObjectURL(url)
+    if (url !== MJPEG_PLACEHOLDER) setMjpegFrameUrl(MJPEG_PLACEHOLDER)
+    if (!useMjpegFetch) {
+      // The ref signal keeps the last element after unmount, so this runs
+      // against the detached node whenever the rung leaves the stage.
+      const img = mjpegImg()
+      if (img?.getAttribute('src')) img.removeAttribute('src')
+    }
+  }
+
+  const startMjpegFetch = (nonce: number) => {
+    if (!useMjpegFetch) return
+    if (mjpegAbort && !mjpegAbort.signal.aborted && mjpegFetchNonce === nonce) return
+    mjpegAbort?.abort()
+    const abort = new AbortController()
+    mjpegAbort = abort
+    mjpegFetchNonce = nonce
+    const run = ++mjpegRun
+    void (async () => {
+      let terminated = false
+      try {
+        await streamMjpegFrames(`/stream?t=${nonce}`, abort.signal, (frame) => {
+          if (run !== mjpegRun || abort.signal.aborted) return
+          const url = URL.createObjectURL(frame)
+          const prev = mjpegFrameUrl()
+          if (prev.startsWith('blob:')) URL.revokeObjectURL(prev)
+          setMjpegFrameUrl(url)
+        })
+        terminated = true
+      } catch {
+        terminated = !abort.signal.aborted
+      }
+      if (run !== mjpegRun) return
+      // This run is over either way (ended, failed, or superseded-and-
+      // guarded above): clear the handle so the retry's wanted-flip can
+      // start a fresh reader instead of seeing a stale live one.
+      if (mjpegAbort === abort) {
+        mjpegAbort = null
+        mjpegFetchNonce = -1
+      }
+      // A body that ends or fails while wanted is a server termination
+      // (kick, stale reap, restart) — the event the retry ladder eats.
+      // An abort we issued ourselves (rung switch, stage hide) is not.
+      if (terminated && !abort.signal.aborted) handleMjpegError()
+    })()
+  }
+
+  const mjpegWanted = modeWanted('mjpeg')
+  createEffect(() => {
+    const nonce = props.streamNonce()
+    if (mjpegWanted()) startMjpegFetch(nonce)
+    else stopMjpeg()
+  })
+  onCleanup(stopMjpeg)
   // The mounted media element of the rung on stage — what a picture overlay
   // maps its zones onto. undefined while the stage shows the boot
   // placeholder. The refs are plain setters that Solid does not clear on
@@ -722,7 +851,7 @@ export default function StreamPreview(props: Props) {
           <img
             ref={setMjpegImg}
             class="preview-img zoomable-content"
-            src={`/stream?t=${props.streamNonce()}`}
+            src={useMjpegFetch ? mjpegFrameUrl() : `/stream?t=${props.streamNonce()}`}
             alt={t('preview.liveAlt')}
             draggable={false}
             loading="eager"
@@ -733,40 +862,7 @@ export default function StreamPreview(props: Props) {
               // never accumulate across recovery windows.
               setPreviewErrorCount(0)
             }}
-            onError={() => {
-              // A newer error supersedes an older wait: at most one retry
-              // timer may be pending, so the previous one dies here.
-              if (previewRetryTimer) clearTimeout(previewRetryTimer)
-              const count = previewErrorCount() + 1
-              setPreviewErrorCount(count)
-              if (count >= MAX_PREVIEW_ERRORS) {
-                // MJPEG used up its retries: drop down the ladder to HLS
-                // (muxed A/V). With no HLS rung available, keep the slow
-                // MJPEG auto-retry so the stream isn't permanently stuck.
-                setPreviewErrorCount(0)
-                if (shouldDemoteToHls(count, hlsSupported())) {
-                  if (playerMode() === 'mjpeg') {
-                    setPlayerMode('hls')
-                    if (isActive()) {
-                      props.setPreviewVisible(true)
-                    }
-                  }
-                } else {
-                  previewRetryTimer = setTimeout(() => {
-                    if (isActive()) {
-                      props.setPreviewVisible(true)
-                    }
-                  }, NO_HLS_RETRY_MS)
-                }
-                return
-              }
-              props.setPreviewVisible(false)
-              previewRetryTimer = setTimeout(() => {
-                if (isActive()) {
-                  props.setPreviewVisible(true)
-                }
-              }, previewRetryDelayMs(count))
-            }}
+            onError={useMjpegFetch ? undefined : handleMjpegError}
             style={{
               transform: zoomTransform(),
             }}

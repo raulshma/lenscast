@@ -113,6 +113,7 @@ private val rtspTlsEnabled = MutableStateFlow(false)
     private val soundCooldownSeconds = MutableStateFlow(60)
     private val soundAdaptiveNoiseFloor = MutableStateFlow(false)
     private val watchdogEnabled = MutableStateFlow(false)
+    private val mjpegStaleReapEnabled = MutableStateFlow(true)
     private val watchdogMaxRetries = MutableStateFlow(3)
     private val watchdogCheckIntervalSeconds = MutableStateFlow(5)
     private val mqttEnabled = MutableStateFlow(false)
@@ -221,6 +222,7 @@ private val rtspTlsEnabled = MutableStateFlow(false)
         every { settingsDataStore.soundCooldownSeconds } returns soundCooldownSeconds
         every { settingsDataStore.soundAdaptiveNoiseFloor } returns soundAdaptiveNoiseFloor
         every { settingsDataStore.watchdogEnabled } returns watchdogEnabled
+        every { settingsDataStore.mjpegStaleReapEnabled } returns mjpegStaleReapEnabled
         every { settingsDataStore.watchdogMaxRetries } returns watchdogMaxRetries
         every { settingsDataStore.watchdogCheckIntervalSeconds } returns watchdogCheckIntervalSeconds
         every { settingsDataStore.mqttEnabled } returns mqttEnabled
@@ -821,6 +823,17 @@ private val rtspTlsEnabled = MutableStateFlow(false)
             verify(exactly = 2) { streamWatchdog.setEnabled(false) }
             verify(exactly = 2) { streamWatchdog.setCheckIntervalSeconds(5) }
             verify(exactly = 2) { streamWatchdog.setMaxRetries(any()) }
+        }
+    }
+
+    @Test
+    fun `mjpeg stale reap toggle lands on the streaming manager`() {
+        eventually {
+            verify(exactly = 1) { streamingManager.setMjpegStaleReapEnabled(true) }
+        }
+        mjpegStaleReapEnabled.value = false
+        eventually {
+            verify(exactly = 1) { streamingManager.setMjpegStaleReapEnabled(false) }
         }
     }
 

@@ -10,6 +10,14 @@ interface ClientSummary {
   httpCount: number
   rtspCount: number
   maxHttp: number
+  // Remaining lane counts (issue #38); absent on older firmware — those
+  // badges withhold themselves rather than printing undefined.
+  whepCount?: number
+  h264Count?: number
+  hlsCount?: number
+  rtmpCount?: number
+  whipCount?: number
+  srtCount?: number
 }
 
 /**
@@ -51,6 +59,14 @@ export default function ClientsPanel(props: { readOnly?: () => boolean } = {}) {
     }
   }
 
+  // The header badge: total preview viewers across the preview lanes
+  // (issue #38) — absent lanes on older firmware count as 0 here.
+  const previewTotal = () => {
+    const c = clients()
+    if (!c) return 0
+    return c.httpCount + (c.h264Count ?? 0) + (c.hlsCount ?? 0) + (c.whepCount ?? 0)
+  }
+
   onMount(() => {
     void refresh()
     const timer = setInterval(refresh, 3000)
@@ -62,8 +78,8 @@ export default function ClientsPanel(props: { readOnly?: () => boolean } = {}) {
       title={t('clients.title')}
       badge={
         <Show when={clients()}>
-          <Badge tone={clients()!.httpCount > 0 ? 'accent' : 'neutral'} mono>
-            {clients()!.httpCount}
+          <Badge tone={previewTotal() > 0 ? 'accent' : 'neutral'} mono>
+            {previewTotal()}
           </Badge>
         </Show>
       }
@@ -74,9 +90,31 @@ export default function ClientsPanel(props: { readOnly?: () => boolean } = {}) {
         </Show>
 
         <Show when={clients()} fallback={<Empty title={t('clients.waiting')} />}>
-          <div class="nx-channel-head">
-            <Badge tone="neutral" mono>HTTP {clients()!.httpCount}</Badge>
-            <Badge tone="neutral" mono>RTSP {clients()!.rtspCount}</Badge>
+          <div class="nx-clients-lanes">
+            <span class="nx-clients-lanes-label">{t('clients.previewStreams')}</span>
+            <Badge tone={clients()!.httpCount > 0 ? 'accent' : 'neutral'} mono>MJPEG {clients()!.httpCount}</Badge>
+            <Show when={clients()!.h264Count !== undefined}>
+              <Badge tone={(clients()!.h264Count ?? 0) > 0 ? 'accent' : 'neutral'} mono>H264 {clients()!.h264Count}</Badge>
+            </Show>
+            <Show when={clients()!.hlsCount !== undefined}>
+              <Badge tone={(clients()!.hlsCount ?? 0) > 0 ? 'accent' : 'neutral'} mono>HLS {clients()!.hlsCount}</Badge>
+            </Show>
+            <Show when={clients()!.whepCount !== undefined}>
+              <Badge tone={(clients()!.whepCount ?? 0) > 0 ? 'accent' : 'neutral'} mono>WHEP {clients()!.whepCount}</Badge>
+            </Show>
+          </div>
+          <div class="nx-clients-lanes">
+            <span class="nx-clients-lanes-label">{t('clients.streamProtocols')}</span>
+            <Badge tone={clients()!.rtspCount > 0 ? 'accent' : 'neutral'} mono>RTSP {clients()!.rtspCount}</Badge>
+            <Show when={clients()!.whipCount !== undefined}>
+              <Badge tone={(clients()!.whipCount ?? 0) > 0 ? 'accent' : 'neutral'} mono>WHIP {clients()!.whipCount}</Badge>
+            </Show>
+            <Show when={clients()!.rtmpCount !== undefined}>
+              <Badge tone={(clients()!.rtmpCount ?? 0) > 0 ? 'accent' : 'neutral'} mono>RTMP {clients()!.rtmpCount}</Badge>
+            </Show>
+            <Show when={clients()!.srtCount !== undefined}>
+              <Badge tone={(clients()!.srtCount ?? 0) > 0 ? 'accent' : 'neutral'} mono>SRT {clients()!.srtCount}</Badge>
+            </Show>
           </div>
           <ul
             class="nx-clients"

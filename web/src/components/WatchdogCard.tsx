@@ -42,6 +42,7 @@ export default function WatchdogCard(props: Props) {
   const wd = () => props.status()?.watchdog
   const enabled = () => s()?.streaming?.watchdogEnabled ?? API_DEFAULTS.watchdogEnabled
   const fsiResume = () => s()?.streaming?.fsiCameraResumeEnabled ?? API_DEFAULTS.fsiCameraResumeEnabled
+  const mjpegReap = () => s()?.streaming?.mjpegStaleReapEnabled ?? API_DEFAULTS.mjpegStaleReapEnabled
   // The out-of-process reliability telemetry (GET /api/system, spec item 7's
   // "the dashboard can see every state"): the crash-relaunch loop guard's and
   // the alarm heartbeat's live states, one compact line each. Self-fetched —
@@ -117,6 +118,26 @@ export default function WatchdogCard(props: Props) {
         <div class="status-banner status-banner-info stream-mode-hint" role="note" aria-live="polite">
           <span class="status-banner-dot" aria-hidden="true" />
           <span>{t('watchdog.fsiResume.desc')}</span>
+        </div>
+      </div>
+
+      {/* MJPEG stale-client reap (issue #38) */}
+      <div class="field-group">
+        <div class="field-row field-row-toggle">
+          <span class="field-label">{t('watchdog.mjpegReap')}</span>
+          <label class="toggle-switch" for="mjpeg-reap-toggle">
+            <input
+              id="mjpeg-reap-toggle"
+              type="checkbox"
+              checked={mjpegReap()}
+              onChange={() => props.updateStreamingAndSave({ mjpegStaleReapEnabled: !mjpegReap() })}
+            />
+            <span class="toggle-slider" />
+          </label>
+        </div>
+        <div class="status-banner status-banner-info stream-mode-hint" role="note" aria-live="polite">
+          <span class="status-banner-dot" aria-hidden="true" />
+          <span>{t('watchdog.mjpegReap.desc')}</span>
         </div>
       </div>
 

@@ -681,6 +681,7 @@ private fun DetectionModelRow(state: DetectionModelStore.State, onDownload: () -
 @Composable
 fun WatchdogSettingsSection(viewModel: SettingsViewModel) {
     val watchdogEnabled by viewModel.watchdogEnabled.collectAsState()
+    val mjpegStaleReapEnabled by viewModel.mjpegStaleReapEnabled.collectAsState()
     val maxRetries by viewModel.watchdogMaxRetries.collectAsState()
     val checkInterval by viewModel.watchdogCheckIntervalSeconds.collectAsState()
 
@@ -689,6 +690,11 @@ fun WatchdogSettingsSection(viewModel: SettingsViewModel) {
             title = stringResource(R.string.settings_watchdog_enable),
             checked = watchdogEnabled,
             onCheckedChange = { viewModel.updateWatchdogEnabled(it) }
+        )
+        SwitchSetting(
+            title = stringResource(R.string.settings_mjpeg_reap_enable),
+            checked = mjpegStaleReapEnabled,
+            onCheckedChange = { viewModel.updateMjpegStaleReapEnabled(it) }
         )
         if (watchdogEnabled) {
             SliderSetting(

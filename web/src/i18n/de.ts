@@ -894,8 +894,8 @@ export const de: Partial<Record<MessageKey, string>> = {
   // ── Connected clients card ──
   'clients.title': 'Verbundene Clients',
   'clients.waiting': 'Warten auf Client-Daten…',
-  'clients.slotsTitle': 'HTTP-/RTSP-Betrachter',
-  'clients.noHttp': 'Keine HTTP-Betrachter verbunden',
+  'clients.slotsTitle': 'MJPEG-/RTSP-Betrachter',
+  'clients.noHttp': 'Keine MJPEG-Betrachter verbunden',
   'clients.rtspCount_one': '{count} RTSP-Client',
   'clients.rtspCount_few': '{count} RTSP-Clients',
   'clients.rtspCount_many': '{count} RTSP-Clients',
@@ -904,7 +904,7 @@ export const de: Partial<Record<MessageKey, string>> = {
   'clients.kicking': 'Wird getrennt…',
   'clients.kicked': 'Getrennt',
   'clients.readOnlyTitle': 'Nur-Lese-Sitzung',
-  'clients.slotsInUse': '{used} / {max} HTTP-Betrachterplätze belegt',
+  'clients.slotsInUse': '{used} / {max} MJPEG-Betrachterplätze belegt',
   'clients.listFailed': 'Clients konnten nicht gelistet werden',
   'clients.kickFailed': 'Trennen fehlgeschlagen',
 

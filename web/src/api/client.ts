@@ -356,7 +356,7 @@ export async function setTorch(enabled: boolean): Promise<{ success: boolean; er
   })
 }
 
-export async function listStreamClients(): Promise<{ httpClients: string[]; httpCount: number; rtspCount: number; maxHttp: number; rtspClients?: RtspClient[] }> {
+export async function listStreamClients(): Promise<{ httpClients: string[]; httpCount: number; rtspCount: number; maxHttp: number; rtspClients?: RtspClient[]; whepCount?: number; h264Count?: number; hlsCount?: number; rtmpCount?: number; whipCount?: number; srtCount?: number }> {
   return requestJson('/api/stream/clients')
 }
 

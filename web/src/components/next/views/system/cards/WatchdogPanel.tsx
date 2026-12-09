@@ -61,6 +61,7 @@ export default function WatchdogPanel(props: Props) {
   const wd = () => props.status()?.watchdog
   const enabled = () => s()?.streaming?.watchdogEnabled ?? API_DEFAULTS.watchdogEnabled
   const fsiResume = () => s()?.streaming?.fsiCameraResumeEnabled ?? API_DEFAULTS.fsiCameraResumeEnabled
+  const mjpegReap = () => s()?.streaming?.mjpegStaleReapEnabled ?? API_DEFAULTS.mjpegStaleReapEnabled
   // The out-of-process reliability telemetry (GET /api/system, spec item 7's
   // "the dashboard can see every state"): the crash-relaunch loop guard's and
   // the alarm heartbeat's live states, one compact line each. Self-fetched —
@@ -112,6 +113,19 @@ export default function WatchdogPanel(props: Props) {
       />
       <div class="nx-banner nx-banner-neutral" role="note" aria-live="polite">
         {t('watchdog.fsiResume.desc')}
+      </div>
+      </SettingItem>
+
+      <SettingItem id="watchdog.mjpegReap">
+      {/* MJPEG stale-client reap (issue #38) */}
+      <ToggleField
+        disabled={readOnly()}
+        label={t('watchdog.mjpegReap')}
+        checked={mjpegReap()}
+        onChange={() => save({ mjpegStaleReapEnabled: !mjpegReap() })}
+      />
+      <div class="nx-banner nx-banner-neutral" role="note" aria-live="polite">
+        {t('watchdog.mjpegReap.desc')}
       </div>
       </SettingItem>
 

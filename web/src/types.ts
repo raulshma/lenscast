@@ -180,6 +180,8 @@ export interface StreamingSettings {
   maskingEnabled: boolean
   maskingZones: MaskingZone[]
   watchdogEnabled: boolean
+  /** MJPEG stale-client reap (issue #38): terminate viewer streams parked on a dead frame source. */
+  mjpegStaleReapEnabled: boolean
   watchdogMaxRetries: number
   watchdogCheckIntervalSeconds: number
   /**

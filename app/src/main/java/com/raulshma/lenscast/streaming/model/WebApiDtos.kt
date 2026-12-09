@@ -181,6 +181,12 @@ data class StreamingSettingsDto(
     val maskingEnabled: Boolean = false,
     val maskingZones: List<MaskingZoneDto> = emptyList(),
     val watchdogEnabled: Boolean = false,
+    /**
+     * The MJPEG stale-client reap (issue #38): on (default) the pump
+     * terminates viewer streams parked on a dead frame source; off restores
+     * the historical wait-forever behavior.
+     */
+    val mjpegStaleReapEnabled: Boolean = false,
     val watchdogMaxRetries: Int = StreamDefaults.WATCHDOG_MAX_RETRIES,
     val watchdogCheckIntervalSeconds: Int = StreamDefaults.WATCHDOG_CHECK_INTERVAL_SECONDS,
     /**
@@ -921,6 +927,20 @@ data class StreamClientsResponseDto(
      * video AUs.
      */
     val rtspClients: List<RtspClientDto> = emptyList(),
+    /**
+     * The remaining lanes' counts (issue #38), additive with 0 defaults so
+     * older readers ignore them: [whepCount] live WHEP viewer sessions,
+     * [h264Count] `/ws/video` (WebCodecs preview) sockets, [hlsCount]
+     * distinct HLS viewer addresses inside the demand window, and the push
+     * lanes' connected-phase counts (1 while RTMP/WHIP/SRT holds a
+     * connected publisher session, else 0 — the device is the client there).
+     */
+    val whepCount: Int = 0,
+    val h264Count: Int = 0,
+    val hlsCount: Int = 0,
+    val rtmpCount: Int = 0,
+    val whipCount: Int = 0,
+    val srtCount: Int = 0,
 )
 
 /** One connected RTSP session, additive to the clients DTO. */

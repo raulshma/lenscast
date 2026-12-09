@@ -879,6 +879,23 @@
   overflow-wrap: break-word;
 }
 
+/* Lane counts (issue #38): preview streams vs streaming protocols, one
+   wrapping badge row per group — zeros included, absent lanes withheld. */
+[data-ui='next'] .nx-clients-lanes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs);
+  margin-bottom: var(--space-2xs);
+}
+
+[data-ui='next'] .nx-clients-lanes-label {
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  color: var(--color-muted);
+  margin-right: var(--space-2xs);
+}
+
 /* ── System info value cell — battery sentence spans ────────────────
    The battery row states one fact from mono measurements plus, when
    plugged in, a Golos word. Local so the shared .nx-info-value kit

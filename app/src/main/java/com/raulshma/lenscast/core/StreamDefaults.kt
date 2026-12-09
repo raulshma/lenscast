@@ -229,6 +229,14 @@ object StreamDefaults {
     const val HLS_DVR_SEGMENTS_MAX = 120
     const val HLS_DVR_SEGMENTS_DEFAULT = 0
 
+    // MJPEG stale-client reap (streaming/MjpegStreamPump): an open viewer
+    // stream whose frame source has produced no new frame for this long is
+    // terminated server-side. Without it, a dead camera parks every viewer
+    // thread in the pump's wait loop forever — disconnects go unnoticed
+    // (no write is ever attempted) and the slots stay eaten. The persisted
+    // mjpegStaleReapEnabled setting (default on) disables the reap.
+    const val MJPEG_STALE_CLIENT_TIMEOUT_MS = 10_000L
+
     // WHIP push (streaming/whip/): the STUN default is blank (no iceServers,
     // host candidates only, LAN-only reachability) so a fresh install never
     // contacts Google's STUN resolver — neither for WHIP push nor for the

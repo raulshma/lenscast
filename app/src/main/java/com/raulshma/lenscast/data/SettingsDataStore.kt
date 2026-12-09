@@ -170,6 +170,7 @@ private object Keys {
     val MASKING_ENABLED = stringPreferencesKey("masking_enabled")
     val MASKING_ZONES = stringPreferencesKey("masking_zones")
     val WATCHDOG_ENABLED = stringPreferencesKey("watchdog_enabled")
+    val MJPEG_STALE_REAP_ENABLED = stringPreferencesKey("mjpeg_stale_reap_enabled")
     val WATCHDOG_MAX_RETRIES = intPreferencesKey("watchdog_max_retries")
     val WATCHDOG_CHECK_INTERVAL_SECONDS = intPreferencesKey("watchdog_check_interval_seconds")
     val UPDATE_AUTO_CHECK_ENABLED = stringPreferencesKey("update_auto_check_enabled")
@@ -1019,6 +1020,11 @@ internal val mediaEncryptionEnabledPref = boolPref(Keys.MEDIA_ENCRYPTION_ENABLED
 // The watchdog's escalating tiers are the only in-process cure, and its HARD
 // tier's re-initialization is what un-poisons CameraX's "Cams:0" empty list.
 internal val watchdogEnabledPref = boolPref(Keys.WATCHDOG_ENABLED, defaultTrue = true)
+
+// On by default (issue #38): a viewer stream parked on a dead frame source
+// is reaped server-side instead of holding its slot forever. Off restores
+// the wait-forever behavior for viewers riding out a long camera stall.
+internal val mjpegStaleReapEnabledPref = boolPref(Keys.MJPEG_STALE_REAP_ENABLED, defaultTrue = true)
 
 internal val watchdogMaxRetriesPref = intPref(
     Keys.WATCHDOG_MAX_RETRIES,
@@ -1873,6 +1879,8 @@ class SettingsDataStore(
 
     val watchdogEnabled: StateFlow<Boolean> = watchdogEnabledPref.shared()
 
+    val mjpegStaleReapEnabled: StateFlow<Boolean> = mjpegStaleReapEnabledPref.shared()
+
     val watchdogMaxRetries: StateFlow<Int> = watchdogMaxRetriesPref.shared()
 
     val watchdogCheckIntervalSeconds: StateFlow<Int> = watchdogCheckIntervalSecondsPref.shared()
@@ -1994,6 +2002,8 @@ class SettingsDataStore(
     suspend fun saveHlsDvrSegments(segments: Int) = hlsDvrSegmentsPref.save(segments)
 
     suspend fun saveWatchdogEnabled(enabled: Boolean) = watchdogEnabledPref.save(enabled)
+
+    suspend fun saveMjpegStaleReapEnabled(enabled: Boolean) = mjpegStaleReapEnabledPref.save(enabled)
 
     suspend fun saveWatchdogMaxRetries(maxRetries: Int) = watchdogMaxRetriesPref.save(maxRetries)
 

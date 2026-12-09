@@ -892,8 +892,8 @@ export const zh: Partial<Record<MessageKey, string>> = {
   // ── Connected clients card ──
   'clients.title': '已连接的客户端',
   'clients.waiting': '等待客户端数据…',
-  'clients.slotsTitle': 'HTTP / RTSP 观看者',
-  'clients.noHttp': '没有已连接的 HTTP 观看者',
+  'clients.slotsTitle': 'MJPEG / RTSP 观看者',
+  'clients.noHttp': '没有已连接的 MJPEG 观看者',
   'clients.rtspCount_one': '{count} 个 RTSP 客户端',
   'clients.rtspCount_few': '{count} 个 RTSP 客户端',
   'clients.rtspCount_many': '{count} 个 RTSP 客户端',
@@ -902,7 +902,7 @@ export const zh: Partial<Record<MessageKey, string>> = {
   'clients.kicking': '正在断开…',
   'clients.kicked': '已断开',
   'clients.readOnlyTitle': '只读会话',
-  'clients.slotsInUse': 'HTTP 观看位已使用 {used} / {max}',
+  'clients.slotsInUse': 'MJPEG 观看位已使用 {used} / {max}',
   'clients.listFailed': '获取客户端列表失败',
   'clients.kickFailed': '断开客户端失败',
 

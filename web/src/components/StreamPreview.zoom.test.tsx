@@ -16,6 +16,12 @@ vi.mock('../video/h264Player', () => ({
   h264Supported: () => true,
   wsUrl: (path: string) => `ws://localhost/ws/${path}`,
 }))
+// Pin the legacy direct-<img> MJPEG path: vitest's jsdom window carries
+// fetch/ReadableStream, which would otherwise start real reader fetches.
+vi.mock('../lib/mjpegReader', () => ({
+  mjpegFetchSupported: () => false,
+  streamMjpegFrames: vi.fn(),
+}))
 
 function mountPreview(initialMode: PlayerMode = 'mjpeg') {
   const [playerMode, setPlayerMode] = createSignal<PlayerMode>(initialMode)
@@ -168,6 +174,27 @@ describe('StreamPreview gesture zoom', () => {
     const transform = preview.media().style.transform
     preview.setWebActive(true)
     expect(preview.media().style.transform).toBe(transform)
+  })
+
+  it('clears the MJPEG img src when switching rungs and when the stage hides (issue #38)', () => {
+    // Chromium keep a detached multipart <img> loading until page close;
+    // clearing src is the abort. The detached node must lose its src.
+    const preview = mountPreview('mjpeg')
+    const img = preview.media() as HTMLImageElement
+    expect(img.tagName.toLowerCase()).toBe('img')
+    expect(img.getAttribute('src')).toBe('/stream?t=0')
+
+    preview.setPlayerMode('hls')
+    expect(img.getAttribute('src')).toBeNull()
+
+    // Switching back mounts a fresh img carrying the stream src again.
+    preview.setPlayerMode('mjpeg')
+    const img2 = preview.media() as HTMLImageElement
+    expect(img2).not.toBe(img)
+    expect(img2.getAttribute('src')).toBe('/stream?t=0')
+
+    preview.setPreviewVisible(false)
+    expect(img2.getAttribute('src')).toBeNull()
   })
 
   it('pins preview container isolation and action-bar positioning above transformed media', () => {

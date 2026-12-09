@@ -465,6 +465,15 @@ class SettingsApplier(
             }
         }
 
+        // MJPEG stale-client reap (issue #38): its own single-flow collector
+        // (the discovery combine above is already at the typed flow limit);
+        // the pump setter is a plain flag write, safe to re-apply.
+        scope.launch {
+            settingsDataStore.mjpegStaleReapEnabled.collectLatest { enabled ->
+                streamingManager.setMjpegStaleReapEnabled(enabled)
+            }
+        }
+
         // MQTT alerting: any MQTT setting change runs the connection
         // lifecycle rule — enabled and hosted connects and announces
         // (idempotent under an unchanged config; a changed one reconnects

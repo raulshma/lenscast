@@ -892,8 +892,8 @@ export const es: Partial<Record<MessageKey, string>> = {
   // ── Connected clients card ──
   'clients.title': 'Clientes conectados',
   'clients.waiting': 'Esperando datos de clientes…',
-  'clients.slotsTitle': 'Espectadores HTTP / RTSP',
-  'clients.noHttp': 'No hay espectadores HTTP conectados',
+  'clients.slotsTitle': 'Espectadores MJPEG / RTSP',
+  'clients.noHttp': 'No hay espectadores MJPEG conectados',
   'clients.rtspCount_one': '{count} cliente RTSP',
   'clients.rtspCount_few': '{count} clientes RTSP',
   'clients.rtspCount_many': '{count} clientes RTSP',
@@ -902,7 +902,7 @@ export const es: Partial<Record<MessageKey, string>> = {
   'clients.kicking': 'Expulsando…',
   'clients.kicked': 'Expulsado',
   'clients.readOnlyTitle': 'Sesión de solo lectura',
-  'clients.slotsInUse': '{used} / {max} plazas de espectador HTTP en uso',
+  'clients.slotsInUse': '{used} / {max} plazas de espectador MJPEG en uso',
   'clients.listFailed': 'No se pudieron listar los clientes',
   'clients.kickFailed': 'Falló la expulsión',
 

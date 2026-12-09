@@ -489,6 +489,8 @@ export const en: Record<string, string> = {
   'watchdog.state.failed': 'Failed',
   'watchdog.state.cooldown': 'Cooldown',
   'watchdog.fsiResume': 'Camera Resume Prompt',
+  'watchdog.mjpegReap': 'Reap Stale MJPEG Viewers',
+  'watchdog.mjpegReap.desc': 'When no new frame arrives for a while, the server ends parked MJPEG viewer streams instead of holding their slots forever. Turn off to let viewers sit through a long camera stall.',
   'watchdog.fsiResume.desc': 'After a crash or reboot leaves the server running without the camera, briefly lights the screen once to bring the camera back and resume the stream you left running. Opt-in: it turns the display on.',
   // Spec item 7's deferred half (fix D): the crash-relaunch guard's and the
   // heartbeat's live states ride GET /api/system — one compact status line
@@ -929,8 +931,8 @@ export const en: Record<string, string> = {
   // ── Connected clients card ──
   'clients.title': 'Connected Clients',
   'clients.waiting': 'Waiting for client data…',
-  'clients.slotsTitle': 'HTTP / RTSP viewers',
-  'clients.noHttp': 'No HTTP viewers connected',
+  'clients.slotsTitle': 'MJPEG / RTSP viewers',
+  'clients.noHttp': 'No MJPEG viewers connected',
   'clients.rtspCount_one': '{count} RTSP client',
   'clients.rtspCount_few': '{count} RTSP clients',
   'clients.rtspCount_many': '{count} RTSP clients',
@@ -939,9 +941,11 @@ export const en: Record<string, string> = {
   'clients.kicking': 'Kicking…',
   'clients.kicked': 'Kicked',
   'clients.readOnlyTitle': 'Read-only session',
-  'clients.slotsInUse': '{used} / {max} HTTP viewer slots in use',
+  'clients.slotsInUse': '{used} / {max} MJPEG viewer slots in use',
   'clients.listFailed': 'Failed to list clients',
   'clients.kickFailed': 'Kick failed',
+  'clients.previewStreams': 'Preview streams',
+  'clients.streamProtocols': 'Streaming protocols',
 
   // ── Access & sessions card ──
   'auth.title': 'Access & Sessions',

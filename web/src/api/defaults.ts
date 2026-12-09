@@ -69,6 +69,7 @@ export const API_DEFAULTS = {
 
   // Watchdog settings
   watchdogEnabled: false,
+  mjpegStaleReapEnabled: false,
   watchdogMaxRetries: 5,
   watchdogCheckIntervalSeconds: 5,
   // The post-death camera bring-up prompt (opt-in, default off).

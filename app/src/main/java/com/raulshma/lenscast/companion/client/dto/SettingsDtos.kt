@@ -160,6 +160,7 @@ data class StreamingSettings(
     val maskingEnabled: Boolean = false,
     val maskingZones: List<RemoteMaskingZone> = emptyList(),
     val watchdogEnabled: Boolean = false,
+    val mjpegStaleReapEnabled: Boolean = false,
     val watchdogMaxRetries: Int = 5,
     val watchdogCheckIntervalSeconds: Int = 5,
     val mdnsEnabled: Boolean = true,
