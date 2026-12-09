@@ -68,16 +68,24 @@ class OverlaySettingsNormalizeTest {
 
     @Test
     fun `normalized coordinates coerce to 0 to 1`() {
-        val normalized = MaskingZone.normalized(zone(x = -0.5f, y = 1.5f))
+        // Points clamp into the frame (issue #36): a rectangle hanging off
+        // the left edge loses the overhang, keeping the part inside.
+        val normalized = MaskingZone.normalized(zone(x = -0.1f, y = 0.9f, width = 0.3f, height = 0.2f))
         assertEquals(0f, normalized.x)
-        assertEquals(1f, normalized.y)
+        assertEquals(0.9f, normalized.y)
+        assertEquals(0.2f, normalized.width, 0.0001f)
+        assertEquals(0.1f, normalized.height, 0.0001f)
     }
 
     @Test
     fun `zone size coerces into its valid range`() {
-        val normalized = MaskingZone.normalized(zone(width = 0f, height = 2f))
-        assertEquals(0.01f, normalized.width)
+        // An over-tall ring clamps its far points to the frame's edge…
+        val normalized = MaskingZone.normalized(zone(width = 0.2f, height = 2f))
+        assertEquals(0.2f, normalized.width)
         assertEquals(1f, normalized.height)
+        // …and a zero-width ring has no area, so no sub-region survives.
+        val degenerate = MaskingZone.normalized(zone(width = 0f, height = 0.2f))
+        assertEquals(emptyList<ZonePolygon>(), degenerate.polygons)
     }
 
     @Test

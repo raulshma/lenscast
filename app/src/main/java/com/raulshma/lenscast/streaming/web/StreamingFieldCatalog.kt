@@ -4,6 +4,8 @@ import androidx.datastore.preferences.core.Preferences
 import com.raulshma.lenscast.camera.model.MaskingType
 import com.raulshma.lenscast.camera.model.MaskingZone
 import com.raulshma.lenscast.camera.model.MotionZone
+import com.raulshma.lenscast.camera.model.ZonePoint
+import com.raulshma.lenscast.camera.model.ZonePolygon
 import com.raulshma.lenscast.camera.model.OverlaySettings
 import com.raulshma.lenscast.camera.model.PhotoAspectRatio
 import com.raulshma.lenscast.camera.model.PhotoResolution
@@ -127,6 +129,8 @@ import com.raulshma.lenscast.data.srtEnabledPref
 import com.raulshma.lenscast.data.srtUrlPref
 import com.raulshma.lenscast.streaming.model.MaskingZoneDto
 import com.raulshma.lenscast.streaming.model.MotionZoneDto
+import com.raulshma.lenscast.streaming.model.ZonePointDto
+import com.raulshma.lenscast.streaming.model.ZonePolygonDto
 import com.raulshma.lenscast.streaming.model.StreamingSettingsDto
 import com.raulshma.lenscast.streaming.rtsp.RtspInputFormat
 import com.raulshma.lenscast.streaming.rtsp.RtspResolution
@@ -585,6 +589,7 @@ internal object StreamingFieldCatalog {
         height = zone.height.toDouble(),
         pixelateSize = zone.pixelateSize,
         blurRadius = zone.blurRadius.toDouble(),
+        polygons = zone.polygons.map { it.toDto() },
     )
 
     private fun toMotionZoneDto(zone: MotionZone) = MotionZoneDto(
@@ -595,17 +600,41 @@ internal object StreamingFieldCatalog {
         y = zone.y.toDouble(),
         width = zone.width.toDouble(),
         height = zone.height.toDouble(),
+        polygons = zone.polygons.map { it.toDto() },
     )
 
-    private fun toMotionZone(dto: MotionZoneDto) = MotionZone(
-        id = dto.id.takeIf { it.isNotBlank() } ?: java.util.UUID.randomUUID().toString(),
-        label = dto.label,
-        enabled = dto.enabled,
-        x = dto.x.toFloat(),
-        y = dto.y.toFloat(),
-        width = dto.width.toFloat(),
-        height = dto.height.toFloat(),
+    private fun ZonePolygon.toDto() = ZonePolygonDto(
+        id = id,
+        points = points.map {
+            ZonePointDto(x = it.x.toDouble(), y = it.y.toDouble())
+        },
     )
+
+    private fun ZonePolygonDto.toPolygon() = ZonePolygon(
+        id = id.takeIf { it.isNotBlank() } ?: java.util.UUID.randomUUID().toString(),
+        points = points.map {
+            ZonePoint(x = it.x.toFloat(), y = it.y.toFloat())
+        },
+    )
+
+    /** Rings when the payload carries them; a legacy rectangle payload's one ring otherwise. */
+    private fun toMotionZone(dto: MotionZoneDto): MotionZone {
+        val id = dto.id.takeIf { it.isNotBlank() } ?: java.util.UUID.randomUUID().toString()
+        val rings = dto.polygons.takeIf { it.isNotEmpty() }
+        return if (rings != null) {
+            MotionZone(id, dto.label, dto.enabled, rings.map { it.toPolygon() })
+        } else {
+            MotionZone(
+                id = id,
+                label = dto.label,
+                enabled = dto.enabled,
+                x = dto.x.toFloat(),
+                y = dto.y.toFloat(),
+                width = dto.width.toFloat(),
+                height = dto.height.toFloat(),
+            )
+        }
+    }
 
     private fun toOverlaySettings(stream: StreamingSettingsDto, current: OverlaySettings): OverlaySettings =
         // Pure DTO mapping only — numeric clamping is the Settings Store's
@@ -628,18 +657,32 @@ internal object StreamingFieldCatalog {
             lineHeight = stream.overlayLineHeight,
             maskingEnabled = stream.maskingEnabled,
             maskingZones = stream.maskingZones.map { dto ->
-                MaskingZone(
-                    id = dto.id.takeIf { it.isNotBlank() } ?: java.util.UUID.randomUUID().toString(),
-                    label = dto.label,
-                    enabled = dto.enabled,
-                    type = parseEnum(dto.type, MaskingType.BLACKOUT),
-                    x = dto.x.toFloat(),
-                    y = dto.y.toFloat(),
-                    width = dto.width.toFloat(),
-                    height = dto.height.toFloat(),
-                    pixelateSize = dto.pixelateSize,
-                    blurRadius = dto.blurRadius.toFloat(),
-                )
+                val id = dto.id.takeIf { it.isNotBlank() } ?: java.util.UUID.randomUUID().toString()
+                val rings = dto.polygons.takeIf { it.isNotEmpty() }
+                if (rings != null) {
+                    MaskingZone(
+                        id = id,
+                        label = dto.label,
+                        enabled = dto.enabled,
+                        type = parseEnum(dto.type, MaskingType.BLACKOUT),
+                        polygons = rings.map { it.toPolygon() },
+                        pixelateSize = dto.pixelateSize,
+                        blurRadius = dto.blurRadius.toFloat(),
+                    )
+                } else {
+                    MaskingZone(
+                        id = id,
+                        label = dto.label,
+                        enabled = dto.enabled,
+                        type = parseEnum(dto.type, MaskingType.BLACKOUT),
+                        x = dto.x.toFloat(),
+                        y = dto.y.toFloat(),
+                        width = dto.width.toFloat(),
+                        height = dto.height.toFloat(),
+                        pixelateSize = dto.pixelateSize,
+                        blurRadius = dto.blurRadius.toFloat(),
+                    )
+                }
             },
         )
 }

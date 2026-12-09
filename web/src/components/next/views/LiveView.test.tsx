@@ -86,11 +86,19 @@ vi.mock('./live/ClientsPanel', async () => {
 vi.mock('../../../api/client', () => ({ saveStreamingPatch: vi.fn() }))
 
 function zone(id: string, overrides: Partial<MaskingZone> = {}): MaskingZone {
-  return { id, label: '', enabled: true, type: 'BLACKOUT', x: 0.25, y: 0.25, width: 0.25, height: 0.25, pixelateSize: 16, blurRadius: 10, ...overrides }
+  const base: MaskingZone = { id, label: '', enabled: true, type: 'BLACKOUT', x: 0.25, y: 0.25, width: 0.25, height: 0.25, pixelateSize: 16, blurRadius: 10, ...overrides }
+  return {
+    ...base,
+    polygons: base.polygons ?? [{ id: `${base.id}#0`, points: [ { x: base.x, y: base.y }, { x: base.x + base.width, y: base.y }, { x: base.x + base.width, y: base.y + base.height }, { x: base.x, y: base.y + base.height } ] }],
+  }
 }
 
 function motion(id: string, overrides: Partial<MotionZone> = {}): MotionZone {
-  return { id, label: `Zone ${id}`, enabled: true, x: 0.25, y: 0.25, width: 0.25, height: 0.25, ...overrides }
+  const base: MotionZone = { id, label: `Zone ${id}`, enabled: true, x: 0.25, y: 0.25, width: 0.25, height: 0.25, ...overrides }
+  return {
+    ...base,
+    polygons: base.polygons ?? [{ id: `${base.id}#0`, points: [ { x: base.x, y: base.y }, { x: base.x + base.width, y: base.y }, { x: base.x + base.width, y: base.y + base.height }, { x: base.x, y: base.y + base.height } ] }],
+  }
 }
 
 const streamStatus = (on: boolean): DeviceStatus => ({ streaming: { webStreamingActive: on, isActive: on } }) as unknown as DeviceStatus

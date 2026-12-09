@@ -20,6 +20,8 @@ import com.raulshma.lenscast.data.rtspVideoCodecPref
 import com.raulshma.lenscast.data.streamingPortPref
 import com.raulshma.lenscast.streaming.model.MaskingZoneDto
 import com.raulshma.lenscast.streaming.model.MotionZoneDto
+import com.raulshma.lenscast.streaming.model.ZonePointDto
+import com.raulshma.lenscast.streaming.model.ZonePolygonDto
 import com.raulshma.lenscast.streaming.model.StreamingSettingsDto
 import com.raulshma.lenscast.streaming.rtsp.RtspInputFormat
 import com.raulshma.lenscast.streaming.rtsp.RtspResolution
@@ -251,6 +253,17 @@ internal object StreamingFieldProbes {
         return dtoAdapter.toJsonValue(dto)!! as Map<String, Any?>
     }
 
+    /** The probe rectangle as a sub-region ring (issue #36), corners in order. */
+    fun rectRing(id: String, x: Double, y: Double, w: Double, h: Double) = ZonePolygonDto(
+        id = id,
+        points = listOf(
+            ZonePointDto(x, y),
+            ZonePointDto(x + w, y),
+            ZonePointDto(x + w, y + h),
+            ZonePointDto(x, y + h),
+        ),
+    )
+
     fun probeValue(key: String, defaults: Map<String, Any?>): Any? = when (key) {
         "rtspInputFormat" -> "NV21"
         "rtspResolution" -> "1080p"
@@ -265,13 +278,19 @@ internal object StreamingFieldProbes {
         "soundClassificationAllowedClasses" -> listOf("Speech")
         "soundTriggerClasses" -> listOf("Glass")
         "motionZones" -> StreamingFieldCatalog.motionZoneListAdapter.toJsonValue(
-            listOf(MotionZoneDto(id = "z1", label = "probe", enabled = true, x = 0.1, y = 0.2, width = 0.3, height = 0.4)),
+            listOf(
+                MotionZoneDto(
+                    id = "z1", label = "probe", enabled = true, x = 0.1, y = 0.2, width = 0.3, height = 0.4,
+                    polygons = listOf(rectRing("z1-p0", 0.1, 0.2, 0.3, 0.4)),
+                ),
+            ),
         )
         "maskingZones" -> StreamingFieldCatalog.maskingZoneListAdapter.toJsonValue(
             listOf(
                 MaskingZoneDto(
                     id = "m1", label = "probe", enabled = true, type = MaskingType.PIXELATE.name,
                     x = 0.1, y = 0.2, width = 0.3, height = 0.4, pixelateSize = 8, blurRadius = 5.0,
+                    polygons = listOf(rectRing("m1-p0", 0.1, 0.2, 0.3, 0.4)),
                 ),
             ),
         )
@@ -307,7 +326,11 @@ internal object StreamingFieldProbes {
             expected.keys == actual.keys && expected.all { (k, v) -> wireEquals(v, actual[k]) }
         expected is List<*> && actual is List<*> ->
             expected.size == actual.size && expected.zip(actual).all { (e, a) -> wireEquals(e, a) }
-        expected is Number && actual is Number -> expected.toDouble() == actual.toDouble()
+        expected is Number && actual is Number ->
+            // Zone coordinates ride Float on the device, so a widened
+            // read-back differs in the 7th decimal (the web editor's
+            // ZONE_NUMBER_TOLERANCE rule, mirrored here).
+            kotlin.math.abs(expected.toDouble() - actual.toDouble()) <= 1e-6
         else -> expected == actual
     }
 }

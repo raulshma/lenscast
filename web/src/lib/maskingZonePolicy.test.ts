@@ -856,3 +856,89 @@ describe('createLatestWinsQueue', () => {
     await settle()
   })
 })
+
+// ── Sub-region polygons (issue #36) ────────────────────────────────────
+// Imported lazily in the block so the file's original import list above
+// stays where the older suites expect it.
+
+describe('polygon sub-regions', () => {
+  const tri = [
+    { x: 0.1, y: 0.1 },
+    { x: 0.5, y: 0.1 },
+    { x: 0.1, y: 0.5 },
+  ]
+
+  it('pointInPolygon follows the half-open ray cast', async () => {
+    const { pointInPolygon } = await import('./maskingZonePolicy')
+    expect(pointInPolygon({ x: 0.2, y: 0.15 }, tri)).toBe(true)
+    expect(pointInPolygon({ x: 0.45, y: 0.45 }, tri)).toBe(false)
+    expect(pointInPolygon({ x: 0.05, y: 0.2 }, tri)).toBe(false)
+  })
+
+  it('isValidRing accepts a triangle and refuses a bowtie', async () => {
+    const { isValidRing } = await import('./maskingZonePolicy')
+    expect(isValidRing(tri)).toBe(true)
+    expect(
+      isValidRing([
+        { x: 0, y: 0 },
+        { x: 0.5, y: 0.5 },
+        { x: 0.5, y: 0 },
+        { x: 0, y: 0.5 },
+      ]),
+    ).toBe(false)
+    expect(isValidRing([{ x: 0, y: 0 }, { x: 0.5, y: 0 }])).toBe(false)
+  })
+
+  it('translateRing cuts an overhang first, then stops at the frame', async () => {
+    const { translateRing, polygonBBox } = await import('./maskingZonePolicy')
+    const overhang = [
+      { x: 0.9, y: 0.25 },
+      { x: 1.2, y: 0.25 },
+      { x: 1.2, y: 0.5 },
+      { x: 0.9, y: 0.5 },
+    ]
+    const moved = translateRing(overhang, 0, 0.25)
+    const movedBox = polygonBBox(moved)!
+    expect(movedBox.x).toBeCloseTo(0.9, 12)
+    expect(movedBox.y).toBeCloseTo(0.5, 12)
+    expect(movedBox.width).toBeCloseTo(0.1, 12)
+    expect(movedBox.height).toBeCloseTo(0.25, 12)
+    const pushed = translateRing(tri, 5, 5)
+    expect(polygonBBox(pushed)!.x + polygonBBox(pushed)!.width).toBeCloseTo(1, 12)
+  })
+
+  it('scaleRingToBBox re-fits the bounds and keeps the shape', async () => {
+    const { scaleRingToBBox, polygonBBox } = await import('./maskingZonePolicy')
+    const scaled = scaleRingToBBox(tri, { x: 0.5, y: 0.5, width: 0.2, height: 0.4 })
+    const scaledBox = polygonBBox(scaled)!
+    expect(scaledBox.x).toBeCloseTo(0.5, 12)
+    expect(scaledBox.width).toBeCloseTo(0.2, 12)
+    expect(scaledBox.height).toBeCloseTo(0.4, 12)
+    expect(scaled[0]).toEqual({ x: 0.5, y: 0.5 })
+  })
+
+  it('zonePolygonsOf synthesizes the legacy rectangle ring', async () => {
+    const { zonePolygonsOf } = await import('./maskingZonePolicy')
+    const legacy = { id: 'a', x: 0.1, y: 0.2, width: 0.3, height: 0.4 }
+    const rings = zonePolygonsOf(legacy)
+    expect(rings).toHaveLength(1)
+    expect(rings[0].id).toBe('a#0')
+    expect(rings[0].points).toHaveLength(4)
+    expect(rings[0].points[2].x).toBeCloseTo(0.4, 12)
+    expect(rings[0].points[2].y).toBeCloseTo(0.6, 12)
+  })
+
+  it('withZoneBbox scales only the first ring and mirrors its bounds', async () => {
+    const { withZoneBbox } = await import('./maskingZonePolicy')
+    const second = { id: 'p2', points: [{ x: 0.6, y: 0.6 }, { x: 0.9, y: 0.6 }, { x: 0.9, y: 0.9 }, { x: 0.6, y: 0.9 }] }
+    const zone = {
+      id: 'a', label: '', enabled: true, x: 0.1, y: 0.1, width: 0.4, height: 0.4,
+      polygons: [{ id: 'p1', points: [{ x: 0.1, y: 0.1 }, { x: 0.5, y: 0.1 }, { x: 0.1, y: 0.5 }] }, second],
+    }
+    const out = withZoneBbox(zone, { x: 0, y: 0, width: 0.2, height: 0.2 })
+    expect(out.x).toBe(0)
+    expect(out.width).toBe(0.2)
+    expect(out.polygons?.[1]).toEqual(second)
+    expect(out.polygons?.[0].points[1]).toEqual({ x: 0.2, y: 0 })
+  })
+})

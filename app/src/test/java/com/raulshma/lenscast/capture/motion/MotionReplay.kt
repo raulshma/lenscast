@@ -1,6 +1,9 @@
 package com.raulshma.lenscast.capture.motion
 
 import com.raulshma.lenscast.camera.model.MotionZone
+import com.raulshma.lenscast.camera.model.ZonePoint
+import com.raulshma.lenscast.camera.model.ZonePolygon
+import com.raulshma.lenscast.camera.model.ZoneRect
 import com.raulshma.lenscast.core.AppJson
 import com.squareup.moshi.JsonAdapter
 import com.squareup.moshi.Types
@@ -248,13 +251,37 @@ object MotionFixtures {
             sensitivity = map.double("sensitivity")?.toFloat() ?: MotionDetectorPolicy.DEFAULT_SENSITIVITY,
             zones = (map["zones"] as? List<*>).orEmpty().map { entry ->
                 val zone = entry as Map<*, *>
-                MotionZone(
-                    label = zone["label"] as? String ?: "",
-                    x = (zone["x"] as Number).toFloat(),
-                    y = (zone["y"] as Number).toFloat(),
-                    width = (zone["width"] as Number).toFloat(),
-                    height = (zone["height"] as Number).toFloat(),
-                )
+                val label = zone["label"] as? String ?: ""
+                // Sub-region rings (issue #36) when the sidecar draws them;
+                // the legacy x/y/width/height rectangle otherwise.
+                val rings = (zone["polygons"] as? List<*>).orEmpty()
+                if (rings.isNotEmpty()) {
+                    MotionZone(
+                        label = label,
+                        polygons = rings.map { ringEntry ->
+                            val ring = ringEntry as Map<*, *>
+                            val pts = (ring["points"] as? List<*>).orEmpty()
+                            ZonePolygon(
+                                id = ring["id"] as? String ?: java.util.UUID.randomUUID().toString(),
+                                points = pts.map { pt ->
+                                    val p = pt as Map<*, *>
+                                    ZonePoint(
+                                        x = (p["x"] as Number).toFloat(),
+                                        y = (p["y"] as Number).toFloat(),
+                                    )
+                                },
+                            )
+                        },
+                    )
+                } else {
+                    MotionZone(
+                        label = label,
+                        x = (zone["x"] as Number).toFloat(),
+                        y = (zone["y"] as Number).toFloat(),
+                        width = (zone["width"] as Number).toFloat(),
+                        height = (zone["height"] as Number).toFloat(),
+                    )
+                }
             },
             episodes = map.int("episodes"),
             detectWithinSec = map.double("detectWithinSec"),
@@ -277,7 +304,25 @@ object MotionFixtures {
             "light" to expectation.light,
             "sensitivity" to expectation.sensitivity,
             "zones" to expectation.zones.map { zone ->
-                mapOf("label" to zone.label, "x" to zone.x, "y" to zone.y, "width" to zone.width, "height" to zone.height)
+                // A single rectangle sub-region keeps the legacy rectangle
+                // shape the committed sidecars carry; anything else (a
+                // multi-area zone or a non-rect ring) writes its rings.
+                val single = zone.polygons.singleOrNull()
+                val isLegacyRect = single != null && single.points.size == 4 &&
+                    single.bbox() == ZoneRect(zone.x, zone.y, zone.width, zone.height)
+                if (isLegacyRect) {
+                    mapOf("label" to zone.label, "x" to zone.x, "y" to zone.y, "width" to zone.width, "height" to zone.height)
+                } else {
+                    mapOf(
+                        "label" to zone.label,
+                        "polygons" to zone.polygons.map { polygon ->
+                            mapOf(
+                                "id" to polygon.id,
+                                "points" to polygon.points.map { mapOf("x" to it.x, "y" to it.y) },
+                            )
+                        },
+                    )
+                }
             },
             "episodes" to expectation.episodes,
             "detectWithinSec" to expectation.detectWithinSec,

@@ -6,6 +6,7 @@ import { Button, Empty, FieldRow, Panel, Switch, TextInput, ToggleField } from '
 import { SettingItem, useInspectorSection } from '../../../ui/SettingItem'
 import type { ZoneEditSession } from './zoneEditSession'
 import { GEOMETRY, PercentField, commitOnEnter, fromPercent, lateField, toPercent } from './zoneInspectorFields'
+import { polygonBBox, zoneColorAt, zonePolygonsOf } from '../../../../../lib/maskingZonePolicy'
 
 export interface ZoneInspectorProps<Z extends AnyEditableZone> {
   /** The mounted editor's controller. */
@@ -129,6 +130,7 @@ export default function ZoneInspector<Z extends AnyEditableZone>(props: ZoneInsp
                     {/* The pick: the row's keyboard and screen-reader target.
                         Its click is the row's (a button's activation bubbles). */}
                     <button type="button" class="nx-mask-zone-pick" aria-pressed={selected()}>
+                      <span class="nx-mask-zone-swatch" style={{ background: zoneColorAt(index()) }} aria-hidden="true" />
                       <span class="nx-mask-zone-name">{name()}</span>
                       <Show when={props.rowBadge} keyed>
                         {(Badge) => <Badge zone={zone} />}
@@ -194,6 +196,13 @@ function ZoneDetails<Z extends AnyEditableZone>(props: {
     const current = zone()
     return current ? current.label || t(messages.zoneName, { n: list.indexOf(current) + 1 }) : ''
   }
+  /** The bounds the fine-tune fields speak for: the selected sub-region's. */
+  const box = () => {
+    const current = zone()
+    if (!current) return null
+    const ring = session.selectedPolygon()
+    return (ring && polygonBBox(ring.points)) || current
+  }
   const [fineTune, setFineTune] = createSignal(false)
   const gridId = createUniqueId()
 
@@ -239,6 +248,56 @@ function ZoneDetails<Z extends AnyEditableZone>(props: {
         onChange={(enabled) => updateZone({ enabled })}
       />
 
+      {/* The main zone's sub-regions (issue #36): pick one to move/drag its
+          vertices, remove one, or draw another into this same zone. */}
+      <Show when={zone()}>
+        {(current) => {
+          const rings = () => zonePolygonsOf(current())
+          const ringSelected = (id: string) => session.selectedPolygonId() === id
+          return (
+            <Panel title={t(messages.areasTitle, { count: rings().length })}>
+              <div class="nx-mask-zone-list">
+                <For each={rings()}>
+                  {(ring, ringIndex) => (
+                    <div
+                      class="nx-mask-area-row"
+                      classList={{ 'nx-mask-zone-row-selected': ringSelected(ring.id) }}
+                      data-polygon-id={ring.id}
+                      onClick={(e) => {
+                        if ((e.target as Element).closest('.nx-mask-area-remove')) return
+                        session.selectPolygon(current().id, ring.id)
+                      }}
+                    >
+                      <button type="button" class="nx-mask-zone-pick" aria-pressed={ringSelected(ring.id)}>
+                        <span class="nx-mask-zone-name">#{ringIndex() + 1}</span>
+                      </button>
+                      <Button
+                        size="sm"
+                        variant="danger-soft"
+                        class="nx-mask-area-remove"
+                        disabled={readOnly()}
+                        ariaLabel={t(messages.removeArea)}
+                        onClick={() => { if (!readOnly()) session.removePolygon(ring.id) }}
+                      >
+                        {t(messages.removeArea)}
+                      </Button>
+                    </div>
+                  )}
+                </For>
+              </div>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={readOnly()}
+                onClick={() => { if (!readOnly()) session.addArea() }}
+              >
+                {t(messages.addArea)}
+              </Button>
+            </Panel>
+          )
+        }}
+      </Show>
+
       {/* What only this kind of zone carries: the masking kind's type and parameter. */}
       <Show when={props.details} keyed>
         {(Details) => <Details zone={zone} updateZone={edit} />}
@@ -264,15 +323,15 @@ function ZoneDetails<Z extends AnyEditableZone>(props: {
             {(field) => (
               <PercentField
                 label={t(messages[field.key])}
-                value={() => toPercent(zone()?.[field.key] ?? 0)}
+                value={() => toPercent(box()?.[field.key] ?? 0)}
                 min={field.min}
                 max={field.max}
                 disabled={readOnly()}
                 onCommit={(percent) => {
                   if (readOnly()) return
-                  const patch: SharedZoneFields = {}
-                  patch[field.key] = fromPercent(percent)
-                  updateZone(patch)
+                  const currentBox = box()
+                  if (!currentBox) return
+                  session.updatePolygonBbox({ ...currentBox, [field.key]: fromPercent(percent) })
                 }}
               />
             )}

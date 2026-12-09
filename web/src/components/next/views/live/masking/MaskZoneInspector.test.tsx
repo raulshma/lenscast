@@ -28,7 +28,11 @@ afterEach(() => {
 })
 
 function zone(id: string, overrides: Partial<MaskingZone> = {}): MaskingZone {
-  return { id, label: '', enabled: true, type: 'BLACKOUT', x: 0.25, y: 0.25, width: 0.25, height: 0.25, pixelateSize: 16, blurRadius: 10, ...overrides }
+  const base: MaskingZone = { id, label: '', enabled: true, type: 'BLACKOUT', x: 0.25, y: 0.25, width: 0.25, height: 0.25, pixelateSize: 16, blurRadius: 10, ...overrides }
+  return {
+    ...base,
+    polygons: base.polygons ?? [{ id: `${base.id}#0`, points: [ { x: base.x, y: base.y }, { x: base.x + base.width, y: base.y }, { x: base.x + base.width, y: base.y + base.height }, { x: base.x, y: base.y + base.height } ] }],
+  }
 }
 
 /** The commit spy's call count: one call is one PUT on the wire. */
@@ -130,7 +134,7 @@ describe('MaskZoneInspector — the list', () => {
     const { session } = mountInspector([zone('a'), zone('b')])
     const count = (n: number) => en['privacy.zones'].replace('{count}', String(n))
     // With a zone selected there are two panels: the list, and that zone.
-    expect(titles()).toEqual([count(2), zoneName(1)])
+    expect(titles()).toEqual([count(2), zoneName(1), en['privacy.editor.areas'].replace('{count}', '1')])
     session.select(null)
     expect(titles()).toEqual([count(2)])
     session.removeZone('b')
@@ -197,7 +201,7 @@ describe('MaskZoneInspector — the selected zone', () => {
   it('a labelled zone is named by its label, in the list and as the details title', () => {
     const { session } = mountInspector([zone('a', { label: 'Front door' })])
     expect(session.selectedId()).toBe('a')
-    expect(titles()).toEqual([en['privacy.zones'].replace('{count}', '1'), 'Front door'])
+    expect(titles()).toEqual([en['privacy.zones'].replace('{count}', '1'), 'Front door', en['privacy.editor.areas'].replace('{count}', '1')])
     // Once in the list, once as the selected zone's title.
     expect(screen.getAllByText('Front door').length).toBe(2)
   })

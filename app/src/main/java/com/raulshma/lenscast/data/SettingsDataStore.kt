@@ -24,6 +24,9 @@ import com.raulshma.lenscast.camera.model.TorchStrengthPolicy
 import com.raulshma.lenscast.camera.model.MaskingType
 import com.raulshma.lenscast.camera.model.MaskingZone
 import com.raulshma.lenscast.camera.model.MotionZone
+import com.raulshma.lenscast.camera.model.ZonePoint
+import com.raulshma.lenscast.camera.model.ZonePolygon
+import com.raulshma.lenscast.camera.model.ZonePolygonPolicy
 import com.raulshma.lenscast.camera.model.OverlayPosition
 import com.raulshma.lenscast.camera.model.OverlaySettings
 import com.raulshma.lenscast.camera.model.PhotoAspectRatio
@@ -1220,6 +1223,33 @@ private fun encodeOverlaySettings(prefs: MutablePreferences, settings: OverlaySe
  * for an absent id) — never make these fields non-nullable, or old payloads
  * with partial zones stop decoding.
  */
+/**
+ * The persisted sub-region ring (issue #36), shared by both zone codecs.
+ * Nullable fields fold to fallbacks exactly like the zone fields around
+ * them; a ring that does not survive [ZonePolygonPolicy] simply drops.
+ */
+@JsonClass(generateAdapter = true)
+internal data class ZonePointJson(
+    val x: Double? = null,
+    val y: Double? = null,
+)
+
+@JsonClass(generateAdapter = true)
+internal data class ZonePolygonJson(
+    val id: String? = null,
+    val points: List<ZonePointJson>? = null,
+)
+
+internal fun ZonePolygon.toJson() = ZonePolygonJson(
+    id = id,
+    points = points.map { ZonePointJson(x = it.x.toDouble(), y = it.y.toDouble()) },
+)
+
+internal fun ZonePolygonJson.toPolygon(): ZonePolygon = ZonePolygon(
+    id = id ?: java.util.UUID.randomUUID().toString(),
+    points = points.orEmpty().map { ZonePoint((it.x ?: 0.0).toFloat(), (it.y ?: 0.0).toFloat()) },
+)
+
 @JsonClass(generateAdapter = true)
 internal data class MaskingZoneJson(
     val id: String? = null,
@@ -1232,6 +1262,8 @@ internal data class MaskingZoneJson(
     val height: Double? = null,
     val pixelateSize: Int? = null,
     val blurRadius: Double? = null,
+    /** Sub-region rings (issue #36); absent on legacy payloads, which decode from the rectangle fields. */
+    val polygons: List<ZonePolygonJson>? = null,
 )
 
 private val maskingZonesType = Types.newParameterizedType(
@@ -1256,18 +1288,38 @@ internal fun parseMaskingZones(jsonString: String?): List<MaskingZone> {
         val defaults = MaskingZone.DEFAULT
         val dtos = maskingZonesAdapter.fromJson(jsonString) ?: return emptyList()
         dtos.map { dto ->
-            MaskingZone(
-                id = dto.id ?: java.util.UUID.randomUUID().toString(),
-                label = dto.label ?: defaults.label,
-                enabled = dto.enabled ?: defaults.enabled,
-                type = dto.type?.let { parseEnum(it, MaskingType.BLACKOUT) } ?: MaskingType.BLACKOUT,
-                x = (dto.x ?: defaults.x.toDouble()).toFloat(),
-                y = (dto.y ?: defaults.y.toDouble()).toFloat(),
-                width = (dto.width ?: defaults.width.toDouble()).toFloat(),
-                height = (dto.height ?: defaults.height.toDouble()).toFloat(),
-                pixelateSize = dto.pixelateSize ?: defaults.pixelateSize,
-                blurRadius = (dto.blurRadius ?: defaults.blurRadius.toDouble()).toFloat(),
-            )
+            val id = dto.id ?: java.util.UUID.randomUUID().toString()
+            val type = dto.type?.let { parseEnum(it, MaskingType.BLACKOUT) } ?: MaskingType.BLACKOUT
+            val pixelateSize = dto.pixelateSize ?: defaults.pixelateSize
+            val blurRadius = (dto.blurRadius ?: defaults.blurRadius.toDouble()).toFloat()
+            // Sub-region rings win when present (explicitly empty included:
+            // an inert zone stays inert); a legacy payload (rectangle
+            // fields only, rings absent) decodes as its one rectangle polygon.
+            val rings = dto.polygons
+            if (rings != null) {
+                MaskingZone(
+                    id = id,
+                    label = dto.label ?: defaults.label,
+                    enabled = dto.enabled ?: defaults.enabled,
+                    type = type,
+                    polygons = ZonePolygonPolicy.normalizedPolygons(rings.map { it.toPolygon() }),
+                    pixelateSize = pixelateSize,
+                    blurRadius = blurRadius,
+                )
+            } else {
+                MaskingZone(
+                    id = id,
+                    label = dto.label ?: defaults.label,
+                    enabled = dto.enabled ?: defaults.enabled,
+                    type = type,
+                    x = (dto.x ?: defaults.x.toDouble()).toFloat(),
+                    y = (dto.y ?: defaults.y.toDouble()).toFloat(),
+                    width = (dto.width ?: defaults.width.toDouble()).toFloat(),
+                    height = (dto.height ?: defaults.height.toDouble()).toFloat(),
+                    pixelateSize = pixelateSize,
+                    blurRadius = blurRadius,
+                )
+            }
         }
     } catch (e: Exception) {
         Log.e("SettingsDataStore", "Failed to parse masking zones", e)
@@ -1289,6 +1341,9 @@ internal fun serializeMaskingZones(zones: List<MaskingZone>): String {
                 height = zone.height.toDouble(),
                 pixelateSize = zone.pixelateSize,
                 blurRadius = zone.blurRadius.toDouble(),
+                // The rectangle fields stay as the first sub-region's bounds
+                // mirror, so a downgraded build still paints the main area.
+                polygons = zone.polygons.map { it.toJson() },
             )
         }
         maskingZonesAdapter.toJson(dtos)
@@ -1313,6 +1368,8 @@ internal data class MotionZoneJson(
     val y: Double? = null,
     val width: Double? = null,
     val height: Double? = null,
+    /** Sub-region rings (issue #36); absent on legacy payloads, which decode from the rectangle fields. */
+    val polygons: List<ZonePolygonJson>? = null,
 )
 
 private val motionZonesType = Types.newParameterizedType(
@@ -1330,16 +1387,27 @@ internal fun parseMotionZones(jsonString: String?): List<MotionZone> {
         val defaults = MotionZone.DEFAULT
         val dtos = motionZonesAdapter.fromJson(jsonString) ?: return emptyList()
         dtos.map { dto ->
+            val id = dto.id ?: java.util.UUID.randomUUID().toString()
+            val label = dto.label ?: defaults.label
+            val enabled = dto.enabled ?: defaults.enabled
+            // Sub-region rings win when present (explicitly empty included:
+            // an inert zone stays inert); a legacy payload (rectangle
+            // fields only, rings absent) decodes as its one rectangle polygon.
+            val rings = dto.polygons
             MotionZone.normalized(
-                MotionZone(
-                    id = dto.id ?: java.util.UUID.randomUUID().toString(),
-                    label = dto.label ?: defaults.label,
-                    enabled = dto.enabled ?: defaults.enabled,
-                    x = (dto.x ?: defaults.x.toDouble()).toFloat(),
-                    y = (dto.y ?: defaults.y.toDouble()).toFloat(),
-                    width = (dto.width ?: defaults.width.toDouble()).toFloat(),
-                    height = (dto.height ?: defaults.height.toDouble()).toFloat(),
-                ),
+                if (rings != null) {
+                    MotionZone(id, label, enabled, rings.map { it.toPolygon() })
+                } else {
+                    MotionZone(
+                        id = id,
+                        label = label,
+                        enabled = enabled,
+                        x = (dto.x ?: defaults.x.toDouble()).toFloat(),
+                        y = (dto.y ?: defaults.y.toDouble()).toFloat(),
+                        width = (dto.width ?: defaults.width.toDouble()).toFloat(),
+                        height = (dto.height ?: defaults.height.toDouble()).toFloat(),
+                    )
+                },
             )
         }
     } catch (e: Exception) {
@@ -1360,6 +1428,9 @@ internal fun serializeMotionZones(zones: List<MotionZone>): String {
                 y = normalized.y.toDouble(),
                 width = normalized.width.toDouble(),
                 height = normalized.height.toDouble(),
+                // The rectangle fields stay as the first sub-region's bounds
+                // mirror, so a downgraded build still watches the main area.
+                polygons = normalized.polygons.map { it.toJson() },
             )
         }
         motionZonesAdapter.toJson(dtos)

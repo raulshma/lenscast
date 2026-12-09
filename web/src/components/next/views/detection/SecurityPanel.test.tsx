@@ -55,7 +55,10 @@ function settings(motionZones: MotionZone[] = [], streaming: Partial<AllSettings
 
 /** A detection zone as the device stores one; unnamed unless a label is given. */
 function zone(id: string, label = ''): MotionZone {
-  return { id, label, enabled: true, x: 0.1, y: 0.1, width: 0.25, height: 0.25 }
+  return {
+    id, label, enabled: true, x: 0.1, y: 0.1, width: 0.25, height: 0.25,
+    polygons: [{ id: `${id}#0`, points: [ { x: 0.1, y: 0.1 }, { x: 0.35, y: 0.1 }, { x: 0.35, y: 0.35 }, { x: 0.1, y: 0.35 } ] }],
+  }
 }
 
 function mount(
@@ -275,7 +278,7 @@ describe('SecurityPanel — "Edit zones"', () => {
     const added = patch!.motionZones![before]
     expect(added.label).toBe(`Zone ${before + 1}`)
     expect(added.enabled).toBe(true)
-    expect(Object.keys(added).sort()).toEqual(['enabled', 'height', 'id', 'label', 'width', 'x', 'y'])
+    expect(Object.keys(added).sort()).toEqual(['enabled', 'height', 'id', 'label', 'polygons', 'width', 'x', 'y'])
     expect(zoneEditActive()).toBe(false)
     expect(hashRouter().route().name).toBe('detection')
   })

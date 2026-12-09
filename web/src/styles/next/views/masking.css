@@ -79,9 +79,84 @@
 [data-ui='next'] .nx-mask-zone {
   position: absolute;
   box-sizing: border-box;
-  border: 1px solid var(--color-ink);
+  border: 1px solid var(--zone-color, var(--color-ink));
+  background: color-mix(in oklab, var(--zone-color, var(--color-ink)) 10%, transparent);
   cursor: move;
   touch-action: none;
+}
+
+/* The polygon draw in progress: clicked points joined, stretched to the
+   picture (viewBox 0 0 100 100 with preserveAspectRatio none), pointerless. */
+[data-ui='next'] .nx-mask-draft {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+}
+
+[data-ui='next'] .nx-mask-draft polyline {
+  fill: none;
+  stroke: var(--color-accent);
+  stroke-width: 0.35;
+  stroke-dasharray: 1.6 1.1;
+}
+
+[data-ui='next'] .nx-mask-draft circle {
+  fill: var(--color-accent);
+  stroke: var(--color-paper);
+  stroke-width: 0.5;
+}
+
+/* One vertex of the selected ring: the resize handle's size, the zone's colour. */
+[data-ui='next'] .nx-mask-vertex {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  box-sizing: border-box;
+  border: 1px solid var(--color-paper);
+  border-radius: 50%;
+  background: var(--zone-color, var(--color-accent));
+  transform: translate(-50%, -50%);
+  touch-action: none;
+  cursor: grab;
+}
+
+/* The colour swatch that ties an inspector row to its zone's paint. */
+[data-ui='next'] .nx-mask-zone-swatch {
+  display: inline-block;
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border-radius: 3px;
+  vertical-align: baseline;
+}
+
+[data-ui='next'] .nx-mask-area-remove {
+  flex: none;
+}
+
+[data-ui='next'] .nx-mask-area-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-xs);
+  min-height: calc(var(--control-h-tall) + var(--space-2xs));
+  padding-right: var(--space-sm);
+  padding-left: var(--space-md);
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+}
+
+[data-ui='next'] .nx-mask-area-row:hover {
+  background: var(--color-paper-3);
+}
+
+[data-ui='next'] .nx-mask-area-row.nx-mask-zone-row-selected,
+[data-ui='next'] .nx-mask-area-row.nx-mask-zone-row-selected:hover {
+  background: var(--color-accent-soft);
+  border-color: color-mix(in oklab, var(--color-accent) 40%, transparent);
 }
 
 [data-ui='next'] .nx-mask-zone::after {

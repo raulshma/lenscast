@@ -171,7 +171,7 @@ object OpenApiSpec {
         "srtUrl" to "Write-only: responses are blank",
         "mqttPassword" to "Write-only: responses are blank",
         "keepAwakeEnabled" to "Keep the CPU awake for the process's whole life (the security-phone posture); released on quit",
-        "motionZones" to "Detection areas as normalized rects of the upright picture the stream shows (0..1, top-left origin); empty = the whole frame detects",
+        "motionZones" to "Detection areas as main zones of disconnected sub-region polygons in normalized picture space (0..1, top-left origin); empty = the whole frame detects",
         "motionPreRollSeconds" to "Seconds buffered in memory before a motion/sound event triggers (0 = off, uses the stream encoder)",
         "fsiCameraResumeEnabled" to "Opt-in, default off: after a process death or reboot lands the app back in the server-only state, post a full-screen-intent prompt (content-tap heads-up when the FSI permission is revoked) that restarts the journal-recorded outputs while visible — the only unattended camera restore; lights the screen by design",
         "photoResolution" to "`MAX` (full standard sensor resolution) | `MATCH_STREAM` (bounded to the video resolution tier)",
@@ -1148,13 +1148,24 @@ object OpenApiSpec {
         ),
         "MaskingZoneDto" to schema(
             describedProperties(OpenApiDtoSchemaMapper.maskingZoneProperties(), emptyMap()),
-            description = "One privacy-masking rectangle (StreamingSettingsDto.maskingZones items) — " +
+            description = "One privacy-masking main zone (StreamingSettingsDto.maskingZones items): one treatment over disconnected sub-region polygons — " +
                 "generated from the zone DTO's defaults tree.",
         ),
         "MotionZoneDto" to schema(
             describedProperties(OpenApiDtoSchemaMapper.motionZoneProperties(), emptyMap()),
-            description = "One motion-analysis rectangle (StreamingSettingsDto.motionZones items) — " +
+            description = "One motion-analysis main zone (StreamingSettingsDto.motionZones items): a label " +
+                "and an enabled flag over one or more disconnected sub-region polygons — " +
                 "generated from the zone DTO's defaults tree.",
+        ),
+        "ZonePolygonDto" to schema(
+            describedProperties(OpenApiDtoSchemaMapper.zonePolygonProperties(), emptyMap()),
+            description = "One disconnected sub-region ring of a main zone, as an ordered polygon of " +
+                "normalized picture points — generated from the DTO's defaults tree.",
+        ),
+        "ZonePointDto" to schema(
+            describedProperties(OpenApiDtoSchemaMapper.zonePointProperties(), emptyMap()),
+            description = "One vertex of a sub-region ring, normalized 0..1 from the picture's top-left " +
+                "corner — generated from the DTO's defaults tree.",
         ),
         "StreamingSettingsDto" to schema(
             describedProperties(

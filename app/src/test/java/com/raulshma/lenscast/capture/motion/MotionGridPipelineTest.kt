@@ -1,5 +1,7 @@
 package com.raulshma.lenscast.capture.motion
 
+import com.raulshma.lenscast.camera.model.MotionZone
+import com.raulshma.lenscast.camera.model.ZonePolygon
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -125,10 +127,12 @@ class MotionGridPipelineTest {
     fun `an episode names every zone holding a quarter of the minimum area, in the operator's order`() {
         seed()
         pipeline.setZones(listOf(zoneOf("Doorway", w = 0.5f), zoneOf("Window", x = 0.5f, w = 0.5f)))
-        // Two cells in Doorway, four in Window: six is a hit and both zones reach the floor of two.
+        // Two cells in Doorway, six in Window: Window alone reaches the
+        // minimum of six (the hit is judged per main zone since #36), and
+        // both zones reach the naming floor of two.
         val spread = gridOf(20, 10, 100f) {
             paint(0, 0, 2, 1, 160f)
-            paint(14, 0, 4, 1, 160f)
+            paint(14, 0, 6, 1, 160f)
         }
         tick(spread)
         val start = tick(spread)
@@ -141,19 +145,22 @@ class MotionGridPipelineTest {
     fun `a zone under the naming floor is left out`() {
         seed()
         pipeline.setZones(listOf(zoneOf("Doorway", w = 0.5f), zoneOf("Window", x = 0.5f, w = 0.5f)))
-        // One cell in Doorway, five in Window: still six, but only Window has two.
+        // One cell in Doorway, six in Window: Window hits on its own, and
+        // only Window has the naming floor of two.
         val spread = gridOf(20, 10, 100f) {
             paint(0, 0, 1, 1, 160f)
-            paint(15, 0, 5, 1, 160f)
+            paint(14, 0, 6, 1, 160f)
         }
         tick(spread)
         assertEquals(listOf("Window"), tick(spread).zones)
     }
 
     @Test
-    fun `an episode spread thin over the zones names the one holding the most`() {
-        // Five zones of four columns each. Sensitivity 0 needs 60 cells and names a zone from 15;
-        // 12 / 12 / 14 / 12 / 10 leaves every zone under that floor, so the largest is named.
+    fun `motion spread thin across main zones sums to no hit`() {
+        // Five zones of four columns each. Sensitivity 0 needs 60 cells in
+        // ONE main zone; 12 / 12 / 62 / 12 / 12 hits through C alone, while
+        // the same total spread without a zone reaching 60 never opens
+        // (issue #36: main zones are judged independently).
         seed()
         pipeline.setSensitivity(0f)
         assertEquals(60, pipeline.minAreaCells())
@@ -170,10 +177,38 @@ class MotionGridPipelineTest {
             paint(18, 2, 2, 1, 160f)
         }
         tick(spread)
+        val thin = tick(spread)
+        assertFalse(thin.hit)
+        assertFalse(thin.started)
+        assertEquals(14, thin.changedCells)
+    }
+
+    @Test
+    fun `a main zone's disconnected sub-regions sum as one unit`() {
+        // "Yard" watches two patches (left quarter and right quarter) as
+        // ONE zone: three changed cells in each reach the minimum of six
+        // together, though neither patch alone would.
+        seed()
+        pipeline.setZones(
+            listOf(
+                MotionZone(
+                    label = "Yard",
+                    polygons = listOf(
+                        ZonePolygon.rect(x = 0f, y = 0f, width = 0.25f, height = 1f),
+                        ZonePolygon.rect(x = 0.75f, y = 0f, width = 0.25f, height = 1f),
+                    ),
+                ),
+            ),
+        )
+        val spread = gridOf(20, 10, 100f) {
+            paint(0, 0, 3, 1, 160f)
+            paint(17, 0, 3, 1, 160f)
+        }
+        tick(spread)
         val start = tick(spread)
         assertTrue(start.started)
-        assertEquals(60, start.changedCells)
-        assertEquals(listOf("C"), start.zones)
+        assertEquals(6, start.changedCells)
+        assertEquals(listOf("Yard"), start.zones)
     }
 
     @Test

@@ -7,6 +7,7 @@ import ToggleRow from './ToggleRow'
 import { downloadDetectionModel, sendTestAlert, setSiren, setTorch } from '../api/client'
 import { automationDayLabelKey } from '../lib/automation'
 import { t } from '../lib/i18n'
+import { rectPolygonOf, zoneBBoxOf } from '../lib/maskingZonePolicy'
 import { newId } from '../lib/ids'
 
 interface Props {
@@ -178,14 +179,19 @@ export default function SecurityCard(props: Props) {
 
   function addZone() {
     const current = zones()
-    const next: MotionZone = {
-      id: newId(),
-      label: t('security.zone', { n: current.length + 1 }),
-      enabled: true,
+    const rect = {
       x: 0.1 + 0.05 * (current.length % 4),
       y: 0.1 + 0.05 * (current.length % 3),
       width: 0.25,
       height: 0.25,
+    }
+    const id = newId()
+    const next: MotionZone = {
+      id,
+      label: t('security.zone', { n: current.length + 1 }),
+      enabled: true,
+      ...rect,
+      polygons: [{ ...rectPolygonOf({ id, ...rect }), id: `${id}#0` }],
     }
     props.updateStreamingAndSave({ motionZones: [...current, next] })
   }
@@ -367,7 +373,7 @@ export default function SecurityCard(props: Props) {
             {(zone) => (
               <div class="client-row">
                 <span class="client-id" title={zone.label}>
-                  {zone.enabled ? '' : '· '}({zone.x.toFixed(2)}, {zone.y.toFixed(2)}) {zone.width.toFixed(2)}×{zone.height.toFixed(2)}
+                  {zone.enabled ? '' : '· '}({zoneBBoxOf(zone).x.toFixed(2)}, {zoneBBoxOf(zone).y.toFixed(2)}) {zoneBBoxOf(zone).width.toFixed(2)}×{zoneBBoxOf(zone).height.toFixed(2)}
                 </span>
                 <div class="motion-zone-actions">
                   <label class="toggle-switch" title={t('security.enableZone')}>

@@ -3,6 +3,7 @@ import SettingsCard from './SettingsCard'
 import type { MaskingType, MaskingZone, StreamingSettings } from '../types'
 import { MASKING_TYPE_LABELS } from '../types'
 import { t } from '../lib/i18n'
+import { polygonBBox, rectPolygonOf, withZoneBbox, zonePolygonsOf } from '../lib/maskingZonePolicy'
 import { newId } from '../lib/ids'
 
 /** Wire value → i18n key for the masking-type options. */
@@ -18,17 +19,17 @@ interface Props {
 }
 
 function createDefaultZone(): MaskingZone {
+  const id = newId()
+  const rect = { x: 0.1, y: 0.1, width: 0.3, height: 0.3 }
   return {
-    id: newId(),
+    id,
     label: '',
     enabled: true,
     type: 'BLACKOUT',
-    x: 0.1,
-    y: 0.1,
-    width: 0.3,
-    height: 0.3,
+    ...rect,
     pixelateSize: 16,
     blurRadius: 10,
+    polygons: [{ ...rectPolygonOf({ id, ...rect }), id: `${id}#0` }],
   }
 }
 
@@ -49,7 +50,23 @@ export default function PrivacyMaskingCard(props: Props) {
 
   function updateZone(id: string, patch: Partial<MaskingZone>) {
     props.onUpdate({
-      maskingZones: zones().map((z) => (z.id === id ? { ...z, ...patch } : z)),
+      maskingZones: zones().map((z) => {
+        if (z.id !== id) return z
+        // Geometry patches (the percent sliders) re-fit the first
+        // sub-region's bounds — writing the legacy rectangle fields alone
+        // would be overridden by the rings the server prefers.
+        const { x, y, width, height, ...rest } = patch
+        const merged = { ...z, ...rest }
+        if (x === undefined && y === undefined && width === undefined && height === undefined) return merged
+        const first = zonePolygonsOf(z)[0]
+        const base = (first && polygonBBox(first.points)) || z
+        return withZoneBbox(merged, {
+          x: x ?? base.x,
+          y: y ?? base.y,
+          width: width ?? base.width,
+          height: height ?? base.height,
+        })
+      }),
     })
   }
 

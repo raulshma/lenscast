@@ -284,10 +284,14 @@ class SettingPrefTest {
             ),
         )
         val zone = overlaySettingsPref.roundTrip(wild).maskingZones.single()
+        // The wild rectangle's points all clamp onto the frame's top edge,
+        // leaving a zero-area ring — dropped, so the zone is inert and its
+        // legacy rectangle reads the default (issue #36 polygon policy).
+        assertEquals(emptyList<com.raulshma.lenscast.camera.model.ZonePolygon>(), zone.polygons)
         assertEquals(0f, zone.x)
-        assertEquals(1f, zone.y)
-        assertEquals(1f, zone.width)
-        assertEquals(0.01f, zone.height)
+        assertEquals(0f, zone.y)
+        assertEquals(0.2f, zone.width)
+        assertEquals(0.2f, zone.height)
         assertEquals(64, zone.pixelateSize)
         assertEquals(1f, zone.blurRadius)
     }

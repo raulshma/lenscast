@@ -4,6 +4,8 @@ import com.raulshma.lenscast.camera.model.MaskingType
 import com.raulshma.lenscast.camera.model.MaskingZone
 import com.raulshma.lenscast.camera.model.OverlayPosition
 import com.raulshma.lenscast.camera.model.OverlaySettings
+import com.raulshma.lenscast.camera.model.ZonePoint
+import com.raulshma.lenscast.camera.model.ZonePolygon
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -147,6 +149,78 @@ class EncodedOverlayCompositorTest {
 
         assertEquals(frame[16 * 64 + 16].toInt() and 0xFF, frame[31 * 64 + 31].toInt() and 0xFF)
         assertEquals(18, frame[8 * 64 + 8].toInt() and 0xFF)
+    }
+
+    @Test
+    fun `a polygon blackout paints only inside the ring, across disconnected sub-regions`() {
+        val compositor = EncodedOverlayCompositor(FakeRasterizer())
+        compositor.setOverlaySettings(
+            OverlaySettings(
+                enabled = false,
+                maskingEnabled = true,
+                maskingZones = listOf(
+                    MaskingZone(
+                        polygons = listOf(
+                            // Top-left triangle: covers (row, col) underside the diagonal.
+                            ZonePolygon(
+                                "tri",
+                                listOf(ZonePoint(0f, 0f), ZonePoint(0.5f, 0f), ZonePoint(0f, 0.5f)),
+                            ),
+                            ZonePolygon.rect(id = "corner", x = 0.75f, y = 0.75f, width = 0.25f, height = 0.25f),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val frame = nv21Frame(64, 64).also {
+            it.fill(100.toByte())
+            for (i in it.size / 2 until it.size) it[i] = 128.toByte()
+        }
+
+        compositor.applyTo(frame, 64, 64, nowMs = 0)
+
+        fun luma(x: Int, y: Int) = frame[y * 64 + x].toInt() and 0xFF
+        assertEquals(0, luma(4, 4)) // inside the triangle
+        assertEquals(100, luma(28, 28)) // below-right of the hypotenuse: untouched
+        assertEquals(0, luma(60, 60)) // inside the second sub-region
+        assertEquals(100, luma(60, 4)) // top-right corner: no sub-region there
+    }
+
+    @Test
+    fun `a polygon pixelate leaves the bbox corners outside the ring untouched`() {
+        val compositor = EncodedOverlayCompositor(FakeRasterizer())
+        compositor.setOverlaySettings(
+            OverlaySettings(
+                enabled = false,
+                maskingEnabled = true,
+                maskingZones = listOf(
+                    MaskingZone(
+                        type = MaskingType.PIXELATE,
+                        pixelateSize = 16,
+                        polygons = listOf(
+                            ZonePolygon(
+                                "tri",
+                                listOf(ZonePoint(0.25f, 0.25f), ZonePoint(0.75f, 0.25f), ZonePoint(0.25f, 0.75f)),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val frame = ByteArray(64 * 64 * 3 / 2) { index -> (index % 251).toByte() }
+        val before = frame.copyOf()
+
+        compositor.applyTo(frame, 64, 64, nowMs = 0)
+
+        // Inside the triangle the blocky resample landed (value changed)…
+        val insideAfter = frame[20 * 64 + 20].toInt() and 0xFF
+        val insideBefore = before[20 * 64 + 20].toInt() and 0xFF
+        assertNotEquals(insideBefore, insideAfter)
+        // …while the bbox's bottom-right corner, outside the ring, is raw.
+        assertEquals(
+            before[44 * 64 + 44].toInt() and 0xFF,
+            frame[44 * 64 + 44].toInt() and 0xFF,
+        )
     }
 
     @Test

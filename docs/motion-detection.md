@@ -70,10 +70,14 @@ and nothing is reported from that sample.
 
 ### From changed cells to an event
 
-A sample is a **hit** when the changed cells inside the enabled zones reach
-the sensitivity's **minimum area**; with no zone drawn, the whole grid
-counts. Hits become episodes: 2 hits in 3 samples open one, and 3 quiet
-samples in a row close it. **An episode is reported once, as it opens**,
+A sample is a **hit** when the changed cells inside **one enabled main
+zone** reach the sensitivity's **minimum area**; with no zone drawn, the
+whole grid counts. A main zone may be several disconnected sub-regions
+(issue #36) — its sub-regions sum as one unit, but main zones are judged
+independently and never sum across each other, so motion spread thin over
+two zones is not a hit even when the total would clear the minimum. Hits
+become episodes: 2 hits in 3 samples open one, and 3 quiet samples in a row
+close it. **An episode is reported once, as it opens**,
 carrying:
 
 - `value` — the episode's **peak**: how far the most-changed cell stood from
@@ -101,7 +105,7 @@ blind.
 |---|---|
 | Motion detection | Arms the detector. Switching it on re-seeds the backgrounds, so the first sample after is a baseline and cannot fire. Changing the sensitivity or the zones while it is on disturbs nothing. |
 | Sensitivity | The minimum area a hit needs — see the ladder below. Higher means smaller changes count. |
-| Detection zones | Only changed cells inside the enabled zones count toward the minimum area, and only they are named. |
+| Detection zones | Only changed cells inside an enabled main zone count toward that zone's minimum area, and only zones holding a share of it are named. A main zone is one or more disconnected sub-region polygons (rectangles included) sharing a label and colour in the editor. |
 | Event cooldown | The **quiet time** that ends a motion session: the session closes when this long has passed without motion, and the motion after it is a new event. It is also the least gap between two events. |
 | Pre-roll | How many seconds (`0..15`, default `0`) before a trigger are kept in memory via the shared stream encoder (`EncodedPreRollBuffer`) and prepended when a motion or sound clip starts; `0` uses CameraX `VideoCapture`. |
 | Post-roll | How long a motion clip runs on after the last motion — within a session, the clip follows every episode and ends this long after the final one (5 s at the shortest; a clip that would pass 3 minutes is cut into segments). |
@@ -414,7 +418,7 @@ key is optional except the first three:
 |---|---|
 | `name`, `scene`, `light` | The fixture's name (its file name without `.lcmf`), and what a reader should know about the scene. |
 | `sensitivity` | The slider position — 0 to 1 — the rest is judged at. Default 0.5. |
-| `zones` | The zones drawn, in picture space: `x`, `y`, `width`, `height` normalized from the top-left corner, and a `label` each. None by default; `outside-zones` is the committed sidecar that draws one. |
+| `zones` | The zones drawn, in picture space: a `label` each, and either the legacy rectangle (`x`, `y`, `width`, `height` normalized from the top-left corner) or `polygons` — sub-region rings of `{x, y}` points sharing the label (issue #36). None by default; `outside-zones` is the committed sidecar that draws one. |
 | `episodes` | Exactly this many episodes open. |
 | `detectWithinSec` | An episode opens by this many seconds. |
 | `maxEpisodeSec` | No episode lasts longer than this. |

@@ -67,7 +67,10 @@ class MotionFixtureReplayTest {
             note = "recorded on a porch",
         )
         val parsed = MotionFixtures.parse(MotionFixtures.toJson(original))
-        assertEquals(original.copy(zones = original.zones.map { it.copy(id = "") }), parsed.copy(zones = parsed.zones.map { it.copy(id = "") }))
+        fun withoutIds(zones: List<MotionZone>) = zones.map { zone ->
+            zone.copy(id = "", polygons = zone.polygons.map { it.copy(id = "") })
+        }
+        assertEquals(original.copy(zones = withoutIds(original.zones)), parsed.copy(zones = withoutIds(parsed.zones)))
     }
 
     @Test

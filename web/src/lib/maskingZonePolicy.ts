@@ -17,7 +17,9 @@
  * rectangle these functions return sits inside the frame: x, y >= 0,
  * x + width and y + height <= 1, and both edges >= ZONE_MIN_SIZE.
  */
-import type { MaskingZone } from '../types'
+import type { MaskingZone, ZonePolygon } from '../types'
+
+export type { ZonePolygon }
 
 // ── Shapes ───────────────────────────────────────────────────────────
 
@@ -307,7 +309,10 @@ export function zoneListsEqual<Z extends EditableZone>(
 
 /** Two zones of any kind with the same id, label and enabled flag, and a rectangle that reads back the same. */
 export function sameEditableZone(a: EditableZone, b: EditableZone): boolean {
-  return a.id === b.id && a.label === b.label && a.enabled === b.enabled && sameRect(a, b)
+  if (a.id !== b.id || a.label !== b.label || a.enabled !== b.enabled || !sameRect(a, b)) return false
+  const pa = zonePolygonsOf(a)
+  const pb = zonePolygonsOf(b)
+  return pa.length === pb.length && pa.every((polygon, i) => samePolygon(polygon, pb[i]))
 }
 
 /**
@@ -332,6 +337,271 @@ export function sameZone(a: MaskingZone, b: MaskingZone): boolean {
 /** Two rectangles whose four fields each differ by less than a rounding step. */
 export function sameRect(a: ZoneRect, b: ZoneRect): boolean {
   return near(a.x, b.x) && near(a.y, b.y) && near(a.width, b.width) && near(a.height, b.height)
+}
+
+// ── Sub-region polygons (issue #36) ────────────────────────────────────
+// A main zone is a label + flag (and, for masking, a treatment) over one
+// or more disconnected sub-region rings. A rectangle is the 4-point ring
+// its corners spell, so every pre-polygon zone/list keeps working: a zone
+// without `polygons` reads as its one rectangle ring. Points are
+// normalized picture fractions, top-left origin — the same space as the
+// rectangle fields, which the editor keeps mirrored from the first ring's
+// bounds so older clients still see a rectangle.
+
+/** The rectangle a zone's legacy fields describe, as a polygon ring. */
+export function rectPolygonOf(zone: { id: string } & ZoneRect): ZonePolygon {
+  return {
+    id: `${zone.id}#0`,
+    points: [
+      { x: zone.x, y: zone.y },
+      { x: zone.x + zone.width, y: zone.y },
+      { x: zone.x + zone.width, y: zone.y + zone.height },
+      { x: zone.x, y: zone.y + zone.height },
+    ],
+  }
+}
+
+/** A zone's sub-region rings: its `polygons` when carried, else its one legacy rectangle. */
+export function zonePolygonsOf(zone: { id: string; polygons?: ZonePolygon[] } & ZoneRect): ZonePolygon[] {
+  return zone.polygons && zone.polygons.length > 0 ? zone.polygons : [rectPolygonOf(zone)]
+}
+
+/** The union bounds of a zone's sub-regions — the rectangle a list row quotes. */
+export function zoneBBoxOf(zone: { id: string; polygons?: ZonePolygon[] } & ZoneRect): ZoneRect {
+  let box: ZoneRect | null = null
+  for (const polygon of zonePolygonsOf(zone)) {
+    const b = polygonBBox(polygon.points)
+    if (!b) continue
+    box = box === null ? b : unionRect(box, b)
+  }
+  return box ?? clampZone(zone)
+}
+
+function unionRect(a: ZoneRect, b: ZoneRect): ZoneRect {
+  const x = Math.min(a.x, b.x)
+  const y = Math.min(a.y, b.y)
+  return {
+    x,
+    y,
+    width: Math.max(a.x + a.width, b.x + b.width) - x,
+    height: Math.max(a.y + a.height, b.y + b.height) - y,
+  }
+}
+
+/** A ring's axis-aligned bounds, or null with no points. */
+export function polygonBBox(points: readonly ZonePoint[]): ZoneRect | null {
+  if (points.length === 0) return null
+  let minX = Infinity
+  let minY = Infinity
+  let maxX = -Infinity
+  let maxY = -Infinity
+  for (const p of points) {
+    if (p.x < minX) minX = p.x
+    if (p.y < minY) minY = p.y
+    if (p.x > maxX) maxX = p.x
+    if (p.y > maxY) maxY = p.y
+  }
+  return { x: minX, y: minY, width: maxX - minX, height: maxY - minY }
+}
+
+/** Shoelace area in normalized units² (0 for fewer than 3 points). */
+export function polygonArea(points: readonly ZonePoint[]): number {
+  if (points.length < 3) return 0
+  let sum = 0
+  for (let i = 0; i < points.length; i++) {
+    const a = points[i]
+    const b = points[(i + 1) % points.length]
+    sum += a.x * b.y - b.x * a.y
+  }
+  return Math.abs(sum) / 2
+}
+
+/** Even-odd ray cast, half-open on y — the detector mask's twin rule. */
+export function pointInPolygon(point: ZonePoint, points: readonly ZonePoint[]): boolean {
+  let inside = false
+  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+    const xi = points[i].x
+    const yi = points[i].y
+    const xj = points[j].x
+    const yj = points[j].y
+    if (yi > point.y !== yj > point.y) {
+      const xCross = xi + ((point.y - yi) * (xj - xi)) / (yj - yi)
+      if (point.x < xCross) inside = !inside
+    }
+  }
+  return inside
+}
+
+/**
+ * A ring brought inside the frame's rules: points clamped to 0..1,
+ * consecutive duplicates (and a closing repeat of the first point)
+ * collapsed. Null below 3 points — that is a tap, not a sub-region.
+ */
+export function normalizeRing(points: readonly ZonePoint[]): ZonePoint[] | null {
+  const out: ZonePoint[] = []
+  for (const point of points) {
+    const clamped = clampPoint(point)
+    if (!clamped) continue
+    const last = out[out.length - 1]
+    if (last && last.x === clamped.x && last.y === clamped.y) continue
+    out.push(clamped)
+    if (out.length >= MAX_RING_POINTS) break
+  }
+  if (out.length > 1 && out[0].x === out[out.length - 1].x && out[0].y === out[out.length - 1].y) out.pop()
+  return out.length >= 3 ? out : null
+}
+
+/** The most vertices a sub-region may carry — the device policy's twin cap. */
+export const MAX_RING_POINTS = 64
+
+/** The smallest sub-region area that still watches/paints something (normalized²). */
+export const MIN_RING_AREA = 1e-7
+
+/** Whether a ring may be saved: ≥3 points, real area, and not self-intersecting. */
+export function isValidRing(points: readonly ZonePoint[]): boolean {
+  const ring = normalizeRing(points)
+  if (!ring) return false
+  if (polygonArea(ring) < MIN_RING_AREA) return false
+  return isSimpleRing(ring)
+}
+
+/** No two non-adjacent edges meet (touching counts) — a bowtie is not a sub-region. */
+export function isSimpleRing(points: readonly ZonePoint[]): boolean {
+  const n = points.length
+  if (n < 3) return false
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      if (j === i + 1) continue
+      if (i === 0 && j === n - 1) continue
+      if (segmentsMeet(points[i], points[(i + 1) % n], points[j], points[(j + 1) % n])) return false
+    }
+  }
+  return true
+}
+
+function segmentsMeet(a: ZonePoint, b: ZonePoint, c: ZonePoint, d: ZonePoint): boolean {
+  const dir = (p: ZonePoint, q: ZonePoint, r: ZonePoint) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)
+  const d1 = dir(c, d, a)
+  const d2 = dir(c, d, b)
+  const d3 = dir(a, b, c)
+  const d4 = dir(a, b, d)
+  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) return true
+  const on = (p: ZonePoint, q: ZonePoint, r: ZonePoint) =>
+    r.x >= Math.min(p.x, q.x) && r.x <= Math.max(p.x, q.x) && r.y >= Math.min(p.y, q.y) && r.y <= Math.max(p.y, q.y)
+  if (d1 === 0 && on(c, d, a)) return true
+  if (d2 === 0 && on(c, d, b)) return true
+  if (d3 === 0 && on(a, b, c)) return true
+  if (d4 === 0 && on(a, b, d)) return true
+  return false
+}
+
+/** The ring moved by (dx, dy), stopped at the frame so its bounds stay inside. */
+export function translateRing(points: readonly ZonePoint[], dx: number, dy: number): ZonePoint[] {
+  // Points outside the frame clamp in first — the overhang a slider stored
+  // is cut, exactly as clampZone cuts a rectangle's (issue #36).
+  const clamped = points.map((p) => ({ x: clamp(finite(p.x, 0), 0, 1), y: clamp(finite(p.y, 0), 0, 1) }))
+  const box = polygonBBox(clamped)
+  if (!box) return clamped
+  const maxDx = Math.max(0, 1 - box.width)
+  const maxDy = Math.max(0, 1 - box.height)
+  const moveX = clamp(finite(dx, 0), -box.x, maxDx - box.x)
+  const moveY = clamp(finite(dy, 0), -box.y, maxDy - box.y)
+  return clamped.map((p) => ({ x: clamp(p.x + moveX, 0, 1), y: clamp(p.y + moveY, 0, 1) }))
+}
+
+/** The ring with one vertex moved to `point` (pinned inside the picture). */
+export function moveRingVertex(points: readonly ZonePoint[], index: number, point: ZonePoint): ZonePoint[] {
+  const pinned = clampPoint(point)
+  if (!pinned || index < 0 || index >= points.length) return points.map((p) => ({ ...p }))
+  return points.map((p, i) => (i === index ? pinned : { ...p }))
+}
+
+/**
+ * The ring scaled so its bounds become `target` (through the frame rule):
+ * the fine-tune fields' move — the shape survives, only its extent is
+ * re-fit. A zero-width source keeps its points' relative place by
+ * centring them in the target.
+ */
+export function scaleRingToBBox(points: readonly ZonePoint[], target: ZoneRect): ZonePoint[] {
+  const box = polygonBBox(points)
+  const into = clampZone(target)
+  if (!box) return points.map((p) => ({ ...p }))
+  const sx = box.width > 0 ? into.width / box.width : 0
+  const sy = box.height > 0 ? into.height / box.height : 0
+  return points.map((p) => ({
+    x: clamp(into.x + (p.x - box.x) * sx, 0, 1),
+    y: clamp(into.y + (p.y - box.y) * sy, 0, 1),
+  }))
+}
+
+/** A ring snapped to the editor's four-decimal grid. */
+export function roundRing(points: readonly ZonePoint[]): ZonePoint[] {
+  return points.map((p) => ({
+    x: clamp(round4(clamp(finite(p.x, 0), 0, 1)), 0, 1),
+    y: clamp(round4(clamp(finite(p.y, 0), 0, 1)), 0, 1),
+  }))
+}
+
+/** Two rings as the same sub-region: same id, points within the read-back tolerance. */
+export function samePolygon(a: ZonePolygon, b: ZonePolygon): boolean {
+  return (
+    a.id === b.id &&
+    a.points.length === b.points.length &&
+    a.points.every((p, i) => near(p.x, b.points[i].x) && near(p.y, b.points[i].y))
+  )
+}
+
+/**
+ * [zone] rewritten over `polygons`, its legacy rectangle fields re-mirrored
+ * from the first ring's bounds (the default rectangle when none survive).
+ */
+export function withPolygons<Z extends EditableZone>(zone: Z, polygons: ZonePolygon[]): Z {
+  const first = polygons[0] ? polygonBBox(polygons[0].points) : null
+  if (!first) {
+    return { ...zone, polygons, x: 0, y: 0, width: ZONE_MIN_SIZE, height: ZONE_MIN_SIZE } as Z
+  }
+  // Editor-produced rings sit on the four-decimal grid (roundRing), so
+  // their mirror is the clamped, rounded bounds — 0.9 + 0.1 reads as
+  // width 0.1, not 0.09999999999999998. A finer-grained ring straight
+  // from the device keeps the zone's stored rectangle fields verbatim:
+  // an untouched zone must read back exactly as the device has it.
+  const onGrid = polygons[0].points.every((pt) => round4(pt.x) === pt.x && round4(pt.y) === pt.y)
+  if (!onGrid) return { ...zone, polygons } as Z
+  const computed = clampZone(first)
+  const mirror = (field: 'x' | 'y' | 'width' | 'height'): number =>
+    Math.abs(zone[field] - computed[field]) <= 1e-9 ? zone[field] : round4(computed[field])
+  return { ...zone, polygons, x: mirror('x'), y: mirror('y'), width: mirror('width'), height: mirror('height') } as Z
+}
+
+/** [zone] with its first sub-region scaled to `bbox` — the classic panels' slider move. */
+export function withZoneBbox<Z extends EditableZone>(zone: Z, bbox: ZoneRect): Z {
+  const rings = zonePolygonsOf(zone)
+  if (rings.length === 0) return zone
+  const scaled = roundRing(scaleRingToBBox(rings[0].points, bbox))
+  return withPolygons(zone, [{ ...rings[0], points: scaled }, ...rings.slice(1)])
+}
+
+// ── Zone colours ───────────────────────────────────────────────────────
+// Editor-only paint, derived from a main zone's place in the list (issue
+// #36): same colour, same main zone — by construction, never stored, so
+// it can never disagree with the grouping it marks.
+
+/** The editor palette, in assignment order; wraps after the last entry. */
+export const ZONE_COLORS: readonly string[] = [
+  '#e11d48',
+  '#2563eb',
+  '#16a34a',
+  '#d97706',
+  '#9333ea',
+  '#0891b2',
+  '#db2777',
+  '#65a30d',
+]
+
+/** The colour a main zone at `index` in the list wears in the editor. */
+export function zoneColorAt(index: number): string {
+  const i = ((index % ZONE_COLORS.length) + ZONE_COLORS.length) % ZONE_COLORS.length
+  return ZONE_COLORS[i]
 }
 
 // ── Commit queue ─────────────────────────────────────────────────────

@@ -1,12 +1,15 @@
-import { For, Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
+import { For, Index, Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
 import type { NextState } from '../../../NextState'
 import type { PreviewMedia } from '../../../../StreamPreview'
 import { zoneEditActive, zoneEditSession } from '../../../../../lib/maskEditStore'
 import type { AnyZoneEditSession } from '../../../../../lib/maskEditStore'
 import {
-  RESIZE_HANDLES,
   clampPoint,
+  pointInPolygon,
+  polygonBBox,
   sameRect,
+  zoneColorAt,
+  zonePolygonsOf,
   type EditableZone,
   type PixelSize,
   type ResizeHandle,
@@ -69,9 +72,6 @@ export default function MaskEditLayer(props: MaskEditLayerProps) {
 // Measured by pictureMeasure.ts, which the motion overlay shares: the
 // MJPEG rung's <img> is the one measuring surface, and no other rung is.
 
-const isHandle = (value: string | undefined): value is ResizeHandle =>
-  value !== undefined && (RESIZE_HANDLES as readonly string[]).includes(value)
-
 /** A fraction of the picture, as a CSS length. */
 const pct = (fraction: number): string => `${fraction * 100}%`
 
@@ -81,8 +81,51 @@ const wholePct = (fraction: number): number => Math.round(fraction * 100)
 /** The readout chip (24px), its gap from the rectangle (8px) and a margin: less room than this below flips it above. */
 const READOUT_ROOM = 40
 
+/** Draft vertex radius in the preview's 0..100 viewBox. */
+const SVG_RADIUS = 1.1
+
 function rectStyle(rect: ZoneRect): Record<string, string> {
   return { left: pct(rect.x), top: pct(rect.y), width: pct(rect.width), height: pct(rect.height) }
+}
+
+/** The ring's bounds, or its zone's rectangle when the ring is empty. */
+function ringBBox(ring: { points: ZonePoint[] }, fallback: ZoneRect): ZoneRect {
+  return polygonBBox(ring.points) ?? fallback
+}
+
+/** True when the ring is exactly its bounds' four corners, in any order. */
+function isRectRing(ring: { points: ZonePoint[] }): boolean {
+  if (ring.points.length !== 4) return false
+  const box = polygonBBox(ring.points)
+  if (!box) return false
+  const corners = new Set([
+    `${box.x},${box.y}`,
+    `${box.x + box.width},${box.y}`,
+    `${box.x + box.width},${box.y + box.height}`,
+    `${box.x},${box.y + box.height}`,
+  ])
+  return ring.points.every((pt) => corners.has(`${pt.x},${pt.y}`))
+}
+
+/** A CSS clip-path for a non-rectangle ring, in percent of its own bounds. */
+function ringClipPath(ring: { points: ZonePoint[] }): string | undefined {
+  const box = polygonBBox(ring.points)
+  if (!box || box.width <= 0 || box.height <= 0 || isRectRing(ring)) return undefined
+  const parts = ring.points.map(
+    (pt) => `${(((pt.x - box.x) / box.width) * 100).toFixed(3)}% ${(((pt.y - box.y) / box.height) * 100).toFixed(3)}%`,
+  )
+  return `polygon(${parts.join(', ')})`
+}
+
+/** A vertex handle's position inside its ring's bounds div, in percent. */
+function vertexStyle(ring: { points: ZonePoint[] }, index: number): Record<string, string> {
+  const box = polygonBBox(ring.points)
+  const pt = ring.points[index]
+  if (!box || !pt || box.width <= 0 || box.height <= 0) return { left: '0%', top: '0%' }
+  return {
+    left: pct((pt.x - box.x) / box.width),
+    top: pct((pt.y - box.y) / box.height),
+  }
 }
 
 /** The id of the zone an element belongs to — its box, or its label chip. */
@@ -230,16 +273,28 @@ function MaskEditPicture(props: {
     return clampPoint({ x: (e.clientX - box.left) / box.width, y: (e.clientY - box.top) / box.height }) ?? { x: 0, y: 0 }
   }
 
-  /** The topmost zone under a point of the picture: the last of the list wins. */
-  function zoneAt(point: ZonePoint): EditableZone | null {
+  /**
+   * The topmost sub-region under a point of the picture: the last zone of
+   * the list wins, and within it the last ring. A point on a vertex-count
+   * ring tests point-in-polygon; the ring's bounds are the element the
+   * pointer can land on, the ring itself is the hit.
+   */
+  function polygonAt(point: ZonePoint): { zone: EditableZone; polygonId: string } | null {
     const zones = editor.zones()
     for (let i = zones.length - 1; i >= 0; i--) {
       const zone = zones[i]
-      if (point.x >= zone.x && point.x <= zone.x + zone.width && point.y >= zone.y && point.y <= zone.y + zone.height) {
-        return zone
+      const rings = zonePolygonsOf(zone)
+      for (let j = rings.length - 1; j >= 0; j--) {
+        if (pointInPolygon(point, rings[j].points)) return { zone, polygonId: rings[j].id }
       }
     }
     return null
+  }
+
+  /** The first sub-region of a zone by id (the label chip's ring). */
+  function firstPolygonId(zoneId: string): string | undefined {
+    const zone = editor.zones().find((item) => item.id === zoneId)
+    return zone ? zonePolygonsOf(zone)[0]?.id : undefined
   }
 
   function onDragMove(e: PointerEvent): void {
@@ -316,25 +371,49 @@ function MaskEditPicture(props: {
     e.preventDefault()
     const point = pointAt(e, box)
     const target = e.target as Element | null
-    const handle = target?.closest<HTMLElement>('[data-handle]')?.dataset.handle
-    const selectedId = editor.selectedId()
-    if (isHandle(handle) && selectedId !== null) {
-      startGesture(e, surface, box, () => editor.beginResize(selectedId, handle, point))
-      return
+    // A handle on the selected ring. On a rectangle ring the corner
+    // handles keep their resize meaning (the opposite corner stays put,
+    // the drag never flips past its partner); elsewhere — a polygon's
+    // vertices — the handle drags that vertex.
+    const handleEl = target?.closest<HTMLElement>('[data-handle]')
+    const handlePolygonId = target?.closest<HTMLElement>('[data-polygon-id]')?.dataset.polygonId
+    const selectedRing = editor.selectedPolygon()
+    if (handleEl && handlePolygonId && editor.selectedPolygonId() === handlePolygonId && selectedRing && isRectRing(selectedRing)) {
+      const handle = handleEl.dataset.handle
+      const zoneId = zoneIdOf(handleEl)
+      if (zoneId && handle) {
+        startGesture(e, surface, box, () => editor.beginResize(zoneId, handle as ResizeHandle, point))
+        return
+      }
+    }
+    const vertexEl = target?.closest<HTMLElement>('[data-vertex]')
+    if (vertexEl && handlePolygonId && editor.selectedPolygonId() === handlePolygonId) {
+      const index = Number(vertexEl.dataset.vertex)
+      if (Number.isInteger(index)) {
+        startGesture(e, surface, box, () => editor.beginVertex(handlePolygonId, index, point))
+        return
+      }
     }
     // An explicitly armed draw owns the next press, including over an existing
     // zone; otherwise adding a second zone could only ever move the first.
     if (editor.drawing()) {
+      if (editor.drawTool() === 'polygon') {
+        // Click-by-click: each press is one point; the session closes the
+        // ring when a click lands on the first point. No drag gesture —
+        // the press itself is the point.
+        editor.addPolygonPoint(point)
+        return
+      }
       startGesture(e, surface, box, () => editor.beginDraw(point))
       return
     }
-    // The selected zone's label sits outside its own box: a press on it is a press on its zone.
-    const labelZone = onLabel(target) ? editor.zones().find((zone) => zone.id === zoneIdOf(target)) : undefined
-    const zone = labelZone ?? zoneAt(point)
-    if (zone) {
+    // The selected zone's label sits outside its own box: a press on it is a press on its first ring.
+    const labelZoneId = onLabel(target) ? zoneIdOf(target) : undefined
+    const labelPolygonId = labelZoneId ? firstPolygonId(labelZoneId) : undefined
+    const hit = labelPolygonId ? { polygonId: labelPolygonId } : polygonAt(point)
+    if (hit) {
       // Select first: a command is ignored once a gesture is in flight.
-      editor.select(zone.id)
-      startGesture(e, surface, box, () => editor.beginMove(zone.id, point))
+      startGesture(e, surface, box, () => editor.beginMovePolygon(hit.polygonId, point))
       return
     }
     editor.select(null)
@@ -350,8 +429,16 @@ function MaskEditPicture(props: {
       stopGesture()
       return
     }
+    if (editor.polygonDraft().length > 0) {
+      editor.cancelPolygon()
+      return
+    }
     if (editor.drawing()) {
       editor.toggleDrawing()
+      return
+    }
+    if (editor.selectedPolygonId() !== null) {
+      editor.selectPolygon(editor.selectedId(), null)
       return
     }
     if (editor.selectedId() !== null) {
@@ -389,13 +476,22 @@ function MaskEditPicture(props: {
         if (e.repeat) return
         const id = editor.selectedId()
         if (id === null) return
-        editor.removeZone(id)
+        const zone = editor.zones().find((item) => item.id === id)
+        const polygonId = editor.selectedPolygonId()
+        if (zone && polygonId && zonePolygonsOf(zone).length > 1) editor.removePolygon(polygonId)
+        else editor.removeZone(id)
         // The removed zone may have held the focus (Tab reaches the zones):
         // back to the picture, so the keys keep landing on the editor.
         const surface = e.currentTarget as HTMLDivElement
         surface.focus({ preventScroll: true })
         return
       }
+      case 'Enter':
+        if (editor.drawTool() === 'polygon' && editor.polygonDraft().length > 0) {
+          e.preventDefault()
+          editor.finishPolygon()
+        }
+        return
       case 'Escape':
         e.preventDefault()
         stepBack()
@@ -411,7 +507,14 @@ function MaskEditPicture(props: {
     const gesture = editor.gesture()
     if (!gesture) return null
     if (gesture.kind === 'draw') return editor.rubberBand()
-    return editor.zones().find((zone) => zone.id === gesture.zoneId) ?? null
+    const zone = editor.zones().find((item) => item.id === gesture.zoneId)
+    if (!zone) return null
+    const rings = zonePolygonsOf(zone)
+    const ring =
+      gesture.kind === 'movePolygon' || gesture.kind === 'vertex'
+        ? rings.find((item) => item.id === gesture.polygonId)
+        : rings[0]
+    return ring ? ringBBox(ring, zone) : zone
   })
   const rubberBand = createMemo(() => (editor.gesture()?.kind === 'draw' ? editor.rubberBand() : null))
 
@@ -449,6 +552,14 @@ function MaskEditPicture(props: {
             </For>
             <Show when={rubberBand()}>
               {(band) => <div class="nx-mask-rubber" aria-hidden="true" style={rectStyle(band())} />}
+            </Show>
+            <Show when={editor.polygonDraft().length > 0}>
+              <svg class="nx-mask-draft" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                <polyline points={editor.polygonDraft().map((pt) => `${pt.x * 100},${pt.y * 100}`).join(' ')} />
+                <For each={editor.polygonDraft()}>
+                  {(pt) => <circle cx={pt.x * 100} cy={pt.y * 100} r={SVG_RADIUS} />}
+                </For>
+              </svg>
             </Show>
             <Show when={changing()}>
               {(changed) => (
@@ -491,10 +602,13 @@ function MaskReadout(props: { rect: () => ZoneRect; pictureHeight: () => number;
   )
 }
 
-// ── One zone ─────────────────────────────────────────────────────────
+// ── One main zone ──────────────────────────────────────────────────────
+
+/** Corner names for a rectangle ring's vertices, in ring order (TL, TR, BR, BL). */
+const CORNER_HANDLES = ['nw', 'ne', 'se', 'sw'] as const
 
 function MaskZone(props: { editor: AnyZoneEditSession; zone: () => EditableZone | undefined; index: () => number }) {
-  const selected = () => props.editor.selectedId() === props.zone()?.id
+  const zoneSelected = () => props.editor.selectedId() === props.zone()?.id
   const name = () => {
     const zone = props.zone()
     if (!zone) return ''
@@ -504,49 +618,73 @@ function MaskZone(props: { editor: AnyZoneEditSession; zone: () => EditableZone 
   return (
     <Show when={props.zone()}>
       {(zone) => (
-        <div
-          class="nx-mask-zone"
-          classList={{
-            'nx-mask-zone-selected': selected(),
-            'nx-mask-zone-disabled': !zone().enabled,
+        <Index each={zonePolygonsOf(zone())}>
+          {(ring, ringIndex) => {
+            const selected = () => props.editor.selectedPolygonId() === ring().id
+            const box = () => ringBBox(ring(), zone())
+            const clip = ringClipPath(ring())
+            const isRect = isRectRing(ring())
+            return (
+              <div
+                class="nx-mask-zone"
+                classList={{
+                  'nx-mask-zone-selected': selected(),
+                  'nx-mask-zone-disabled': !zone().enabled,
+                }}
+                role="button"
+                tabindex={0}
+                aria-pressed={selected()}
+                aria-label={name()}
+                data-zone-id={zone().id}
+                data-polygon-id={ring().id}
+                style={{
+                  ...rectStyle(box()),
+                  ...(clip ? { 'clip-path': clip } : {}),
+                  '--zone-color': zoneColorAt(props.index()),
+                } as Record<string, string>}
+                onKeyDown={(e) => {
+                  // A keyboard press on the focused ring selects it; the
+                  // pointer path selects from the picture's own handler.
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    props.editor.selectPolygon(zone().id, ring().id)
+                    return
+                  }
+                  // The keys the picture acts on with the selected ring act on
+                  // the ring that has the focus: select it, and let the key bubble.
+                  if (ZONE_KEYS.has(e.key)) props.editor.selectPolygon(zone().id, ring().id)
+                }}
+              >
+                <Show when={selected() && ringIndex === 0}>
+                  <span
+                    class="nx-mask-zone-label"
+                    classList={{
+                      'nx-mask-zone-label-inside': box().y < 0.1,
+                      'nx-mask-zone-label-right': box().x > 0.5,
+                    }}
+                  >
+                    {name()}
+                  </span>
+                </Show>
+                <Show when={selected()}>
+                  <For each={ring().points}>
+                    {(pt, vertexIndex) => (
+                      <span
+                        class="nx-mask-vertex"
+                        data-vertex={vertexIndex()}
+                        data-polygon-id={ring().id}
+                        {...(isRect && vertexIndex() < 4 ? { 'data-handle': CORNER_HANDLES[vertexIndex()] } : {})}
+                        aria-hidden="true"
+                        style={vertexStyle(ring(), vertexIndex())}
+                      />
+                    )}
+                  </For>
+                </Show>
+              </div>
+            )
           }}
-          role="button"
-          tabindex={0}
-          aria-pressed={selected()}
-          aria-label={name()}
-          data-zone-id={zone().id}
-          style={rectStyle(zone())}
-          onKeyDown={(e) => {
-            // A keyboard press on the focused zone selects it; the pointer
-            // path selects from the picture's own handler.
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault()
-              e.stopPropagation()
-              props.editor.select(zone().id)
-              return
-            }
-            // The keys the picture acts on with the selected zone act on the
-            // zone that has the focus: select it, and let the key bubble.
-            if (ZONE_KEYS.has(e.key)) props.editor.select(zone().id)
-          }}
-        >
-          <Show when={selected()}>
-            <span
-              class="nx-mask-zone-label"
-              classList={{
-                'nx-mask-zone-label-inside': zone().y < 0.1,
-                'nx-mask-zone-label-right': zone().x > 0.5,
-              }}
-            >
-              {name()}
-            </span>
-            <For each={RESIZE_HANDLES}>
-              {(handle) => (
-                <span class={`nx-mask-handle nx-mask-handle-${handle}`} data-handle={handle} aria-hidden="true" />
-              )}
-            </For>
-          </Show>
-        </div>
+        </Index>
       )}
     </Show>
   )

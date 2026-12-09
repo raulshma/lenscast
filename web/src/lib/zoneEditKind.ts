@@ -1,8 +1,8 @@
-import type { MaskingZone, MotionZone, StreamingSettings } from '../types'
+import type { MaskingZone, MotionZone, StreamingSettings, ZonePoint } from '../types'
 import { API_DEFAULTS } from '../api/defaults'
 import { newId } from './ids'
 import { t } from './i18n'
-import { sameEditableZone, sameZone, type ZoneRect } from './maskingZonePolicy'
+import { rectPolygonOf, sameEditableZone, sameZone, type ZoneRect } from './maskingZonePolicy'
 
 /**
  * What differs between the two zone editors the Live stage hosts — privacy
@@ -45,6 +45,19 @@ export interface ZoneEditMessages {
   dims: string
   /** The bar's arm-a-draw verb. */
   addZone: string
+  /** The bar's add-another-sub-region-to-the-selected-zone verb. */
+  addArea: string
+  /** The bar's close-the-polygon-draw-in-progress verb. */
+  finishPolygon: string
+  /** The draw tool choices: the rectangle rubber band, or click-by-click polygon points. */
+  rectTool: string
+  polygonTool: string
+  /** The hint while a polygon sub-region is being clicked out point by point. */
+  drawPolygonHint: string
+  /** The inspector's sub-region list heading, with the area count. */
+  areasTitle: string
+  /** One sub-region's remove verb in the inspector's area list. */
+  removeArea: string
   /** The bar's finish verb. */
   done: string
   /** The selected zone's fields, in the inspector. */
@@ -90,7 +103,7 @@ export interface ZoneEditKind<Z extends AnyEditableZone> {
    * A freshly drawn zone: `rect` plus whatever the kind needs to be complete.
    * `list` is the draft the zone joins, for a kind that numbers its labels.
    */
-  createZone(rect: ZoneRect, list: readonly Z[]): Z
+  createZone(rect: ZoneRect, list: readonly Z[], points?: readonly ZonePoint[]): Z
   /**
    * `zone` with the editable fields of `patch` applied. Geometry is already
    * on the four-decimal grid; a field absent from the patch stays as it is.
@@ -128,18 +141,25 @@ export const maskingZoneEditKind: ZoneEditKind<MaskingZone> = {
   // A drawn zone starts as the panel's Add Zone makes one, and as the device's
   // own default: an enabled blackout with the standard pixel size and blur
   // radius, ready for whichever type the inspector then picks.
-  createZone: (rect) => ({
-    id: newId(),
-    label: '',
-    enabled: true,
-    type: 'BLACKOUT',
-    x: rect.x,
-    y: rect.y,
-    width: rect.width,
-    height: rect.height,
-    pixelateSize: 16,
-    blurRadius: 10,
-  }),
+  createZone: (rect, _list, points) => {
+    const id = newId()
+    const ring = points && points.length >= 3
+      ? { id: newId(), points: points.map((pt) => ({ ...pt })) }
+      : { ...rectPolygonOf({ id, ...rect }), id: newId() }
+    return {
+      id,
+      label: '',
+      enabled: true,
+      type: 'BLACKOUT',
+      x: rect.x,
+      y: rect.y,
+      width: rect.width,
+      height: rect.height,
+      pixelateSize: 16,
+      blurRadius: 10,
+      polygons: [ring],
+    }
+  },
   applyFields: withFields,
   sameZone,
   messages: {
@@ -156,6 +176,13 @@ export const maskingZoneEditKind: ZoneEditKind<MaskingZone> = {
     zonesTitle: 'privacy.zones',
     dims: 'privacy.editor.dims',
     addZone: 'privacy.addZone',
+    addArea: 'privacy.editor.addArea',
+    finishPolygon: 'privacy.editor.finishPolygon',
+    rectTool: 'privacy.editor.rectTool',
+    polygonTool: 'privacy.editor.polygonTool',
+    drawPolygonHint: 'privacy.editor.drawPolygonHint',
+    areasTitle: 'privacy.editor.areas',
+    removeArea: 'privacy.editor.removeArea',
     done: 'privacy.editor.done',
     label: 'privacy.label',
     labelPlaceholder: 'privacy.labelPlaceholder',
@@ -183,15 +210,22 @@ export const motionZoneEditKind: ZoneEditKind<MotionZone> = {
   // A drawn zone carries the panel's own default label, "Zone {n}", numbered
   // one past the list — a motion zone's label is what the event log,
   // webhooks and MQTT quote back, so an unnamed one is a useless one.
-  createZone: (rect, list) => ({
-    id: newId(),
-    label: t('security.zone', { n: list.length + 1 }),
-    enabled: true,
-    x: rect.x,
-    y: rect.y,
-    width: rect.width,
-    height: rect.height,
-  }),
+  createZone: (rect, list, points) => {
+    const id = newId()
+    const ring = points && points.length >= 3
+      ? { id: newId(), points: points.map((pt) => ({ ...pt })) }
+      : { ...rectPolygonOf({ id, ...rect }), id: newId() }
+    return {
+      id,
+      label: t('security.zone', { n: list.length + 1 }),
+      enabled: true,
+      x: rect.x,
+      y: rect.y,
+      width: rect.width,
+      height: rect.height,
+      polygons: [ring],
+    }
+  },
   applyFields: withFields,
   sameZone: sameEditableZone,
   messages: {
@@ -209,6 +243,13 @@ export const motionZoneEditKind: ZoneEditKind<MotionZone> = {
     // Geometry and a verb: the same words for either kind of zone.
     dims: 'privacy.editor.dims',
     addZone: 'security.addZone',
+    addArea: 'security.editor.addArea',
+    finishPolygon: 'security.editor.finishPolygon',
+    rectTool: 'security.editor.rectTool',
+    polygonTool: 'security.editor.polygonTool',
+    drawPolygonHint: 'security.editor.drawPolygonHint',
+    areasTitle: 'security.editor.areas',
+    removeArea: 'security.editor.removeArea',
     done: 'privacy.editor.done',
     label: 'security.label',
     labelPlaceholder: 'security.labelPlaceholder',

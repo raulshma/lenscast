@@ -15,21 +15,54 @@ enum class MaskingType {
     BLUR
 }
 
+/**
+ * A privacy-masking zone: one treatment ([type] + its parameter) over one
+ * or more disconnected sub-regions ([polygons]) — the masking twin of a
+ * `MotionZone` (issue #36). A rectangle drawn before sub-regions existed
+ * is the 4-point polygon its corners spell (see the secondary
+ * constructor), so stored zones migrate by decoding alone. Points are
+ * normalized to the upright picture (0..1, top-left origin).
+ */
 data class MaskingZone(
     val id: String = UUID.randomUUID().toString(),
     val label: String = "",
     val enabled: Boolean = true,
     val type: MaskingType = MaskingType.BLACKOUT,
-    val x: Float = 0f,
-    val y: Float = 0f,
-    val width: Float = 0.2f,
-    val height: Float = 0.2f,
+    val polygons: List<ZonePolygon> = listOf(ZonePolygon.rect(x = 0f, y = 0f, width = 0.2f, height = 0.2f)),
     val pixelateSize: Int = 16,
     val blurRadius: Float = 10f,
 ) {
+    /** The legacy single-rectangle view: the first sub-region's bounds. */
+    val legacyBbox: ZoneRect
+        get() = polygons.firstOrNull()?.bbox() ?: DEFAULT_RECT
+
+    // The pre-sub-region rectangle fields, read as the first sub-region's
+    // bounds — wire mirrors and older callers keep reading one rectangle.
+    val x: Float get() = legacyBbox.x
+    val y: Float get() = legacyBbox.y
+    val width: Float get() = legacyBbox.width
+    val height: Float get() = legacyBbox.height
+
+    /** The pre-sub-region constructor: one axis-aligned rectangle. */
+    constructor(
+        id: String = UUID.randomUUID().toString(),
+        label: String = "",
+        enabled: Boolean = true,
+        type: MaskingType = MaskingType.BLACKOUT,
+        x: Float = 0f,
+        y: Float = 0f,
+        width: Float = 0.2f,
+        height: Float = 0.2f,
+        pixelateSize: Int = 16,
+        blurRadius: Float = 10f,
+    ) : this(id, label, enabled, type, listOf(ZonePolygon.rect(id = "$id#0", x = x, y = y, width = width, height = height)), pixelateSize, blurRadius)
+
     companion object {
         /** Single source for the fallback values used when parsing persisted or wire data. */
         val DEFAULT = MaskingZone()
+
+        /** The rectangle a zone with no surviving sub-region reports as its legacy bbox. */
+        val DEFAULT_RECT = ZoneRect(0f, 0f, 0.2f, 0.2f)
 
         // Wire/persistence clamp bounds — the one place they are written down.
         const val COORD_MIN = 0f
@@ -43,15 +76,13 @@ data class MaskingZone(
 
         /**
          * Pure clamp policy for a zone coming from persisted or wire data:
-         * normalized coordinates coerce to 0..1, zone size to 0.01..1,
-         * pixelate size to 4..64 and blur radius to 1..50. Identity and
-         * metadata (id/label/enabled/type) pass through untouched.
+         * every sub-region polygon clamps and validates through
+         * [ZonePolygonPolicy], pixelate size coerces to 4..64 and blur
+         * radius to 1..50. Identity and metadata (id/label/enabled/type)
+         * pass through untouched.
          */
         fun normalized(zone: MaskingZone): MaskingZone = zone.copy(
-            x = zone.x.coerceIn(COORD_MIN, COORD_MAX),
-            y = zone.y.coerceIn(COORD_MIN, COORD_MAX),
-            width = zone.width.coerceIn(SIZE_MIN, SIZE_MAX),
-            height = zone.height.coerceIn(SIZE_MIN, SIZE_MAX),
+            polygons = ZonePolygonPolicy.normalizedPolygons(zone.polygons),
             pixelateSize = zone.pixelateSize.coerceIn(PIXELATE_SIZE_MIN, PIXELATE_SIZE_MAX),
             blurRadius = zone.blurRadius.coerceIn(BLUR_RADIUS_MIN, BLUR_RADIUS_MAX),
         )

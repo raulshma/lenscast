@@ -36,6 +36,7 @@ export default function MaskEditBar(props: MaskEditBarProps) {
 
   /** The one hint the moment calls for. Drawing outranks a selection: an armed crosshair is the state to explain. */
   const hint = (): { text: string; keys: boolean } => {
+    if (drawing() && session.drawTool() === 'polygon') return { text: t(messages.drawPolygonHint), keys: false }
     if (drawing()) return { text: t(messages.drawHint), keys: false }
     if (session.selectedId() !== null) return { text: t(messages.hint), keys: true }
     if (session.zones().length > 0) return { text: t(messages.selectHint), keys: false }
@@ -55,6 +56,43 @@ export default function MaskEditBar(props: MaskEditBarProps) {
         </Show>
       </div>
       <div class="nx-mask-bar-actions">
+        <Button
+          size="sm"
+          variant={session.drawTool() === 'rect' ? 'toggled' : 'secondary'}
+          ariaPressed={session.drawTool() === 'rect'}
+          disabled={readOnly()}
+          onClick={() => { if (!readOnly()) session.setDrawTool('rect') }}
+        >
+          {t(messages.rectTool)}
+        </Button>
+        <Button
+          size="sm"
+          variant={session.drawTool() === 'polygon' ? 'toggled' : 'secondary'}
+          ariaPressed={session.drawTool() === 'polygon'}
+          disabled={readOnly()}
+          onClick={() => { if (!readOnly()) session.setDrawTool('polygon') }}
+        >
+          {t(messages.polygonTool)}
+        </Button>
+        <Show when={session.polygonDraft().length > 0}>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={readOnly()}
+            onClick={() => { if (!readOnly()) session.finishPolygon() }}
+          >
+            {t(messages.finishPolygon)}
+          </Button>
+        </Show>
+        <Button
+          size="sm"
+          variant="secondary"
+          disabled={readOnly()}
+          onClick={() => { if (!readOnly()) session.addArea() }}
+        >
+          <IconPlus size={14} />
+          {t(messages.addArea)}
+        </Button>
         <Button
           size="sm"
           variant={drawing() ? 'toggled' : 'secondary'}

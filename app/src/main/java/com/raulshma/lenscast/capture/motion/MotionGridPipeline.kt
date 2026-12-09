@@ -14,7 +14,12 @@ import com.raulshma.lenscast.camera.model.MotionZone
 class MotionGridPipeline {
 
     class Sample(
-        /** Changed cells inside the zones (the whole grid when there are none). */
+        /**
+         * Changed cells in the strongest main zone (the whole grid when
+         * there are no zones) — the count the minimum area judges a hit
+         * by, since issue #36: a main zone's disconnected sub-regions sum
+         * as one unit, but main zones never sum across each other.
+         */
         val changedCells: Int,
         val totalChangedCells: Int,
         val threshold: Float,
@@ -73,11 +78,19 @@ class MotionGridPipeline {
         ensureMasks(grid)
         val verdict = change.process(grid, considered, nowMs)
         val minArea = minAreaCells()
-        val hit = !verdict.rebaselined && verdict.changedCells >= minArea
+        // The hit is judged per main zone: the strongest zone's changed
+        // count (its sub-regions summed) against the minimum area. With
+        // no zones the change detector's whole-grid count is the judge.
+        val judgedCells = if (zoneMasks.isEmpty()) {
+            verdict.changedCells
+        } else {
+            zoneCounts(verdict.changed).max()
+        }
+        val hit = !verdict.rebaselined && judgedCells >= minArea
         val edge = tracker.onSample(hit)
         val started = edge == MotionEpisodeTracker.Edge.STARTED
         return Sample(
-            changedCells = verdict.changedCells,
+            changedCells = judgedCells,
             totalChangedCells = verdict.totalChangedCells,
             threshold = verdict.threshold,
             peakDelta = verdict.peakDelta,
@@ -115,9 +128,8 @@ class MotionGridPipeline {
      * of the minimum area, in the operator's order. An episode can open on
      * changed cells spread thin over many zones; it then names the largest.
      */
-    private fun namedZones(changed: ByteArray, minArea: Int): List<String> {
-        if (zoneMasks.isEmpty()) return emptyList()
-        val floor = MotionDetectorPolicy.zoneNamingFloor(minArea)
+    /** Changed cells per main zone (each zone mask already unions its sub-regions). */
+    private fun zoneCounts(changed: ByteArray): IntArray {
         val counts = IntArray(zoneMasks.size)
         for (i in changed.indices) {
             if (changed[i].toInt() == 0) continue
@@ -125,6 +137,13 @@ class MotionGridPipeline {
                 if (zoneMasks[z][i].toInt() != 0) counts[z]++
             }
         }
+        return counts
+    }
+
+    private fun namedZones(changed: ByteArray, minArea: Int): List<String> {
+        if (zoneMasks.isEmpty()) return emptyList()
+        val floor = MotionDetectorPolicy.zoneNamingFloor(minArea)
+        val counts = zoneCounts(changed)
         var largest = -1
         val named = ArrayList<String>()
         for (z in zoneMasks.indices) {

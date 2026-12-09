@@ -47,11 +47,16 @@ function expectRect(rect: ZoneRect, expected: ZoneRect): void {
 }
 
 function zone(id: string, overrides: Partial<MotionZone> = {}): MotionZone {
-  return { id, label: `Zone ${id}`, enabled: true, x: 0.25, y: 0.25, width: 0.25, height: 0.25, ...overrides }
+  const base: MotionZone = { id, label: `Zone ${id}`, enabled: true, x: 0.25, y: 0.25, width: 0.25, height: 0.25, ...overrides }
+  return {
+    ...base,
+    polygons: base.polygons ?? [{ id: `${base.id}#0`, points: [ { x: base.x, y: base.y }, { x: base.x + base.width, y: base.y }, { x: base.x + base.width, y: base.y + base.height }, { x: base.x, y: base.y + base.height } ] }],
+  }
 }
 
 function mask(id: string): MaskingZone {
-  return { id, label: 'Door', enabled: true, type: 'BLACKOUT', x: 0.25, y: 0.25, width: 0.25, height: 0.25, pixelateSize: 16, blurRadius: 10 }
+  const base: MaskingZone = { id, label: 'Door', enabled: true, type: 'BLACKOUT', x: 0.25, y: 0.25, width: 0.25, height: 0.25, pixelateSize: 16, blurRadius: 10 }
+  return { ...base, polygons: [{ id: `${base.id}#0`, points: [ { x: base.x, y: base.y }, { x: base.x + base.width, y: base.y }, { x: base.x + base.width, y: base.y + base.height }, { x: base.x, y: base.y + base.height } ] }] }
 }
 
 function rectOf(item: MotionZone): ZoneRect {
@@ -270,7 +275,7 @@ describe('drawing', () => {
     draw(session, { x: 0.25, y: 0.25 }, { x: 0.75, y: 0.5 })
     const drawn = session.zones()
     expect(drawn).toHaveLength(1)
-    expect(drawn[0]).toEqual({ id: expect.any(String), label: 'Zone 1', enabled: true, x: 0.25, y: 0.25, width: 0.5, height: 0.25 })
+    expect(drawn[0]).toEqual({ id: expect.any(String), label: 'Zone 1', enabled: true, x: 0.25, y: 0.25, width: 0.5, height: 0.25, polygons: expect.any(Array) })
     expect(session.selectedId()).toBe(drawn[0].id)
     expect(session.drawing()).toBe(false)
     expect(save.calls).toHaveLength(1)
@@ -438,5 +443,108 @@ describe('Done', () => {
     session.finish()
     session.finish()
     expect(fake.updateStreamingDebounced).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('sub-region polygons (issue #36)', () => {
+  it('clicks out a polygon zone with the polygon tool and saves it once', () => {
+    const save = saver()
+    const session = createMotionEditSession(fakeState().state, { commit: save.commit })
+    session.setDrawTool('polygon')
+    session.addPolygonPoint({ x: 0.2, y: 0.2 })
+    session.addPolygonPoint({ x: 0.6, y: 0.2 })
+    session.addPolygonPoint({ x: 0.2, y: 0.6 })
+    expect(save.calls).toHaveLength(0)
+    session.addPolygonPoint({ x: 0.21, y: 0.21 }) // close to the first point: closes
+    const drawn = session.zones()
+    expect(drawn).toHaveLength(1)
+    expect(drawn[0].label).toBe('Zone 1')
+    expect(drawn[0].polygons).toHaveLength(1)
+    expect(drawn[0].polygons![0].points).toEqual([
+      { x: 0.2, y: 0.2 },
+      { x: 0.6, y: 0.2 },
+      { x: 0.2, y: 0.6 },
+    ])
+    expect(save.calls).toHaveLength(1)
+    expect(session.polygonDraft()).toEqual([])
+  })
+
+  it('an invalid polygon stays open until cancelled', () => {
+    const session = createMotionEditSession(fakeState().state)
+    session.setDrawTool('polygon')
+    // A bowtie: the close click must not save it.
+    session.addPolygonPoint({ x: 0.2, y: 0.2 })
+    session.addPolygonPoint({ x: 0.6, y: 0.6 })
+    session.addPolygonPoint({ x: 0.6, y: 0.2 })
+    session.addPolygonPoint({ x: 0.2, y: 0.6 })
+    session.finishPolygon()
+    expect(session.zones()).toHaveLength(0)
+    expect(session.polygonDraft()).toHaveLength(4)
+    session.cancelPolygon()
+    expect(session.polygonDraft()).toEqual([])
+  })
+
+  it('addArea draws another sub-region into the selected zone', () => {
+    const save = saver()
+    const session = createMotionEditSession(fakeState({ zones: [zone('a')] }).state, { commit: save.commit })
+    session.addArea()
+    session.beginDraw({ x: 0.6, y: 0.6 })
+    session.dragTo({ x: 0.8, y: 0.8 })
+    session.endGesture()
+    const zonesNow = session.zones()
+    expect(zonesNow).toHaveLength(1)
+    expect(zonesNow[0].polygons).toHaveLength(2)
+    // The legacy rectangle still mirrors the FIRST sub-region.
+    expect(rectOf(zonesNow[0])).toEqual({ x: 0.25, y: 0.25, width: 0.25, height: 0.25 })
+    expect(save.calls).toHaveLength(1)
+  })
+
+  it('a vertex drag moves one point and saves once', () => {
+    const save = saver()
+    const session = createMotionEditSession(fakeState({ zones: [zone('a')] }).state, { commit: save.commit })
+    const polygonId = session.selectedPolygonId()!
+    session.beginVertex(polygonId, 0, { x: 0.25, y: 0.25 })
+    session.dragTo({ x: 0.1, y: 0.1 })
+    session.endGesture()
+    expect(session.zones()[0].polygons![0].points[0]).toEqual({ x: 0.1, y: 0.1 })
+    expect(save.calls).toHaveLength(1)
+  })
+
+  it('a vertex dragged into a fold sticks where it was', () => {
+    const save = saver()
+    const tri = zone('a', {
+      polygons: [
+        {
+          id: 'tri',
+          points: [
+            { x: 0.1, y: 0.1 },
+            { x: 0.5, y: 0.1 },
+            { x: 0.1, y: 0.5 },
+          ],
+        },
+      ],
+    })
+    const session = createMotionEditSession(fakeState({ zones: [tri] }).state, { commit: save.commit })
+    // Dragging the apex onto the opposite vertex would collapse the ring.
+    session.beginVertex('tri', 1, { x: 0.5, y: 0.1 })
+    session.dragTo({ x: 0.1, y: 0.5 })
+    session.endGesture()
+    expect(session.zones()[0].polygons![0].points[1]).toEqual({ x: 0.5, y: 0.1 })
+    expect(save.calls).toHaveLength(0)
+  })
+
+  it('removePolygon drops one sub-region, and the last one takes its zone', () => {
+    const save = saver()
+    const session = createMotionEditSession(fakeState({ zones: [zone('a')] }).state, { commit: save.commit })
+    session.addArea()
+    session.beginDraw({ x: 0.6, y: 0.6 })
+    session.dragTo({ x: 0.8, y: 0.8 })
+    session.endGesture()
+    const [first, second] = session.zones()[0].polygons!
+    session.removePolygon(second.id)
+    expect(session.zones()[0].polygons).toHaveLength(1)
+    expect(session.zones()[0].polygons![0].id).toBe(first.id)
+    session.removePolygon(first.id)
+    expect(session.zones()).toHaveLength(0)
   })
 })

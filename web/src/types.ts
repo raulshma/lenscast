@@ -41,27 +41,45 @@ export interface StreamAuthSettings {
   password: string
 }
 
+/** One vertex of a zone sub-region ring, normalized 0..1 from the picture's top-left corner. */
+export interface ZonePoint {
+  x: number
+  y: number
+}
+
+/** One disconnected sub-region of a main zone: an ordered polygon ring (issue #36). */
+export interface ZonePolygon {
+  id: string
+  points: ZonePoint[]
+}
+
 export interface MaskingZone {
   id: string
   label: string
   enabled: boolean
   type: MaskingType
+  /** Legacy rectangle mirror: the first sub-region's bounds. */
   x: number
   y: number
   width: number
   height: number
   pixelateSize: number
   blurRadius: number
+  /** Sub-region rings; absent on a legacy payload (the rectangle fields then describe the one sub-region). */
+  polygons?: ZonePolygon[]
 }
 
 export interface MotionZone {
   id: string
   label: string
   enabled: boolean
+  /** Legacy rectangle mirror: the first sub-region's bounds. */
   x: number
   y: number
   width: number
   height: number
+  /** Sub-region rings; absent on a legacy payload (the rectangle fields then describe the one sub-region). */
+  polygons?: ZonePolygon[]
 }
 
 export interface CameraSettings {

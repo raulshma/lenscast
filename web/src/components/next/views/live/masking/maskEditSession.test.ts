@@ -44,7 +44,7 @@ function expectRect(rect: ZoneRect, expected: ZoneRect): void {
 }
 
 function zone(id: string, overrides: Partial<MaskingZone> = {}): MaskingZone {
-  return {
+  const base: MaskingZone = {
     id,
     label: '',
     enabled: true,
@@ -56,6 +56,12 @@ function zone(id: string, overrides: Partial<MaskingZone> = {}): MaskingZone {
     pixelateSize: 16,
     blurRadius: 10,
     ...overrides,
+  }
+  return {
+    ...base,
+    polygons: base.polygons ?? [
+      { id: `${base.id}#0`, points: [ { x: base.x, y: base.y }, { x: base.x + base.width, y: base.y }, { x: base.x + base.width, y: base.y + base.height }, { x: base.x, y: base.y + base.height } ] },
+    ],
   }
 }
 
@@ -327,6 +333,7 @@ describe('drawing', () => {
       height: 0.25,
       pixelateSize: 16,
       blurRadius: 10,
+      polygons: expect.any(Array),
     })
     expect(session.selectedId()).toBe(drawn[0].id)
     expect(session.drawing()).toBe(false)

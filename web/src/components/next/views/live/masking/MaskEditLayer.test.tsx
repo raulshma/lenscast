@@ -58,7 +58,11 @@ const pointer = (fx: number, fy: number): PointerEventInit => ({
 })
 
 function zone(id: string, overrides: Partial<MaskingZone> = {}): MaskingZone {
-  return { id, label: '', enabled: true, type: 'BLACKOUT', x: 0.25, y: 0.25, width: 0.25, height: 0.25, pixelateSize: 16, blurRadius: 10, ...overrides }
+  const base: MaskingZone = { id, label: '', enabled: true, type: 'BLACKOUT', x: 0.25, y: 0.25, width: 0.25, height: 0.25, pixelateSize: 16, blurRadius: 10, ...overrides }
+  return {
+    ...base,
+    polygons: base.polygons ?? [{ id: `${base.id}#0`, points: [ { x: base.x, y: base.y }, { x: base.x + base.width, y: base.y }, { x: base.x + base.width, y: base.y + base.height }, { x: base.x, y: base.y + base.height } ] }],
+  }
 }
 
 function rectOf(item: MaskingZone): ZoneRect {
@@ -274,7 +278,7 @@ describe('rendering', () => {
     expectRect(drawnRect(zoneElement('a')!), { x: 0.1, y: 0.2, width: 0.3, height: 0.4 })
   })
 
-  it('a selected zone wears the accent, its label and eight handles; the others are quiet', () => {
+  it('a selected zone wears the accent, its label and its four corner handles; the others are quiet', () => {
     mountEditor([zone('a', { label: 'Front door' }), zone('b', { enabled: false }), zone('c', { x: 0.6, y: 0.6, width: 0.3, height: 0.3 })])
     const a = zoneElement('a')!
     expect(a.classList.contains('nx-mask-zone-selected')).toBe(true)
@@ -283,8 +287,8 @@ describe('rendering', () => {
     expect(a.getAttribute('tabindex')).toBe('0')
     expect(a.getAttribute('aria-label')).toBe('Front door')
     expect(labelElement()?.textContent).toBe('Front door')
-    expect(a.querySelectorAll('.nx-mask-handle')).toHaveLength(8)
-    for (const name of ['n', 'ne', 'e', 'se', 's', 'sw', 'w', 'nw']) {
+    expect(a.querySelectorAll('.nx-mask-vertex')).toHaveLength(4)
+    for (const name of ['ne', 'se', 'sw', 'nw']) {
       expect(handleElement(name)?.getAttribute('aria-hidden')).toBe('true')
     }
 
@@ -293,7 +297,7 @@ describe('rendering', () => {
     expect(b.classList.contains('nx-mask-zone-disabled')).toBe(true)
     expect(b.getAttribute('aria-pressed')).toBe('false')
     expect(b.querySelector('.nx-mask-zone-label')).toBeNull()
-    expect(b.querySelectorAll('.nx-mask-handle')).toHaveLength(0)
+    expect(b.querySelectorAll('.nx-mask-vertex')).toHaveLength(0)
     // An unlabelled zone is numbered, as the panel numbers it.
     expect(b.getAttribute('aria-label')).toBe(en['privacy.zone'].replace('{n}', '2'))
     expect(zoneElement('c')!.getAttribute('aria-label')).toBe(en['privacy.zone'].replace('{n}', '3'))
@@ -410,7 +414,7 @@ describe('moving', () => {
     const { session, save } = mountEditor([zone('a'), zone('b', { x: 0.5, y: 0.5, width: 0.25, height: 0.25 })])
     // Zone a is selected at the start (the first of the list); the press lands on b.
     const order: string[] = []
-    for (const name of ['select', 'beginMove'] as const) {
+    for (const name of ['beginMovePolygon'] as const) {
       const original = session[name]
       Object.assign(session, {
         [name]: (...args: unknown[]) => {
@@ -421,9 +425,9 @@ describe('moving', () => {
     }
 
     fireEvent.pointerDown(zoneElement('b')!, pointer(0.6, 0.6))
-    expect(order).toEqual(['select', 'beginMove'])
+    expect(order).toEqual(['beginMovePolygon'])
     expect(session.selectedId()).toBe('b')
-    expect(session.gesture()?.kind).toBe('move')
+    expect(session.gesture()?.kind).toBe('movePolygon')
     expect(zoneElement('b')!.classList.contains('nx-mask-zone-selected')).toBe(true)
     expect(save.calls).toHaveLength(0)
 
@@ -448,7 +452,7 @@ describe('moving', () => {
     expect(session.selectedId()).toBe('a')
     fireEvent.pointerDown(surface()!, pointer(0.5, 0.5))
     expect(session.selectedId()).toBe('b')
-    expect(session.gesture()).toEqual({ kind: 'move', zoneId: 'b' })
+    expect(session.gesture()).toEqual({ kind: 'movePolygon', zoneId: 'b', polygonId: 'b#0' })
     fireEvent.pointerUp(window, pointer(0.5, 0.5))
     // Released where it began: nothing changed, nothing is saved.
     expect(session.gesture()).toBeNull()
@@ -461,7 +465,7 @@ describe('moving', () => {
     // Just above zone a's top edge (0.25): outside its box, on the label chip.
     fireEvent.pointerDown(labelElement()!, pointer(0.3, 0.22))
     expect(session.selectedId()).toBe('a')
-    expect(session.gesture()?.kind).toBe('move')
+    expect(session.gesture()?.kind).toBe('movePolygon')
     fireEvent.pointerUp(window, pointer(0.3, 0.22))
   })
 
@@ -490,7 +494,7 @@ describe('moving', () => {
     fireEvent.pointerMove(window, { ...pointer(0.1, 0.1), pointerId: 8 })
     fireEvent.pointerUp(window, { ...pointer(0.1, 0.1), pointerId: 8 })
     expectRect(rectOf(session.zones()[1]), { x: 0.5, y: 0.5, width: 0.25, height: 0.25 })
-    expect(session.gesture()?.kind).toBe('move')
+    expect(session.gesture()?.kind).toBe('movePolygon')
     // The dragging pointer's release ends it where it began: nothing saved.
     fireEvent.pointerUp(window, pointer(0.6, 0.6))
     expect(session.gesture()).toBeNull()
@@ -525,8 +529,8 @@ describe('resizing', () => {
 
   it('only the selected zone has handles', () => {
     mountEditor([zone('a'), zone('b', { x: 0.5, y: 0.5, width: 0.25, height: 0.25 })])
-    expect(zoneElement('a')!.querySelectorAll('.nx-mask-handle')).toHaveLength(8)
-    expect(zoneElement('b')!.querySelectorAll('.nx-mask-handle')).toHaveLength(0)
+    expect(zoneElement('a')!.querySelectorAll('.nx-mask-vertex')).toHaveLength(4)
+    expect(zoneElement('b')!.querySelectorAll('.nx-mask-vertex')).toHaveLength(0)
   })
 })
 
@@ -569,6 +573,9 @@ describe('cancelling', () => {
 
     escape() // drawing armed → disarmed
     expect(session.drawing()).toBe(false)
+    expect(session.selectedId()).toBe('a')
+    escape() // sub-region selected → deselected (the zone stays)
+    expect(session.selectedPolygonId()).toBeNull()
     expect(session.selectedId()).toBe('a')
     escape() // zone selected → deselected
     expect(session.selectedId()).toBeNull()
@@ -764,7 +771,7 @@ describe('measurement', () => {
     rebox(img, small)
     // The press lands at 40%, 40% of the NEW picture: 180, 140 in the viewport.
     fireEvent.pointerDown(surface()!, { ...pointer(0, 0), clientX: 180, clientY: 140 })
-    expect(session.gesture()?.kind).toBe('move')
+    expect(session.gesture()?.kind).toBe('movePolygon')
     expectBox(surfaceBox(), { left: 0, top: 0, width: 200, height: 100 })
 
     // Mid-gesture the stage grows again: the gesture keeps its box until it ends.
@@ -920,7 +927,13 @@ describe('the focus, when the picture goes', () => {
 // unnamed zone's name, the waiting chip — and what a drawn zone becomes.
 
 function motion(id: string, overrides: Partial<MotionZone> = {}): MotionZone {
-  return { id, label: '', enabled: true, x: 0.25, y: 0.25, width: 0.25, height: 0.25, ...overrides }
+  const base: MotionZone = { id, label: '', enabled: true, x: 0.25, y: 0.25, width: 0.25, height: 0.25, ...overrides }
+  return {
+    ...base,
+    polygons: base.polygons ?? [
+      { id: `${base.id}#0`, points: [ { x: base.x, y: base.y }, { x: base.x + base.width, y: base.y }, { x: base.x + base.width, y: base.y + base.height }, { x: base.x, y: base.y + base.height } ] },
+    ],
+  }
 }
 
 /** The same layer over a motion edit, armed and published the way the Live view does it. */
@@ -966,7 +979,7 @@ describe('the layer over the motion kind', () => {
     expect(a.classList.contains('nx-mask-zone-selected')).toBe(true)
     expect(a.getAttribute('aria-label')).toBe('Driveway')
     expect(labelElement()?.textContent).toBe('Driveway')
-    expect(a.querySelectorAll('.nx-mask-handle')).toHaveLength(8)
+    expect(a.querySelectorAll('.nx-mask-vertex')).toHaveLength(4)
     // Numbered by its place in the list, in the Security panel's words.
     // (privacy.zone reads the same in English — "Zone {n}" — so the wording
     // is pinned in zoneEditKind.test.ts, catalog by catalog.)
@@ -994,7 +1007,7 @@ describe('the layer over the motion kind', () => {
     fireEvent.pointerUp(window, pointer(0.5, 0.6))
     expect(save.calls).toHaveLength(1)
     const drawn = session.zones()[1]
-    expect(drawn).toEqual({ id: expect.any(String), label: 'Zone 2', enabled: true, x: 0.2, y: 0.2, width: 0.3, height: 0.4 })
+    expect(drawn).toEqual({ id: expect.any(String), label: 'Zone 2', enabled: true, x: 0.2, y: 0.2, width: 0.3, height: 0.4, polygons: expect.any(Array) })
     expect(save.calls[0]).toEqual(session.zones())
     expect(session.selectedId()).toBe(drawn.id)
     expect(session.drawing()).toBe(false)
@@ -1005,7 +1018,7 @@ describe('the layer over the motion kind', () => {
     const { session, save } = mountMotionEditor([motion('a'), motion('b', { x: 0.5, y: 0.5 })])
     fireEvent.pointerDown(zoneElement('b')!, pointer(0.6, 0.6))
     expect(session.selectedId()).toBe('b')
-    expect(session.gesture()?.kind).toBe('move')
+    expect(session.gesture()?.kind).toBe('movePolygon')
     fireEvent.pointerMove(window, pointer(0.7, 0.6))
     expectRect(drawnRect(zoneElement('b')!), { x: 0.6, y: 0.5, width: 0.25, height: 0.25 })
     expect(save.calls).toHaveLength(0)

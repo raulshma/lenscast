@@ -43,18 +43,39 @@ data class CameraSettingsDto(
     val orientationLocked: Boolean = false,
 )
 
+/** One vertex of a zone sub-region ring, normalized to the upright picture (issue #36). */
+@JsonClass(generateAdapter = true)
+data class ZonePointDto(
+    val x: Double = 0.0,
+    val y: Double = 0.0,
+)
+
+/**
+ * One disconnected sub-region of a main zone: an ordered polygon ring of
+ * normalized picture points. A rectangle is its 4 corners in order.
+ */
+@JsonClass(generateAdapter = true)
+data class ZonePolygonDto(
+    val id: String = "",
+    val points: List<ZonePointDto> = emptyList(),
+)
+
 @JsonClass(generateAdapter = true)
 data class MaskingZoneDto(
     val id: String = "",
     val label: String = "",
     val enabled: Boolean = MaskingZone.DEFAULT.enabled,
     val type: String = MaskingZone.DEFAULT.type.name,
+    // Legacy rectangle mirror: the first sub-region's bounds, kept so a
+    // client too old for `polygons` still paints the zone's main area.
     val x: Double = MaskingZone.DEFAULT.x.toDouble(),
     val y: Double = MaskingZone.DEFAULT.y.toDouble(),
     val width: Double = MaskingZone.DEFAULT.width.toDouble(),
     val height: Double = MaskingZone.DEFAULT.height.toDouble(),
     val pixelateSize: Int = MaskingZone.DEFAULT.pixelateSize,
     val blurRadius: Double = MaskingZone.DEFAULT.blurRadius.toDouble(),
+    /** Sub-region rings; empty/absent on a legacy payload means the rectangle fields describe the one sub-region. */
+    val polygons: List<ZonePolygonDto> = emptyList(),
 )
 
 @JsonClass(generateAdapter = true)
@@ -62,10 +83,13 @@ data class MotionZoneDto(
     val id: String = "",
     val label: String = "",
     val enabled: Boolean = MotionZone.DEFAULT.enabled,
+    // Legacy rectangle mirror: the first sub-region's bounds (see MaskingZoneDto).
     val x: Double = MotionZone.DEFAULT.x.toDouble(),
     val y: Double = MotionZone.DEFAULT.y.toDouble(),
     val width: Double = MotionZone.DEFAULT.width.toDouble(),
     val height: Double = MotionZone.DEFAULT.height.toDouble(),
+    /** Sub-region rings; empty/absent on a legacy payload means the rectangle fields describe the one sub-region. */
+    val polygons: List<ZonePolygonDto> = emptyList(),
 )
 
 @JsonClass(generateAdapter = true)

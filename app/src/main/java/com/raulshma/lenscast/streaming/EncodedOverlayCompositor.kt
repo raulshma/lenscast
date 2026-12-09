@@ -188,53 +188,81 @@ internal class EncodedOverlayCompositor(
     ) {
         for (zone in zones) {
             if (!zone.enabled) continue
-            val rect = OverlayLayoutPolicy.zoneToPixels(zone, width, height)
-            if (rect.isEmpty) continue
-            when (zone.type) {
-                MaskingType.BLACKOUT -> fillNv21Region(frame, width, height, rect)
-                MaskingType.PIXELATE, MaskingType.BLUR -> {
-                    val (smallWidth, smallHeight) = if (zone.type == MaskingType.PIXELATE) {
-                        OverlayLayoutPolicy.pixelateDownscale(
-                            rect.right - rect.left,
-                            rect.bottom - rect.top,
-                            zone.pixelateSize,
+            // A main zone paints each of its sub-regions in turn (issue
+            // #36); a legacy single-rectangle zone is its one ring.
+            for (polygon in zone.polygons) {
+                val rect = OverlayLayoutPolicy.polygonBoundsPixels(polygon.points, width, height)
+                if (rect.isEmpty) continue
+                val pointsPx = OverlayLayoutPolicy.polygonToPixels(polygon.points, width, height)
+                val lumaSpans = PolygonScanline.spans(pointsPx, rect.top, rect.bottom)
+                if (lumaSpans.isEmpty()) continue
+                when (zone.type) {
+                    MaskingType.BLACKOUT -> fillNv21Polygon(frame, width, height, rect, pointsPx)
+                    MaskingType.PIXELATE, MaskingType.BLUR -> {
+                        val (smallWidth, smallHeight) = if (zone.type == MaskingType.PIXELATE) {
+                            OverlayLayoutPolicy.pixelateDownscale(
+                                rect.right - rect.left,
+                                rect.bottom - rect.top,
+                                zone.pixelateSize,
+                            )
+                        } else {
+                            OverlayLayoutPolicy.blurDownscale(
+                                rect.right - rect.left,
+                                rect.bottom - rect.top,
+                                zone.blurRadius,
+                            )
+                        }
+                        val chromaPoints = pointsPx.map { (it.first / 2f) to (it.second / 2f) }
+                        val chromaSpans = PolygonScanline.spans(
+                            chromaPoints,
+                            rect.top / 2,
+                            (rect.bottom + 1) / 2,
                         )
-                    } else {
-                        OverlayLayoutPolicy.blurDownscale(
-                            rect.right - rect.left,
-                            rect.bottom - rect.top,
-                            zone.blurRadius,
+                        resampleNv21Region(
+                            frame,
+                            width,
+                            height,
+                            rect,
+                            smallWidth,
+                            smallHeight,
+                            smooth = zone.type == MaskingType.BLUR,
+                            lumaSpans = lumaSpans,
+                            chromaSpans = chromaSpans,
                         )
                     }
-                    resampleNv21Region(
-                        frame,
-                        width,
-                        height,
-                        rect,
-                        smallWidth,
-                        smallHeight,
-                        smooth = zone.type == MaskingType.BLUR,
-                    )
                 }
             }
         }
     }
 
-    private fun fillNv21Region(frame: ByteArray, width: Int, height: Int, rect: PixelRect) {
-        for (y in rect.top until rect.bottom) {
+    /** Blackout fill over a polygon's scanline spans (luma 0, chroma neutral). */
+    private fun fillNv21Polygon(
+        frame: ByteArray,
+        width: Int,
+        height: Int,
+        rect: PixelRect,
+        pointsPx: List<Pair<Float, Float>>,
+    ) {
+        for ((y, ranges) in PolygonScanline.spans(pointsPx, rect.top, rect.bottom)) {
             val row = y * width
-            for (x in rect.left until rect.right) frame[row + x] = 0
+            for (range in ranges) {
+                for (x in range) {
+                    if (x in 0 until width) frame[row + x] = 0
+                }
+            }
         }
         val chromaStart = width * height
-        val left = rect.left / 2
-        val right = (rect.right + 1) / 2
-        val top = rect.top / 2
-        val bottom = (rect.bottom + 1) / 2
-        for (cy in top until bottom) {
+        val chromaPoints = pointsPx.map { (it.first / 2f) to (it.second / 2f) }
+        val chromaSpans = PolygonScanline.spans(chromaPoints, rect.top / 2, (rect.bottom + 1) / 2)
+        for ((cy, ranges) in chromaSpans) {
             val row = chromaStart + cy * width
-            for (cx in left until right) {
-                frame[row + cx * 2] = 128.toByte()
-                frame[row + cx * 2 + 1] = 128.toByte()
+            for (range in ranges) {
+                for (cx in range) {
+                    if (cx * 2 + 1 < width) {
+                        frame[row + cx * 2] = 128.toByte()
+                        frame[row + cx * 2 + 1] = 128.toByte()
+                    }
+                }
             }
         }
     }
@@ -252,6 +280,8 @@ internal class EncodedOverlayCompositor(
         smallWidth: Int,
         smallHeight: Int,
         smooth: Boolean,
+        lumaSpans: Map<Int, List<IntRange>>? = null,
+        chromaSpans: Map<Int, List<IntRange>>? = null,
     ) {
         val regionWidth = rect.right - rect.left
         val regionHeight = rect.bottom - rect.top
@@ -318,6 +348,10 @@ internal class EncodedOverlayCompositor(
         }
 
         for (y in rect.top until rect.bottom) {
+            // Polygon painting writes only the covered spans of the row;
+            // a null span map keeps the whole-rectangle behaviour.
+            val rowRanges = lumaSpans?.get(y) ?: listOf(rect.left until rect.right)
+            if (rowRanges.isEmpty()) continue
             val sourceY = (y - rect.top) * smallHeight / regionHeight
             val nextY = (sourceY + 1).coerceAtMost(smallHeight - 1)
             val yFraction = if (smooth) {
@@ -326,7 +360,7 @@ internal class EncodedOverlayCompositor(
                 0f
             }
             val row = y * width
-            for (x in rect.left until rect.right) {
+            for (range in rowRanges) for (x in range) {
                 val sourceX = (x - rect.left) * smallWidth / regionWidth
                 val nextX = (sourceX + 1).coerceAtMost(smallWidth - 1)
                 val xFraction = if (smooth) {
@@ -347,6 +381,8 @@ internal class EncodedOverlayCompositor(
         }
 
         for (cy in chromaTop until chromaBottom) {
+            val chromaRanges = chromaSpans?.get(cy) ?: listOf(chromaLeft until chromaRight)
+            if (chromaRanges.isEmpty()) continue
             val sourceY = (cy - chromaTop) * smallChromaHeight / chromaRegionHeight
             val nextY = (sourceY + 1).coerceAtMost(smallChromaHeight - 1)
             val yFraction = if (smooth) {
@@ -354,7 +390,7 @@ internal class EncodedOverlayCompositor(
             } else {
                 0f
             }
-            for (cx in chromaLeft until chromaRight) {
+            for (range in chromaRanges) for (cx in range) {
                 val sourceX = (cx - chromaLeft) * smallChromaWidth / chromaRegionWidth
                 val nextX = (sourceX + 1).coerceAtMost(smallChromaWidth - 1)
                 val xFraction = if (smooth) {

@@ -21,11 +21,19 @@ import { maskingZoneEditKind, motionZoneEditKind, type ZoneEditKind, type ZoneEd
 // motionEditSession.test.ts).
 
 function maskingZone(id: string): MaskingZone {
-  return { id, label: 'Door', enabled: true, type: 'BLACKOUT', x: 0.25, y: 0.25, width: 0.25, height: 0.25, pixelateSize: 16, blurRadius: 10 }
+  const base: MaskingZone = { id, label: 'Door', enabled: true, type: 'BLACKOUT', x: 0.25, y: 0.25, width: 0.25, height: 0.25, pixelateSize: 16, blurRadius: 10 }
+  return {
+    ...base,
+    polygons: base.polygons ?? [{ id: `${base.id}#0`, points: [ { x: base.x, y: base.y }, { x: base.x + base.width, y: base.y }, { x: base.x + base.width, y: base.y + base.height }, { x: base.x, y: base.y + base.height } ] }],
+  }
 }
 
 function motionZone(id: string, overrides: Partial<MotionZone> = {}): MotionZone {
-  return { id, label: `Zone ${id}`, enabled: true, x: 0.25, y: 0.25, width: 0.25, height: 0.25, ...overrides }
+  const base: MotionZone = { id, label: `Zone ${id}`, enabled: true, x: 0.25, y: 0.25, width: 0.25, height: 0.25, ...overrides }
+  return {
+    ...base,
+    polygons: base.polygons ?? [{ id: `${base.id}#0`, points: [ { x: base.x, y: base.y }, { x: base.x + base.width, y: base.y }, { x: base.x + base.width, y: base.y + base.height }, { x: base.x, y: base.y + base.height } ] }],
+  }
 }
 
 /** A hydrated settings mirror with the given streaming overrides. */
@@ -100,13 +108,38 @@ describe('the motion kind', () => {
   })
 
   it('a drawn zone is enabled, carries its rectangle, and is named one past the list', () => {
-    expect(motionZoneEditKind.createZone(rect, [])).toEqual({ id: expect.any(String), label: 'Zone 1', enabled: true, ...rect })
+    expect(motionZoneEditKind.createZone(rect, [])).toEqual({
+      id: expect.any(String),
+      label: 'Zone 1',
+      enabled: true,
+      ...rect,
+      polygons: [
+        {
+          id: expect.any(String),
+          points: [
+            { x: rect.x, y: rect.y },
+            { x: rect.x + rect.width, y: rect.y },
+            { x: rect.x + rect.width, y: rect.y + rect.height },
+            { x: rect.x, y: rect.y + rect.height },
+          ],
+        },
+      ],
+    })
     expect(motionZoneEditKind.createZone(rect, [motionZone('a')]).label).toBe('Zone 2')
     expect(motionZoneEditKind.createZone(rect, [motionZone('a'), motionZone('b'), motionZone('c')]).label).toBe('Zone 4')
   })
 
   it('carries nothing a motion zone does not have: no mask type, no mask parameters', () => {
-    expect(Object.keys(motionZoneEditKind.createZone(rect, [])).sort()).toEqual(['enabled', 'height', 'id', 'label', 'width', 'x', 'y'])
+    expect(Object.keys(motionZoneEditKind.createZone(rect, [])).sort()).toEqual([
+      'enabled',
+      'height',
+      'id',
+      'label',
+      'polygons',
+      'width',
+      'x',
+      'y',
+    ])
   })
 
   it('names a drawn zone exactly as the Security panel names an added one', () => {

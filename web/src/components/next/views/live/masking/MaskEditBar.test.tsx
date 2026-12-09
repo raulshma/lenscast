@@ -29,7 +29,11 @@ afterEach(() => {
 })
 
 function zone(id: string, overrides: Partial<MaskingZone> = {}): MaskingZone {
-  return { id, label: '', enabled: true, type: 'BLACKOUT', x: 0.25, y: 0.25, width: 0.25, height: 0.25, pixelateSize: 16, blurRadius: 10, ...overrides }
+  const base: MaskingZone = { id, label: '', enabled: true, type: 'BLACKOUT', x: 0.25, y: 0.25, width: 0.25, height: 0.25, pixelateSize: 16, blurRadius: 10, ...overrides }
+  return {
+    ...base,
+    polygons: base.polygons ?? [{ id: `${base.id}#0`, points: [ { x: base.x, y: base.y }, { x: base.x + base.width, y: base.y }, { x: base.x + base.width, y: base.y + base.height }, { x: base.x, y: base.y + base.height } ] }],
+  }
 }
 
 /** A hand-built state with the four members the session reads. */
@@ -119,7 +123,7 @@ describe('MaskEditBar', () => {
 
   it('the verbs are the bar\'s only buttons, and the primary one is "Done"', () => {
     const { doneButton, addButton } = mountBar([])
-    expect(screen.getAllByRole('button')).toHaveLength(2)
+    expect(screen.getAllByRole('button')).toHaveLength(5)
     expect(doneButton().classList.contains('nx-btn-primary')).toBe(true)
     expect(doneButton().disabled).toBe(false)
     expect(addButton().classList.contains('nx-btn-sm')).toBe(true)
@@ -168,7 +172,7 @@ describe('MaskEditBar over the motion kind', () => {
     expect(screen.queryByRole('button', { name: en['privacy.addZone'] })).toBeNull()
     expect(doneButton().classList.contains('nx-btn-primary')).toBe(true)
     expect(addButton().classList.contains('nx-btn-sm')).toBe(true)
-    expect(screen.getAllByRole('button')).toHaveLength(2)
+    expect(screen.getAllByRole('button')).toHaveLength(5)
   })
 
   it('the hint follows the session through the same states, in the motion words', () => {

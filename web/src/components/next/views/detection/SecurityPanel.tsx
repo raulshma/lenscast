@@ -5,6 +5,7 @@ import { isDayArmed, toggleArmDayMask } from '../../../../armDays'
 import { downloadDetectionModel, sendTestAlert, setSiren, setTorch } from '../../../../api/client'
 import { automationDayLabelKey, dayListLabel, isEveryDayMask } from '../../../../lib/automation'
 import { t } from '../../../../lib/i18n'
+import { zoneBBoxOf } from '../../../../lib/maskingZonePolicy'
 import { hashRouter } from '../../../../lib/router'
 import { startMotionEdit } from '../../../../lib/maskEditStore'
 import { motionZoneEditKind } from '../../../../lib/zoneEditKind'
@@ -430,7 +431,7 @@ export default function SecurityPanel(props: Props) {
                 </Button>
                 </SettingItem>
                 <span class="nx-mono nx-zone-rect" title={zone.label}>
-                  ({zone.x.toFixed(2)}, {zone.y.toFixed(2)}) {zone.width.toFixed(2)}×{zone.height.toFixed(2)}
+                  ({zoneBBoxOf(zone).x.toFixed(2)}, {zoneBBoxOf(zone).y.toFixed(2)}) {zoneBBoxOf(zone).width.toFixed(2)}×{zoneBBoxOf(zone).height.toFixed(2)}
                 </span>
                 <div class="nx-zone-actions">
                   <label class="nx-switch" data-tooltip={t('security.enableZone')}>

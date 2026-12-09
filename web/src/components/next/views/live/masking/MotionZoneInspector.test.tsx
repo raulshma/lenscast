@@ -32,7 +32,11 @@ afterEach(() => {
 })
 
 function zone(id: string, overrides: Partial<MotionZone> = {}): MotionZone {
-  return { id, label: '', enabled: true, x: 0.25, y: 0.25, width: 0.25, height: 0.25, ...overrides }
+  const base: MotionZone = { id, label: '', enabled: true, x: 0.25, y: 0.25, width: 0.25, height: 0.25, ...overrides }
+  return {
+    ...base,
+    polygons: base.polygons ?? [{ id: `${base.id}#0`, points: [ { x: base.x, y: base.y }, { x: base.x + base.width, y: base.y }, { x: base.x + base.width, y: base.y + base.height }, { x: base.x, y: base.y + base.height } ] }],
+  }
 }
 
 /** The commit spy's call count: one call is one PUT on the wire. */
@@ -151,7 +155,7 @@ describe('MotionZoneInspector — the list', () => {
   it('a labelled zone is named by its label, in the list and as the details title', () => {
     const { session } = mountInspector([zone('a', { label: 'Front door' })])
     expect(session.selectedId()).toBe('a')
-    expect(titles()).toEqual([en['security.zones'], 'Front door'])
+    expect(titles()).toEqual([en['security.zones'], 'Front door', en['security.editor.areas'].replace('{count}', '1')])
     // Once in the list, once as the selected zone's title.
     expect(screen.getAllByText('Front door').length).toBe(2)
   })

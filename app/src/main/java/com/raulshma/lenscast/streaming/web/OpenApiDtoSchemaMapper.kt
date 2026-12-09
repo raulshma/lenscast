@@ -15,6 +15,8 @@ import com.raulshma.lenscast.core.StreamDefaults
 import com.raulshma.lenscast.streaming.model.CameraSettingsDto
 import com.raulshma.lenscast.streaming.model.MaskingZoneDto
 import com.raulshma.lenscast.streaming.model.MotionZoneDto
+import com.raulshma.lenscast.streaming.model.ZonePointDto
+import com.raulshma.lenscast.streaming.model.ZonePolygonDto
 import com.raulshma.lenscast.streaming.model.StreamingSettingsDto
 import com.raulshma.lenscast.streaming.rtsp.RtspInputFormat
 import com.raulshma.lenscast.streaming.rtsp.RtspResolution
@@ -88,6 +90,14 @@ internal object OpenApiDtoSchemaMapper {
     /** The motion-analysis zone items (StreamingSettingsDto.motionZones). */
     fun motionZoneProperties(): Map<String, Map<String, Any?>> =
         properties(AppJson.moshi.adapter(MotionZoneDto::class.java), MotionZoneDto())
+
+    /** One sub-region ring of a main zone (ZonePolygonDto.polygons items). */
+    fun zonePolygonProperties(): Map<String, Map<String, Any?>> =
+        properties(AppJson.moshi.adapter(ZonePolygonDto::class.java), ZonePolygonDto())
+
+    /** One vertex of a sub-region ring (ZonePolygonDto.points items). */
+    fun zonePointProperties(): Map<String, Map<String, Any?>> =
+        properties(AppJson.moshi.adapter(ZonePointDto::class.java), ZonePointDto())
 
     // ── the walker ──
 
@@ -241,5 +251,7 @@ internal object OpenApiDtoSchemaMapper {
         "motionZones" to mapOf("\$ref" to "#/components/schemas/MotionZoneDto"),
         "soundClassificationAllowedClasses" to mapOf("type" to "string"),
         "soundTriggerClasses" to mapOf("type" to "string"),
+        "polygons" to mapOf("\$ref" to "#/components/schemas/ZonePolygonDto"),
+        "points" to mapOf("\$ref" to "#/components/schemas/ZonePointDto"),
     )
 }

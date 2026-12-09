@@ -516,30 +516,38 @@ row and the stats route), and it records every suppression on the
 Suppressed Episode Store (see Motion Diagnostics).
 
 ### Motion Zone Space
-**`camera/model/MotionZone.kt` + `capture/motion/MotionZoneMask.kt`** — the
-coordinate space a detection zone's rectangle is written in: the upright
-picture the stream shows, normalized 0..1 from its top-left corner — the same
-space as a `MaskingZone`, so the web console's one zone editor (see Masking
-Zone Editor) draws both kinds without knowing anything about the device's
-mounting, and a zone is always where it is drawn on the picture. The
-detector's luma grid is upright too — rotation is applied while the sensor
-buffer is sampled (see Motion Detection) — so a zone addresses the grid
-directly and nothing is remapped at evaluation time:
-`MotionZoneMask.cellsInside` marks the cells whose centers lie inside the
-rect (accurate to one cell, 8 px at the production grid; a zone thinner than
-a cell still watches the cell its center falls in), `StreamingManager.
-setMotionZones` hands the detector the enabled zones normalized, and the
-pipeline rebuilds its masks on the first sample that sees a new list or a new
-grid shape. With no zone the whole grid counts; with zones, only changed
-cells inside their union count toward the minimum area, and an episode names
-every zone holding at least a quarter of that area — or the largest, when
-the change is spread thinner than that. Pinned by `MotionZoneMaskTest`, end
-to end with zone writes mid-stream in `MotionDetectorTest`, and by the
-committed `outside-zones` fixture. Zones saved before this space was adopted
-were sensor-frame rects: the two spaces coincide at effective rotation 0, and
-elsewhere such a zone now reads rotated on the picture. Nothing rewrites
-them automatically — the rotation a zone was calibrated under is recorded
-nowhere — so the zone editor is the way to re-place them.
+**`camera/model/MotionZone.kt` + `camera/model/ZoneShapes.kt` +
+`capture/motion/MotionZoneMask.kt`** — the coordinate space a detection
+zone's sub-regions are written in: the upright picture the stream shows,
+normalized 0..1 from its top-left corner — the same space as a `MaskingZone`,
+so the web console's one zone editor (see Masking Zone Editor) draws both
+kinds without knowing anything about the device's mounting, and a zone is
+always where it is drawn on the picture. A main zone (issue #36) is a label
+and an enabled flag over one or more disconnected sub-region polygons
+(`ZonePolygon` rings; a rectangle is its 4-corner ring, so pre-polygon zones
+decode unchanged). The detector's luma grid is upright too — rotation is
+applied while the sensor buffer is sampled (see Motion Detection) — so a
+zone addresses the grid directly and nothing is remapped at evaluation time:
+`MotionZoneMask.cellsInside` marks the cells whose centers lie inside any of
+the zone's rings (accurate to one cell, 8 px at the production grid; a ring
+thinner than a cell still watches the cell its centroid falls in),
+`StreamingManager.setMotionZones` hands the detector the enabled zones
+normalized, and the pipeline rebuilds its masks on the first sample that
+sees a new list or a new grid shape. With no zone the whole grid counts;
+with zones, a sample is a hit only when ONE main zone's sub-regions together
+reach the minimum area — main zones are judged independently and never sum
+across each other, and an episode names every zone holding at least a
+quarter of that area — or the largest, when the change is spread thinner
+than that. The legacy rectangle fields (`x`/`y`/`width`/`height`) ride the
+wire and the store as the first sub-region's bounds mirror, so a downgraded
+build still watches the main area. Pinned by `MotionZoneMaskTest`
+(including ring and multi-ring cases), end to end with zone writes mid-stream
+in `MotionDetectorTest`, and by the committed `outside-zones` fixture. Zones
+saved before this space was adopted were sensor-frame rects: the two spaces
+coincide at effective rotation 0, and elsewhere such a zone now reads
+rotated on the picture. Nothing rewrites them automatically — the rotation
+a zone was calibrated under is recorded nowhere — so the zone editor is the
+way to re-place them.
 
 ### Motion Detection
 **`capture/MotionDetector.kt` + `capture/motion/`** — the first-stage
@@ -560,8 +568,10 @@ together, and that is not motion). The threshold is the larger of
 12 luma and four robust deviations of the frame's noise (4 × 1.4826 × the
 median absolute deviation), capped at 40. More than 60 % of the grid changed
 at once — a bumped camera, a light switched on — re-seeds both backgrounds
-and reports nothing. The sample is a *hit* when the changed cells inside the
-zones reach the sensitivity's minimum area — 60 / 6 / 2 cells at 0 / 0.5 / 1,
+and reports nothing. The sample is a *hit* when the changed cells inside
+ONE main zone reach the sensitivity's minimum area (its disconnected
+sub-regions sum as a unit; main zones never sum across each other — issue
+#36) — 60 / 6 / 2 cells at 0 / 0.5 / 1,
 piecewise linear, the only knob the user has — and `MotionEpisodeTracker`
 turns hits into edges: 2 hits in 3 samples open an episode, 3 quiet samples
 close it. `onMotion(peakDelta, zones)` fires once per episode,
@@ -1792,7 +1802,12 @@ live encoded output (RTSP, HLS, WS video, RTMP, SRT, WHIP, WHEP and `/sub`),
 plus the retained detection-snapshot fallback. Native recordings, saved photos,
 on-device Preview and direct high-resolution captures use separate CameraX
 paths and remain unmasked. Manual percent entry survives as a collapsed
-fine-tune row in the inspector.
+fine-tune row in the inspector. Since issue #36 a masking zone is one
+treatment over disconnected sub-region polygons: the Bitmap painter clips
+pixelate/blur to the ring's Path (an axis-aligned ring keeps the plain
+rectangle paint), and the NV21 compositor paints through `PolygonScanline`
+spans (conservative coverage — a touched edge pixel is painted, never
+leaked), resampling only inside the ring.
 
 ### Motion Zone Editor
 **`web/src/lib/zoneEditKind.ts`** — what differs between the two zone
@@ -1838,6 +1853,17 @@ tooltip) and for a viewer, since the Detection view hands the panel its
 read-only verdict through the inspector-section context the way the Live
 view does for its decks. The zones block keeps its place under the motion
 detection switch, as the Privacy panel's keeps its under the masking switch.
+
+Since issue #36 both kinds' zones are main zones over sub-region polygons:
+the editor draws them with two tools (the rectangle rubber band, or clicked
+polygon points closed on the first point), selection runs zone → sub-region
+→ vertex (vertex handles drag points, a ring drag moves the ring, the
+fine-tune numbers re-fit the selected ring's bounds), and each main zone
+wears a colour derived from its list position (`zoneColorAt` in
+`lib/maskingZonePolicy.ts`) — same colour, same main zone, by construction,
+never stored. A draw arms into the selected zone as another sub-region
+("Add area"), or starts a new main zone when none is targeted. The legacy
+rectangle fields mirror the first ring's bounds on every save.
 
 ### Picture Measure
 **`web/src/components/next/views/live/pictureMeasure.ts`** — the one

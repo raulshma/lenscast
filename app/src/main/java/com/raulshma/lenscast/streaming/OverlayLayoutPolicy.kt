@@ -71,6 +71,44 @@ object OverlayLayoutPolicy {
         return PixelRect(left, top, right, bottom)
     }
 
+    /** A polygon ring scaled into a frame's pixels, as (x, y) pairs. */
+    fun polygonToPixels(
+        points: List<com.raulshma.lenscast.camera.model.ZonePoint>,
+        bitmapWidth: Int,
+        bitmapHeight: Int,
+    ): List<Pair<Float, Float>> =
+        points.map { it.x * bitmapWidth to it.y * bitmapHeight }
+
+    /**
+     * A polygon's pixel bounds: floor of the min corner to ceil of the max
+     * corner, clamped to the frame — the region a resample pass must read
+     * (and the widest rows its scanline spans may touch).
+     */
+    fun polygonBoundsPixels(
+        points: List<com.raulshma.lenscast.camera.model.ZonePoint>,
+        bitmapWidth: Int,
+        bitmapHeight: Int,
+    ): PixelRect {
+        if (points.isEmpty() || bitmapWidth <= 0 || bitmapHeight <= 0) return PixelRect(0, 0, 0, 0)
+        var minX = Float.POSITIVE_INFINITY
+        var minY = Float.POSITIVE_INFINITY
+        var maxX = Float.NEGATIVE_INFINITY
+        var maxY = Float.NEGATIVE_INFINITY
+        for (point in points) {
+            val px = point.x * bitmapWidth
+            val py = point.y * bitmapHeight
+            if (px < minX) minX = px
+            if (py < minY) minY = py
+            if (px > maxX) maxX = px
+            if (py > maxY) maxY = py
+        }
+        val left = kotlin.math.floor(minX.toDouble()).toInt().coerceIn(0, bitmapWidth)
+        val top = kotlin.math.floor(minY.toDouble()).toInt().coerceIn(0, bitmapHeight)
+        val right = kotlin.math.ceil(maxX.toDouble()).toInt().coerceIn(0, bitmapWidth)
+        val bottom = kotlin.math.ceil(maxY.toDouble()).toInt().coerceIn(0, bitmapHeight)
+        return PixelRect(left, top, right, bottom)
+    }
+
     /**
      * Which lines the text overlay renders, top to bottom: timestamp,
      * branding, status, illuminance, custom text. Blank branding/custom text renders

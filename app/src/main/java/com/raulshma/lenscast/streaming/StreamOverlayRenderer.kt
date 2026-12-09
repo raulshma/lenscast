@@ -68,26 +68,60 @@ object StreamOverlayRenderer {
         for (zone in zones) {
             if (!zone.enabled) continue
 
-            val rect = OverlayLayoutPolicy.zoneToPixels(zone, bitmapWidth, bitmapHeight)
-            if (rect.isEmpty) continue
-
-            val left = rect.left
-            val top = rect.top
-            val right = rect.right
-            val bottom = rect.bottom
-
-            when (zone.type) {
-                MaskingType.BLACKOUT -> {
-                    maskPaint.color = Color.BLACK
-                    canvas.drawRect(Rect(left, top, right, bottom), maskPaint)
+            // A main zone paints each sub-region ring (issue #36); a legacy
+            // single-rectangle zone is its one 4-point ring, drawn and
+            // clipped exactly as the rectangle was.
+            for (polygon in zone.polygons) {
+                val rect = OverlayLayoutPolicy.polygonBoundsPixels(polygon.points, bitmapWidth, bitmapHeight)
+                if (rect.isEmpty) continue
+                val path = android.graphics.Path().apply {
+                    polygon.points.forEachIndexed { index, point ->
+                        val px = point.x * bitmapWidth
+                        val py = point.y * bitmapHeight
+                        if (index == 0) moveTo(px, py) else lineTo(px, py)
+                    }
+                    close()
                 }
 
-                MaskingType.PIXELATE -> {
-                    applyPixelate(canvas, currentBitmap, left, top, right, bottom, zone.pixelateSize)
-                }
+                val left = rect.left
+                val top = rect.top
+                val right = rect.right
+                val bottom = rect.bottom
 
-                MaskingType.BLUR -> {
-                    applyBlur(canvas, currentBitmap, left, top, right, bottom, zone.blurRadius)
+                // An axis-aligned ring keeps the plain rectangle paint (the
+                // fast path, and the one shadowed canvases rasterize);
+                // any other ring paints/clips through its Path.
+                val isRect = polygon.points.size == 4 && run {
+                    val corners = setOf(
+                        polygon.points[0].x to polygon.points[0].y,
+                        polygon.points[1].x to polygon.points[1].y,
+                        polygon.points[2].x to polygon.points[2].y,
+                        polygon.points[3].x to polygon.points[3].y,
+                    )
+                    val box = polygon.bbox()!!
+                    corners == setOf(
+                        box.x to box.y,
+                        (box.x + box.width) to box.y,
+                        (box.x + box.width) to (box.y + box.height),
+                        box.x to (box.y + box.height),
+                    )
+                }
+                val clip = if (isRect) null else path
+
+                when (zone.type) {
+                    MaskingType.BLACKOUT -> {
+                        maskPaint.color = Color.BLACK
+                        if (isRect) canvas.drawRect(Rect(left, top, right, bottom), maskPaint)
+                        else canvas.drawPath(path, maskPaint)
+                    }
+
+                    MaskingType.PIXELATE -> {
+                        applyPixelate(canvas, currentBitmap, left, top, right, bottom, zone.pixelateSize, clip)
+                    }
+
+                    MaskingType.BLUR -> {
+                        applyBlur(canvas, currentBitmap, left, top, right, bottom, zone.blurRadius, clip)
+                    }
                 }
             }
         }
@@ -101,6 +135,7 @@ object StreamOverlayRenderer {
         right: Int,
         bottom: Int,
         pixelSize: Int,
+        clipPath: android.graphics.Path? = null,
     ) {
         val regionWidth = right - left
         val regionHeight = bottom - top
@@ -114,7 +149,10 @@ object StreamOverlayRenderer {
             val scaledDown = Bitmap.createScaledBitmap(regionBitmap, smallWidth, smallHeight, false)
             val scaledUp = Bitmap.createScaledBitmap(scaledDown, regionWidth, regionHeight, false)
 
+            val saved = canvas.save()
+            if (clipPath != null) canvas.clipPath(clipPath)
             canvas.drawBitmap(scaledUp, left.toFloat(), top.toFloat(), null)
+            canvas.restoreToCount(saved)
 
             regionBitmap.recycle()
             scaledDown.recycle()
@@ -122,7 +160,8 @@ object StreamOverlayRenderer {
         } catch (e: Exception) {
             Log.e(TAG, "Pixelate failed, falling back to blackout", e)
             maskPaint.color = Color.BLACK
-            canvas.drawRect(Rect(left, top, right, bottom), maskPaint)
+            if (clipPath != null) canvas.drawPath(clipPath, maskPaint)
+            else canvas.drawRect(Rect(left, top, right, bottom), maskPaint)
         }
     }
 
@@ -134,6 +173,7 @@ object StreamOverlayRenderer {
         right: Int,
         bottom: Int,
         radius: Float,
+        clipPath: android.graphics.Path? = null,
     ) {
         val regionWidth = right - left
         val regionHeight = bottom - top
@@ -147,7 +187,10 @@ object StreamOverlayRenderer {
             val scaledDown = Bitmap.createScaledBitmap(regionBitmap, smallWidth, smallHeight, true)
             val scaledUp = Bitmap.createScaledBitmap(scaledDown, regionWidth, regionHeight, true)
 
+            val saved = canvas.save()
+            if (clipPath != null) canvas.clipPath(clipPath)
             canvas.drawBitmap(scaledUp, left.toFloat(), top.toFloat(), null)
+            canvas.restoreToCount(saved)
 
             regionBitmap.recycle()
             scaledDown.recycle()
@@ -155,7 +198,8 @@ object StreamOverlayRenderer {
         } catch (e: Exception) {
             Log.e(TAG, "Blur failed, falling back to blackout", e)
             maskPaint.color = Color.BLACK
-            canvas.drawRect(Rect(left, top, right, bottom), maskPaint)
+            if (clipPath != null) canvas.drawPath(clipPath, maskPaint)
+            else canvas.drawRect(Rect(left, top, right, bottom), maskPaint)
         }
     }
 

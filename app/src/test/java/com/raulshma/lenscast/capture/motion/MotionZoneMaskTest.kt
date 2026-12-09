@@ -1,5 +1,8 @@
 package com.raulshma.lenscast.capture.motion
 
+import com.raulshma.lenscast.camera.model.MotionZone
+import com.raulshma.lenscast.camera.model.ZonePoint
+import com.raulshma.lenscast.camera.model.ZonePolygon
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -41,6 +44,38 @@ class MotionZoneMaskTest {
         val mask = MotionZoneMask.cellsInside(zoneOf("Beam", x = 0.11f, y = 0.41f, w = 0.02f, h = 0.02f), 10, 10)
         assertEquals(1, mask.sum())
         assertEquals(1, mask[4 * 10 + 1].toInt())
+    }
+
+    @Test
+    fun `a triangular sub-region owns the cells below its hypotenuse`() {
+        // Right triangle covering the lower-left half: cell centers with
+        // centerX + centerY < 1 (plus the center on the diagonal excluded
+        // by the half-open cast where it lands exactly).
+        val triangle = ZonePolygon(
+            points = listOf(ZonePoint(0f, 0f), ZonePoint(1f, 0f), ZonePoint(0f, 1f)),
+        )
+        val mask = MotionZoneMask.cellsInside(triangle, 4, 4)
+        assertEquals(1, mask[0].toInt()) // (0.125, 0.125) well inside
+        assertEquals(1, mask[1].toInt()) // (0.375, 0.125): sum 0.5 < 1
+        assertEquals(0, mask[3].toInt()) // (0.875, 0.125): sum 1.0, outside
+        assertEquals(0, mask[15].toInt()) // bottom-right corner far outside
+        assertEquals(6, mask.sum())
+    }
+
+    @Test
+    fun `a main zone unions its disconnected sub-regions`() {
+        val zone = MotionZone(
+            label = "Yard",
+            polygons = listOf(
+                ZonePolygon.rect(id = "a", x = 0f, y = 0f, width = 0.5f, height = 0.5f),
+                ZonePolygon.rect(id = "b", x = 0.5f, y = 0.5f, width = 0.5f, height = 0.5f),
+            ),
+        )
+        val mask = MotionZoneMask.cellsInside(zone, 10, 10)
+        assertEquals(50, mask.sum())
+        assertEquals(1, mask[0].toInt())
+        assertEquals(1, mask[99].toInt())
+        assertEquals(0, mask[10 * 0 + 9].toInt()) // top-right: neither sub-region
     }
 
     @Test

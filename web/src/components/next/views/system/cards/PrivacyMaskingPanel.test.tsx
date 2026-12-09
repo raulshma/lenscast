@@ -29,7 +29,11 @@ const count = (n: number) => en['privacy.zones'].replace('{count}', String(n))
 const openKeyName = (name: string) => `${name} · ${keyText}`
 
 function zone(id: string, overrides: Partial<MaskingZone> = {}): MaskingZone {
-  return { id, label: '', enabled: true, type: 'BLACKOUT', x: 0.25, y: 0.25, width: 0.25, height: 0.25, pixelateSize: 16, blurRadius: 10, ...overrides }
+  const base: MaskingZone = { id, label: '', enabled: true, type: 'BLACKOUT', x: 0.25, y: 0.25, width: 0.25, height: 0.25, pixelateSize: 16, blurRadius: 10, ...overrides }
+  return {
+    ...base,
+    polygons: base.polygons ?? [{ id: `${base.id}#0`, points: [ { x: base.x, y: base.y }, { x: base.x + base.width, y: base.y }, { x: base.x + base.width, y: base.y + base.height }, { x: base.x, y: base.y + base.height } ] }],
+  }
 }
 
 function settingsDoc(maskingEnabled: boolean, zones: MaskingZone[]): StreamingSettings {

@@ -74,6 +74,22 @@ data class RemoteMaskingZone(
     val height: Double = 0.0,
     val pixelateSize: Int = 0,
     val blurRadius: Double = 0.0,
+    /** Sub-region rings (echoed untouched so a PUT never drops them). */
+    val polygons: List<RemoteZonePolygon> = emptyList(),
+)
+
+/** One vertex of a zone sub-region ring (normalized 0..1 picture space). */
+@JsonClass(generateAdapter = true)
+data class RemoteZonePoint(
+    val x: Double = 0.0,
+    val y: Double = 0.0,
+)
+
+/** One disconnected sub-region ring of a main zone (echoed untouched). */
+@JsonClass(generateAdapter = true)
+data class RemoteZonePolygon(
+    val id: String = "",
+    val points: List<RemoteZonePoint> = emptyList(),
 )
 
 /**
@@ -90,6 +106,8 @@ data class RemoteMotionZone(
     val y: Double = 0.0,
     val width: Double = 0.0,
     val height: Double = 0.0,
+    /** Sub-region rings (echoed untouched so a PUT never drops them). */
+    val polygons: List<RemoteZonePolygon> = emptyList(),
 )
 
 /**
