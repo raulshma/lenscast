@@ -96,6 +96,16 @@ class RecordingController(
     private val context: Context,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     preRollBackendFactory: ((RecordingBackend.Callbacks) -> RecordingBackend)? = null,
+    hostedBackendFactory: ((RecordingBackend.Callbacks) -> RecordingBackend)? = null,
+    /**
+     * Whether the runtime host already holds a while-in-use CAMERA foreground
+     * standing. True is the only condition under which a recording may run
+     * inside the host's promotion instead of promoting a service of its own:
+     * a newly started service cannot take a while-in-use `startForeground`
+     * from the background, so with no host standing [RecordingService]'s
+     * promotion is refused outright and the clip is lost.
+     */
+    private val hostHoldsCameraStanding: () -> Boolean = { false },
 ) : ClipRecorder {
 
     private val lock = Any()
@@ -155,6 +165,20 @@ class RecordingController(
     }
 
     private val preRollBackend: RecordingBackend? = preRollBackendFactory?.invoke(
+        object : RecordingBackend.Callbacks {
+            override fun onStarted(startedAtMs: Long, config: RecordingConfig) =
+                onServiceStarted(startedAtMs, config)
+
+            override fun onFinalizing() = onServiceFinalizing()
+
+            override fun onFailed(reason: RecordingFailureReason, detail: String?) =
+                onServiceFailed(reason, detail)
+
+            override fun onStopped() = onServiceStopped()
+        },
+    )
+
+    private val hostedBackend: RecordingBackend? = hostedBackendFactory?.invoke(
         object : RecordingBackend.Callbacks {
             override fun onStarted(startedAtMs: Long, config: RecordingConfig) =
                 onServiceStarted(startedAtMs, config)
@@ -475,10 +499,16 @@ class RecordingController(
     private fun launchStartLocked(config: RecordingConfig): Boolean {
         pendingStopAtMs = null
         startInFlight = true
-        val backend = if (config.usePreRollMuxer && preRollBackend != null) {
-            preRollBackend
-        } else {
-            serviceBackend
+        val backend = when {
+            // The pre-roll muxer is its own in-process path and never promotes;
+            // it wins over the hosted backend because only it can prepend the
+            // buffered seconds.
+            config.usePreRollMuxer && preRollBackend != null -> preRollBackend
+            // Inside the host's promotion — the only way a recording can start
+            // while the app is in the background, since a newly started service
+            // is refused a while-in-use promotion there.
+            hostedBackend != null && hostHoldsCameraStanding() -> hostedBackend
+            else -> serviceBackend
         }
         activeBackend = backend
         val launched = backend.start(config)

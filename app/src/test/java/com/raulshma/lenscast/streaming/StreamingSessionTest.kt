@@ -816,4 +816,135 @@ class StreamingSessionTest {
         io.mockk.coVerify(exactly = 1) { cameraService.recoverProviderAndReenumerate() }
         verify(exactly = 2) { cameraService.rebindUseCases() }
     }
+
+    // ── the detection camera hold ──
+
+    @Test
+    fun `arming detection takes its own keep-alive and the camera-typed promotion`() {
+        runWithMainPumped { session.holdCameraForDetection() }
+
+        verify(exactly = 1) { cameraService.acquireKeepAlive() }
+        verify(exactly = 1) { cameraService.rebindUseCases() }
+        assertEquals(
+            StreamingService.ACTION_SURVEILLANCE,
+            startedServiceIntents().last().action,
+        )
+        // The detector's attach is deliberately quiet: the locked-mount
+        // blocked verdict and its lock-bypass wake belong to a live stream,
+        // not to an armed detector nobody is watching.
+        verify(exactly = 0) { streamingManager.setCameraBlockedByLock(any()) }
+        verify(exactly = 0) { lockBypassController.requestWake() }
+    }
+
+    @Test
+    fun `a second arm never takes a second keep-alive ref`() {
+        runWithMainPumped { session.holdCameraForDetection() }
+        runWithMainPumped { session.holdCameraForDetection() }
+
+        verify(exactly = 1) { cameraService.acquireKeepAlive() }
+        assertEquals(
+            1,
+            startedServiceIntents().filter { it.action == StreamingService.ACTION_SURVEILLANCE }.size,
+        )
+    }
+
+    @Test
+    fun `the surveillance promotion carries the microphone verdict`() {
+        every { streamingManager.microphoneTypeNeeded() } returns true
+
+        runWithMainPumped { session.holdCameraForDetection() }
+
+        assertTrue(
+            startedServiceIntents().last()
+                .getBooleanExtra(StreamingService.EXTRA_AUDIO_ACTIVE, false),
+        )
+    }
+
+    @Test
+    fun `arming detection under a live session leaves the streaming promotion alone`() {
+        runWithMainPumped { session.begin() }
+
+        runWithMainPumped { session.holdCameraForDetection() }
+
+        // The stream's ref and the detector's ref are separate holds — the
+        // session ending must not take the detector's camera with it.
+        verify(exactly = 2) { cameraService.acquireKeepAlive() }
+        // Re-typing the live stream's FGS to the surveillance variant would
+        // sever its own while-in-use camera access.
+        assertEquals(
+            0,
+            startedServiceIntents().filter { it.action == StreamingService.ACTION_SURVEILLANCE }.size,
+        )
+    }
+
+    @Test
+    fun `a session ending under a detection hold hands the slot to surveillance, not server-only`() {
+        runWithMainPumped { session.holdCameraForDetection() }
+        runWithMainPumped { session.begin() }
+        runWithMainPumped { session.end() }
+
+        assertFalse(session.isActive)
+        assertEquals(
+            StreamingService.ACTION_SURVEILLANCE,
+            startedServiceIntents().last().action,
+        )
+    }
+
+    @Test
+    fun `an idle server transition never stops the service while detection holds the camera`() {
+        runWithMainPumped { session.holdCameraForDetection() }
+        drainStoppedServices()
+
+        session.stopServerForegroundIfIdle()
+
+        assertNull(shadowOf(appContext).nextStoppedService)
+    }
+
+    @Test
+    fun `releasing the hold gives the ref back and hands the slot to the running server`() {
+        runWithMainPumped { session.holdCameraForDetection() }
+
+        runWithMainPumped { session.releaseDetectionHold() }
+
+        verify(exactly = 1) { cameraService.releaseKeepAlive() }
+        assertEquals(StreamingService.ACTION_SERVER, startedServiceIntents().last().action)
+        // A detection-only release must never clear a live stream's
+        // blocked-by-lock truth.
+        verify(exactly = 0) { streamingManager.setCameraBlockedByLock(false) }
+    }
+
+    @Test
+    fun `releasing the hold with nothing left standing stops the service`() {
+        isServerRunning.value = false
+        runWithMainPumped { session.holdCameraForDetection() }
+        drainStoppedServices()
+
+        runWithMainPumped { session.releaseDetectionHold() }
+
+        val stopped = shadowOf(appContext).nextStoppedService
+        assertEquals(StreamingService::class.java.name, stopped?.component?.className)
+    }
+
+    @Test
+    fun `releasing a hold that was never armed touches nothing`() {
+        runWithMainPumped { session.releaseDetectionHold() }
+
+        verify(exactly = 0) { cameraService.releaseKeepAlive() }
+        assertTrue(startedServiceIntents().isEmpty())
+    }
+
+    @Test
+    fun `the resume seam re-asserts the surveillance promotion only while the hold stands`() {
+        session.reassertDetectionForegroundIfHeld()
+        assertTrue(startedServiceIntents().isEmpty())
+
+        runWithMainPumped { session.holdCameraForDetection() }
+        val before = startedServiceIntents().size
+
+        session.reassertDetectionForegroundIfHeld()
+
+        val intents = startedServiceIntents()
+        assertEquals(before + 1, intents.size)
+        assertEquals(StreamingService.ACTION_SURVEILLANCE, intents.last().action)
+    }
 }

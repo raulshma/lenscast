@@ -122,6 +122,38 @@ object — the far-off animal in the fixtures below changes 14–16 cells per
 sample and is seen — while a person crossing a room is caught even at the
 deaf end.
 
+## Where a clip records, and what it can carry
+
+A clip that starts while the app is **not visible** — the whole point of a
+mounted security phone — cannot promote a service of its own. On stock
+Android a while-in-use `startForeground` is refused for a *newly started*
+service when the app is in the background: the service start is allowed (the
+UID is already in a foreground state) but its while-in-use allowance is not,
+so `RecordingService`'s CAMERA promotion throws `SecurityException` and the
+clip is lost. An **already-foreground** service may be re-typed freely.
+Measured on Android 17 / SDK 37 (Galaxy S24 FE, `user` build): a new
+service's CAMERA and CAMERA|MICROPHONE promotions were both refused from the
+background, while the runtime host re-typed to CAMERA and then
+CAMERA|MICROPHONE from the same state without trouble. "An FGS of that type
+is already running" is *not* an exemption.
+
+So an armed detector's clip runs **inside the host's own promotion** — no
+Intent, no second `startForeground`, an ordinary notification on the
+recording slot — whenever the host holds camera-typed standing, which
+surveillance and streaming both do. The standing is read per start, so a
+host that promotes mid-session routes the very next clip through it. Without
+host standing (a recording started with no armed detector and no stream),
+the service path is still what runs.
+
+That leaves one thing the host decides: the microphone. A hosted clip can
+only capture audio if the host's promotion carries the MICROPHONE type, so
+the take claims the mic, asks the host to re-promote, and waits (2 s at most)
+for the standing to land. Measured on the same device: the re-typing from
+`CAMERA` to `CAMERA|MICROPHONE` is allowed from the background, so the clip
+records with audio. When the standing cannot be gained the take **degrades to
+a silent clip** rather than being lost — a silent clip still records the
+event.
+
 ## What replaced what
 
 The detector was replaced whole; there is no switch back to the old one. It

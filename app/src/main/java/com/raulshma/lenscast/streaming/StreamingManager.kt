@@ -735,6 +735,16 @@ class StreamingManager(
     val isDetectionMicActive: StateFlow<Boolean> = _isDetectionMicActive
 
     /**
+     * True while the motion detector is armed. The app runtime watches it to
+     * give detection a camera hold of its own: the detector samples analysis
+     * frames, so without a keep-alive and a camera-typed foreground promotion
+     * of its own it would go blind the moment no stream, recording or visible
+     * activity keeps the camera open.
+     */
+    private val _motionDetectionArmed = MutableStateFlow(false)
+    val motionDetectionArmed: StateFlow<Boolean> = _motionDetectionArmed
+
+    /**
      * True while a live stream's camera bind is being denied because the
      * device is locked — Android's while-in-use policy only grants a fresh
      * camera open to a visible app, so a locked-mount start runs its outputs
@@ -978,6 +988,7 @@ class StreamingManager(
 
     fun setMotionDetectionEnabled(on: Boolean) {
         motionDetector.enabled = on
+        _motionDetectionArmed.value = on
     }
 
     /** Updates pre-event ring-buffer arming state and refreshes the encode/mic pipelines. */
@@ -1756,9 +1767,19 @@ class StreamingManager(
      * active — so [isSharedMicCapturing] already answers for it. Keep that
      * chain intact; a change to the hub's capture-start behavior changes this
      * verdict.
+     *
+     * A recording that owns the mic counts too ([recordingAudioCaptureActive]):
+     * a recording running inside the runtime host's own promotion — the
+     * [com.raulshma.lenscast.capture.HostedRecordingBackend] path, taken
+     * because a newly started service cannot take a while-in-use promotion
+     * from the background — captures through that same foreground service, so
+     * the service must carry the MICROPHONE type while it does. Without this
+     * the hosted take would open the mic with no while-in-use microphone
+     * standing and fail.
      */
     fun microphoneTypeNeeded(): Boolean =
-        isSharedMicCapturing() || isRtspAudioActive() || isRtmpAudioActive() || isWhipAudioActive()
+        isSharedMicCapturing() || isRtspAudioActive() || isRtmpAudioActive() ||
+            isWhipAudioActive() || recordingAudioCaptureActive
 
     /**
      * The mic-arbitration verdict the WHIP publisher is built with: audio on

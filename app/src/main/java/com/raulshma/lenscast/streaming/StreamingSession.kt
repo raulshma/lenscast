@@ -34,6 +34,14 @@ import java.util.concurrent.atomic.AtomicBoolean
  * the service (and therefore outbound alert delivery) out of Android's
  * background-network firewall without holding the camera or a wake lock.
  *
+ * And it owns armed detection's camera hold ([holdCameraForDetection] /
+ * [releaseDetectionHold]): the detector's frames — and the clips they start —
+ * need a camera of their own and a camera-typed foreground promotion to keep
+ * that camera lawful once the app is no longer visible. That promotion can
+ * only be taken while the app is visible, so the hold stands from the moment
+ * detection is armed and [reassertDetectionForegroundIfHeld] retries a denied
+ * promotion on the next visible resume.
+ *
  * One begin()/end() pair per session replaces the per-caller copies that used
  * to live in Web API callers, CameraViewModel and StreamWatchdog. begin() is
  * idempotent — an already-active session is left alone — and end() tears down
@@ -65,6 +73,13 @@ class StreamingSession(
     private val streamingManager: StreamingManager by lazy(streamingManagerProvider)
 
     private val active = AtomicBoolean(false)
+    // Armed detection's own camera standing: one keep-alive ref plus the
+    // camera-typed foreground promotion that keeps it lawful once the app is
+    // no longer visible. Independent of [active] — a stream session ending
+    // must not take the detector's camera with it, and arming detection must
+    // not pretend a stream is live. Flipped only under [foregroundModeLock],
+    // so every foreground handoff reads it atomically with [active].
+    private val detectionHold = AtomicBoolean(false)
     // Serializes the foreground-service mode handoff with the session's
     // active bit. begin() and the server-state controller can otherwise
     // interleave a server promotion after a stream promotion, downgrading a
@@ -189,30 +204,107 @@ class StreamingSession(
     }
 
     /**
+     * Arm detection's camera hold: one keep-alive ref of the detector's own,
+     * plus the camera-typed foreground promotion that keeps that camera
+     * lawful once the app is no longer visible. Idempotent — a second arm is a
+     * no-op, never a second ref.
+     *
+     * The promotion is best-effort: while the app is not visible the
+     * while-in-use policy denies a camera-typed start, and the hold still
+     * stands — the ref keeps the camera bound the moment anything makes the
+     * app eligible again, and [reassertDetectionForegroundIfHeld] takes the
+     * promotion on the next visible resume.
+     */
+    suspend fun holdCameraForDetection() {
+        lifecycleMutex.withLock {
+            if (detectionHold.get()) return
+            if (!acquireDetectionKeepAliveAndRebind()) {
+                Log.w(TAG, "Detection camera hold attach did not land; detection stays unarmed")
+                return
+            }
+            synchronized(foregroundModeLock) {
+                detectionHold.set(true)
+                // A live session already owns the stronger streaming
+                // promotion; re-typing it here would sever its own camera.
+                if (!active.get()) sendIdleForegroundIntentBestEffort()
+            }
+            Log.d(TAG, "Detection camera hold armed")
+        }
+    }
+
+    /**
+     * Give detection's camera hold back and hand the foreground slot to
+     * whatever still needs it: a live stream keeps its own promotion, a
+     * running server falls back to server-only, and nothing left standing
+     * stops the service. Idempotent.
+     */
+    suspend fun releaseDetectionHold() {
+        lifecycleMutex.withLock {
+            if (!detectionHold.get()) return
+            // The blocked-by-lock verdict belongs to a live session; a
+            // detection-only release must not clear a stream's truth.
+            if (!releaseKeepAliveAndRebind(clearBlockedVerdict = false)) {
+                // The ref is still held, so the hold is still real — recording
+                // a release that did not land would strand the camera.
+                Log.w(TAG, "Detection camera hold release did not land; the hold stands")
+                return
+            }
+            synchronized(foregroundModeLock) {
+                detectionHold.set(false)
+                if (active.get()) return@synchronized
+                if (streamingManager.isServerRunning.value) {
+                    ensureServerForegroundLocked()
+                } else {
+                    stopForegroundServiceLocked()
+                }
+            }
+            Log.d(TAG, "Detection camera hold released")
+        }
+    }
+
+    /**
+     * The resume seam for the detection hold: a surveillance promotion denied
+     * while the app was in the background is retried the moment the app is
+     * visible again. No-op without a hold, and under a live session — which
+     * already owns the stronger streaming promotion.
+     */
+    fun reassertDetectionForegroundIfHeld() {
+        val sent = synchronized(foregroundModeLock) {
+            if (!detectionHold.get() || active.get()) {
+                false
+            } else {
+                sendIdleForegroundIntentBestEffort()
+                true
+            }
+        }
+        if (sent) Log.d(TAG, "Detection hold foreground re-asserted on resume")
+    }
+
+    /**
      * Re-asserts the foreground service's type after a mic-capture verdict
      * flip the stream lifecycle did not cause - arming sound detection starts
      * a headless capture, disarming stops it, and the service must carry (or
      * drop) the MICROPHONE type accordingly. With no live session, re-asserts
-     * the server-only mode when the server is up so a headless capture still
-     * gets the type.
+     * the idle mode when the server is up — or when detection holds the
+     * camera, which needs the same re-typed promotion.
      */
     suspend fun refreshForegroundMicVerdict() {
         lifecycleMutex.withLock {
             if (active.get()) {
                 sendForegroundIntent(StreamingService.ACTION_START)
                 Log.d(TAG, "Foreground mic verdict re-asserted")
-            } else if (streamingManager.isServerRunning.value) {
+            } else if (detectionHold.get() || streamingManager.isServerRunning.value) {
                 // Sound detection can hold the mic with no stream session;
-                // server mode must gain/lose the MICROPHONE type just like a
+                // the idle mode must gain/lose the MICROPHONE type just like a
                 // live stream does.
                 ensureServerForeground()
-                Log.d(TAG, "Server foreground mic verdict re-asserted")
+                Log.d(TAG, "Idle foreground mic verdict re-asserted")
             }
         }
     }
 
     /**
-     * Promote the runtime foreground service in server-only mode. No-op while
+     * Promote the runtime foreground service in its idle mode. No-op while
      * a stream session is active: that mode already owns the one notification
      * slot and carries the stronger camera/microphone types.
      *
@@ -229,20 +321,34 @@ class StreamingSession(
         }
     }
 
-    private fun ensureServerForegroundLocked() {
-        runCatching { sendForegroundIntent(StreamingService.ACTION_SERVER) }
+    private fun ensureServerForegroundLocked() = sendIdleForegroundIntentBestEffort()
+
+    /**
+     * The foreground action the idle runtime service should carry right now:
+     * the camera-typed surveillance promotion while detection holds the
+     * camera, the camera-free server-only one otherwise. A detection hold must
+     * never be downgraded to CONNECTED_DEVICE — that re-typing is what severs
+     * while-in-use camera access on Android 14+.
+     */
+    private fun idleForegroundAction(): String =
+        if (detectionHold.get()) StreamingService.ACTION_SURVEILLANCE else StreamingService.ACTION_SERVER
+
+    private fun sendIdleForegroundIntentBestEffort() {
+        runCatching { sendForegroundIntent(idleForegroundAction()) }
             .onFailure {
-                Log.w(TAG, "Server foreground start deferred: ${it.javaClass.simpleName}")
+                Log.w(TAG, "Idle foreground start deferred: ${it.javaClass.simpleName}")
             }
     }
 
     /**
      * Remove the server-only notification when the server is gone. No-op while
-     * a stream session is active; [end] owns that handoff.
+     * a stream session is active, and while detection holds the camera — the
+     * service going away would take the detector's while-in-use camera access
+     * with it. [end] and [releaseDetectionHold] own those handoffs.
      */
     fun stopServerForegroundIfIdle() {
         synchronized(foregroundModeLock) {
-            if (active.get() || softRestartInProgress) return
+            if (active.get() || softRestartInProgress || detectionHold.get()) return
             stopForegroundServiceLocked()
         }
     }
@@ -279,7 +385,7 @@ class StreamingSession(
             // Publish the session end and the new foreground mode atomically.
             synchronized(foregroundModeLock) {
                 active.set(false)
-                if (streamingManager.isServerRunning.value) {
+                if (detectionHold.get() || streamingManager.isServerRunning.value) {
                     ensureServerForegroundLocked()
                 } else {
                     stopForegroundServiceLocked()
@@ -448,8 +554,8 @@ class StreamingSession(
         }
         if (foregroundStarted) {
             runCatching {
-                if (streamingManager.isServerRunning.value) {
-                    sendForegroundIntent(StreamingService.ACTION_SERVER)
+                if (detectionHold.get() || streamingManager.isServerRunning.value) {
+                    sendForegroundIntent(idleForegroundAction())
                 } else {
                     context.stopService(Intent(context, StreamingService::class.java))
                 }
@@ -594,17 +700,51 @@ class StreamingSession(
         return true
     }
 
-    private suspend fun releaseKeepAliveAndRebind() {
+    /**
+     * Detection's attach seam: the keep-alive ref plus the rebind that turns
+     * it into a bound camera. Deliberately quieter than the session's own
+     * attach — a denied bind under lock belongs to the streaming session's
+     * lock-bypass story, not to an armed detector, so it is only logged.
+     *
+     * @return whether the ref was actually taken. A Main thread that never
+     * serviced the hop leaves nothing acquired, so the caller must not record
+     * a hold it does not hold.
+     */
+    private suspend fun acquireDetectionKeepAliveAndRebind(): Boolean {
+        var acquired = false
+        var bound = false
+        onMain(MAIN_DISPATCH_TIMEOUT_MS) {
+            cameraService.acquireKeepAlive()
+            acquired = true
+            bound = cameraService.rebindUseCases()
+        }
+        if (acquired && !bound) {
+            Log.w(TAG, "Detection hold rebind was refused")
+        }
+        return acquired
+    }
+
+    /**
+     * @return whether the release actually ran — a Main thread that never
+     * serviced the hop leaves the ref held, so a caller that owns the hold
+     * must keep standing until a release lands.
+     */
+    private suspend fun releaseKeepAliveAndRebind(clearBlockedVerdict: Boolean = true): Boolean {
+        var released = false
         val completed = onMain(MAIN_DISPATCH_TIMEOUT_MS) {
             cameraService.releaseKeepAlive()
+            released = true
             cameraService.rebindUseCases()
         }
         if (!completed) {
             Log.w(TAG, "Keep-alive release did not complete within ${MAIN_DISPATCH_TIMEOUT_MS}ms")
         }
-        // A torn-down session can never be blocked — stale truth off the wire
-        // even when the unbind verdict skips an actual bind.
-        streamingManager.setCameraBlockedByLock(false)
+        if (clearBlockedVerdict) {
+            // A torn-down session can never be blocked — stale truth off the wire
+            // even when the unbind verdict skips an actual bind.
+            streamingManager.setCameraBlockedByLock(false)
+        }
+        return released
     }
 
     private suspend fun rebindCamera(): Boolean {
@@ -653,7 +793,7 @@ class StreamingSession(
             this.action = action
             putExtra(StreamingService.EXTRA_URL, streamingManager.streamUrl.value)
             when (action) {
-                StreamingService.ACTION_START -> {
+                StreamingService.ACTION_START, StreamingService.ACTION_SURVEILLANCE -> {
                     putExtra(
                         StreamingService.EXTRA_AUDIO_ACTIVE,
                         streamingManager.microphoneTypeNeeded(),
@@ -668,7 +808,9 @@ class StreamingSession(
                 }
             }
         }
-        val promote = action == StreamingService.ACTION_START || action == StreamingService.ACTION_SERVER
+        val promote = action == StreamingService.ACTION_START ||
+            action == StreamingService.ACTION_SERVER ||
+            action == StreamingService.ACTION_SURVEILLANCE
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && promote) {
             context.startForegroundService(intent)
         } else {

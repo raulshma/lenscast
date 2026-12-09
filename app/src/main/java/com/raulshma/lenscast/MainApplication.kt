@@ -97,6 +97,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import android.os.SystemClock
 import kotlin.system.exitProcess
 
@@ -244,6 +245,22 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
                     mediaKeyProvider = { mediaKeyProvider },
                     callbacks = callbacks,
                 )
+            },
+            hostedBackendFactory = { callbacks ->
+                com.raulshma.lenscast.capture.HostedRecordingBackend(
+                    context = this,
+                    scope = appScope,
+                    cameraService = cameraService,
+                    streamingManager = { streamingManager },
+                    settingsDataStore = settingsDataStore,
+                    captureHistoryStore = captureHistoryStore,
+                    mediaKeyProvider = { mediaKeyProvider },
+                    ensureHostMicrophoneStanding = ::ensureHostMicrophoneStanding,
+                    callbacks = callbacks,
+                )
+            },
+            hostHoldsCameraStanding = {
+                com.raulshma.lenscast.streaming.RuntimeForegroundStanding.holdsCameraTypedForeground
             },
         )
     }
@@ -746,6 +763,7 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
         initializeKeepAwake()
         initializeTamperMonitor()
         initializeDetectionMicWatch()
+        initializeDetectionCameraWatch()
         initializeWidgetRefresh()
         initializeAutoUpdateCheck()
         initializeUnlockHeal()
@@ -757,7 +775,13 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
      * (for example a boot-time or broadcast-start server); the server keeps
      * running and the next user visit restores guaranteed alert delivery.
      */
-    override fun ensureServerForeground() = serverForegroundController.sync()
+    override fun ensureServerForeground() {
+        // The detection hold's surveillance promotion is denied by the same
+        // policy and heals on the same visit — the server may be down while
+        // detection still holds the camera, so this cannot ride sync() alone.
+        streamingSession.reassertDetectionForegroundIfHeld()
+        serverForegroundController.sync()
+    }
 
     /**
      * The user quit (the camera screen's overflow menu — the only caller
@@ -1098,6 +1122,32 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
     }
 
     /**
+     * The detection camera hold is app-runtime composition, not screen state:
+     * armed motion detection samples analysis frames, so it takes a camera
+     * keep-alive and the camera-typed foreground promotion of its own instead
+     * of depending on a live stream, a recording, or a visible activity to
+     * keep the camera open. The manager's flow flips only when the persisted
+     * toggle is applied, so the hold follows exactly those transitions — and
+     * both ends are idempotent, so the placeholder-first emission a cold
+     * start can carry is harmless.
+     */
+    private fun initializeDetectionCameraWatch() {
+        appScope.launch {
+            streamingManager.motionDetectionArmed.collect { armed ->
+                runCatching {
+                    if (armed) {
+                        streamingSession.holdCameraForDetection()
+                    } else {
+                        streamingSession.releaseDetectionHold()
+                    }
+                }.onFailure {
+                    android.util.Log.w("MainApplication", "Detection camera hold failed: ${it.message}")
+                }
+            }
+        }
+    }
+
+    /**
      * The unlock heal is app-runtime composition, not screen state: a stream
      * started while the device was locked (dashboard, tile, boot resume) may
      * have had its camera bind denied, and the earliest retry cue is the
@@ -1253,9 +1303,31 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
         }
     }
 
+    /**
+     * The hosted recording's one ask of the runtime host: gain the MICROPHONE
+     * type on the promotion the take runs inside, and answer whether it landed.
+     *
+     * A hosted take cannot promote anything itself — it exists precisely
+     * because a while-in-use `startForeground` on a newly started service is
+     * refused from the background. The host, already foreground, may be
+     * re-typed freely, so the path is: the backend takes the mic lever (which
+     * [StreamingManager.microphoneTypeNeeded] now counts), this re-asserts the
+     * host's promotion so the next typed start carries MICROPHONE, and the
+     * published standing is awaited as the confirmation. A false answer means
+     * the re-type did not land in time and the take records silently rather
+     * than opening the mic with no while-in-use grant.
+     */
+    private suspend fun ensureHostMicrophoneStanding(): Boolean =
+        withTimeoutOrNull(HOST_MIC_STANDING_TIMEOUT_MS) {
+            streamingSession.refreshForegroundMicVerdict()
+            com.raulshma.lenscast.streaming.RuntimeForegroundStanding.standing
+                .first { it.cameraTyped && it.includeAudio }
+        } != null
+
     companion object {
         private const val TAG = "MainApplication"
         private const val DEVICE_ID_PREFS = "lenscast_device_id"
         private const val DEVICE_ID_KEY = "fallback_device_id"
+        private const val HOST_MIC_STANDING_TIMEOUT_MS = 2_000L
     }
 }

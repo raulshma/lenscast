@@ -116,6 +116,19 @@ object ForegroundNotifications {
         }
 
     /**
+     * The surveillance notification's body line: armed detection holds the
+     * camera with no live output, so the line names the server's address (the
+     * same URL the stream and server variants carry) and gains the audio
+     * clause when the microphone is live.
+     */
+    fun surveillanceMessage(url: String?, includeAudio: Boolean): String =
+        if (!url.isNullOrEmpty()) {
+            if (includeAudio) "Monitoring with audio at $url" else "Monitoring at $url"
+        } else {
+            if (includeAudio) "Monitoring camera with audio" else "Monitoring camera"
+        }
+
+    /**
      * The server-only notification's body line. It names the same stream URL
      * the stream notification would use, so one URL is the service's public
      * address in both modes.

@@ -24,6 +24,20 @@ The same foreground service has a server-only CONNECTED_DEVICE mode:
 web server (and its outbound alert delivery) out of the background-network
 firewall between streams; `end()` hands the one notification slot back to
 that mode when the server survives, or stops the service when it does not.
+The session also owns armed detection's **camera hold** —
+`holdCameraForDetection()` / `releaseDetectionHold()` take one keep-alive ref
+of the detector's own plus the camera-typed **surveillance** promotion
+(`StreamingService.ACTION_SURVEILLANCE`) that keeps that camera lawful once the
+app is no longer visible (issue #30). The hold is independent of `active`: a
+session ending hands the slot to surveillance instead of server-only, an idle
+server transition never stops the service while it stands, and
+`reassertDetectionForegroundIfHeld()` is the visible-resume retry for a
+promotion the while-in-use policy denied in the background. Only a promotion
+Android refused in the background is tolerated — the hold still stands, and
+the ref keeps the camera bound the moment anything makes the app eligible.
+Every idle foreground handoff goes through `idleForegroundAction()`, so a
+detection hold can never be downgraded to CONNECTED_DEVICE (that re-typing is
+what severs while-in-use camera access).
 Web API Stream
 Handler, CameraViewModel, and StreamWatchdog are one-call clients — none of
 them hand-roll the choreography anymore.
@@ -178,10 +192,18 @@ silent. `lastFailure: StateFlow<RecordingFailure?>` records post-accept
 failures (`onServiceFailed` from the service, or refused schedule/repeat
 launches) with monotonic `atMs` timestamps and is never cleared.
 `RecordingBackend` abstracts the active take's transport between the default
-`RecordingService` intent backend and an optional `preRollBackendFactory`
-(used when `RecordingConfig.usePreRollMuxer` is true, issue #35): both report
-through `onServiceStarted`/`Finalizing`/`Failed`/`Stopped` and obey the same
-lock, state, `extendTo`, `stop`, and `ContinuousRecordingController` arbitration.
+`RecordingService` intent backend, an optional `preRollBackendFactory`
+(used when `RecordingConfig.usePreRollMuxer` is true, issue #35), and an
+optional `hostedBackendFactory`: all three report through
+`onServiceStarted`/`Finalizing`/`Failed`/`Stopped` and obey the same lock,
+state, `extendTo`, `stop`, and `ContinuousRecordingController` arbitration.
+`launchStartLocked` picks between them per start — pre-roll first (only it can
+prepend the buffered seconds), then the hosted backend while
+`hostHoldsCameraStanding()` reads true, else the service. The standing is read
+per start, never latched, so a host that promotes mid-session (an armed
+detector taking its camera standing) routes the very next take through it.
+The host standing comes from Runtime Foreground Standing; see Hosted Recording
+Backend for why the selection is not optional on stock Android.
 
 ### Pre-Roll Muxer Recorder
 **`capture/PreRollMuxerRecorder.kt`** — in-process `RecordingBackend` for
@@ -193,6 +215,68 @@ rebases A/V timestamps via `MuxerPtsTimeline` from the first video IDR, rolls
 cleanly at mid-clip encoder config changes, and publishes via
 `CaptureVideoPublisher` before reporting `onStopped` so `linkClip` always
 finds the history entry.
+
+### Hosted Recording Backend
+**`capture/HostedRecordingBackend.kt`** — the `RecordingBackend` that runs a
+take *inside the runtime host's own foreground promotion* instead of promoting
+a service of its own. It exists because of issue #30: on stock Android a
+while-in-use `startForeground` is refused for a **newly started** service while
+the app is in the background — the service start is allowed (the UID is already
+in FGS state) but its while-in-use allowance is not (`allowWiu:-1`), so
+`RecordingService`'s CAMERA promotion threw `SecurityException` and the clip
+was lost. An already-foreground service may be re-typed freely. Measured on
+Android 17 / SDK 37 (Galaxy S24 FE, `user` build): a new service's CAMERA and
+CAMERA|MICROPHONE promotions were both refused from the background, while the
+host re-typed to CAMERA and then CAMERA|MICROPHONE from the same state without
+trouble. "An FGS of that type is already running" is *not* an exemption.
+
+So this backend takes no Intent and calls no `startForeground` at all: it runs
+in-process on the app scope, posts an ordinary (non-foreground) notification on
+the recording slot, and keeps every camera/stream hold `RecordingService`
+keeps — the same `holds` ledger, the same order, the same
+give-back-only-what-was-taken rule, so a start that fails partway never tears
+down what was holding the camera before it. The write seam is
+`RecordingService`'s: plaintext rides MediaStore directly, encryption rides a
+temp file promoted through `EncryptedMediaSink` on Finalize. Camera work
+marshals to Main through a `Handler`, matching the service's threading.
+
+The one behaviour that differs is audio: a hosted take can only capture the
+microphone when the host's promotion carries the MICROPHONE type. The
+**claim precedes the ask** — `claimHostMicrophone` sets
+`setRecordingAudioCaptureActive(true)` *before* awaiting
+`ensureHostMicrophoneStanding()`, because the host's `microphoneTypeNeeded()`
+verdict is what decides whether its next typed promotion carries MICROPHONE;
+a claim taken after the ask leaves the host camera-only and every hosted clip
+silent. MainApplication's seam refreshes the session's mic verdict and awaits
+the standing past a 2 s timeout; a claim the host could not honour is
+released there and the take degrades to a silent clip. A lost clip is the
+failure this whole path exists to remove; a silent one still records the
+event.
+
+`start` is two hops — `beginStart` on Main runs the phase guard first (a start
+landing on a draining take claims nothing), then the mic claim and host
+re-promotion off-main, then the session back on Main. `startPending` /
+`stopBeforeStart` close the window that opens between them: a stop landing
+while the mic standing resolves has already reported `onStopped`, so the take
+must never come live behind it.
+
+### Runtime Foreground Standing
+**`streaming/RuntimeForegroundStanding.kt`** — the runtime host's typed
+foreground promotion as one process-level truth: `ForegroundStanding(mode,
+includeAudio)` with `cameraTyped` true only for `Streaming`/`Surveillance`
+(`ServerOnly` is CONNECTED_DEVICE and carries no while-in-use grant), held in
+`RuntimeForegroundStanding`'s `StateFlow` with a `holdsCameraTypedForeground`
+shortcut. It is process state, not object state, because the platform grants
+the standing to the UID and `StreamingService` is OS-instantiated — the
+app-scoped recording path owns no reference to it, so the promotion it landed
+is only observable through a shared holder. The single writer is
+`StreamingService`: `promote()` records only what the typed `startForeground`
+actually landed (and `includeAudio` is gated on `MicAccess.isGranted`, so the
+standing names the platform's grant, not the request), and `onDestroy` clears
+it — the same funnel that removes the notification, so the two can never
+disagree about whether a grant is live. Its reader is Recording Controller's
+`hostHoldsCameraStanding`, which decides whether a recording may promote a
+service of its own at all.
 
 ### Capture Video Publisher
 **`capture/CaptureVideoPublisher.kt`** — shared temp-MP4 publish ladder for
@@ -1164,7 +1248,12 @@ ViewModel. Stream-audio changes funnel through one internal policy:
 live-update when the running server supports it, restart when it doesn't.
 Auth settings are read live wherever they're consumed — the Web Auth Gate
 reference and the RTSP auth-spec provider both read the applied value
-directly, so server recreation re-applies nothing.
+directly, so server recreation re-applies nothing. Its
+`microphoneTypeNeeded()` verdict decides whether the host's next typed
+promotion carries MICROPHONE, and it counts a *hosted* recording that owns the
+mic alongside the stream's own audio paths — a take running inside the host's
+promotion (see Hosted Recording Backend) can only capture audio if that
+promotion already carries the type.
 
 ### Web Transport
 **`streaming/WebTransport.kt`** — the web transport: the phone's HTTP/HTTPS
@@ -2996,6 +3085,8 @@ permission is actually held) plus the camera-typed WorkManager
 `ForegroundInfo` builder. StreamingService, RecordingService,
 IntervalCaptureWorker, and UpdateNotifier reference the registry; no private
 ID constant survives, so a new foreground owner cannot silently collide.
+The recording slot (1001) is also posted *plainly* — no `startForeground` —
+by the Hosted Recording Backend, whose take runs inside the host's promotion.
 
 ### Interval Capture Policy
 **`capture/IntervalCapturePolicy.kt`** — the pure interval-capture policy:

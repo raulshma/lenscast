@@ -6,18 +6,20 @@ import android.os.Build
 import android.os.IBinder
 import android.util.Log
 import com.raulshma.lenscast.core.ForegroundNotifications
+import com.raulshma.lenscast.core.MicAccess
 import com.raulshma.lenscast.core.ReliabilityRelay
 
 /**
  * Which typed foreground start ran last on the runtime service. Bookkeeping
  * with exactly one decision reader: the heartbeat branch ([StreamingService]
- * `ACTION_HEARTBEAT`) skips its server-only re-promotion while [Streaming]
- * is live — re-typing the shared-slot FGS mid-stream would sever while-in-use
- * camera access — so the recorded mode is what keeps a live camera stream's
- * typed standing observable and untouchable. [ServerOnly] is the
- * CONNECTED_DEVICE promotion ([ForegroundNotifications.startConnectedDeviceForeground]),
- * [Streaming] the CAMERA/MICROPHONE one ([ForegroundNotifications.startCameraForeground]);
- * both share the one notification slot (the registry in
+ * `ACTION_HEARTBEAT`) skips its server-only re-promotion while a camera-typed
+ * mode is live — re-typing the shared-slot FGS mid-stream would sever
+ * while-in-use camera access — so the recorded mode is what keeps a live
+ * camera stream's typed standing observable and untouchable. [ServerOnly] is
+ * the CONNECTED_DEVICE promotion ([ForegroundNotifications.startConnectedDeviceForeground]),
+ * [Streaming] and [Surveillance] the two CAMERA/MICROPHONE ones
+ * ([ForegroundNotifications.startCameraForeground]); all three share the one
+ * notification slot (the registry in
  * [com.raulshma.lenscast.core.ForegroundNotifications]).
  */
 enum class ForegroundMode {
@@ -29,11 +31,19 @@ enum class ForegroundMode {
 
     /** The last successful typed start was the streaming CAMERA/MICROPHONE promotion. */
     Streaming,
+
+    /**
+     * The last successful typed start was the surveillance CAMERA/MICROPHONE
+     * promotion — armed detection's own camera standing with no live output.
+     * Camera-typed like [Streaming], so the same rule protects it: a
+     * server-only re-promotion would sever the detector's while-in-use access.
+     */
+    Surveillance,
 }
 
 /**
- * The app runtime's one foreground service. Two modes share one notification
- * slot:
+ * The app runtime's one foreground service. Three modes share one
+ * notification slot:
  *
  * - **server only** - a CONNECTED_DEVICE foreground service while the camera
  *   web server is running with no live output. This is what keeps the process
@@ -41,6 +51,10 @@ enum class ForegroundMode {
  *   background-network firewall between streams.
  * - **streaming** - the existing CAMERA/MICROPHONE foreground service owned by
  *   [StreamingSession] while an output is live.
+ * - **surveillance** - the same CAMERA/MICROPHONE promotion taken for armed
+ *   detection with no live output: the detector's frames (and the clips it
+ *   starts) need while-in-use camera standing of their own, and a camera-typed
+ *   promotion can only be taken while the app is visible.
  *
  * One service (rather than one per mode) means one notification, one
  * lifecycle, and no mode-transition race where a server notification and a
@@ -55,6 +69,13 @@ class StreamingService : Service() {
      * heartbeat branch's streaming guard, which must not re-type a live
      * camera stream's FGS — and no start path does. Main-thread service
      * callbacks write it; volatile keeps a diagnostic reader honest.
+     *
+     * Instance state on purpose: the guard asks what THIS service last
+     * promoted, so a harness that builds several instances in one process
+     * cannot leak one instance's mode into another's heartbeat.
+     * [RuntimeForegroundStanding] is the process-level mirror the recording
+     * path reads — the platform grants the standing to the UID, so only a
+     * shared holder can carry it to a component the OS instantiates.
      */
     @Volatile
     private var foregroundMode = ForegroundMode.None
@@ -81,12 +102,17 @@ class StreamingService : Service() {
         super.onCreate()
         ForegroundNotifications.createChannel(this, SERVER_CHANNEL_ID, "Camera server")
         ForegroundNotifications.createChannel(this, STREAMING_CHANNEL_ID, "Streaming")
+        ForegroundNotifications.createChannel(this, SURVEILLANCE_CHANNEL_ID, "Monitoring")
         Log.d(TAG, "StreamingService created")
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START -> startStreamingForeground(
+                url = intent.getStringExtra(EXTRA_URL),
+                includeAudio = intent.getBooleanExtra(EXTRA_AUDIO_ACTIVE, false),
+            )
+            ACTION_SURVEILLANCE -> startSurveillanceForeground(
                 url = intent.getStringExtra(EXTRA_URL),
                 includeAudio = intent.getBooleanExtra(EXTRA_AUDIO_ACTIVE, false),
             )
@@ -113,21 +139,24 @@ class StreamingService : Service() {
             // on the controller (HeartbeatController — the verdict comes
             // from WatchdogAlarmPolicy), launched off the main thread.
             //
-            // THE STREAMING GUARD: when the CAMERA/MICROPHONE promotion is
-            // the one currently live ([foregroundMode] == Streaming), a
-            // live camera stream is running — and every 15-minute heartbeat
-            // must NOT re-promote. A CONNECTED_DEVICE-typed startForeground
-            // on the shared notification id re-types the FGS and severs
-            // while-in-use camera access on Android 14+ (the typed grant
-            // follows the LAST typed start). So mid-stream the heartbeat
-            // skips the promotion entirely — and the server-only funnel's
-            // FSI-resume evaluation with it — and goes straight to the
-            // evaluation through the relay: that half is read-only plus
-            // tier escalation, and a SOFT/MEDIUM verdict mid-stream is the
-            // existing session-recovery path, in-spec.
+            // THE CAMERA-TYPED GUARD: when a CAMERA/MICROPHONE promotion is
+            // the one currently live ([foregroundMode] is [Streaming] or
+            // [Surveillance]), a while-in-use camera standing is running —
+            // and every 15-minute heartbeat must NOT re-promote. A
+            // CONNECTED_DEVICE-typed startForeground on the shared
+            // notification id re-types the FGS and severs while-in-use camera
+            // access on Android 14+ (the typed grant follows the LAST typed
+            // start). So under a camera-typed mode the heartbeat skips the
+            // promotion entirely — and the server-only funnel's FSI-resume
+            // evaluation with it — and goes straight to the evaluation
+            // through the relay: that half is read-only plus tier escalation,
+            // and a SOFT/MEDIUM verdict mid-stream is the existing
+            // session-recovery path, in-spec.
             ACTION_HEARTBEAT -> {
                 Log.d(TAG, "Heartbeat alarm fired (mode=$foregroundMode)")
-                if (foregroundMode != ForegroundMode.Streaming) {
+                if (foregroundMode != ForegroundMode.Streaming &&
+                    foregroundMode != ForegroundMode.Surveillance
+                ) {
                     startServerForeground(url = null, includeAudio = false, rearmPersistedOutputs = false)
                 }
                 reliabilityRelay?.onHeartbeatDelivered()
@@ -143,6 +172,7 @@ class StreamingService : Service() {
         // here, so the recorded mode clears exactly when the notification
         // goes away.
         foregroundMode = ForegroundMode.None
+        RuntimeForegroundStanding.record(ForegroundStanding.None)
         removeForegroundNotification()
         super.onDestroy()
         Log.d(TAG, "StreamingService destroyed")
@@ -173,7 +203,7 @@ class StreamingService : Service() {
             title = "LensCast Streaming",
             message = ForegroundNotifications.streamingMessage(url, includeAudio),
             includeAudio = includeAudio,
-            serverMode = false,
+            mode = ForegroundMode.Streaming,
         )
         if (!promoted) {
             // The CAMERA/MICROPHONE promotion is denied while the app is not
@@ -198,6 +228,29 @@ class StreamingService : Service() {
             reliabilityRelay?.onStreamingPromotionDenied()
         }
         Log.d(TAG, "Streaming foreground service started")
+    }
+
+    /**
+     * The surveillance promotion: armed detection's own CAMERA/MICROPHONE
+     * standing with no live output. The while-in-use camera policy applies
+     * exactly as it does to a stream — a camera-typed promotion is denied
+     * while the app is not visible — so a denial holds the server-only
+     * promotion instead of tearing the service down, and the visible-resume
+     * seam re-asserts this one once the policy allows.
+     */
+    private fun startSurveillanceForeground(url: String?, includeAudio: Boolean) {
+        val promoted = promote(
+            channelId = SURVEILLANCE_CHANNEL_ID,
+            title = "LensCast Monitoring",
+            message = ForegroundNotifications.surveillanceMessage(url, includeAudio),
+            includeAudio = includeAudio,
+            mode = ForegroundMode.Surveillance,
+        )
+        if (!promoted) {
+            Log.w(TAG, "Surveillance foreground promotion denied; holding the server-only promotion")
+            promoteServerOnly(url, includeAudio)
+        }
+        Log.d(TAG, "Surveillance foreground service started")
     }
 
     private fun startServerForeground(url: String?, includeAudio: Boolean, rearmPersistedOutputs: Boolean) {
@@ -230,7 +283,7 @@ class StreamingService : Service() {
             title = "LensCast Camera Server",
             message = ForegroundNotifications.serverMessage(url),
             includeAudio = includeAudio,
-            serverMode = true,
+            mode = ForegroundMode.ServerOnly,
         )
 
     /**
@@ -244,13 +297,13 @@ class StreamingService : Service() {
         title: String,
         message: String,
         includeAudio: Boolean,
-        serverMode: Boolean,
+        mode: ForegroundMode,
     ): Boolean {
         val result = runCatching {
             val notification = ForegroundNotifications.build(
                 this, channelId, title, message, ongoing = true,
             )
-            if (serverMode) {
+            if (mode == ForegroundMode.ServerOnly) {
                 ForegroundNotifications.startConnectedDeviceForeground(
                     this,
                     ForegroundNotifications.RUNTIME_NOTIFICATION_ID,
@@ -267,7 +320,16 @@ class StreamingService : Service() {
             }
             // Record only a start that actually succeeded — the typed
             // startForeground calls above either threw or landed.
-            foregroundMode = if (serverMode) ForegroundMode.ServerOnly else ForegroundMode.Streaming
+            foregroundMode = mode
+            // The platform's grant, not the request: the typed start gates
+            // MICROPHONE on the permission, so a stale `includeAudio` must not
+            // publish a standing the recording path would then trust.
+            RuntimeForegroundStanding.record(
+                ForegroundStanding(
+                    mode = mode,
+                    includeAudio = includeAudio && MicAccess.isGranted(this),
+                ),
+            )
         }
         result.exceptionOrNull()?.let {
             Log.e(TAG, "Foreground promotion failed: ${it.javaClass.simpleName}")
@@ -287,6 +349,7 @@ class StreamingService : Service() {
     companion object {
         const val ACTION_START = "com.raulshma.lenscast.START_STREAMING"
         const val ACTION_SERVER = "com.raulshma.lenscast.START_SERVER"
+        const val ACTION_SURVEILLANCE = "com.raulshma.lenscast.START_SURVEILLANCE"
         const val ACTION_RELAUNCH = "com.raulshma.lenscast.RELAUNCH_FROM_RESTART_ALARM"
 
         /**
@@ -299,6 +362,7 @@ class StreamingService : Service() {
         const val EXTRA_AUDIO_ACTIVE = "stream_audio_active"
         private const val SERVER_CHANNEL_ID = "server_channel"
         private const val STREAMING_CHANNEL_ID = "streaming_channel"
+        private const val SURVEILLANCE_CHANNEL_ID = "surveillance_channel"
         private const val TAG = "StreamingService"
     }
 }

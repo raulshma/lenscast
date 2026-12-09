@@ -153,6 +153,68 @@ class StreamingServiceTest {
         assertFalse(shadow.isForegroundStopped)
     }
 
+    @Test
+    fun `surveillance action posts the monitoring notification`() {
+        val service = Robolectric.buildService(StreamingService::class.java).create().get()
+        val intent = Intent(service, StreamingService::class.java).apply {
+            action = StreamingService.ACTION_SURVEILLANCE
+            putExtra(StreamingService.EXTRA_URL, "http://192.168.1.10:8080/stream")
+        }
+
+        val result = service.onStartCommand(intent, 0, 1)
+
+        assertEquals(android.app.Service.START_STICKY, result)
+        val shadow = shadowOf(service)
+        assertEquals(
+            ForegroundNotifications.RUNTIME_NOTIFICATION_ID,
+            shadow.lastForegroundNotificationId,
+        )
+        assertEquals(
+            "Monitoring at http://192.168.1.10:8080/stream",
+            shadow.lastForegroundNotification.extras
+                .getCharSequence(Notification.EXTRA_TEXT)
+                .toString(),
+        )
+        assertFalse(shadow.isForegroundStopped)
+    }
+
+    @Test
+    fun `the heartbeat while a surveillance promotion is live never re-types the foreground`() {
+        // Armed detection's camera standing is the same while-in-use grant a
+        // live stream holds: a 15-minute heartbeat that re-promoted
+        // server-only would re-type the FGS on the shared notification id and
+        // sever the detector's camera on Android 14+. The monitoring
+        // notification must still be the LAST one standing.
+        val service = Robolectric.buildService(StreamingService::class.java).create().get()
+        service.onStartCommand(
+            Intent(service, StreamingService::class.java).apply {
+                action = StreamingService.ACTION_SURVEILLANCE
+                putExtra(StreamingService.EXTRA_URL, "http://192.168.1.10:8080/stream")
+            },
+            0,
+            1,
+        )
+
+        service.onStartCommand(
+            Intent(service, StreamingService::class.java).apply {
+                action = StreamingService.ACTION_HEARTBEAT
+            },
+            0,
+            2,
+        )
+
+        val shadow = shadowOf(service)
+        assertEquals(
+            "The heartbeat must not replace the monitoring notification with the server one",
+            "Monitoring at http://192.168.1.10:8080/stream",
+            shadow.lastForegroundNotification.extras
+                .getCharSequence(Notification.EXTRA_TEXT)
+                .toString(),
+        )
+        assertEquals(ForegroundNotifications.RUNTIME_NOTIFICATION_ID, shadow.lastForegroundNotificationId)
+        assertFalse(shadow.isForegroundStopped)
+    }
+
     // ── the relay routing (the narrow cast's whole point) ──
     //
     // The service used to cast `as? AppGraph` five times; under this
