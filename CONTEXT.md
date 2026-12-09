@@ -1629,10 +1629,16 @@ pure `extractJpegFrames` parser splits parts by `Content-Length` off the
 buffered tail, each read batch emits only its newest frame as a `Blob`,
 and the `<img>` is fed per-frame object URLs (its own error event is
 ignored in this mode — superseded loads fire one; the reader is the
-health signal). Body end or rejection while wanted is the termination
-event the existing error ladder (`handleMjpegError`: hide, back off,
-remount, demote after the budget) retries on; our own abort (rung switch,
-stage hide) is distinguished by the controller's signal and never counts.
+health signal). Those per-frame `src` swaps need the `<img>` at
+`decoding="sync"`: the 0.2.6-beta.1 flicker was `async`, carried over
+from the multipart `<img>` — under it a swapped-in frame paints nothing
+until its off-thread decode lands, so every frame blanked the picture
+(91% of composited frames empty at 1080p on Chromium 156; none with
+`sync`). The legacy multipart `<img>` keeps `async` as in 0.2.5. Body
+end or rejection while wanted is the termination event the existing
+error ladder (`handleMjpegError`: hide, back off, remount, demote after
+the budget) retries on; our own abort (rung switch, stage hide) is
+distinguished by the controller's signal and never counts.
 Engines without fetch streams keep the legacy direct-`<img>` path, whose
 teardown clears `src` on the detached node — the abort — whenever the rung
 leaves the stage. The MultiCam tile img clears `src` on unmount for the

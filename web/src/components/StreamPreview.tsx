@@ -415,6 +415,14 @@ export default function StreamPreview(props: Props) {
   // <img> remains the fallback for engines without fetch streams, with the
   // src-clear teardown that aborts its load (removing the element alone
   // does not — verified against the device).
+  //
+  // The per-frame swap also needs decoding="sync" (issue #38's 0.2.6-beta.1
+  // flicker): under async a swapped-in frame is not painted until its
+  // off-thread decode lands, so every swap blanks the picture — a strobe at
+  // 30 fps (91% of composited frames empty at 1080p on Chromium 156; none
+  // with sync, the attribute's atomic-presentation mode, which has the
+  // frame decoded before the swap). The legacy multipart <img> keeps async
+  // as in 0.2.5.
   const useMjpegFetch = mjpegFetchSupported()
   const [mjpegImg, setMjpegImg] = createSignal<HTMLImageElement | null>(null)
 
@@ -810,7 +818,7 @@ export default function StreamPreview(props: Props) {
             alt={t('preview.liveAlt')}
             draggable={false}
             loading="eager"
-            decoding="async"
+            decoding={useMjpegFetch ? 'sync' : 'async'}
             onClick={handleStreamClick}
             onLoad={() => {
               // A successful load clears the error budget; the count must
