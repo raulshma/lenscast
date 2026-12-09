@@ -3,7 +3,7 @@ import SettingsCard from './SettingsCard'
 import type { MaskingType, MaskingZone, StreamingSettings } from '../types'
 import { MASKING_TYPE_LABELS } from '../types'
 import { t } from '../lib/i18n'
-import { polygonBBox, rectPolygonOf, withZoneBbox, zonePolygonsOf } from '../lib/maskingZonePolicy'
+import { nextZoneColor, polygonBBox, rectPolygonOf, withZoneBbox, zonePolygonsOf } from '../lib/maskingZonePolicy'
 import { newId } from '../lib/ids'
 
 /** Wire value → i18n key for the masking-type options. */
@@ -18,7 +18,7 @@ interface Props {
   onUpdate: (patch: Partial<StreamingSettings>) => void
 }
 
-function createDefaultZone(): MaskingZone {
+function createDefaultZone(zones: readonly MaskingZone[]): MaskingZone {
   const id = newId()
   const rect = { x: 0.1, y: 0.1, width: 0.3, height: 0.3 }
   return {
@@ -30,6 +30,7 @@ function createDefaultZone(): MaskingZone {
     pixelateSize: 16,
     blurRadius: 10,
     polygons: [{ ...rectPolygonOf({ id, ...rect }), id: `${id}#0` }],
+    color: nextZoneColor(zones),
   }
 }
 
@@ -39,7 +40,7 @@ export default function PrivacyMaskingCard(props: Props) {
   const [expandedZoneId, setExpandedZoneId] = createSignal<string | null>(null)
 
   function addZone() {
-    const newZone = createDefaultZone()
+    const newZone = createDefaultZone(zones())
     props.onUpdate({ maskingZones: [...zones(), newZone] })
     setExpandedZoneId(newZone.id)
   }

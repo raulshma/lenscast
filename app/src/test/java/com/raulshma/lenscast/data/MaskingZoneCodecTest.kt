@@ -133,13 +133,22 @@ class MaskingZoneCodecTest {
     }
 
     @Test
+    fun `the editor's colour round trips, and a payload without one decodes blank`() {
+        val zones = listOf(MaskingZone(id = "zone-1", color = "#2563eb"))
+        assertEquals("#2563eb", parseMaskingZones(serializeMaskingZones(zones)).single().color)
+        // A payload saved before colours were stored keeps decoding, blank —
+        // the editor then paints it from its palette by list position.
+        assertEquals("", parseMaskingZones("""[{"id":"zone-1"}]""").single().color)
+    }
+
+    @Test
     fun `serialized output stays inside the frozen field set`() {
-        // The persisted shape is a compatibility contract: exactly the ten
+        // The persisted shape is a compatibility contract: exactly the
         // documented keys, in order, with the legacy types.
         val json = serializeMaskingZones(listOf(MaskingZone(id = "zone-1")))
         val expectedKeys = listOf(
             "id", "label", "enabled", "type", "x", "y", "width", "height",
-            "pixelateSize", "blurRadius",
+            "pixelateSize", "blurRadius", "polygons", "color",
         )
         val first = expectedKeys.first()
         val last = expectedKeys.last()

@@ -121,6 +121,11 @@ internal object OpenApiDtoSchemaMapper {
         is Double -> withBounds(name, value, mapOf<String, Any?>("type" to "number", "default" to value))
         is String -> withDomain(name, value, mapOf<String, Any?>("type" to "string", "default" to value))
         is List<*> -> mapOf<String, Any?>("type" to "array", "items" to listItemSchema(name), "default" to value)
+        // A null default is a field the wire may leave out entirely (an
+        // absent zone's rings mean "legacy rectangle", which is not the same
+        // as an explicitly empty list) — so the schema declares the type and
+        // marks it nullable rather than pinning a default.
+        null -> mapOf<String, Any?>("type" to "array", "items" to listItemSchema(name), "nullable" to true)
         else -> error("OpenApiDtoSchemaMapper: field $name carries an unmapped wire value type (${value?.javaClass})")
     }
 

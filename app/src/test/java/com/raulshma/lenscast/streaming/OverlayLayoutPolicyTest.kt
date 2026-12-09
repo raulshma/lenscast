@@ -3,6 +3,7 @@ package com.raulshma.lenscast.streaming
 import com.raulshma.lenscast.camera.model.MaskingZone
 import com.raulshma.lenscast.camera.model.OverlayPosition
 import com.raulshma.lenscast.camera.model.OverlaySettings
+import com.raulshma.lenscast.camera.model.ZonePoint
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -185,6 +186,62 @@ class OverlayLayoutPolicyTest {
         val zone = MaskingZone(x = 0.1f, y = 0.1f, width = 0.2f, height = 0.2f)
         assertTrue(OverlayLayoutPolicy.zoneToPixels(zone, 0, 500).isEmpty)
         assertTrue(OverlayLayoutPolicy.zoneToPixels(zone, 1000, 0).isEmpty)
+    }
+
+    @Test
+    fun `polygon ring scales each point into frame pixels`() {
+        val ring = listOf(ZonePoint(0.1f, 0.2f), ZonePoint(0.5f, 0.2f), ZonePoint(0.3f, 0.8f))
+        assertEquals(
+            listOf(100f to 100f, 500f to 100f, 300f to 400f),
+            OverlayLayoutPolicy.polygonToPixels(ring, 1000, 500),
+        )
+    }
+
+    @Test
+    fun `polygon ring scales to the origin on a zero-size bitmap`() {
+        val ring = listOf(ZonePoint(0.1f, 0.2f), ZonePoint(0.5f, 0.2f), ZonePoint(0.3f, 0.8f))
+        assertEquals(
+            listOf(0f to 0f, 0f to 0f, 0f to 0f),
+            OverlayLayoutPolicy.polygonToPixels(ring, 0, 0),
+        )
+    }
+
+    @Test
+    fun `polygon bounds floor the near corner and ceil the far one`() {
+        val ring = listOf(ZonePoint(0.1f, 0.2f), ZonePoint(0.5f, 0.2f), ZonePoint(0.3f, 0.8f))
+        val rect = OverlayLayoutPolicy.polygonBoundsPixels(ring, 1000, 500)
+        assertEquals(PixelRect(100, 100, 500, 400), rect)
+        assertFalse(rect.isEmpty)
+    }
+
+    @Test
+    fun `polygon bounds round outward on fractional pixels`() {
+        val ring = listOf(ZonePoint(0.0015f, 0.0025f), ZonePoint(0.9985f, 0.9975f), ZonePoint(0.5f, 0.5f))
+        val rect = OverlayLayoutPolicy.polygonBoundsPixels(ring, 1000, 1000)
+        assertEquals(PixelRect(1, 2, 999, 998), rect)
+    }
+
+    @Test
+    fun `polygon bounds are coerced into the frame`() {
+        val ring = listOf(ZonePoint(-0.2f, -0.2f), ZonePoint(1.4f, 1.4f), ZonePoint(0.5f, 0.5f))
+        assertEquals(
+            PixelRect(0, 0, 1000, 1000),
+            OverlayLayoutPolicy.polygonBoundsPixels(ring, 1000, 1000),
+        )
+    }
+
+    @Test
+    fun `polygon bounds are empty for an empty ring or a zero-size bitmap`() {
+        val ring = listOf(ZonePoint(0.1f, 0.1f), ZonePoint(0.5f, 0.1f), ZonePoint(0.3f, 0.8f))
+        assertTrue(OverlayLayoutPolicy.polygonBoundsPixels(emptyList(), 1000, 500).isEmpty)
+        assertTrue(OverlayLayoutPolicy.polygonBoundsPixels(ring, 0, 500).isEmpty)
+        assertTrue(OverlayLayoutPolicy.polygonBoundsPixels(ring, 1000, 0).isEmpty)
+    }
+
+    @Test
+    fun `polygon bounds of a single point are empty`() {
+        val rect = OverlayLayoutPolicy.polygonBoundsPixels(listOf(ZonePoint(0.5f, 0.5f)), 1000, 1000)
+        assertTrue(rect.isEmpty)
     }
 
     @Test

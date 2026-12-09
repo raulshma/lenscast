@@ -549,6 +549,38 @@ rotated on the picture. Nothing rewrites them automatically — the rotation
 a zone was calibrated under is recorded nowhere — so the zone editor is the
 way to re-place them.
 
+### Zone Shapes
+**`camera/model/ZoneShapes.kt`** — the shape vocabulary both editable zone
+kinds share (issue #36): `ZonePoint` (a normalized picture point), `ZoneRect`
+(an axis-aligned bounds box) and `ZonePolygon` (one sub-region: an ordered
+ring of points, carrying no closing duplicate — the last point connects back
+to the first). A rectangle is exactly the 4-point ring its corners spell, so
+`ZonePolygon.rect` is the bridge the legacy rectangle fields decode through
+and a pre-polygon zone needs no migration beyond decoding. `bbox()` reports a
+ring's bounds (what the legacy rectangle mirror reads), `area()` is the
+shoelace area in normalized units², and `centroid()` the area-weighted
+centre, falling back to the bbox centre for a degenerate ring.
+
+`ZonePolygonPolicy` is the one clamp/validity policy for rings, applied by
+each zone kind's `normalized` at the persistence and wire boundaries: points
+clamp to `MotionZone.COORD_MIN..COORD_MAX`, non-finite points drop,
+consecutive duplicates (and a closing repeat of the first point) collapse,
+and a ring survives only with at least 3 distinct points, non-zero area
+(`MIN_AREA`) and no self-intersection (`isSimple`, pairwise segment tests —
+rings are capped at `MAX_POINTS_PER_POLYGON`, so this stays trivial).
+`normalizedPolygons` caps the list at `MAX_POLYGONS_PER_ZONE` so a
+pathological payload cannot bloat the stored document, and makes ids unique
+within a zone so an editor can address each sub-region unambiguously. Pinned
+by `ZonePolygonPolicyTest`.
+
+Both zone kinds (`MaskingZone`, `MotionZone`) carry a `color`: the editor's
+paint for the main zone, a `#rrggbb` string the web console assigns when the
+zone is drawn, so a zone keeps its colour when neighbours are added or
+deleted. It is blank on anything saved before colours were stored — the
+editor then falls back to its palette by list position. The colour is
+metadata, not geometry: `normalized` passes it through untouched, and the
+editor's equality comparisons ignore it.
+
 ### Motion Detection
 **`capture/MotionDetector.kt` + `capture/motion/`** — the first-stage
 detector: is something moving, and where. `MotionDetector` sits on the frame
@@ -1815,6 +1847,21 @@ pixelate/blur to the ring's Path (an axis-aligned ring keeps the plain
 rectangle paint), and the NV21 compositor paints through `PolygonScanline`
 spans (conservative coverage — a touched edge pixel is painted, never
 leaked), resampling only inside the ring.
+
+### Polygon Scanline
+**`streaming/PolygonScanline.kt`** — `spans(pointsPx, top, bottom)` returns,
+for each row in `[top, bottom)`, the x-ranges a pixel-space ring covers.
+Pure math (no Android types), so the NV21 compositor's polygon painting is
+JVM-tested without a Canvas (`PolygonScanlineTest`).
+
+Coverage is deliberately conservative: a span starts at the floor of its
+left crossing and ends at the ceil of its right crossing (exclusive), so a
+pixel the polygon merely touches is still covered. For privacy masking that
+is the safe direction — an edge pixel is painted rather than leaked. Motion
+detection does **not** use this: there a touched cell is not motion, so
+`MotionZoneMask` samples cell centres instead. Crossings are half-open on
+the row centre, so a vertex sitting on a scanline toggles exactly once, and
+rows with no crossing are absent from the map.
 
 ### Motion Zone Editor
 **`web/src/lib/zoneEditKind.ts`** — what differs between the two zone

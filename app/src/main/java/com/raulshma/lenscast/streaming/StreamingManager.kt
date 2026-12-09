@@ -1766,13 +1766,16 @@ class StreamingManager(
     fun hlsClientCount(): Int = HlsManager.viewerCount()
 
     /** 1 while the RTMP push holds a connected session, else 0 (connected-phase count). */
-    fun rtmpConnectedClientCount(): Int = if (rtmpPhase() == PushPhase.Connected) 1 else 0
+    fun rtmpConnectedClientCount(): Int = rtmpPhase().connectedCount()
 
     /** 1 while the WHIP push holds a connected session, else 0 (connected-phase count). */
-    fun whipConnectedClientCount(): Int = if (whipPhase() == PushPhase.Connected) 1 else 0
+    fun whipConnectedClientCount(): Int = whipPhase().connectedCount()
 
     /** 1 while the SRT push holds a connected session, else 0 (connected-phase count). */
-    fun srtConnectedClientCount(): Int = if (srtPhase() == PushPhase.Connected) 1 else 0
+    fun srtConnectedClientCount(): Int = srtPhase().connectedCount()
+
+    /** A push lane's roster count: the single session counts only while connected. */
+    private fun PushPhase.connectedCount(): Int = if (this == PushPhase.Connected) 1 else 0
 
     /** The persisted MJPEG stale-reap toggle's runtime landing (issue #38). */
     fun setMjpegStaleReapEnabled(enabled: Boolean) {

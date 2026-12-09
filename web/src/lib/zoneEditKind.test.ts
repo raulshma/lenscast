@@ -11,6 +11,7 @@ import { pt } from '../i18n/pt'
 import { ru } from '../i18n/ru'
 import { zh } from '../i18n/zh'
 import { maskingZoneEditKind, motionZoneEditKind, type ZoneEditKind, type ZoneEditMessages } from './zoneEditKind'
+import { ZONE_COLORS, zoneColor } from './maskingZonePolicy'
 
 // The one place the two zone editors differ, read as a contract: which
 // settings key holds the list, what a drawn zone starts life as, which switch
@@ -124,6 +125,7 @@ describe('the motion kind', () => {
           ],
         },
       ],
+      color: ZONE_COLORS[0],
     })
     expect(motionZoneEditKind.createZone(rect, [motionZone('a')]).label).toBe('Zone 2')
     expect(motionZoneEditKind.createZone(rect, [motionZone('a'), motionZone('b'), motionZone('c')]).label).toBe('Zone 4')
@@ -131,6 +133,7 @@ describe('the motion kind', () => {
 
   it('carries nothing a motion zone does not have: no mask type, no mask parameters', () => {
     expect(Object.keys(motionZoneEditKind.createZone(rect, [])).sort()).toEqual([
+      'color',
       'enabled',
       'height',
       'id',
@@ -140,6 +143,14 @@ describe('the motion kind', () => {
       'x',
       'y',
     ])
+  })
+
+  it('a drawn zone takes a colour no zone in the draft already wears', () => {
+    const first = motionZoneEditKind.createZone(rect, [])
+    const second = motionZoneEditKind.createZone(rect, [first])
+    expect(second.color).not.toBe(first.color)
+    // Deleting the first never recolours the second: the colour is its own.
+    expect(zoneColor(second, 0)).toBe(second.color)
   })
 
   it('names a drawn zone exactly as the Security panel names an added one', () => {

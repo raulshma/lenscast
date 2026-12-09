@@ -275,7 +275,7 @@ describe('drawing', () => {
     draw(session, { x: 0.25, y: 0.25 }, { x: 0.75, y: 0.5 })
     const drawn = session.zones()
     expect(drawn).toHaveLength(1)
-    expect(drawn[0]).toEqual({ id: expect.any(String), label: 'Zone 1', enabled: true, x: 0.25, y: 0.25, width: 0.5, height: 0.25, polygons: expect.any(Array) })
+    expect(drawn[0]).toEqual({ id: expect.any(String), label: 'Zone 1', enabled: true, x: 0.25, y: 0.25, width: 0.5, height: 0.25, polygons: expect.any(Array), color: expect.any(String) })
     expect(session.selectedId()).toBe(drawn[0].id)
     expect(session.drawing()).toBe(false)
     expect(save.calls).toHaveLength(1)

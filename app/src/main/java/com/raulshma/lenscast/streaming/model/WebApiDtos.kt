@@ -74,8 +74,19 @@ data class MaskingZoneDto(
     val height: Double = MaskingZone.DEFAULT.height.toDouble(),
     val pixelateSize: Int = MaskingZone.DEFAULT.pixelateSize,
     val blurRadius: Double = MaskingZone.DEFAULT.blurRadius.toDouble(),
-    /** Sub-region rings; empty/absent on a legacy payload means the rectangle fields describe the one sub-region. */
-    val polygons: List<ZonePolygonDto> = emptyList(),
+    /**
+     * Sub-region rings. Absent on a legacy payload, whose rectangle fields
+     * then describe the one sub-region; an explicitly empty list is a real
+     * zone that paints nothing.
+     */
+    val polygons: List<ZonePolygonDto>? = null,
+    /**
+     * The editor's paint for this main zone (issue #36): a `#rrggbb` string
+     * the console assigns so every main zone is told apart by colour. Blank
+     * on zones saved before colours were stored — the editor then falls back
+     * to its palette by list position.
+     */
+    val color: String = MaskingZone.DEFAULT.color,
 )
 
 @JsonClass(generateAdapter = true)
@@ -88,8 +99,14 @@ data class MotionZoneDto(
     val y: Double = MotionZone.DEFAULT.y.toDouble(),
     val width: Double = MotionZone.DEFAULT.width.toDouble(),
     val height: Double = MotionZone.DEFAULT.height.toDouble(),
-    /** Sub-region rings; empty/absent on a legacy payload means the rectangle fields describe the one sub-region. */
-    val polygons: List<ZonePolygonDto> = emptyList(),
+    /**
+     * Sub-region rings. Absent on a legacy payload, whose rectangle fields
+     * then describe the one sub-region; an explicitly empty list is a real
+     * zone that watches nothing.
+     */
+    val polygons: List<ZonePolygonDto>? = null,
+    /** The editor's paint for this main zone (see [MaskingZoneDto.color]). */
+    val color: String = MotionZone.DEFAULT.color,
 )
 
 @JsonClass(generateAdapter = true)

@@ -499,6 +499,13 @@ class CameraService internal constructor(
         Log.d(TAG, "Keep-alive ref count: ${updated.keepAliveRefCount}")
     }
 
+    /**
+     * How many keep-alive refs are outstanding right now. Zero means nothing
+     * holds the camera, which is the only state in which a holder can prove
+     * its own ref is gone — see `StreamingSession`'s resume heal.
+     */
+    val keepAliveRefCount: Int get() = sessionDemand.keepAliveRefCount
+
     fun beginExclusiveSession() {
         val updated = updateDemand {
             it.copy(exclusiveSessionRefCount = it.exclusiveSessionRefCount + 1)

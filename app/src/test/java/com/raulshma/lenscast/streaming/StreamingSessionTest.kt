@@ -94,10 +94,20 @@ class StreamingSessionTest {
 
     private lateinit var session: StreamingSession
 
+    /**
+     * The live keep-alive ref count, tracked so the session's resume heal
+     * reads what a real [CameraService] would answer: a session that took its
+     * ref reads 1, one whose ref was given back out from under it reads 0.
+     */
+    private var keepAliveRefs = 0
+
     @Before
     fun setUp() {
         coEvery { cameraService.initialize() } returns Result.success(Unit)
         every { cameraService.rebindUseCases() } returns true
+        every { cameraService.acquireKeepAlive() } answers { keepAliveRefs++ }
+        every { cameraService.releaseKeepAlive() } answers { keepAliveRefs = maxOf(0, keepAliveRefs - 1) }
+        every { cameraService.keepAliveRefCount } answers { keepAliveRefs }
         every { streamingManager.streamUrl } returns streamUrl
         every { streamingManager.isAudioStreaming } returns isAudioStreaming
         every { streamingManager.isServerRunning } returns isServerRunning
@@ -227,6 +237,24 @@ class StreamingSessionTest {
         // Idempotency: still no second full attach.
         verify(exactly = 1) { powerManager.acquireWakeLock() }
         verify(exactly = 1) { cameraService.acquireKeepAlive() }
+    }
+
+    @Test
+    fun `a resume re-takes a camera keep-alive that was given back under a live session`() {
+        runWithMainPumped { session.begin() }
+        verify(exactly = 1) { cameraService.acquireKeepAlive() }
+
+        // A failed recording start's cleanup gave back a ref it never took:
+        // the count falls to zero while the session stays active (issue #30),
+        // so the app going visible again used to re-assert the foreground
+        // promotion over a camera that was already closed.
+        keepAliveRefs = 0
+
+        runWithMainPumped {
+            session.reassertStreamingForegroundIfActive()
+            verifyUntil { verify(exactly = 2) { cameraService.acquireKeepAlive() } }
+        }
+        assertEquals(1, keepAliveRefs)
     }
 
     @Test

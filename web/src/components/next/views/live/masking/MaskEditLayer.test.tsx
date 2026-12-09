@@ -1007,7 +1007,7 @@ describe('the layer over the motion kind', () => {
     fireEvent.pointerUp(window, pointer(0.5, 0.6))
     expect(save.calls).toHaveLength(1)
     const drawn = session.zones()[1]
-    expect(drawn).toEqual({ id: expect.any(String), label: 'Zone 2', enabled: true, x: 0.2, y: 0.2, width: 0.3, height: 0.4, polygons: expect.any(Array) })
+    expect(drawn).toEqual({ id: expect.any(String), label: 'Zone 2', enabled: true, x: 0.2, y: 0.2, width: 0.3, height: 0.4, polygons: expect.any(Array), color: expect.any(String) })
     expect(save.calls[0]).toEqual(session.zones())
     expect(session.selectedId()).toBe(drawn.id)
     expect(session.drawing()).toBe(false)

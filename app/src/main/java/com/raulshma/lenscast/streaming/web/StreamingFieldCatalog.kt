@@ -590,6 +590,7 @@ internal object StreamingFieldCatalog {
         pixelateSize = zone.pixelateSize,
         blurRadius = zone.blurRadius.toDouble(),
         polygons = zone.polygons.map { it.toDto() },
+        color = zone.color,
     )
 
     private fun toMotionZoneDto(zone: MotionZone) = MotionZoneDto(
@@ -601,6 +602,7 @@ internal object StreamingFieldCatalog {
         width = zone.width.toDouble(),
         height = zone.height.toDouble(),
         polygons = zone.polygons.map { it.toDto() },
+        color = zone.color,
     )
 
     private fun ZonePolygon.toDto() = ZonePolygonDto(
@@ -617,12 +619,22 @@ internal object StreamingFieldCatalog {
         },
     )
 
-    /** Rings when the payload carries them; a legacy rectangle payload's one ring otherwise. */
+    /**
+     * Rings when the payload carries them — explicitly empty included, so an
+     * inert zone stays inert; a legacy payload's rectangle fields describe
+     * its one ring otherwise.
+     */
     private fun toMotionZone(dto: MotionZoneDto): MotionZone {
         val id = dto.id.takeIf { it.isNotBlank() } ?: java.util.UUID.randomUUID().toString()
-        val rings = dto.polygons.takeIf { it.isNotEmpty() }
+        val rings = dto.polygons
         return if (rings != null) {
-            MotionZone(id, dto.label, dto.enabled, rings.map { it.toPolygon() })
+            MotionZone(
+                id = id,
+                label = dto.label,
+                enabled = dto.enabled,
+                polygons = rings.map { it.toPolygon() },
+                color = dto.color,
+            )
         } else {
             MotionZone(
                 id = id,
@@ -632,6 +644,7 @@ internal object StreamingFieldCatalog {
                 y = dto.y.toFloat(),
                 width = dto.width.toFloat(),
                 height = dto.height.toFloat(),
+                color = dto.color,
             )
         }
     }
@@ -658,7 +671,10 @@ internal object StreamingFieldCatalog {
             maskingEnabled = stream.maskingEnabled,
             maskingZones = stream.maskingZones.map { dto ->
                 val id = dto.id.takeIf { it.isNotBlank() } ?: java.util.UUID.randomUUID().toString()
-                val rings = dto.polygons.takeIf { it.isNotEmpty() }
+                // Rings when the payload carries them — explicitly empty
+                // included, so an inert zone stays inert; a legacy payload's
+                // rectangle fields describe its one ring otherwise.
+                val rings = dto.polygons
                 if (rings != null) {
                     MaskingZone(
                         id = id,
@@ -668,6 +684,7 @@ internal object StreamingFieldCatalog {
                         polygons = rings.map { it.toPolygon() },
                         pixelateSize = dto.pixelateSize,
                         blurRadius = dto.blurRadius.toFloat(),
+                        color = dto.color,
                     )
                 } else {
                     MaskingZone(
@@ -681,6 +698,7 @@ internal object StreamingFieldCatalog {
                         height = dto.height.toFloat(),
                         pixelateSize = dto.pixelateSize,
                         blurRadius = dto.blurRadius.toFloat(),
+                        color = dto.color,
                     )
                 }
             },

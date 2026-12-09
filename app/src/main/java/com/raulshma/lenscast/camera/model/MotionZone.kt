@@ -26,6 +26,13 @@ data class MotionZone(
     val label: String = "",
     val enabled: Boolean = true,
     val polygons: List<ZonePolygon> = listOf(ZonePolygon.rect(x = 0f, y = 0f, width = 0.25f, height = 0.25f)),
+    /**
+     * The editor's paint for this main zone (issue #36): a `#rrggbb` string
+     * the web console assigns so every main zone is told apart by colour.
+     * Blank on zones saved before colours were stored — the editor then falls
+     * back to its palette by list position.
+     */
+    val color: String = "",
 ) {
     /** The legacy single-rectangle view: the first sub-region's bounds. */
     val legacyBbox: ZoneRect
@@ -47,7 +54,8 @@ data class MotionZone(
         y: Float = 0f,
         width: Float = 0.25f,
         height: Float = 0.25f,
-    ) : this(id, label, enabled, listOf(ZonePolygon.rect(id = "$id#0", x = x, y = y, width = width, height = height)))
+        color: String = "",
+    ) : this(id, label, enabled, listOf(ZonePolygon.rect(id = "$id#0", x = x, y = y, width = width, height = height)), color)
 
     companion object {
         /** Single source for the fallback values used when parsing persisted or wire data. */

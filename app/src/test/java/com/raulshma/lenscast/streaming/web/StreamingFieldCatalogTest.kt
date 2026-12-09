@@ -12,6 +12,7 @@ import com.raulshma.lenscast.core.StreamAuthCrypto
 import com.raulshma.lenscast.data.SettingEntry
 import com.raulshma.lenscast.data.apiTokenEnabledPref
 import com.raulshma.lenscast.data.apiTokenHashPref
+import com.raulshma.lenscast.data.motionZonesPref
 import com.raulshma.lenscast.data.overlaySettingsPref
 import com.raulshma.lenscast.data.rtspEnabledPref
 import com.raulshma.lenscast.data.rtspInputFormatPref
@@ -109,8 +110,43 @@ class StreamingFieldCatalogTest {
     }
 
     @Test
-    fun `secrets decode blank in the base tree and an empty update keeps the stored credential`() {
-        val base = mutablePreferencesOf()
+    fun `an absent polygons list keeps the legacy rectangle and an explicit empty one stays inert`() {
+        fun savedZones(dto: StreamingSettingsDto) = motionZonesPref.decode(
+            applyEntries(mutablePreferencesOf(), StreamingFieldCatalog.encode(dto, setOf("motionZones"), mutablePreferencesOf())),
+        )
+
+        val legacy = savedZones(
+            StreamingSettingsDto(
+                motionZones = listOf(
+                    MotionZoneDto(id = "z1", label = "legacy", x = 0.1, y = 0.2, width = 0.3, height = 0.4),
+                ),
+            ),
+        )
+        assertEquals(1, legacy.size)
+        assertEquals("a legacy payload decodes as its one rectangle ring", 1, legacy[0].polygons.size)
+        assertEquals(0.1f, legacy[0].x, 1e-6f)
+
+        val inert = savedZones(
+            StreamingSettingsDto(
+                motionZones = listOf(
+                    MotionZoneDto(
+                        id = "z2",
+                        label = "inert",
+                        x = 0.1,
+                        y = 0.2,
+                        width = 0.3,
+                        height = 0.4,
+                        polygons = emptyList(),
+                    ),
+                ),
+            ),
+        )
+        assertEquals(1, inert.size)
+        assertTrue("an explicitly empty ring list must stay inert", inert[0].polygons.isEmpty())
+    }
+
+    @Test
+    fun `secrets decode blank in the base tree and an empty update keeps the stored credential`() {        val base = mutablePreferencesOf()
         for (entry in StreamingFieldCatalog.entries) when (entry) {
             is StreamingFieldCatalog.SecretOverwrite -> entry.pref.encode(base, "stored-${entry.wireKey}")
             is StreamingFieldCatalog.HashStore -> entry.hashPref.encode(base, StreamAuthCrypto.sha256Hex("stored-token"))

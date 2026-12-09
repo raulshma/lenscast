@@ -8,7 +8,7 @@ import {
   pointInPolygon,
   polygonBBox,
   sameRect,
-  zoneColorAt,
+  zoneColor,
   zonePolygonsOf,
   type EditableZone,
   type PixelSize,
@@ -640,7 +640,7 @@ function MaskZone(props: { editor: AnyZoneEditSession; zone: () => EditableZone 
                 style={{
                   ...rectStyle(box()),
                   ...(clip ? { 'clip-path': clip } : {}),
-                  '--zone-color': zoneColorAt(props.index()),
+                  '--zone-color': zoneColor(zone(), props.index()),
                 } as Record<string, string>}
                 onKeyDown={(e) => {
                   // A keyboard press on the focused ring selects it; the

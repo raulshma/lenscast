@@ -6,7 +6,7 @@ import { Button, Empty, FieldRow, Panel, Switch, TextInput, ToggleField } from '
 import { SettingItem, useInspectorSection } from '../../../ui/SettingItem'
 import type { ZoneEditSession } from './zoneEditSession'
 import { GEOMETRY, PercentField, commitOnEnter, fromPercent, lateField, toPercent } from './zoneInspectorFields'
-import { polygonBBox, zoneColorAt, zonePolygonsOf } from '../../../../../lib/maskingZonePolicy'
+import { polygonBBox, zoneColor, zonePolygonsOf } from '../../../../../lib/maskingZonePolicy'
 
 export interface ZoneInspectorProps<Z extends AnyEditableZone> {
   /** The mounted editor's controller. */
@@ -130,7 +130,7 @@ export default function ZoneInspector<Z extends AnyEditableZone>(props: ZoneInsp
                     {/* The pick: the row's keyboard and screen-reader target.
                         Its click is the row's (a button's activation bubbles). */}
                     <button type="button" class="nx-mask-zone-pick" aria-pressed={selected()}>
-                      <span class="nx-mask-zone-swatch" style={{ background: zoneColorAt(index()) }} aria-hidden="true" />
+                      <span class="nx-mask-zone-swatch" style={{ background: zoneColor(zone, index()) }} aria-hidden="true" />
                       <span class="nx-mask-zone-name">{name()}</span>
                       <Show when={props.rowBadge} keyed>
                         {(Badge) => <Badge zone={zone} />}

@@ -3,10 +3,14 @@ package com.raulshma.lenscast.streaming
 import com.raulshma.lenscast.camera.model.MaskingZone
 import com.raulshma.lenscast.camera.model.OverlayPosition
 import com.raulshma.lenscast.camera.model.OverlaySettings
+import com.raulshma.lenscast.camera.model.ZonePoint
+import com.raulshma.lenscast.camera.model.ringCorners
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.ceil
+import kotlin.math.floor
 
 /** Pure pixel rect for masking zones and the overlay box. No Android types. */
 data class PixelRect(
@@ -73,7 +77,7 @@ object OverlayLayoutPolicy {
 
     /** A polygon ring scaled into a frame's pixels, as (x, y) pairs. */
     fun polygonToPixels(
-        points: List<com.raulshma.lenscast.camera.model.ZonePoint>,
+        points: List<ZonePoint>,
         bitmapWidth: Int,
         bitmapHeight: Int,
     ): List<Pair<Float, Float>> =
@@ -85,27 +89,16 @@ object OverlayLayoutPolicy {
      * (and the widest rows its scanline spans may touch).
      */
     fun polygonBoundsPixels(
-        points: List<com.raulshma.lenscast.camera.model.ZonePoint>,
+        points: List<ZonePoint>,
         bitmapWidth: Int,
         bitmapHeight: Int,
     ): PixelRect {
-        if (points.isEmpty() || bitmapWidth <= 0 || bitmapHeight <= 0) return PixelRect(0, 0, 0, 0)
-        var minX = Float.POSITIVE_INFINITY
-        var minY = Float.POSITIVE_INFINITY
-        var maxX = Float.NEGATIVE_INFINITY
-        var maxY = Float.NEGATIVE_INFINITY
-        for (point in points) {
-            val px = point.x * bitmapWidth
-            val py = point.y * bitmapHeight
-            if (px < minX) minX = px
-            if (py < minY) minY = py
-            if (px > maxX) maxX = px
-            if (py > maxY) maxY = py
-        }
-        val left = kotlin.math.floor(minX.toDouble()).toInt().coerceIn(0, bitmapWidth)
-        val top = kotlin.math.floor(minY.toDouble()).toInt().coerceIn(0, bitmapHeight)
-        val right = kotlin.math.ceil(maxX.toDouble()).toInt().coerceIn(0, bitmapWidth)
-        val bottom = kotlin.math.ceil(maxY.toDouble()).toInt().coerceIn(0, bitmapHeight)
+        if (bitmapWidth <= 0 || bitmapHeight <= 0) return PixelRect(0, 0, 0, 0)
+        val (lo, hi) = ringCorners(points) ?: return PixelRect(0, 0, 0, 0)
+        val left = floor((lo.x * bitmapWidth).toDouble()).toInt().coerceIn(0, bitmapWidth)
+        val top = floor((lo.y * bitmapHeight).toDouble()).toInt().coerceIn(0, bitmapHeight)
+        val right = ceil((hi.x * bitmapWidth).toDouble()).toInt().coerceIn(0, bitmapWidth)
+        val bottom = ceil((hi.y * bitmapHeight).toDouble()).toInt().coerceIn(0, bitmapHeight)
         return PixelRect(left, top, right, bottom)
     }
 

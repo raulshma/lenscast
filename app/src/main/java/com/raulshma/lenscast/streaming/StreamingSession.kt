@@ -132,6 +132,7 @@ class StreamingSession(
                         throw e
                     }
                 }
+                healLostKeepAlive()
                 Log.d(TAG, "Streaming session foreground type re-asserted for late output start")
                 return
             }
@@ -159,7 +160,7 @@ class StreamingSession(
                         // Background/locked start denied FGS promotion: keep
                         // server-only standing if alive and heal on resume.
                         Log.w(TAG, "Streaming FGS start denied in background; keeping session active", e)
-                        ensureServerForegroundLocked()
+                        sendIdleForegroundIntentBestEffort()
                     } else {
                         throw e
                     }
@@ -201,6 +202,30 @@ class StreamingSession(
         if (!sent) return
         Log.d(TAG, "Streaming session foreground re-asserted on resume")
         runCatching { streamWatchdog.startMonitoring() }
+        scope.launch {
+            lifecycleMutex.withLock {
+                if (active.get()) healLostKeepAlive()
+            }
+        }
+    }
+
+    /**
+     * Re-takes the camera keep-alive a live session lost out from under it
+     * (issue #30): a recording start that failed partway used to give back a
+     * ref it never took, dropping the count to zero while the session stayed
+     * active — so the app going visible again restored the foreground
+     * promotion over a camera that was already closed.
+     *
+     * Only when nothing at all holds a ref. With any ref outstanding the
+     * session cannot tell its own from another holder's, and re-acquiring on
+     * a guess would strand a ref the camera never gives back — worse than
+     * the state it is healing. Call under [lifecycleMutex].
+     */
+    private suspend fun healLostKeepAlive() {
+        if (cameraService.keepAliveRefCount > 0) return
+        if (acquireKeepAliveAndRebind()) {
+            Log.w(TAG, "Streaming session re-took a lost camera keep-alive")
+        }
     }
 
     /**
@@ -253,7 +278,7 @@ class StreamingSession(
                 detectionHold.set(false)
                 if (active.get()) return@synchronized
                 if (streamingManager.isServerRunning.value) {
-                    ensureServerForegroundLocked()
+                    sendIdleForegroundIntentBestEffort()
                 } else {
                     stopForegroundServiceLocked()
                 }
@@ -317,11 +342,9 @@ class StreamingSession(
     fun ensureServerForeground() {
         synchronized(foregroundModeLock) {
             if (active.get()) return
-            ensureServerForegroundLocked()
+            sendIdleForegroundIntentBestEffort()
         }
     }
-
-    private fun ensureServerForegroundLocked() = sendIdleForegroundIntentBestEffort()
 
     /**
      * The foreground action the idle runtime service should carry right now:
@@ -386,7 +409,7 @@ class StreamingSession(
             synchronized(foregroundModeLock) {
                 active.set(false)
                 if (detectionHold.get() || streamingManager.isServerRunning.value) {
-                    ensureServerForegroundLocked()
+                    sendIdleForegroundIntentBestEffort()
                 } else {
                     stopForegroundServiceLocked()
                 }

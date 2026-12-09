@@ -7,7 +7,7 @@ import ToggleRow from './ToggleRow'
 import { downloadDetectionModel, sendTestAlert, setSiren, setTorch } from '../api/client'
 import { automationDayLabelKey } from '../lib/automation'
 import { t } from '../lib/i18n'
-import { rectPolygonOf, zoneBBoxOf } from '../lib/maskingZonePolicy'
+import { nextZoneColor, rectPolygonOf, zoneBBoxOf } from '../lib/maskingZonePolicy'
 import { newId } from '../lib/ids'
 
 interface Props {
@@ -192,6 +192,7 @@ export default function SecurityCard(props: Props) {
       enabled: true,
       ...rect,
       polygons: [{ ...rectPolygonOf({ id, ...rect }), id: `${id}#0` }],
+      color: nextZoneColor(current),
     }
     props.updateStreamingAndSave({ motionZones: [...current, next] })
   }

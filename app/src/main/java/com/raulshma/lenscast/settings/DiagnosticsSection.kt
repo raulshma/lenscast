@@ -135,9 +135,17 @@ private fun ClientsRows(
     // Lane counts (issue #38): every protocol's live count on one line —
     // protocol names are data, the numbers ride the roster DTO.
     Text(
-        text = "MJPEG ${clients.httpCount} · H264 ${clients.h264Count} · HLS ${clients.hlsCount} · " +
-            "WHEP ${clients.whepCount} · RTSP ${clients.rtspCount} · " +
-            "RTMP ${clients.rtmpCount} · WHIP ${clients.whipCount} · SRT ${clients.srtCount}",
+        text = stringResource(
+            R.string.companion_clients_lanes,
+            clients.httpCount,
+            clients.h264Count,
+            clients.hlsCount,
+            clients.whepCount,
+            clients.rtspCount,
+            clients.rtmpCount,
+            clients.whipCount,
+            clients.srtCount,
+        ),
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )

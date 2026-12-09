@@ -67,6 +67,8 @@ export interface MaskingZone {
   blurRadius: number
   /** Sub-region rings; absent on a legacy payload (the rectangle fields then describe the one sub-region). */
   polygons?: ZonePolygon[]
+  /** The editor's paint for this main zone (`#rrggbb`); blank on zones saved before colours were stored. */
+  color?: string
 }
 
 export interface MotionZone {
@@ -80,6 +82,8 @@ export interface MotionZone {
   height: number
   /** Sub-region rings; absent on a legacy payload (the rectangle fields then describe the one sub-region). */
   polygons?: ZonePolygon[]
+  /** The editor's paint for this main zone (`#rrggbb`); blank on zones saved before colours were stored. */
+  color?: string
 }
 
 export interface CameraSettings {
@@ -569,6 +573,22 @@ export interface RtspClient {
   media: string[]
   playing: boolean
   framesSent: number
+}
+
+/** GET /api/stream/clients — the viewer roster and every lane's count (issue #38). */
+export interface StreamClients {
+  httpClients: string[]
+  httpCount: number
+  rtspCount: number
+  maxHttp: number
+  rtspClients?: RtspClient[]
+  /** The remaining lanes; absent on older firmware, whose badges withhold themselves. */
+  whepCount?: number
+  h264Count?: number
+  hlsCount?: number
+  rtmpCount?: number
+  whipCount?: number
+  srtCount?: number
 }
 
 export interface ClientConnectionDetail {

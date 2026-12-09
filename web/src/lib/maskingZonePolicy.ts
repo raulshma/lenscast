@@ -284,13 +284,15 @@ export function roundZone(zone: ZoneRect): ZoneRect {
 
 /**
  * Every rectangle the visual editor can edit: an identity, the two flags
- * every zone kind carries, and the four normalized fields. MaskingZone and
- * MotionZone both extend it.
+ * every zone kind carries, the four normalized fields, and the editor's
+ * paint. MaskingZone and MotionZone both extend it.
  */
 export interface EditableZone extends ZoneRect {
   id: string
   label: string
   enabled: boolean
+  /** The editor's paint; blank on zones saved before colours were stored. */
+  color?: string
 }
 
 /**
@@ -582,11 +584,14 @@ export function withZoneBbox<Z extends EditableZone>(zone: Z, bbox: ZoneRect): Z
 }
 
 // ── Zone colours ───────────────────────────────────────────────────────
-// Editor-only paint, derived from a main zone's place in the list (issue
-// #36): same colour, same main zone — by construction, never stored, so
-// it can never disagree with the grouping it marks.
+// Editor-only paint, stored on the main zone itself (issue #36): the
+// console assigns one when a zone is drawn, so the colour travels with the
+// zone — deleting a neighbour never recolours the rest, and more zones
+// than the palette has entries still each get their own. A zone saved
+// before colours were stored (blank) falls back to the palette by list
+// position, which is what it wore before.
 
-/** The editor palette, in assignment order; wraps after the last entry. */
+/** The editor palette, in assignment order. */
 export const ZONE_COLORS: readonly string[] = [
   '#e11d48',
   '#2563eb',
@@ -598,10 +603,28 @@ export const ZONE_COLORS: readonly string[] = [
   '#65a30d',
 ]
 
-/** The colour a main zone at `index` in the list wears in the editor. */
-export function zoneColorAt(index: number): string {
+/** The palette entry at `index`, wrapping past the last one. */
+function paletteAt(index: number): string {
   const i = ((index % ZONE_COLORS.length) + ZONE_COLORS.length) % ZONE_COLORS.length
   return ZONE_COLORS[i]
+}
+
+/** The colour a main zone wears in the editor: its own, or the palette by position when blank. */
+export function zoneColor(zone: { color?: string } | undefined, index: number): string {
+  const stored = zone?.color?.trim()
+  return stored ? stored : paletteAt(index)
+}
+
+/**
+ * The colour a newly drawn zone takes: the first palette entry no existing
+ * zone wears, so the common case never repeats. Past the palette's length
+ * the colours necessarily repeat, so the new zone falls back to its own
+ * position in the list.
+ */
+export function nextZoneColor(zones: readonly { color?: string }[]): string {
+  const worn = new Set(zones.map((zone, index) => zoneColor(zone, index)))
+  const free = ZONE_COLORS.find((color) => !worn.has(color))
+  return free ?? paletteAt(zones.length)
 }
 
 // ── Commit queue ─────────────────────────────────────────────────────

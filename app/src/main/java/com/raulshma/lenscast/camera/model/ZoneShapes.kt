@@ -27,6 +27,27 @@ data class ZoneRect(
 )
 
 /**
+ * A bare ring's min and max corners, or null when it has no points. The one
+ * place the bounds scan is written: [ZonePolygon.bbox] and the pixel-space
+ * bounds in `OverlayLayoutPolicy` both read it, so a ring's extent is
+ * computed the same way on the model and on the frame.
+ */
+fun ringCorners(points: List<ZonePoint>): Pair<ZonePoint, ZonePoint>? {
+    if (points.isEmpty()) return null
+    var minX = Float.POSITIVE_INFINITY
+    var minY = Float.POSITIVE_INFINITY
+    var maxX = Float.NEGATIVE_INFINITY
+    var maxY = Float.NEGATIVE_INFINITY
+    for (point in points) {
+        if (point.x < minX) minX = point.x
+        if (point.y < minY) minY = point.y
+        if (point.x > maxX) maxX = point.x
+        if (point.y > maxY) maxY = point.y
+    }
+    return ZonePoint(minX, minY) to ZonePoint(maxX, maxY)
+}
+
+/**
  * One sub-region of a main zone: a simple (non-self-intersecting) polygon
  * ring. [points] carries no closing duplicate — the last point connects
  * back to the first. Validity (≥3 distinct points, non-zero area, simple)
@@ -39,18 +60,8 @@ data class ZonePolygon(
 ) {
     /** The polygon's axis-aligned bounds, or null when it has no points. */
     fun bbox(): ZoneRect? {
-        if (points.isEmpty()) return null
-        var minX = Float.POSITIVE_INFINITY
-        var minY = Float.POSITIVE_INFINITY
-        var maxX = Float.NEGATIVE_INFINITY
-        var maxY = Float.NEGATIVE_INFINITY
-        for (point in points) {
-            if (point.x < minX) minX = point.x
-            if (point.y < minY) minY = point.y
-            if (point.x > maxX) maxX = point.x
-            if (point.y > maxY) maxY = point.y
-        }
-        return ZoneRect(minX, minY, maxX - minX, maxY - minY)
+        val (lo, hi) = ringCorners(points) ?: return null
+        return ZoneRect(lo.x, lo.y, hi.x - lo.x, hi.y - lo.y)
     }
 
     /** Shoelace area in normalized units² (0 for fewer than 3 points). */
@@ -126,7 +137,10 @@ object ZonePolygonPolicy {
         val cleaned = ArrayList<ZonePoint>(polygon.points.size)
         for (point in polygon.points) {
             if (!point.x.isFinite() || !point.y.isFinite()) continue
-            val clamped = ZonePoint(point.x.coerceIn(0f, 1f), point.y.coerceIn(0f, 1f))
+            val clamped = ZonePoint(
+                point.x.coerceIn(MotionZone.COORD_MIN, MotionZone.COORD_MAX),
+                point.y.coerceIn(MotionZone.COORD_MIN, MotionZone.COORD_MAX),
+            )
             if (cleaned.lastOrNull() == clamped) continue
             cleaned += clamped
             if (cleaned.size >= MAX_POINTS_PER_POLYGON) break

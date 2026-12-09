@@ -1,4 +1,4 @@
-import type { AllSettings, AuthConfig, CameraSettings, DetectionEventType, DeviceStatus, LensesResponse, RtspClient, SessionRole, StreamingSettings, WebUiLayoutDto } from '../types'
+import type { AllSettings, AuthConfig, CameraSettings, DetectionEventType, DeviceStatus, LensesResponse, SessionRole, StreamClients, StreamingSettings, WebUiLayoutDto } from '../types'
 
 type JsonValue = Record<string, unknown> | unknown[] | string | number | boolean | null
 
@@ -356,7 +356,7 @@ export async function setTorch(enabled: boolean): Promise<{ success: boolean; er
   })
 }
 
-export async function listStreamClients(): Promise<{ httpClients: string[]; httpCount: number; rtspCount: number; maxHttp: number; rtspClients?: RtspClient[]; whepCount?: number; h264Count?: number; hlsCount?: number; rtmpCount?: number; whipCount?: number; srtCount?: number }> {
+export async function listStreamClients(): Promise<StreamClients> {
   return requestJson('/api/stream/clients')
 }
 

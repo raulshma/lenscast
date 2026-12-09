@@ -4,21 +4,8 @@ import { t, tCount } from '../../../../lib/i18n'
 import { observeChildTransitions } from '../../lib/animateList'
 import { Panel, Badge, Empty, Button } from '../../ui'
 import { SettingItem, useInspectorSection } from '../../ui/SettingItem'
-
-interface ClientSummary {
-  httpClients: string[]
-  httpCount: number
-  rtspCount: number
-  maxHttp: number
-  // Remaining lane counts (issue #38); absent on older firmware — those
-  // badges withhold themselves rather than printing undefined.
-  whepCount?: number
-  h264Count?: number
-  hlsCount?: number
-  rtmpCount?: number
-  whipCount?: number
-  srtCount?: number
-}
+import { clientLanes, previewViewerTotal } from '../../../../lib/streamClientLanes'
+import type { StreamClients } from '../../../../types'
 
 /**
  * Connected viewers with kick, ported from the classic ClientsCard.
@@ -29,7 +16,7 @@ interface ClientSummary {
 export default function ClientsPanel(props: { readOnly?: () => boolean } = {}) {
   const inspector = useInspectorSection()
   const readOnly = () => props.readOnly?.() === true || inspector?.readOnly() === true
-  const [clients, setClients] = createSignal<ClientSummary | null>(null)
+  const [clients, setClients] = createSignal<StreamClients | null>(null)
   const [error, setError] = createSignal('')
   const [kicking, setKicking] = createSignal('')
   const [kicked, setKicked] = createSignal('')
@@ -63,9 +50,10 @@ export default function ClientsPanel(props: { readOnly?: () => boolean } = {}) {
   // (issue #38) — absent lanes on older firmware count as 0 here.
   const previewTotal = () => {
     const c = clients()
-    if (!c) return 0
-    return c.httpCount + (c.h264Count ?? 0) + (c.hlsCount ?? 0) + (c.whepCount ?? 0)
+    return c ? previewViewerTotal(c) : 0
   }
+
+  const lanes = () => clientLanes(clients()!)
 
   onMount(() => {
     void refresh()
@@ -92,29 +80,23 @@ export default function ClientsPanel(props: { readOnly?: () => boolean } = {}) {
         <Show when={clients()} fallback={<Empty title={t('clients.waiting')} />}>
           <div class="nx-clients-lanes">
             <span class="nx-clients-lanes-label">{t('clients.previewStreams')}</span>
-            <Badge tone={clients()!.httpCount > 0 ? 'accent' : 'neutral'} mono>MJPEG {clients()!.httpCount}</Badge>
-            <Show when={clients()!.h264Count !== undefined}>
-              <Badge tone={(clients()!.h264Count ?? 0) > 0 ? 'accent' : 'neutral'} mono>H264 {clients()!.h264Count}</Badge>
-            </Show>
-            <Show when={clients()!.hlsCount !== undefined}>
-              <Badge tone={(clients()!.hlsCount ?? 0) > 0 ? 'accent' : 'neutral'} mono>HLS {clients()!.hlsCount}</Badge>
-            </Show>
-            <Show when={clients()!.whepCount !== undefined}>
-              <Badge tone={(clients()!.whepCount ?? 0) > 0 ? 'accent' : 'neutral'} mono>WHEP {clients()!.whepCount}</Badge>
-            </Show>
+            <For each={lanes().preview}>
+              {(entry) => (
+                <Show when={entry.present}>
+                  <Badge tone={entry.count > 0 ? 'accent' : 'neutral'} mono>{entry.label} {entry.count}</Badge>
+                </Show>
+              )}
+            </For>
           </div>
           <div class="nx-clients-lanes">
             <span class="nx-clients-lanes-label">{t('clients.streamProtocols')}</span>
-            <Badge tone={clients()!.rtspCount > 0 ? 'accent' : 'neutral'} mono>RTSP {clients()!.rtspCount}</Badge>
-            <Show when={clients()!.whipCount !== undefined}>
-              <Badge tone={(clients()!.whipCount ?? 0) > 0 ? 'accent' : 'neutral'} mono>WHIP {clients()!.whipCount}</Badge>
-            </Show>
-            <Show when={clients()!.rtmpCount !== undefined}>
-              <Badge tone={(clients()!.rtmpCount ?? 0) > 0 ? 'accent' : 'neutral'} mono>RTMP {clients()!.rtmpCount}</Badge>
-            </Show>
-            <Show when={clients()!.srtCount !== undefined}>
-              <Badge tone={(clients()!.srtCount ?? 0) > 0 ? 'accent' : 'neutral'} mono>SRT {clients()!.srtCount}</Badge>
-            </Show>
+            <For each={lanes().protocol}>
+              {(entry) => (
+                <Show when={entry.present}>
+                  <Badge tone={entry.count > 0 ? 'accent' : 'neutral'} mono>{entry.label} {entry.count}</Badge>
+                </Show>
+              )}
+            </For>
           </div>
           <ul
             class="nx-clients"

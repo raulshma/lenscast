@@ -278,7 +278,7 @@ describe('SecurityPanel — "Edit zones"', () => {
     const added = patch!.motionZones![before]
     expect(added.label).toBe(`Zone ${before + 1}`)
     expect(added.enabled).toBe(true)
-    expect(Object.keys(added).sort()).toEqual(['enabled', 'height', 'id', 'label', 'polygons', 'width', 'x', 'y'])
+    expect(Object.keys(added).sort()).toEqual(['color', 'enabled', 'height', 'id', 'label', 'polygons', 'width', 'x', 'y'])
     expect(zoneEditActive()).toBe(false)
     expect(hashRouter().route().name).toBe('detection')
   })

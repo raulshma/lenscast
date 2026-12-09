@@ -31,6 +31,13 @@ data class MaskingZone(
     val polygons: List<ZonePolygon> = listOf(ZonePolygon.rect(x = 0f, y = 0f, width = 0.2f, height = 0.2f)),
     val pixelateSize: Int = 16,
     val blurRadius: Float = 10f,
+    /**
+     * The editor's paint for this main zone (issue #36): a `#rrggbb` string
+     * the web console assigns so every main zone is told apart by colour.
+     * Blank on zones saved before colours were stored — the editor then falls
+     * back to its palette by list position.
+     */
+    val color: String = "",
 ) {
     /** The legacy single-rectangle view: the first sub-region's bounds. */
     val legacyBbox: ZoneRect
@@ -55,7 +62,8 @@ data class MaskingZone(
         height: Float = 0.2f,
         pixelateSize: Int = 16,
         blurRadius: Float = 10f,
-    ) : this(id, label, enabled, type, listOf(ZonePolygon.rect(id = "$id#0", x = x, y = y, width = width, height = height)), pixelateSize, blurRadius)
+        color: String = "",
+    ) : this(id, label, enabled, type, listOf(ZonePolygon.rect(id = "$id#0", x = x, y = y, width = width, height = height)), pixelateSize, blurRadius, color)
 
     companion object {
         /** Single source for the fallback values used when parsing persisted or wire data. */

@@ -334,6 +334,7 @@ describe('drawing', () => {
       pixelateSize: 16,
       blurRadius: 10,
       polygons: expect.any(Array),
+      color: expect.any(String),
     })
     expect(session.selectedId()).toBe(drawn[0].id)
     expect(session.drawing()).toBe(false)

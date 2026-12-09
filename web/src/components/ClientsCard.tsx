@@ -2,20 +2,8 @@ import { createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import { kickStreamClient, listStreamClients } from '../api/client'
 import SettingsCard from './SettingsCard'
 import { t, tCount } from '../lib/i18n'
-
-interface ClientSummary {
-  httpClients: string[]
-  httpCount: number
-  rtspCount: number
-  maxHttp: number
-  // Remaining lane counts (issue #38); absent on older firmware.
-  whepCount?: number
-  h264Count?: number
-  hlsCount?: number
-  rtmpCount?: number
-  whipCount?: number
-  srtCount?: number
-}
+import { clientLanes } from '../lib/streamClientLanes'
+import type { StreamClients } from '../types'
 
 /**
  * Live viewer list with kick. The backend already exposed
@@ -26,10 +14,11 @@ interface ClientSummary {
  * itself is a read.
  */
 export default function ClientsCard(props: { readOnly?: () => boolean } = {}) {
-  const [clients, setClients] = createSignal<ClientSummary | null>(null)
+  const [clients, setClients] = createSignal<StreamClients | null>(null)
   const [error, setError] = createSignal('')
   const [kicking, setKicking] = createSignal('')
   const [kicked, setKicked] = createSignal('')
+  const lanes = () => clientLanes(clients()!)
 
   async function refresh() {
     if (typeof document !== 'undefined' && document.hidden) return
@@ -86,28 +75,22 @@ export default function ClientsCard(props: { readOnly?: () => boolean } = {}) {
         }>
           <div class="clients-count-row">
             <span class="clients-count-badge" title={t('clients.slotsTitle')}>
-              {clients()!.httpCount}<span class="clients-count-sep">MJPEG</span>
-              <Show when={clients()!.h264Count !== undefined}>
-                {clients()!.h264Count}<span class="clients-count-sep">H264</span>
-              </Show>
-              <Show when={clients()!.hlsCount !== undefined}>
-                {clients()!.hlsCount}<span class="clients-count-sep">HLS</span>
-              </Show>
-              <Show when={clients()!.whepCount !== undefined}>
-                {clients()!.whepCount}<span class="clients-count-sep">WHEP</span>
-              </Show>
+              <For each={lanes().preview}>
+                {(entry) => (
+                  <Show when={entry.present}>
+                    {entry.count}<span class="clients-count-sep">{entry.label}</span>
+                  </Show>
+                )}
+              </For>
             </span>
             <span class="clients-count-badge" title={t('clients.slotsTitle')}>
-              {clients()!.rtspCount}<span class="clients-count-sep">RTSP</span>
-              <Show when={clients()!.whipCount !== undefined}>
-                {clients()!.whipCount}<span class="clients-count-sep">WHIP</span>
-              </Show>
-              <Show when={clients()!.rtmpCount !== undefined}>
-                {clients()!.rtmpCount}<span class="clients-count-sep">RTMP</span>
-              </Show>
-              <Show when={clients()!.srtCount !== undefined}>
-                {clients()!.srtCount}<span class="clients-count-sep">SRT</span>
-              </Show>
+              <For each={lanes().protocol}>
+                {(entry) => (
+                  <Show when={entry.present}>
+                    {entry.count}<span class="clients-count-sep">{entry.label}</span>
+                  </Show>
+                )}
+              </For>
             </span>
           </div>
           <ul class="clients-list">

@@ -2,7 +2,7 @@ import type { MaskingZone, MotionZone, StreamingSettings, ZonePoint } from '../t
 import { API_DEFAULTS } from '../api/defaults'
 import { newId } from './ids'
 import { t } from './i18n'
-import { rectPolygonOf, sameEditableZone, sameZone, type ZoneRect } from './maskingZonePolicy'
+import { nextZoneColor, rectPolygonOf, sameEditableZone, sameZone, type ZoneRect } from './maskingZonePolicy'
 
 /**
  * What differs between the two zone editors the Live stage hosts — privacy
@@ -140,8 +140,9 @@ export const maskingZoneEditKind: ZoneEditKind<MaskingZone> = {
   masterEnabled: (streaming) => streaming?.maskingEnabled ?? API_DEFAULTS.maskingEnabled,
   // A drawn zone starts as the panel's Add Zone makes one, and as the device's
   // own default: an enabled blackout with the standard pixel size and blur
-  // radius, ready for whichever type the inspector then picks.
-  createZone: (rect, _list, points) => {
+  // radius, ready for whichever type the inspector then picks. It takes a
+  // colour no zone in the draft already wears, so the picture tells them apart.
+  createZone: (rect, list, points) => {
     const id = newId()
     const ring = points && points.length >= 3
       ? { id: newId(), points: points.map((pt) => ({ ...pt })) }
@@ -158,6 +159,7 @@ export const maskingZoneEditKind: ZoneEditKind<MaskingZone> = {
       pixelateSize: 16,
       blurRadius: 10,
       polygons: [ring],
+      color: nextZoneColor(list),
     }
   },
   applyFields: withFields,
@@ -224,6 +226,7 @@ export const motionZoneEditKind: ZoneEditKind<MotionZone> = {
       width: rect.width,
       height: rect.height,
       polygons: [ring],
+      color: nextZoneColor(list),
     }
   },
   applyFields: withFields,

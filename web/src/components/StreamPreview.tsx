@@ -22,7 +22,8 @@ import { API_DEFAULTS } from '../api/defaults'
 import { createH264Player, h264Supported, wsUrl } from '../video/h264Player'
 import { cyclePlayerMode, hlsPlaybackKind, hlsSupported, nextPlayerMode, type PlayerMode } from '../video/playerLadder'
 import { createWhepPlayer } from '../lib/whepClient'
-import { mjpegFetchSupported, streamMjpegFrames } from '../lib/mjpegReader'
+import { mjpegFetchSupported } from '../lib/mjpegReader'
+import { createMjpegFeed } from '../lib/mjpegFeed'
 import { canShareFiles, shareSnapshotImage, snapshotFileName } from '../lib/share'
 import { PttFallbackUplink, floatChunkToPcm16 } from '../lib/pttFallback'
 import { previewActionsModeStore } from '../lib/previewActionsMode'
@@ -416,11 +417,6 @@ export default function StreamPreview(props: Props) {
   // does not — verified against the device).
   const useMjpegFetch = mjpegFetchSupported()
   const [mjpegImg, setMjpegImg] = createSignal<HTMLImageElement | null>(null)
-  const MJPEG_PLACEHOLDER = 'data:image/gif;base64,R0lGODlhAQABAAAAACw='
-  const [mjpegFrameUrl, setMjpegFrameUrl] = createSignal(MJPEG_PLACEHOLDER)
-  let mjpegAbort: AbortController | null = null
-  let mjpegFetchNonce = -1
-  let mjpegRun = 0
 
   // The MJPEG error ladder, shared by the <img> error event (legacy path)
   // and the fetch reader's termination event: hide the stage, back off,
@@ -463,14 +459,10 @@ export default function StreamPreview(props: Props) {
     }, previewRetryDelayMs(count))
   }
 
+  const mjpegFeed = createMjpegFeed(handleMjpegError)
+
   const stopMjpeg = () => {
-    mjpegRun++
-    mjpegAbort?.abort()
-    mjpegAbort = null
-    mjpegFetchNonce = -1
-    const url = mjpegFrameUrl()
-    if (url.startsWith('blob:')) URL.revokeObjectURL(url)
-    if (url !== MJPEG_PLACEHOLDER) setMjpegFrameUrl(MJPEG_PLACEHOLDER)
+    mjpegFeed.stop()
     if (!useMjpegFetch) {
       // The ref signal keeps the last element after unmount, so this runs
       // against the detached node whenever the rung leaves the stage.
@@ -479,48 +471,11 @@ export default function StreamPreview(props: Props) {
     }
   }
 
-  const startMjpegFetch = (nonce: number) => {
-    if (!useMjpegFetch) return
-    if (mjpegAbort && !mjpegAbort.signal.aborted && mjpegFetchNonce === nonce) return
-    mjpegAbort?.abort()
-    const abort = new AbortController()
-    mjpegAbort = abort
-    mjpegFetchNonce = nonce
-    const run = ++mjpegRun
-    void (async () => {
-      let terminated = false
-      try {
-        await streamMjpegFrames(`/stream?t=${nonce}`, abort.signal, (frame) => {
-          if (run !== mjpegRun || abort.signal.aborted) return
-          const url = URL.createObjectURL(frame)
-          const prev = mjpegFrameUrl()
-          if (prev.startsWith('blob:')) URL.revokeObjectURL(prev)
-          setMjpegFrameUrl(url)
-        })
-        terminated = true
-      } catch {
-        terminated = !abort.signal.aborted
-      }
-      if (run !== mjpegRun) return
-      // This run is over either way (ended, failed, or superseded-and-
-      // guarded above): clear the handle so the retry's wanted-flip can
-      // start a fresh reader instead of seeing a stale live one.
-      if (mjpegAbort === abort) {
-        mjpegAbort = null
-        mjpegFetchNonce = -1
-      }
-      // A body that ends or fails while wanted is a server termination
-      // (kick, stale reap, restart) — the event the retry ladder eats.
-      // An abort we issued ourselves (rung switch, stage hide) is not.
-      if (terminated && !abort.signal.aborted) handleMjpegError()
-    })()
-  }
-
   const mjpegWanted = modeWanted('mjpeg')
   createEffect(() => {
     const nonce = props.streamNonce()
-    if (mjpegWanted()) startMjpegFetch(nonce)
-    else stopMjpeg()
+    if (!mjpegWanted()) stopMjpeg()
+    else if (useMjpegFetch) mjpegFeed.start(nonce)
   })
   onCleanup(stopMjpeg)
   // The mounted media element of the rung on stage — what a picture overlay
@@ -851,7 +806,7 @@ export default function StreamPreview(props: Props) {
           <img
             ref={setMjpegImg}
             class="preview-img zoomable-content"
-            src={useMjpegFetch ? mjpegFrameUrl() : `/stream?t=${props.streamNonce()}`}
+            src={useMjpegFetch ? mjpegFeed.frameUrl() : `/stream?t=${props.streamNonce()}`}
             alt={t('preview.liveAlt')}
             draggable={false}
             loading="eager"

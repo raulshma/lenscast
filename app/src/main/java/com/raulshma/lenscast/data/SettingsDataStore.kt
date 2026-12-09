@@ -1291,6 +1291,8 @@ internal data class MaskingZoneJson(
     val blurRadius: Double? = null,
     /** Sub-region rings (issue #36); absent on legacy payloads, which decode from the rectangle fields. */
     val polygons: List<ZonePolygonJson>? = null,
+    /** The editor's paint (issue #36); blank on payloads saved before colours were stored. */
+    val color: String? = null,
 )
 
 private val maskingZonesType = Types.newParameterizedType(
@@ -1323,6 +1325,7 @@ internal fun parseMaskingZones(jsonString: String?): List<MaskingZone> {
             // an inert zone stays inert); a legacy payload (rectangle
             // fields only, rings absent) decodes as its one rectangle polygon.
             val rings = dto.polygons
+            val color = dto.color ?: defaults.color
             if (rings != null) {
                 MaskingZone(
                     id = id,
@@ -1332,6 +1335,7 @@ internal fun parseMaskingZones(jsonString: String?): List<MaskingZone> {
                     polygons = ZonePolygonPolicy.normalizedPolygons(rings.map { it.toPolygon() }),
                     pixelateSize = pixelateSize,
                     blurRadius = blurRadius,
+                    color = color,
                 )
             } else {
                 MaskingZone(
@@ -1345,6 +1349,7 @@ internal fun parseMaskingZones(jsonString: String?): List<MaskingZone> {
                     height = (dto.height ?: defaults.height.toDouble()).toFloat(),
                     pixelateSize = pixelateSize,
                     blurRadius = blurRadius,
+                    color = color,
                 )
             }
         }
@@ -1371,6 +1376,7 @@ internal fun serializeMaskingZones(zones: List<MaskingZone>): String {
                 // The rectangle fields stay as the first sub-region's bounds
                 // mirror, so a downgraded build still paints the main area.
                 polygons = zone.polygons.map { it.toJson() },
+                color = zone.color,
             )
         }
         maskingZonesAdapter.toJson(dtos)
@@ -1397,6 +1403,8 @@ internal data class MotionZoneJson(
     val height: Double? = null,
     /** Sub-region rings (issue #36); absent on legacy payloads, which decode from the rectangle fields. */
     val polygons: List<ZonePolygonJson>? = null,
+    /** The editor's paint (issue #36); blank on payloads saved before colours were stored. */
+    val color: String? = null,
 )
 
 private val motionZonesType = Types.newParameterizedType(
@@ -1421,9 +1429,16 @@ internal fun parseMotionZones(jsonString: String?): List<MotionZone> {
             // an inert zone stays inert); a legacy payload (rectangle
             // fields only, rings absent) decodes as its one rectangle polygon.
             val rings = dto.polygons
+            val color = dto.color ?: defaults.color
             MotionZone.normalized(
                 if (rings != null) {
-                    MotionZone(id, label, enabled, rings.map { it.toPolygon() })
+                    MotionZone(
+                        id = id,
+                        label = label,
+                        enabled = enabled,
+                        polygons = rings.map { it.toPolygon() },
+                        color = color,
+                    )
                 } else {
                     MotionZone(
                         id = id,
@@ -1433,6 +1448,7 @@ internal fun parseMotionZones(jsonString: String?): List<MotionZone> {
                         y = (dto.y ?: defaults.y.toDouble()).toFloat(),
                         width = (dto.width ?: defaults.width.toDouble()).toFloat(),
                         height = (dto.height ?: defaults.height.toDouble()).toFloat(),
+                        color = color,
                     )
                 },
             )
@@ -1458,6 +1474,7 @@ internal fun serializeMotionZones(zones: List<MotionZone>): String {
                 // The rectangle fields stay as the first sub-region's bounds
                 // mirror, so a downgraded build still watches the main area.
                 polygons = normalized.polygons.map { it.toJson() },
+                color = normalized.color,
             )
         }
         motionZonesAdapter.toJson(dtos)

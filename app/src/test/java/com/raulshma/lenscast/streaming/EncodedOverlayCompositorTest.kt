@@ -224,6 +224,51 @@ class EncodedOverlayCompositorTest {
     }
 
     @Test
+    fun `a polygon pixelate leaves a bounding-box row the ring never crosses untouched`() {
+        val compositor = EncodedOverlayCompositor(FakeRasterizer())
+        compositor.setOverlaySettings(
+            OverlaySettings(
+                enabled = false,
+                maskingEnabled = true,
+                maskingZones = listOf(
+                    MaskingZone(
+                        type = MaskingType.PIXELATE,
+                        pixelateSize = 16,
+                        polygons = listOf(
+                            // The ring's top edge sits below row 16's centre
+                            // (16.6 > 16.5), so the bbox's first row has no
+                            // crossing at all and must paint nothing.
+                            ZonePolygon(
+                                "tri",
+                                listOf(
+                                    ZonePoint(0.25f, 0.259375f),
+                                    ZonePoint(0.75f, 0.259375f),
+                                    ZonePoint(0.25f, 0.75f),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        )
+        val frame = ByteArray(64 * 64 * 3 / 2) { index -> (index % 251).toByte() }
+        val before = frame.copyOf()
+
+        compositor.applyTo(frame, 64, 64, nowMs = 0)
+
+        // Row 16 is inside the bbox but above the ring: nothing may land there.
+        assertEquals(
+            before[16 * 64 + 40].toInt() and 0xFF,
+            frame[16 * 64 + 40].toInt() and 0xFF,
+        )
+        // Row 30 is crossed by the ring: the blocky resample landed.
+        assertNotEquals(
+            before[30 * 64 + 20].toInt() and 0xFF,
+            frame[30 * 64 + 20].toInt() and 0xFF,
+        )
+    }
+
+    @Test
     fun `a timestamp re-renders exactly on the second boundary`() {
         val rasterizer = FakeRasterizer()
         val compositor = EncodedOverlayCompositor(rasterizer)
