@@ -383,7 +383,7 @@
     <string name="settings_rtsp_port_invalid">Digite uma porta entre %1$d e %2$d</string>
     <string name="settings_rtsp_input_format">Formato de entrada do codificador RTSP</string>
     <string name="settings_rtsp_basic_auth">Compatibilidade com autenticação Basic no RTSP</string>
-    <string name="settings_rtsp_basic_auth_description">Anuncia autenticação Basic em vez de Digest para players que não conseguem concluir o handshake Digest (ex.: tinyCam). Digest ainda é aceito.</string>
+    <string name="settings_rtsp_basic_auth_description">Anuncia autenticação Basic em vez de Digest (padrão, para máxima compatibilidade com players). Digest ainda é aceito; desligue para anunciar Digest em vez disso.</string>
     <string name="settings_section_rtmp">Push RTMP</string>
     <string name="settings_enable_rtmp">Ativar push RTMP</string>
     <string name="settings_rtmp_push_url">URL de push</string>

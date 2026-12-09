@@ -232,6 +232,7 @@ private object Keys {
     val HTTPS_ENABLED = stringPreferencesKey("https_enabled")
     val RTSP_TLS = stringPreferencesKey("rtsp_tls")
     val RTSP_BASIC_AUTH_COMPAT = stringPreferencesKey("rtsp_basic_auth_compat")
+    val RTSP_BASIC_AUTH_COMPAT_DEFAULTED = stringPreferencesKey("rtsp_basic_auth_compat_defaulted")
     val AUDIO_DEVICE_ID = stringPreferencesKey("audio_device_id")
     val RESUME_STREAMS_ON_BOOT = stringPreferencesKey("resume_streams_on_boot")
     val FSI_CAMERA_RESUME = stringPreferencesKey("fsi_camera_resume")
@@ -846,11 +847,37 @@ internal val httpsEnabledPref = boolPref(Keys.HTTPS_ENABLED, defaultTrue = false
 internal val rtspTlsEnabledPref = boolPref(Keys.RTSP_TLS, defaultTrue = false)
 
 /**
- * Compatibility opt-in: advertise RTSP Basic instead of Digest. Digest
- * remains accepted; this only changes the challenge a client sees, for
- * players that cannot complete the Digest handshake.
+ * Compatibility switch: advertise RTSP Basic instead of Digest. Digest
+ * remains accepted either way; this only changes the challenge a client
+ * sees, for players that cannot complete the Digest handshake.
  */
-internal val rtspBasicAuthCompatPref = boolPref(Keys.RTSP_BASIC_AUTH_COMPAT, defaultTrue = false)
+// Default-on since issue #37: Basic is the advertised RTSP scheme unless the
+// user turns the toggle off, because mainstream camera clients (FFmpeg under
+// Agent DVR, tinyCam) complete Basic reliably while implementations of the
+// Digest handshake vary — Digest stays accepted either way, so compat-off
+// installs keep working. The descriptor default covers never-written keys;
+// [migrateRtspBasicAuthCompatDefault] covers installs whose stored value is
+// the old default materialized by a settings save.
+internal val rtspBasicAuthCompatPref = boolPref(Keys.RTSP_BASIC_AUTH_COMPAT, defaultTrue = true)
+
+/**
+ * The one-time Basic-compat default flip (issue #37), as a pure map edit:
+ * the first store init after the upgrade writes the compat key ON and
+ * stamps the marker; every later run is a no-op, so a user who turns the
+ * toggle back off keeps Digest advertised. The marker exists because the
+ * compat key alone cannot tell "deliberately off" from "old default
+ * materialized by a settings-section save" — installs in the second shape
+ * (the common one) must flip once or the new default never reaches them.
+ * A deliberate pre-upgrade opt-out is flipped once too and can be re-set;
+ * Digest stays accepted throughout, so the flip cannot lock anyone out.
+ * JVM-tested against `preferencesOf` maps (RtspBasicAuthCompatMigrationTest).
+ */
+internal fun migrateRtspBasicAuthCompatDefault(prefs: MutablePreferences) {
+    if (prefs[Keys.RTSP_BASIC_AUTH_COMPAT_DEFAULTED] == null) {
+        writeBool(prefs, Keys.RTSP_BASIC_AUTH_COMPAT, true)
+        writeBool(prefs, Keys.RTSP_BASIC_AUTH_COMPAT_DEFAULTED, true)
+    }
+}
 
 /**
  * The one-time RTSP-TLS seeding, as a pure map edit: while the `rtsp_tls`
@@ -1516,10 +1543,15 @@ class SettingsDataStore(
 ) {
 
     init {
-        // One-time RTSP-TLS migration (see migrateRtspTlsPrefs) — idempotent,
-        // only writes while the key is absent.
+        // One-time migrations — idempotent, only write while their keys are
+        // absent: the RTSP-TLS seeding (see migrateRtspTlsPrefs) and the
+        // issue-#37 Basic-compat default flip (see
+        // migrateRtspBasicAuthCompatDefault).
         shareInScope.launch {
-            context.dataStore.edit(::migrateRtspTlsPrefs)
+            context.dataStore.edit {
+                migrateRtspTlsPrefs(it)
+                migrateRtspBasicAuthCompatDefault(it)
+            }
         }
     }
 

@@ -48,19 +48,22 @@ Notes:
 
 - `rtsp_transport: tcp` matters: the RTSP server negotiates RTP/AVP/TCP
   (interleaved) only — a UDP SETUP is rejected with 461 Unsupported Transport.
-- RTSP authentication is a Digest challenge (MD5, qop=auth) when stream auth
-  is enabled; Basic is also accepted by the server. If a client cannot complete
-  the Digest handshake, enable **RTSP Basic Auth Compatibility** to advertise
-  Basic instead — Digest remains accepted either way.
-- The HTTP side (including `/snapshot`) uses cookie-based session auth, not
-  HTTP Basic, and the generic camera integration cannot send arbitrary
-  headers — so when web auth is enabled, `still_image_url` cannot
-  authenticate with URL credentials. Two ways out: leave web auth off for
-  unattended pullers on a trusted LAN segment, or enable the API token in
-  the dashboard and pull snapshots with a header-capable client:
+- RTSP authentication advertises Basic by default when stream auth is enabled
+  (Digest is accepted either way). Turn **RTSP Basic Auth Compatibility** off
+  to advertise Digest (MD5, qop=auth) instead — e.g. on plaintext `rtsp://`
+  links where the password shouldn't ride in base64.
+- The HTTP side (including `/snapshot`) also accepts HTTP Basic against the
+  stream-auth credentials. The media routes (`/stream`, `/audio`,
+  `/snapshot`, `/hls/*`) answer unauthenticated requests with a
+  `WWW-Authenticate: Basic` challenge, so both preemptive clients (curl `-u`,
+  Home Assistant's `still_image_url` with `http://user:pass@PHONE_IP:8080/…`
+  URLs) and challenge-driven clients (ffmpeg, Agent DVR, tinyCam) authenticate
+  with URL credentials. The `/api/*` surface itself stays session-cookie /
+  API-token only — use the token below for programmatic reads and writes:
 
   ```bash
   curl -H "Authorization: Bearer YOUR_TOKEN" http://PHONE_IP:8080/snapshot -o snap.jpg
+  curl -u youruser:yourpassword http://PHONE_IP:8080/snapshot -o snap.jpg
   ```
 
 ## Home Assistant (ONVIF)
@@ -248,9 +251,29 @@ ffplay http://PHONE_IP:8080/stream
 vlc http://PHONE_IP:8080/stream
 ```
 
-With stream auth enabled, VLC and ffmpeg answer the RTSP Digest challenge
-from their normal credential prompts / `-rtsp_transport` + URL credentials
-(`rtsp://user:pass@PHONE_IP:8554/stream`).
+With stream auth enabled, VLC and ffmpeg answer the RTSP challenge (Basic by
+default; Digest when **RTSP Basic Auth Compatibility** is off) from their
+normal credential prompts / `-rtsp_transport` + URL credentials
+(`rtsp://user:pass@PHONE_IP:8554/stream`), and the HTTP Basic challenge on
+`/stream` when the URL carries credentials (`http://user:pass@PHONE_IP:8080/stream`).
+
+## Agent DVR / tinyCam
+
+Both clients work against a stream-auth-enabled LensCast with the separate
+username/password fields (Agent DVR's Network Camera source, tinyCam's camera
+login section — not userinfo in the URL field):
+
+- **Agent DVR**: Network Camera source with your LensCast credentials, Live
+  URL `http://PHONE_IP:8080/stream` (MJPEG — Agent injects the credentials
+  into the FFmpeg URL and answers the Basic challenge) or
+  `rtsp://PHONE_IP:8554/stream` as the Live/Record URL. HTTPS/RTSPS work the
+  same way (leave certificate validation off for the self-signed cert).
+- **tinyCam**: add a Generic camera with your LensCast credentials in the
+  login fields, request URL `http://PHONE_IP:8080/stream` with protocol
+  *Server push (MJPEG)*, or `rtsp://PHONE_IP:8554/stream` with *RTSP over
+  TCP*. Known limitation: `rtsps://` against the self-signed certificate can
+  fail in tinyCam's TLS handling even though the same URL works in other
+  clients — use `rtsp://` (or the HTTPS MJPEG URL) there.
 
 ## Frigate
 

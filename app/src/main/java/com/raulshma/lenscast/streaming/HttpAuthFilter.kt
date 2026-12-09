@@ -10,7 +10,10 @@ import com.raulshma.lenscast.streaming.web.RoleGatePolicy
  * routes plus the authenticate-then-CSRF gate for protected routes. The auth
  * decisions themselves stay behind the gate's seam; this module only maps
  * requests to gate calls and gate answers to status codes, bodies, and
- * cookie headers. The [StreamingServer] module reads the request body off
+ * cookie headers. Media-route 401s additionally carry a
+ * `WWW-Authenticate: Basic` challenge so challenge-driven camera clients
+ * (FFmpeg/tinyCam) can answer them (issue #37); API-route 401s stay bare for
+ * the dashboard's login flow. The [StreamingServer] module reads the request body off
  * the socket and applies the security headers. Protected routes accept either
  * a session cookie or — first in the ladder — the API token headers (GET/HEAD
  * anywhere protected, POST on the TokenWritePolicy allow-list, decided by the
@@ -138,6 +141,21 @@ class HttpAuthFilter(
         headers: Map<String, String?>,
     ): HttpResult? {
         if (!isProtectedRoute(uri)) return null
+        // 401s on the media routes carry the Basic challenge (issue #37): camera
+        // clients (FFmpeg under Agent DVR, tinyCam) never send credentials
+        // preemptively — FFmpeg retries a 401 only when a parseable
+        // WWW-Authenticate set its auth type, so our bare JSON 401 was fatal to
+        // them even with user:pass@ in the URL. /api/* 401s deliberately keep
+        // the bare envelope: the dashboard's fetch login/demotion contract must
+        // never grow a browser-native auth prompt competing with the SPA login.
+        fun unauthorized(): HttpResult {
+            val base = HttpResult.jsonError(401, "Authentication required")
+            return if (isMediaRoute(uri)) {
+                base.copy(headers = base.headers + ("WWW-Authenticate" to BASIC_CHALLENGE))
+            } else {
+                base
+            }
+        }
         // The WHEP routes are media egress: their POST (SDP offer) and
         // DELETE (session teardown) are reads, not writes — an armed API
         // token rides its GET verdict here instead of the write-policy
@@ -147,7 +165,7 @@ class HttpAuthFilter(
             val whepToken = apiTokenFrom(headers)
             if (whepToken != null && webAuthGate.isApiTokenArmed) {
                 if (!webAuthGate.authorizeApiToken(whepToken, "GET", uri)) {
-                    return HttpResult.jsonError(401, "Authentication required")
+                    return unauthorized()
                 }
                 return null
             }
@@ -155,7 +173,7 @@ class HttpAuthFilter(
         val apiToken = apiTokenFrom(headers)
         if (apiToken != null && webAuthGate.isApiTokenArmed) {
             if (!webAuthGate.authorizeApiToken(apiToken, method, uri)) {
-                return HttpResult.jsonError(401, "Authentication required")
+                return unauthorized()
             }
             return null
         }
@@ -170,7 +188,7 @@ class HttpAuthFilter(
         val basic = basicCredentialsFrom(headers["authorization"])
         if (basic != null) {
             val role = webAuthGate.basicRole(basic.first, basic.second)
-                ?: return HttpResult.jsonError(401, "Authentication required")
+                ?: return unauthorized()
             // Header credentials are a full bearer of the role: the viewer
             // allowance is the same for reads and writes. The old
             // non-GET-only check let a viewer Basic caller read the
@@ -192,7 +210,7 @@ class HttpAuthFilter(
             return null
         }
         if (!webAuthGate.authenticate(headers["cookie"])) {
-            return HttpResult.jsonError(401, "Authentication required")
+            return unauthorized()
         }
         // HEAD is bodyless and state-safe like GET: it rides the GET route
         // (the server maps it before dispatch) and skips the CSRF origin
@@ -284,6 +302,16 @@ class HttpAuthFilter(
     fun isWhepRoute(uri: String): Boolean =
         uri == "/whep" || uri.startsWith("/whep/")
 
+    /**
+     * The media-pull routes camera clients fetch directly (`/stream`, `/audio`,
+     * the snapshot and HLS families, WHEP): their 401s carry the Basic challenge (see
+     * the `unauthorized()` helper in [authorize]). Every other protected route
+     * is API dashboard surface and keeps the bare JSON 401.
+     */
+    internal fun isMediaRoute(uri: String): Boolean =
+        uri == "/stream" || uri == "/audio" || uri.startsWith("/snapshot") ||
+            uri.startsWith("/hls/") || isWhepRoute(uri)
+
     private fun handleLogout(headers: Map<String, String?>): HttpResult {
         if (!webAuthGate.authenticate(headers["cookie"])) {
             return HttpResult.jsonError(401, "Authentication required")
@@ -316,6 +344,14 @@ class HttpAuthFilter(
 
     companion object {
         private val NO_STORE = mapOf("Cache-Control" to "no-store")
+
+        /**
+         * The media-route Basic challenge (issue #37). The value must start
+         * `Basic ` (trailing space included): FFmpeg's header parser ignores a
+         * bare `WWW-Authenticate: Basic` with no parameters. Basic-only is
+         * deliberate — no HTTP Digest is offered on the web port.
+         */
+        internal const val BASIC_CHALLENGE = "Basic realm=\"LensCast\""
 
         /**
          * The flat `{"username","password"}` string fields of a login body.

@@ -82,8 +82,20 @@ class RtspAuthSpecAssemblyTest {
                 authSettingsPref,
                 StreamAuthSettings(enabled = true, username = "cam", passwordHash = "hash", rtspDigestHa1 = "ABC"),
             ),
+            SettingEntry(rtspBasicAuthCompatPref, false),
         )
         assertEquals(false, digestSpec?.basicAuthCompat)
+
+        // No stored compat key at all decodes as compat ON (issue #37): Basic
+        // is the advertised scheme by default, so a never-touched install's
+        // RTSP challenge is Basic without any explicit write.
+        val defaultSpec = assembledSpec(
+            SettingEntry(
+                authSettingsPref,
+                StreamAuthSettings(enabled = true, username = "cam", passwordHash = "hash", rtspDigestHa1 = "ABC"),
+            ),
+        )
+        assertEquals(true, defaultSpec?.basicAuthCompat)
     }
 
     @Test

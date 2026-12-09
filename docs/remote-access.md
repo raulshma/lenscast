@@ -41,9 +41,13 @@ Two toggles change how these URLs behave:
   `/audio`, `/snapshot`, `/hls/*`, and `/ws/*` require a session obtained by
   logging in
   on the dashboard. Passwords are stored PBKDF2-hashed and failed logins are
-  rate-limited. The RTSP server challenges with Digest (Basic is also
-  accepted) using the same credentials; an opt-in Basic compatibility mode
-  advertises Basic for clients that cannot complete the Digest handshake. For scripted clients that cannot hold
+  rate-limited. The media routes (`/stream`, `/audio`, `/snapshot`, `/hls/*`)
+  additionally accept HTTP Basic against the same credentials and answer
+  unauthenticated requests with a `WWW-Authenticate: Basic` challenge, so
+  camera clients (ffmpeg, Agent DVR, tinyCam) authenticate with URL
+  credentials. The RTSP server advertises Basic by default using the same
+  credentials (Digest is also accepted; turn RTSP Basic Auth Compatibility
+  off to advertise Digest instead). For scripted clients that cannot hold
   a cookie (curl one-liners, Home Assistant's `still_image_url`), the settings
   can enable an API token: send it as `Authorization: Bearer <token>` or
   `X-Api-Token: <token>` and it authorizes GET and HEAD requests to the

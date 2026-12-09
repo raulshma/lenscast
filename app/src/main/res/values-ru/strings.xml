@@ -399,7 +399,7 @@
     <string name="settings_rtsp_port_invalid">Введите порт от %1$d до %2$d</string>
     <string name="settings_rtsp_input_format">Формат входных данных кодировщика RTSP</string>
     <string name="settings_rtsp_basic_auth">Совместимость с Basic-аутентификацией RTSP</string>
-    <string name="settings_rtsp_basic_auth_description">Объявлять Basic-аутентификацию вместо Digest для проигрывателей, которые не могут завершить рукопожатие Digest (например, tinyCam). Digest по-прежнему принимается.</string>
+    <string name="settings_rtsp_basic_auth_description">Объявлять Basic-аутентификацию вместо Digest (по умолчанию, для максимальной совместимости с плеерами). Digest по-прежнему принимается; отключите параметр, чтобы объявлять Digest.</string>
     <string name="settings_section_rtmp">RTMP-публикация</string>
     <string name="settings_enable_rtmp">Включить RTMP-публикацию</string>
     <string name="settings_rtmp_push_url">URL публикации</string>

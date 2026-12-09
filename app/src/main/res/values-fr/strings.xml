@@ -383,7 +383,7 @@
     <string name="settings_rtsp_port_invalid">Saisissez un port entre %1$d et %2$d</string>
     <string name="settings_rtsp_input_format">Format d\'entrée de l\'encodeur RTSP</string>
     <string name="settings_rtsp_basic_auth">Compatibilité Basic Auth RTSP</string>
-    <string name="settings_rtsp_basic_auth_description">Annonce une authentification Basic au lieu de Digest pour les lecteurs qui ne parviennent pas à compléter la négociation Digest (par exemple tinyCam). Digest reste accepté.</string>
+    <string name="settings_rtsp_basic_auth_description">Annoncer une authentification Basic au lieu de Digest (par défaut, pour une compatibilité maximale avec les lecteurs). Digest reste accepté ; désactivez pour annoncer Digest à la place.</string>
     <string name="settings_section_rtmp">Push RTMP</string>
     <string name="settings_enable_rtmp">Activer le push RTMP</string>
     <string name="settings_rtmp_push_url">URL de push</string>

@@ -680,4 +680,48 @@ class HttpAuthFilterTest {
             filter.authorize("GET", "/api/settings", mapOf("authorization" to "Bearer whatever"))!!.statusCode,
         )
     }
+
+    // ── the media-route Basic challenge (issue #37) ──
+
+    @Test
+    fun `media route 401s carry the Basic challenge camera clients answer`() {
+        val filter = HttpAuthFilter(enabledGate(), port = 8080)
+        // Every media-pull route a camera client (FFmpeg/tinyCam) fetches:
+        // without the header those stacks never present credentials at all.
+        for (uri in listOf("/stream", "/audio", "/snapshot", "/hls/playlist.m3u8", "/whep")) {
+            val result = filter.authorize("GET", uri, emptyMap())!!
+            assertEquals(401, result.statusCode)
+            assertEquals(
+                "Basic realm=\"LensCast\"",
+                result.headers["WWW-Authenticate"],
+            )
+        }
+    }
+
+    @Test
+    fun `api route 401s stay bare so the dashboard login flow never sees a challenge`() {
+        val filter = HttpAuthFilter(enabledGate(), port = 8080)
+        val result = filter.authorize("GET", "/api/settings", emptyMap())!!
+        assertEquals(401, result.statusCode)
+        assertNull(result.headers["WWW-Authenticate"])
+    }
+
+    @Test
+    fun `wrong basic on a media route answers a retryable challenge`() {
+        val filter = HttpAuthFilter(viewerGate(), port = 8080)
+        val result = filter.authorize(
+            "GET", "/stream", mapOf(basicHeader("admin", "wrong")),
+        )!!
+        assertEquals(401, result.statusCode)
+        assertEquals("Basic realm=\"LensCast\"", result.headers["WWW-Authenticate"])
+    }
+
+    @Test
+    fun `valid basic presentations pass the media routes including the viewer role`() {
+        val filter = HttpAuthFilter(viewerGate(), port = 8080)
+        assertNull(filter.authorize("GET", "/stream", mapOf(basicHeader("admin", "admin-pw"))))
+        assertNull(filter.authorize("GET", "/stream", mapOf(basicHeader("door", "viewer-pw"))))
+        assertNull(filter.authorize("GET", "/snapshot", mapOf(basicHeader("door", "viewer-pw"))))
+        assertNull(filter.authorize("GET", "/hls/playlist.m3u8", mapOf(basicHeader("door", "viewer-pw"))))
+    }
 }

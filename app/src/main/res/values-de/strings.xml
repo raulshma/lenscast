@@ -380,7 +380,7 @@
     <string name="settings_rtsp_port_invalid">Geben Sie einen Port zwischen %1$d und %2$d ein</string>
     <string name="settings_rtsp_input_format">RTSP-Encoder-Eingangsformat</string>
     <string name="settings_rtsp_basic_auth">RTSP-Basic-Auth-Kompatibilität</string>
-    <string name="settings_rtsp_basic_auth_description">Bietet für Player, die den Digest-Handshake nicht abschließen können (z. B. tinyCam), Basic-Auth statt Digest an. Digest wird weiterhin akzeptiert.</string>
+    <string name="settings_rtsp_basic_auth_description">Basic-Auth statt Digest bekanntgeben (Standard, für maximale Player-Kompatibilität). Digest wird weiterhin akzeptiert; ausschalten, um stattdessen Digest bekanntzugeben.</string>
     <string name="settings_section_rtmp">RTMP-Push</string>
     <string name="settings_enable_rtmp">RTMP-Push aktivieren</string>
     <string name="settings_rtmp_push_url">Push-URL</string>

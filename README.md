@@ -81,7 +81,7 @@ LensCast is an Android camera application with live video/audio streaming to web
 - Adaptive bitrate control that dynamically adjusts JPEG quality and frame rate based on network quality and thermal state
 - Stream overlays with configurable timestamp, branding text, and custom text — burned into both the web M-JPEG stream and the shared encode that feeds RTSP, HLS, WS video, RTMP, and SRT (the viewer-count line is web-stream-only)
 - Privacy masking zones with blackout, pixelate, or blur effects on user-defined regions
-- Optional password authentication for secure access (web session login and RTSP Digest/Basic, with an opt-in Basic-advertisement compatibility mode)
+- Optional password authentication for secure access (web session login, HTTP Basic on the media routes, and RTSP with Basic advertised by default and Digest also accepted)
 - mDNS / NSD service discovery so clients can find the stream on the local network automatically
 - Network quality monitoring with per-client throughput tracking and quality level classification (Excellent → Critical)
 - Foreground service with persistent notification to keep streaming alive in the background
@@ -109,7 +109,7 @@ LensCast is an Android camera application with live video/audio streaming to web
 - Multi-camera panel: watch several LensCast phones side by side — manually added camera URLs persist in the browser and render as snapshot or live M-JPEG tiles (per-tile and one-tap "live all" toggles, with automatic snapshot fallback on stream errors)
 - Installable PWA (web app manifest with theme colors and icons) and a light/dark theme toggle that follows the OS preference by default
 - Storage forecast: a days-until-quota estimate computed from capture history growth against the configured storage quota, shown only when enough history exists
-- HTTP Basic Authentication login screen
+- Password login screen with session-cookie auth (the media routes also accept HTTP Basic for camera clients)
 - Optional read-only viewer role: a second username/password pair (configured with the main credentials) logs family/guests into a read-only dashboard — live streams, media, timeline, and status are viewable, while every write (settings, capture, recording, stream control) is refused; the only viewer-writable routes are their own logout and the talkback pair (`/api/audio/uplink` and its WebSocket twin `/ws/talkback` — the doorbell-intercom use), and each HTTP denial lands on the audit trail as `access.denied`
 - Cinematic dark-themed glassmorphism design with micro-animations
 

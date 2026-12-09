@@ -1132,7 +1132,14 @@ as `HttpResult` data (status, mime, headers, payload — with `jsonError` /
 `plainText` factories for the common shapes); the server only
 translates values onto NanoHTTPD responses and applies the security headers.
 The Auth Filter translates the four `/api/auth/` routes plus the
-authenticate-then-CSRF gate onto the Web Auth Gate; the Asset Store owns the
+authenticate-then-CSRF gate onto the Web Auth Gate; its media-route 401s
+(`/stream`, `/audio`, `/snapshot`, `/hls/`, WHEP) additionally carry a
+`WWW-Authenticate: Basic realm="LensCast"` challenge so challenge-driven
+camera clients (FFmpeg under Agent DVR, tinyCam) can answer them — FFmpeg
+never sends credentials preemptively and retries a 401 only after a parseable
+challenge (issue #37) — while `/api/*` 401s stay bare so the dashboard's
+fetch login/demotion flow never grows a browser-native auth prompt; the
+Asset Store owns the
 LRU cache, `..`/NUL path rejection, mime table, and index-then-control-page
 fallback; the MJPEG Pump owns frame state, client bookkeeping, the enabled
 flag, and the multipart stream; the Media Responder owns gallery files with
@@ -2056,7 +2063,12 @@ and every other sink. YUV rotation and
 conversion live in `core/YuvConverter`, encoder color-format selection in
 `EncoderFormatPolicy`; the session/track state machine stays here, but the
 protocol knowledge behind it is pure: `RtspRequest` (wire parsing),
-`RtspSessionAuthorizer` (Digest/Basic ladder + the nonce store it owns),
+`RtspSessionAuthorizer` (Digest/Basic ladder + the nonce store it owns; the
+challenge advertises Basic by default since issue #37 — the persisted
+`rtspBasicAuthCompat` flag is default-on at read and a one-time
+marker-gated store migration flips installs whose stored `false` was the
+old default materialized by a settings save, while Digest verification
+itself is accepted in either mode),
 `RtspUriPolicy` (track-id grammar, path normalization, method allow-list),
 `RtspSessionProtocol` (the SETUP transport verdict, the CSeq monotonicity
 ladder, the Session-header parse, PLAY's RTP-Info, the RTCP sender-report

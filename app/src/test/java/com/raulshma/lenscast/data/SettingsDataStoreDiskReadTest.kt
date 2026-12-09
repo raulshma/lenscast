@@ -208,7 +208,9 @@ class SettingsDataStoreDiskReadTest {
         // Both flows still at their descriptor defaults — the old `.value`
         // assembly answered null (auth "off"!) or mixed new/old pairs here.
         assertEquals(StreamAuthSettings(), store.authSettings.value)
-        assertEquals(false, store.rtspBasicAuthCompat.value)
+        // The compat flow's own default is ON (issue #37) — still a default,
+        // still not the disk truth the spec below is assembled from.
+        assertEquals(true, store.rtspBasicAuthCompat.value)
 
         // The disk pass the manager's provider runs: both inputs from one
         // snapshot, one coherent spec — new credentials WITH the new compat
