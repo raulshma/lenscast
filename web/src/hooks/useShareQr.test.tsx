@@ -51,7 +51,6 @@ describe('createShareQr', () => {
       margin: 1,
       errorCorrectionLevel: 'M',
     })
-    expect(qr().canvas()).toBe(canvas)
     expect(qr().qrError()).toBe(false)
   })
 

@@ -25,6 +25,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -1190,6 +1191,10 @@ class RecordingControllerTest {
                 }
             },
         )
+
+        // The factory receives the controller itself as its Callbacks — no
+        // forwarding object between backend and controller.
+        assertSame(preRollController, callbacksRef)
 
         val config = RecordingConfig(
             durationSeconds = 10,

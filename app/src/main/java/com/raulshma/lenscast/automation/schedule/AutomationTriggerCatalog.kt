@@ -244,13 +244,9 @@ object AutomationTriggerCatalog {
      */
     fun sanitizeParams(triggerId: String, raw: Map<String, String>): Map<String, String>? {
         val type = typeFor(triggerId) ?: return null
-        val known = type.params.associateBy { it.name }
-        if (raw.keys.any { it !in known }) return null
-        val sanitized = LinkedHashMap<String, String>()
-        for (param in type.params) {
-            val canonical = AutomationParamValues.canonicalValue(param, raw[param.name])
-            if (canonical != null) sanitized[param.name] = canonical
-        }
-        return sanitized
+        // The shared ladder's unknown-key null degrades at the rule layer:
+        // the caller folds the whole params map to the schema defaults and
+        // the rule survives (see AutomationParamValues.sanitizeParams).
+        return AutomationParamValues.sanitizeParams(type.params, raw)
     }
 }

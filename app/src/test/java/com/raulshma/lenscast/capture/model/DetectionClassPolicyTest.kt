@@ -1,11 +1,11 @@
 package com.raulshma.lenscast.capture.model
 
+import com.raulshma.lenscast.contracttest.fixtureFile
 import com.raulshma.lenscast.core.AppJson
 import com.squareup.moshi.Types
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
 
 /**
  * Threshold, allow-list, ordering, and dedupe verdicts of the ML gate's class
@@ -198,9 +198,7 @@ class DetectionClassPolicyTest {
         val adapter = AppJson.moshi.adapter<Map<String, List<String>>>(
             Types.newParameterizedType(Map::class.java, String::class.java, stringList),
         )
-        val fixture = listOf(File("../web/contract/ml-classes.json"), File("web/contract/ml-classes.json"))
-            .firstOrNull { it.exists() }
-            ?: error("Contract fixture ml-classes.json not found; tried ../web/contract and web/contract")
+        val fixture = fixtureFile("ml-classes.json")
         val groups = requireNotNull(adapter.fromJson(fixture.readText()))
 
         assertEquals(groups["person"], DetectionClassPolicy.allowList(includePerson = true, includePets = false, includeVehicles = false))

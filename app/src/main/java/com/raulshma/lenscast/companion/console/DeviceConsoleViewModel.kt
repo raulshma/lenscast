@@ -742,19 +742,12 @@ class DeviceConsoleViewModel(
     /**
      * The persisted self-timer mode is the countdown's source of truth:
      * flipping it to OFF mid-countdown cancels the countdown, whatever
-     * setter path wrote the mode — the same collector the local backend
-     * runs (the settings screen writes the same store over both backends).
+     * setter path wrote the mode — the shared runner owns that collector
+     * for both backends (the settings screen writes the same store over
+     * both backends).
      */
     private fun observeSelfTimerMode() {
-        scope.launch {
-            settingsDataStore.selfTimer.collect { mode ->
-                if (mode == SelfTimerMode.OFF &&
-                    selfTimerRunner.state.value is CountdownState.Counting
-                ) {
-                    selfTimerRunner.cancelCountdown()
-                }
-            }
-        }
+        selfTimerRunner.observeSelfTimerModes(settingsDataStore.selfTimer)
     }
 
     /**

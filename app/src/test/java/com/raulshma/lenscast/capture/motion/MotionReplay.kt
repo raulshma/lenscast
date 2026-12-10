@@ -4,9 +4,7 @@ import com.raulshma.lenscast.camera.model.MotionZone
 import com.raulshma.lenscast.camera.model.ZonePoint
 import com.raulshma.lenscast.camera.model.ZonePolygon
 import com.raulshma.lenscast.camera.model.ZoneRect
-import com.raulshma.lenscast.core.AppJson
-import com.squareup.moshi.JsonAdapter
-import com.squareup.moshi.Types
+import com.raulshma.lenscast.contracttest.stringAnyMapAdapter
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
@@ -179,9 +177,6 @@ object MotionFixtures {
     /** A synthetic fixture, through which the classpath's fixtures are found. */
     private const val ANCHOR = "headlight-flash"
 
-    private val adapter: JsonAdapter<Map<String, Any?>> =
-        AppJson.moshi.adapter(Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java))
-
     /** Every committed fixture in [directory], by name, each with the sidecar it must answer to. */
     fun load(directory: File): List<Pair<MotionCaptureSource, MotionExpectation>> {
         check(directory.isDirectory) { "$directory is no directory" }
@@ -240,7 +235,7 @@ object MotionFixtures {
     private fun sidecarOf(capture: String) = capture.removeSuffix(".${MotionCaptureFile.FIXTURE_EXTENSION}") + ".json"
 
     fun parse(json: String): MotionExpectation {
-        val map = adapter.fromJson(json) ?: error("an empty fixture sidecar")
+        val map = stringAnyMapAdapter.fromJson(json) ?: error("an empty fixture sidecar")
         val unknown = map.keys - KNOWN_KEYS
         check(unknown.isEmpty()) { "Unknown sidecar keys: ${unknown.joinToString()}" }
         fun text(key: String) = map[key] as? String ?: error("the sidecar has no \"$key\"")
@@ -333,7 +328,7 @@ object MotionFixtures {
             "neverDetectAt" to expectation.neverDetectAt,
             "note" to expectation.note,
         ).filterValues { it != null && it != emptyList<Any>() }
-        return adapter.indent("  ").toJson(document)
+        return stringAnyMapAdapter.indent("  ").toJson(document)
     }
 
     /**

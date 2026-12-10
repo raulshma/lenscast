@@ -3,6 +3,7 @@ import type { MaskingType, MaskingZone } from '../../../../../types'
 import { MASKING_TYPE_LABELS } from '../../../../../types'
 import { API_DEFAULTS } from '../../../../../api/defaults'
 import { t } from '../../../../../lib/i18n'
+import { MASK_KEYS } from '../../../../../lib/labelKeys'
 import { Badge, FieldRow, Select, SliderField } from '../../../ui'
 import { useInspectorReadOnly } from '../../../ui/SettingItem'
 import type { ZoneEditSession } from './zoneEditSession'
@@ -11,13 +12,6 @@ import { lateField } from './zoneInspectorFields'
 
 /** Kept as this file's export for the inspector's tests; the constant itself lives in zoneInspectorFields. */
 export { FIELD_COMMIT_DELAY_MS } from './zoneInspectorFields'
-
-/** Wire value → i18n key for the masking-type options. */
-const MASK_KEYS: Record<MaskingType, string> = {
-  BLACKOUT: 'option.mask.blackout',
-  PIXELATE: 'option.mask.pixelate',
-  BLUR: 'option.mask.blur',
-}
 
 /** The type menu, in the panel's order, built on each read so a locale switch reaches it too. */
 const typeOptions = () =>

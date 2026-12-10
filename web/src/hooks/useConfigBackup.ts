@@ -1,4 +1,4 @@
-import { createSignal, type Accessor, type Setter } from 'solid-js'
+import { createSignal, type Accessor } from 'solid-js'
 import * as api from '../api/client'
 import { downloadJson } from '../lib/download'
 import { t } from '../lib/i18n'
@@ -48,12 +48,8 @@ export interface ConfigBackupDeps {
 
 export interface ConfigBackup {
   busy: Accessor<boolean>
-  setBusy: Setter<boolean>
   message: Accessor<string>
-  setMessage: Setter<string>
   error: Accessor<string>
-  setError: Setter<string>
-  readOnly: Accessor<boolean>
   download: () => Promise<void>
   /**
    * The file input's change handler: takes the selected file off the
@@ -121,10 +117,9 @@ export function createConfigBackup(deps: ConfigBackupDeps = {}): ConfigBackup {
   }
 
   return {
-    busy, setBusy,
-    message, setMessage,
-    error, setError,
-    readOnly,
+    busy,
+    message,
+    error,
     download,
     upload,
   }

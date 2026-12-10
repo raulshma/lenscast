@@ -4,6 +4,7 @@ import android.os.SystemClock
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -31,14 +32,17 @@ import com.raulshma.lenscast.camera.model.SelfTimerPolicy
  * two backends fire different transports), a countdown starts here and calls
  * the shared `onFire` lambda at the policy's Fire boundary. Cancellation
  * (a tap while counting, the mode flipping to OFF) is [cancelSelfTimer]'s
- * policy-checked tap path or the unconditional [cancelCountdown].
+ * policy-checked tap path or the unconditional [cancelCountdown] — the
+ * mode-OFF collector itself is [observeSelfTimerModes]'s, so no backend
+ * re-launches it.
  *
  * Injectable clock + pacing keep the loop JVM-testable without virtual
  * time: production reads [SystemClock.elapsedRealtime] and sleeps
  * [SelfTimerPolicy.TICK_MS] per tick; a test advances a fake clock inside a
  * no-op pause and the whole countdown runs deterministically on real
- * threads. Lifetime: [dispose] cancels the job (the owner ViewModel's
- * `onCleared` calls it); the runner holds no other resources.
+ * threads. Lifetime: [dispose] cancels the countdown job and the
+ * mode-observation job (the owner ViewModel's `onCleared` calls it); the
+ * runner holds no other resources.
  */
 class SelfTimerRunner(
     /** The countdown job's home (the owner's scope — `viewModelScope` or the console's). */
@@ -66,6 +70,9 @@ class SelfTimerRunner(
 
     private var job: Job? = null
 
+    /** The mode-observation collector's job ([observeSelfTimerModes]), tracked so [dispose] can cancel it. */
+    private var modeObservationJob: Job? = null
+
     /**
      * The shutter press under [mode]: a now-capture runs [captureNow] inline,
      * an armed timer starts the countdown whose Fire calls the constructor's
@@ -78,7 +85,7 @@ class SelfTimerRunner(
             is SelfTimerPolicy.ShutterPress.CaptureNow -> {
                 // The policy says the timer is OFF: any still-pending
                 // countdown is a stale remnant (the mode flip landing after
-                // this press — the backends' OFF-collectors are async).
+                // this press — the runner's OFF-collector is async).
                 // Cancel it synchronously, BEFORE the immediate capture, so
                 // one press cannot fire twice — the pending tick never
                 // dispatches after this (a tick only runs between pauses,
@@ -106,8 +113,31 @@ class SelfTimerRunner(
         _state.value = CountdownState.Idle
     }
 
-    /** Owner teardown: the countdown never fires after this. */
+    /**
+     * Owns the mode-OFF collector both backends previously launched
+     * themselves: flipping [modes] to [SelfTimerMode.OFF] mid-countdown
+     * cancels the countdown, whatever setter path wrote the mode (the
+     * settings screen's dropdown today, any quick-setting write tomorrow).
+     * Launches in the constructor's [scope] — the owner's scope, not a
+     * runner-owned one — so the job is tracked in [modeObservationJob] and
+     * [dispose] cancels it explicitly. Re-calling replaces the previous
+     * observation rather than duplicating it.
+     */
+    fun observeSelfTimerModes(modes: Flow<SelfTimerMode>) {
+        modeObservationJob?.cancel()
+        modeObservationJob = scope.launch {
+            modes.collect { mode ->
+                if (mode == SelfTimerMode.OFF && _state.value is CountdownState.Counting) {
+                    cancelCountdown()
+                }
+            }
+        }
+    }
+
+    /** Owner teardown: the countdown never fires after this, and the mode observation stops. */
     fun dispose() {
+        modeObservationJob?.cancel()
+        modeObservationJob = null
         job?.cancel()
         job = null
     }

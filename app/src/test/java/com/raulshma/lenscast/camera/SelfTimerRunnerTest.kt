@@ -8,6 +8,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -27,7 +28,7 @@ import java.util.concurrent.atomic.AtomicLong
  * The shared self-timer countdown holder's contract, on a fake clock: the
  * policy-dispatched shutter press (capture-now vs countdown), the tick walk
  * (whole seconds remaining, rounded up), the Fire boundary calling [SelfTimerRunner.onFire]
- * exactly once, tap-cancel, the mode→OFF unconditional cancel, and the
+ * exactly once, tap-cancel, the mode→OFF observation cancel, and the
  * derived remaining-seconds flow. No virtual time — the runner's injected
  * `pauseMs` advances the fake clock per tick (the real-threads stance this
  * package's tests share), so a full countdown runs in microseconds. The
@@ -142,6 +143,61 @@ class SelfTimerRunnerTest {
         dispatcher.scheduler.advanceUntilIdle()
         // Give a (cancelled) loop no chance to have fired.
         assertEquals(false, fired.get())
+        runner.dispose()
+        countdownScope.cancel()
+    }
+
+    @Test
+    fun `mode flipping to OFF mid-countdown cancels, and dispose stops the observation`() {
+        // The tick gate parks every pause until its phase releases it, so
+        // the countdown can never reach Fire inside a scheduler drain; the
+        // runner's scope runs on a TEST dispatcher so the mode collector's
+        // resumption is drained deterministically (runCurrent), not raced.
+        val clock = AtomicLong(0)
+        val fired = AtomicBoolean(false)
+        var tickGate = CompletableDeferred<Unit>()
+        val dispatcher = StandardTestDispatcher()
+        val countdownScope = CoroutineScope(SupervisorJob() + dispatcher)
+        val runner = SelfTimerRunner(
+            countdownScope,
+            onFire = { fired.set(true) },
+            elapsedMs = clock::get,
+            pauseMs = { _ ->
+                tickGate.await()
+                clock.addAndGet(SelfTimerPolicy.TICK_MS.toLong())
+            },
+        )
+        val modes = MutableStateFlow(SelfTimerMode.S10)
+        runner.observeSelfTimerModes(modes)
+        // Subscribe the collector (it replays S10 — no cancel), then start a
+        // countdown and park it on the tick gate.
+        dispatcher.scheduler.runCurrent()
+        runner.onShutterPress(SelfTimerMode.S10) { }
+        dispatcher.scheduler.runCurrent()
+        assertTrue(runner.state.value is CountdownState.Counting)
+
+        // A non-OFF flip is not a cancel.
+        modes.value = SelfTimerMode.S3
+        dispatcher.scheduler.runCurrent()
+        assertTrue(runner.state.value is CountdownState.Counting)
+
+        // OFF mid-countdown cancels the countdown and no capture fires.
+        modes.value = SelfTimerMode.OFF
+        dispatcher.scheduler.runCurrent()
+        assertEquals(CountdownState.Idle, runner.state.value)
+
+        // Dispose cancels the observation itself: a fresh countdown (parked
+        // on a second gate) survives another OFF flip.
+        runner.dispose()
+        tickGate = CompletableDeferred<Unit>()
+        runner.onShutterPress(SelfTimerMode.S10) { }
+        dispatcher.scheduler.runCurrent()
+        assertTrue(runner.state.value is CountdownState.Counting)
+        modes.value = SelfTimerMode.OFF
+        dispatcher.scheduler.runCurrent()
+        assertTrue(runner.state.value is CountdownState.Counting)
+        assertEquals(false, fired.get())
+
         runner.dispose()
         countdownScope.cancel()
     }

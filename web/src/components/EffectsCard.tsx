@@ -3,36 +3,7 @@ import type { AllSettings, CameraSettings, HdrMode } from '../types'
 import { SCENE_MODE_OPTIONS, HDR_LABELS } from '../types'
 import { API_DEFAULTS } from '../api/defaults'
 import { t } from '../lib/i18n'
-
-/** Wire value → i18n key for the scene-mode options ('' = Auto). */
-const SCENE_KEYS: Record<string, string> = {
-  '': 'common.auto',
-  ACTION: 'option.scene.action',
-  BARCODE: 'option.scene.barcode',
-  BEACH: 'option.scene.beach',
-  CANDLELIGHT: 'option.scene.candlelight',
-  FACE_PRIORITY: 'option.scene.facePriority',
-  FACE_PRIORITY_LOW_LIGHT: 'option.scene.facePriorityLowLight',
-  FIREWORKS: 'option.scene.fireworks',
-  HIGH_SPEED_VIDEO: 'option.scene.highSpeedVideo',
-  LANDSCAPE: 'option.scene.landscape',
-  NIGHT: 'option.scene.night',
-  NIGHT_PORTRAIT: 'option.scene.nightPortrait',
-  PARTY: 'option.scene.party',
-  PORTRAIT: 'option.scene.portrait',
-  SNOW: 'option.scene.snow',
-  SPORTS: 'option.scene.sports',
-  STEADYPHOTO: 'option.scene.steadyPhoto',
-  SUNSET: 'option.scene.sunset',
-  THEATRE: 'option.scene.theatre',
-}
-
-/** Wire value → i18n key for the HDR options. */
-const HDR_KEYS: Record<HdrMode, string> = {
-  OFF: 'common.off',
-  ON: 'common.on',
-  AUTO: 'common.auto',
-}
+import { HDR_KEYS, SCENE_KEYS } from '../lib/cameraLabels'
 
 interface Props {
   settings: () => AllSettings | null

@@ -1,16 +1,10 @@
 import type { NightVisionMode } from '../types'
 import { t } from '../lib/i18n'
+import { NIGHT_VISION_KEYS } from '../lib/cameraLabels'
 
 interface NightVisionCardProps {
   value: NightVisionMode
   onChange: (mode: NightVisionMode) => void
-}
-
-/** Wire value → i18n key for the three night-vision buttons. */
-const MODE_KEYS: Record<NightVisionMode, string> = {
-  OFF: 'common.off',
-  AUTO: 'common.auto',
-  ON: 'option.irOn',
 }
 
 export function NightVisionCard(props: NightVisionCardProps) {
@@ -36,7 +30,7 @@ export function NightVisionCard(props: NightVisionCardProps) {
               }`}
               onClick={() => props.onChange(mode)}
             >
-              {t(MODE_KEYS[mode])}
+              {t(NIGHT_VISION_KEYS[mode])}
             </button>
           ))}
         </div>

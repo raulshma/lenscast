@@ -1,18 +1,12 @@
 import { Show } from 'solid-js'
 import SettingsCard from './SettingsCard'
 import type { IntervalCaptureConfig, FlashMode } from '../types'
-import { pendingVerbState, type PendingAction } from '../lib/recordingSettle'
+import { intervalVerbState, type PendingAction } from '../lib/recordingSettle'
 import { FLASH_MODE_LABELS } from '../types'
 import { API_DEFAULTS } from '../api/defaults'
 import { t } from '../lib/i18n'
 import type { FlashMode as FlashModeType } from '../types'
-
-/** Wire value → i18n key for the flash options. */
-const FLASH_KEYS: Record<FlashMode, string> = {
-  OFF: 'common.off',
-  ON: 'common.on',
-  AUTO: 'common.auto',
-}
+import { FLASH_KEYS } from '../lib/cameraLabels'
 
 interface Props {
   intervalConfig: () => IntervalCaptureConfig
@@ -26,16 +20,7 @@ interface Props {
 
 export default function IntervalCaptureCard(props: Props) {
   const cfg = () => props.intervalConfig()
-  const verb = () => pendingVerbState(
-    props.intervalPending?.() ?? null,
-    props.intervalRunning(),
-    {
-      start: 'interval.start',
-      starting: 'interval.starting',
-      stop: 'interval.stop',
-      stopping: 'interval.stopping',
-    },
-  )
+  const verb = () => intervalVerbState(props.intervalPending?.() ?? null, props.intervalRunning())
   const isPending = () => verb().isPending
 
   return (

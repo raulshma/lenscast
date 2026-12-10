@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { API_DEFAULTS } from '../api/defaults'
-import { MIN_HISTORY_DAYS, clampQuotaMb, clampRetentionDays, forecastStorage } from './storageForecast'
+import { MIN_HISTORY_DAYS, clampIntText, clampQuotaMb, clampRetentionDays, forecastStorage } from './storageForecast'
 
 const GB = 1024 ** 3
 const DAY = 86_400_000
@@ -42,6 +42,38 @@ describe('clampRetentionDays / clampQuotaMb (the twins shared input guard)', () 
   it('parses like the twins did (parseInt: leading integer of "12x" is 12)', () => {
     expect(clampRetentionDays('12x')).toBe(12)
     expect(clampQuotaMb('512.9')).toBe(512)
+  })
+})
+
+describe('clampIntText (the one ladder behind the retention/quota/MQTT clamps)', () => {
+  const PORT_MIN = API_DEFAULTS.mqttBrokerPortMin
+  const PORT_MAX = API_DEFAULTS.mqttBrokerPortMax
+
+  it('passes in-range integers through and clamps free-typed overflow', () => {
+    expect(clampIntText('1883', PORT_MIN, PORT_MAX)).toBe(1883)
+    expect(clampIntText('99999', PORT_MIN, PORT_MAX)).toBe(PORT_MAX)
+    expect(clampIntText('0', PORT_MIN, PORT_MAX)).toBe(PORT_MIN)
+    expect(clampIntText('-5', 0, 365)).toBe(0)
+  })
+
+  it('returns null for non-numeric/empty text so the caller skips the save', () => {
+    expect(clampIntText('', PORT_MIN, PORT_MAX)).toBeNull()
+    expect(clampIntText('abc', PORT_MIN, PORT_MAX)).toBeNull()
+    expect(clampIntText('--', PORT_MIN, PORT_MAX)).toBeNull()
+  })
+
+  it('keeps parseInt edge behaviour (float/trailing text truncates to the leading integer)', () => {
+    expect(clampIntText('512.9', 100, 32768)).toBe(512)
+    expect(clampIntText('12x', 0, 365)).toBe(12)
+  })
+
+  it('is the ladder clampRetentionDays/clampQuotaMb delegate to', () => {
+    for (const raw of ['30', '-5', '9999', '', 'abc', '12x']) {
+      expect(clampRetentionDays(raw)).toBe(clampIntText(raw, API_DEFAULTS.retentionMinDays, API_DEFAULTS.retentionMaxDays))
+    }
+    for (const raw of ['2048', '1', '999999', '', '--', '512.9']) {
+      expect(clampQuotaMb(raw)).toBe(clampIntText(raw, API_DEFAULTS.storageQuotaMinMb, API_DEFAULTS.storageQuotaMaxMb))
+    }
   })
 })
 

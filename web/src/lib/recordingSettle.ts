@@ -66,6 +66,41 @@ export function pendingVerbState(
 }
 
 /**
+ * The recording start/stop verb every surface shares: active is recording
+ * OR scheduled, the stop label distinguishes a live recording
+ * (`recording.stop`) from a merely armed schedule
+ * (`recording.stopScheduled`), and the start label is the caller's to pick
+ * (a non-empty schedule draft switches it to `recording.schedule`; hosts
+ * without a draft pass nothing and get `recording.start`).
+ */
+export function recordingVerbState(
+  pending: PendingAction | null,
+  isRecording: boolean,
+  isScheduled: boolean,
+  startLabelKey?: string,
+): PendingVerbState {
+  return pendingVerbState(pending, isRecording || isScheduled, {
+    start: startLabelKey ?? 'recording.start',
+    starting: 'recording.starting',
+    stop: isRecording ? 'recording.stop' : 'recording.stopScheduled',
+    stopping: 'recording.stopping',
+  })
+}
+
+/** The interval-capture start/stop verb every surface shares. */
+export function intervalVerbState(
+  pending: PendingAction | null,
+  isRunning: boolean,
+): PendingVerbState {
+  return pendingVerbState(pending, isRunning, {
+    start: 'interval.start',
+    starting: 'interval.starting',
+    stop: 'interval.stop',
+    stopping: 'interval.stopping',
+  })
+}
+
+/**
  * Decides what a single `GET /api/recording/status` read settles.
  *
  * - The first read (`seenFailureAtMs === null`) seeds the seen-failure marker

@@ -2,6 +2,7 @@ import { Show, createSignal } from 'solid-js'
 import type { AllSettings } from '../../../../../types'
 import { API_DEFAULTS } from '../../../../../api/defaults'
 import { t } from '../../../../../lib/i18n'
+import { clampIntText } from '../../../../../lib/storageForecast'
 import { streamToggle } from '../../../../../lib/streamToggle'
 import { Panel, Field, FieldRow, ToggleField, TextInput } from '../../../ui'
 import { SettingItem, useGuardedStreamingSave } from '../../../ui/SettingItem'
@@ -10,13 +11,6 @@ interface Props {
   settings: () => AllSettings | null
   updateStreamingAndSave: (patch: Partial<AllSettings['streaming']>) => void
   updateStreamingDebounced: (patch: Partial<AllSettings['streaming']>) => void
-}
-
-/** The broker port's valid range — min/max stop the spinners but not free-typed text, so clamp explicitly. */
-function clampPort(raw: string): number | null {
-  const v = parseInt(raw, 10)
-  if (!Number.isFinite(v)) return null
-  return Math.min(65535, Math.max(1, v))
 }
 
 /**
@@ -85,7 +79,10 @@ export default function MqttPanel(props: Props) {
             mono
             value={String(stream()?.mqttBrokerPort ?? API_DEFAULTS.mqttBrokerPort)}
             onInput={(raw) => {
-              const v = clampPort(raw)
+              // The broker port's valid range — min/max stop the spinners but
+              // not free-typed text, so clamp explicitly (the one ladder in
+              // lib/storageForecast, shared with the classic MqttCard).
+              const v = clampIntText(raw, API_DEFAULTS.mqttBrokerPortMin, API_DEFAULTS.mqttBrokerPortMax)
               if (v !== null) saveDebounced({ mqttBrokerPort: v })
             }}
             ariaLabel={t('mqtt.port')}

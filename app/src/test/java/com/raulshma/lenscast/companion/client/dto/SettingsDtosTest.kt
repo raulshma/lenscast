@@ -1,7 +1,9 @@
 package com.raulshma.lenscast.companion.client.dto
 
+import com.raulshma.lenscast.contracttest.fixtureFile
+import com.raulshma.lenscast.contracttest.stringAnyMapAdapter
+import com.raulshma.lenscast.contracttest.withoutNullObjectMembers
 import com.raulshma.lenscast.core.AppJson
-import com.squareup.moshi.Types
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -51,17 +53,8 @@ class SettingsDtosTest {
         ).firstOrNull { it.exists() }?.readText()
             ?: error("Fixture $name not found")
 
-    private fun contractText(name: String): String =
-        listOf(File("../web/contract/$name"), File("web/contract/$name"))
-            .firstOrNull { it.exists() }?.readText()
-            ?: error("Contract fixture $name not found; tried ../web/contract and web/contract")
-
     private inline fun <reified T> decode(text: String): T =
         moshi.adapter(T::class.java).fromJson(text) ?: error("Fixture decoded to null")
-
-    private val mapAdapter = moshi.adapter<Map<String, Any?>>(
-        Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java),
-    )
 
     /**
      * Field-order-insensitive step that makes the lockstep drift-capable:
@@ -72,8 +65,8 @@ class SettingsDtosTest {
      */
     private fun assertWireMapMatchesFixture(fixtureName: String, fixtureJson: String, reencodedJson: String) {
         @Suppress("UNCHECKED_CAST")
-        val expected = withoutNullObjectMembers(mapAdapter.fromJson(fixtureJson)) as Map<String, Any?>
-        val actual = mapAdapter.fromJson(reencodedJson)
+        val expected = withoutNullObjectMembers(stringAnyMapAdapter.fromJson(fixtureJson)) as Map<String, Any?>
+        val actual = stringAnyMapAdapter.fromJson(reencodedJson)
         assertEquals(
             "Re-encoded companion settings DTO does not match fixture $fixtureName " +
                 "(a companion field is missing, renamed, or retyped — Moshi drops " +
@@ -206,7 +199,7 @@ class SettingsDtosTest {
 
     @Test
     fun `the web contract settings document decodes into AllSettings`() {
-        val document = decode<AllSettings>(contractText("settings.json"))
+        val document = decode<AllSettings>(fixtureFile("settings.json").readText())
 
         // Camera spot checks (decode-only for the companion — it never PUTs
         // the camera section).
@@ -247,7 +240,7 @@ class SettingsDtosTest {
         // [AllSettings], re-encode, and assert wire-map equality modulo
         // null omission. Any server field added to the fixture without a
         // companion mirror drops its key and fails here.
-        val fixture = contractText("settings.json")
+        val fixture = fixtureFile("settings.json").readText()
         val adapter = moshi.adapter(AllSettings::class.java)
         val document = adapter.fromJson(fixture) ?: error("contract decode failed")
         assertWireMapMatchesFixture("settings.json", fixture, adapter.toJson(document))

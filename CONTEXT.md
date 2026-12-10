@@ -209,9 +209,10 @@ Recording Handler all observe it, and none keep optimistic copies. The
 Continuous Recording Controller is one more client of the same public
 surface — it watches the state flow and starts/stops the loop through
 `start`/`stop` like any screen would. The
-RecordingService is the truth source — it reports transitions through the
-controller's `onService*` methods, and the controller owns intent construction
-and delay-until scheduling. `RecordingConfig`'s companion owns the
+RecordingService is the truth source — it reports transitions through
+`RecordingBackend.Callbacks`, which the controller itself implements (its
+overrides delegate to the `onService*` bodies), and the controller owns
+intent construction and delay-until scheduling. `RecordingConfig`'s companion owns the
 capture-screen bounds (`MAX_DURATION_SECONDS` / `MAX_REPEAT_SECONDS`) and the
 pure `scheduledStartFor` wall-clock rollover (today, else tomorrow) the
 capture screen schedules through. `extendTo(stopAtMs)` is a motion session's
@@ -241,8 +242,9 @@ launches) with monotonic `atMs` timestamps and is never cleared.
 `RecordingBackend` abstracts the active take's transport between the default
 `RecordingService` intent backend, an optional `preRollBackendFactory`
 (used when `RecordingConfig.usePreRollMuxer` is true, issue #35), and an
-optional `hostedBackendFactory`: all three report through
-`onServiceStarted`/`Finalizing`/`Failed`/`Stopped` and obey the same lock,
+optional `hostedBackendFactory` (each factory receives the controller itself
+as its `RecordingBackend.Callbacks`): all three report through
+`onStarted`/`onFinalizing`/`onFailed`/`onStopped` and obey the same lock,
 state, `extendTo`, `stop`, and `ContinuousRecordingController` arbitration.
 `launchStartLocked` picks between them per start — pre-roll first (only it can
 prepend the buffered seconds), then the hosted backend while
@@ -1713,6 +1715,24 @@ when `types.ts` or the client's `API_DEFAULTS` drifts from the same fixtures
 — and `buildWebUi` runs `tsc --noEmit` + vitest before vite, so type errors
 and contract drift stop shipping inside the APK.
 
+### Contract Fixture Test Support
+**`app/src/test/java/com/raulshma/lenscast/contracttest/ContractFixtures.kt`** —
+the one home for the test-side primitives every `web/contract/*.json`
+lockstep test shares, so no package keeps a divergent copy (the companion
+client's former `FixtureMaps` included): `fixtureFile(name)` is the sole
+fixture locator (it tries `../web/contract/<name>` then
+`web/contract/<name>` — unit tests run from the app module dir — and errors
+naming both tried paths), `withoutNullObjectMembers` recursively drops
+null-valued object members before a wire comparison (Moshi omits nulls on
+encode, so fixture-only nulls would otherwise read as drift), and
+`stringAnyMapAdapter` is the `Map<String, Any?>` adapter over
+`AppJson.moshi` (parameterized `Map`/`String`/`Any`) every fixture wire
+comparison parses through. Consumers: `DtoContractFixtureTest`
+(streaming.model), `OpenApiSpecParityTest` (streaming.web), the companion
+client's `CoreDtosFixtureTest`/`SettingsDtosTest` (companion.client.dto),
+`DetectionClassPolicyTest` (capture.model) and the motion sidecars in
+`MotionReplay` (capture.motion).
+
 ### Web UI Layout Policy
 **`streaming/web/WebUiLayoutPolicy.kt`** — the pure sanitizer and default
 provider for the console's persisted inspector document
@@ -2035,6 +2055,37 @@ raises a newly seen `lastFailure` (`atMs > seenFailureAtMs`, seeded on the
 first read), or is held (`applyFlags: false`) while the device is still
 transitioning; `pendingVerbState` resolves button polarity, disabled state,
 and localized label keys uniformly across every verb surface.
+`recordingVerbState` and `intervalVerbState` are its two named
+specializations: `recordingVerbState` treats recording OR scheduled as
+active, splits the stop label between `recording.stop` (a live recording)
+and `recording.stopScheduled` (a merely armed schedule), and takes the
+caller's start label (a non-empty schedule draft passes
+`recording.schedule`; hosts without a draft get `recording.start`);
+`intervalVerbState` supplies the `interval.*` keys. Every
+recording/interval verb surface — the classic cards, the next panels and
+the `cards/fields.tsx` start/stop fields — rides one of the two instead of
+hand-rolling its keys. The same file's `scheduledStartMs` is the shared
+`HH:mm` materialization (today, else tomorrow) the schedule-start
+choreography writes into `startTimeMs` (see Recording Schedule Start).
+
+### Recording Schedule Start
+**`web/src/hooks/createRecordingScheduleStart.ts`** — the one
+schedule-draft + start choreography behind the classic `RecordingCard`
+and the next `RecordingPanel`: the `scheduleTimeStr` draft signal for the
+`<input type="time">`, the `recordingStartLabelKey` it switches
+(`recording.schedule` for a non-empty draft, `recording.start` otherwise),
+and `handleStartAction`, which materializes a non-empty draft via
+`scheduledStartMs` (today, else tomorrow — see Recording Settle), or
+clears `startTimeMs` to null for an immediate start, writes the config
+through `deps.setConfig`, and only then calls `onStartRecording`. The
+`readOnly` dependency is optional: the classic card has no read-only gate
+and passes none; the next panel passes its `useGuardedWriter` verdict and
+the RAW `props.setRecordingConfig`, so the hook's early return is the
+single guard layer for this write path (the hook writes only via
+`deps.setConfig` inside the gated `handleStartAction`) — the panel's
+sliders keep the guarded writer for their own path. One layer per write
+path (see Console Setting Rows); `createRecordingScheduleStart.test.ts`
+pins the draft/start/read-only verdicts with an injected clock.
 
 ### Recording Failure Display
 **`web/src/lib/recordingFailure.ts`** — pure vitest-pinned display mapping for
@@ -2058,7 +2109,19 @@ Stop (reported against Vanadium; not browser-specific). The rule for
 anything rendered directly under a row: read reactive props in JSX or a
 scope, never in the body. `RecordingPanel.test.tsx` and
 `IntervalCapturePanel.test.tsx` pin the verbs by flipping the state after
-mount.
+mount. The file also owns the read-only writer guards:
+`useInspectorReadOnly` (extra accessor OR inspector context, live) and
+`useGuardedWriter` (one writer passed as an accessor — `() => props.xxx` —
+resolved at call time so a replaced prop closure is never called stale,
+no-op while read-only, absent writer a no-op) — `useGuardedStreamingSave`
+is its named-pair adapter for the streaming `save`/`saveDebounced`
+writers, both taking the same extra verdict directly (the debounced
+writer never chains off the first writer's derived `readOnly`). One guard
+layer per write path: a panel's direct writes take the guarded writer, while registry
+field writes (`cards/fields.tsx`'s `useFields`) guard themselves over
+the `readOnly` prop — hydration block included — so a panel that writes
+only through the fields passes its writer raw and takes only the
+verdict.
 
 ### Web Id Mint
 **`web/src/lib/ids.ts`** — the one client-side id mint (`newId()`): the
@@ -2189,9 +2252,31 @@ unknown) for the EV stepper, distinct from `effectiveEvRange`'s
 ±12-intersected span the settings fields offer (locally `evSpan()` in
 `fields.tsx` / `ExposureCard.tsx`). The lens chips, focus/WB quick-selects reuse the
 shared label maps in `web/src/lib/cameraLabels.ts` (formerly duplicated in
-LensSelector, LensPanel, FocusCard, WhiteBalanceCard). Every write is
+LensSelector, LensPanel, FocusCard, WhiteBalanceCard) — which now also owns
+the scene/HDR/night-vision/flash maps (`SCENE_KEYS`/`HDR_KEYS`/
+`NIGHT_VISION_KEYS`/`FLASH_KEYS`), consolidated there from the local copies
+the effects, night-vision and interval-capture surfaces in both skins each
+carried; the non-camera overlay/masking/recording-quality maps split the
+other way into `labelKeys.ts` (see Web Label Keys). Every write is
 admin-only on the device (RoleGatePolicy), so the viewer pair gets a disabled
 strip with a hint instead of silent 403s.
+
+### Web Label Keys
+**`web/src/lib/labelKeys.ts`** — the non-camera wire→i18n label-key maps
+every streaming/recording surface shares in both skins: `POS_KEYS`
+(`Record<OverlayPosition, string>`, the overlay-position options),
+`MASK_KEYS` (`Record<MaskingType, string>`, the masking-type options) and
+`QUALITY_KEYS` (`Record<RecordingQuality, string>`, the recording-quality
+options). Consumers span the classic cards (`OverlayCard`,
+`PrivacyMaskingCard`, `RecordingCard`), the next panels
+(`OverlayPanel`, `PrivacyMaskingPanel`, `MaskZoneInspector`) and the
+recording-quality registry field in `cards/fields.tsx`, so a renamed wire
+value or catalog key lands everywhere at once. The split from
+`web/src/lib/cameraLabels.ts` is the camera/non-camera boundary both
+files' headers state: the camera-capture maps (lens chips, focus/WB, and
+the scene/HDR/night-vision/flash maps consolidated there) stay in
+`cameraLabels.ts`; overlay position, masking type and recording quality
+are streaming/recording concerns, not camera capture, and live here.
 
 ### Twin-Surface Dedup Pilot (MultiCam + Gallery + Security + Auth + Automation/Clients/Timeline + Push/UnifiedPush/System)
 **`web/src/hooks/useMultiCam.ts`** (`createCameraTile` / `createMultiCamDeck`),
@@ -4383,7 +4468,13 @@ stopped (the fall-through is deliberate: the reset no longer skips the
 start). A half-typed manual draft survives dismissal and reopens as it was.
 SCAN stays a full mode — its decode → prefill → jump-to-MANUAL flow is
 untouched — and every mode still funnels into the one confirm-and-test
-probe chain with the TOFU step. Sheet hygiene is idempotent: a normal
+probe chain with the TOFU step. Steps 1–3 of that chain ride the one
+`probeStep` verdict ladder in the ViewModel (the pairing twin of the
+console's `runCommand`): pin-mismatch, cancellation, and plain-IO failures
+are fixed there, and each step's Auth and generic-API verdicts are
+parameters — including the TOKEN session step's `authFailure = null`, the
+deliberate 401 swallow that lets the status read exercise the token.
+Sheet hygiene is idempotent: a normal
 dismiss runs `onDismissRequested` twice (the sheet's `onDismissRequest`
 and the `DisposableEffect` disposal).
 
@@ -4562,8 +4653,11 @@ bit-identical to the local one (same tick loop, same synchronous initial
 stays in `SelfTimerPolicy` — the runner only owns the coroutine walking the
 policy's answers plus the shutter dispatch (a now-capture delegates to the
 caller's lambda, a countdown fires the shared `onFire` at the policy's Fire
-boundary). Injectable clock + pacing keep it JVM-testable without virtual
-time; `dispose` cancels the job.
+boundary) and the mode-OFF observation (`observeSelfTimerModes` — flipping
+the persisted mode to OFF mid-countdown cancels, launched in the owner's
+scope and tracked so `dispose` cancels it explicitly). Injectable clock +
+pacing keep it JVM-testable without virtual
+time; `dispose` cancels the countdown and observation jobs.
 
 ### Stream Outcome Reporter
 **`camera/StreamOutcomeReporter.kt`** — the `StreamStartOutcome` → surface
@@ -4669,7 +4763,10 @@ a feature. Documented sentinels: `iso`/`exposure_time_ms` "0" mean auto,
 `siren.duration_seconds` absent means run-until-stopped while "0" means an
 explicit no-limit. `sanitizeAction` is the one validate-and-canonicalize
 ladder (the Settings Store's codec, the Web API PUT, and the schedule
-policy's filter all ride it), and GET `/api/automation` publishes the
+policy's filter all ride it) — its unknown-key/schema-order/null-skip fold
+is the shared `AutomationParamValues.sanitizeParams` all three catalogs
+ride, each keeping only its id lookup and verdict (action drops, trigger
+degrades at the rule layer, condition never-met) — and GET `/api/automation` publishes the
 catalog read-only as device truth (alongside the trigger and condition
 catalogs) — now carrying each entry's picker `group` (semantic ids:
 `camera`/`light_sound`/`stream_capture`/`detection`) and `icon` kind, so

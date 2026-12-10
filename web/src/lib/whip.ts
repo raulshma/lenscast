@@ -3,19 +3,9 @@
 // field map to display text over plain values, so vitest can pin every
 // mapping without a browser.
 
-import { pushStatusView, type PushStatusInput, type PushStatusLabelSet, type PushStatusView, type PushStatusWire } from './statusVariant'
+import { pushStatusView, type PushStatusInput, type PushStatusLabelSet, type PushStatusView } from './statusVariant'
 
-/** The whipStatus wire names on the status snapshot (absent on pre-WHIP firmware). */
-export type WhipStatusWire = PushStatusWire
-
-export type WhipStatusInput = PushStatusInput
-
-export type WhipStatusView = PushStatusView
-
-/** The display strings whipStatusView emits — overridden by the i18n caller. */
-export type WhipStatusLabelSet = PushStatusLabelSet
-
-export const WHIP_STATUS_LABELS_EN: WhipStatusLabelSet = {
+export const WHIP_STATUS_LABELS_EN: PushStatusLabelSet = {
   idle: 'Idle',
   connecting: 'Connecting…',
   connected: 'Connected',
@@ -30,9 +20,9 @@ export const WHIP_STATUS_LABELS_EN: WhipStatusLabelSet = {
  * localized ones.
  */
 export function whipStatusView(
-  input: WhipStatusInput,
-  labels: WhipStatusLabelSet = WHIP_STATUS_LABELS_EN,
-): WhipStatusView {
+  input: PushStatusInput,
+  labels: PushStatusLabelSet = WHIP_STATUS_LABELS_EN,
+): PushStatusView {
   return pushStatusView(input, labels)
 }
 

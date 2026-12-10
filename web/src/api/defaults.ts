@@ -114,6 +114,20 @@ export const API_DEFAULTS = {
   detectionCooldownMinSeconds: 1,
   detectionCooldownMaxSeconds: 300,
 
+  // Motion/sound slider bounds (StreamDefaults validation bounds). These
+  // match Kotlin exactly: MOTION_SENSITIVITY_MIN..MAX / SOUND_THRESHOLD_MIN..
+  // MAX (1..100 percents, the mlMinScoreMinPercent naming), MOTION_PRE_ROLL_
+  // MIN_SECONDS..MAX_SECONDS (0..15) and MOTION_POST_ROLL_MIN_SECONDS..
+  // MAX_SECONDS (0..120).
+  motionSensitivityMinPercent: 1,
+  motionSensitivityMaxPercent: 100,
+  motionPreRollMinSeconds: 0,
+  motionPreRollMaxSeconds: 15,
+  motionPostRollMinSeconds: 0,
+  motionPostRollMaxSeconds: 120,
+  soundThresholdMinPercent: 1,
+  soundThresholdMaxPercent: 100,
+
   backupEnabled: false,
   backupWifiOnly: true,
   backupTarget: 'webdav',
@@ -137,6 +151,10 @@ export const API_DEFAULTS = {
   mqttTelemetryEnabled: false,
   mqttBrokerHost: '',
   mqttBrokerPort: 1883,
+  // Broker-port bounds (StreamDefaults.MQTT_PORT_MIN..MAX), following the
+  // rtspPortMin/Max precedent above.
+  mqttBrokerPortMin: 1,
+  mqttBrokerPortMax: 65535,
   mqttUsername: '',
   mqttPassword: '',
   mqttTls: false,

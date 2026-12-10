@@ -6,13 +6,7 @@ import { API_DEFAULTS } from '../api/defaults'
 import { t } from '../lib/i18n'
 import { nextZoneColor, polygonBBox, rectPolygonOf, withZoneBbox, zonePolygonsOf } from '../lib/maskingZonePolicy'
 import { newId } from '../lib/ids'
-
-/** Wire value → i18n key for the masking-type options. */
-const MASK_KEYS: Record<MaskingType, string> = {
-  BLACKOUT: 'option.mask.blackout',
-  PIXELATE: 'option.mask.pixelate',
-  BLUR: 'option.mask.blur',
-}
+import { MASK_KEYS } from '../lib/labelKeys'
 
 interface Props {
   streaming: () => StreamingSettings

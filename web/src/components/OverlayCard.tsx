@@ -5,14 +5,7 @@ import { OVERLAY_POSITION_LABELS } from '../types'
 import { API_DEFAULTS } from '../api/defaults'
 import { t } from '../lib/i18n'
 import { illuminanceLuxValue, illuminanceUnavailable } from '../lib/illuminance'
-
-/** Wire value → i18n key for the overlay-position options. */
-const POS_KEYS: Record<OverlayPosition, string> = {
-  TOP_LEFT: 'option.pos.topLeft',
-  TOP_RIGHT: 'option.pos.topRight',
-  BOTTOM_LEFT: 'option.pos.bottomLeft',
-  BOTTOM_RIGHT: 'option.pos.bottomRight',
-}
+import { POS_KEYS } from '../lib/labelKeys'
 
 interface Props {
   streaming: () => StreamingSettings

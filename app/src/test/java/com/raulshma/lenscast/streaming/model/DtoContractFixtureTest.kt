@@ -1,5 +1,8 @@
 package com.raulshma.lenscast.streaming.model
 
+import com.raulshma.lenscast.contracttest.fixtureFile
+import com.raulshma.lenscast.contracttest.stringAnyMapAdapter
+import com.raulshma.lenscast.contracttest.withoutNullObjectMembers
 import com.raulshma.lenscast.core.AppJson
 import com.raulshma.lenscast.automation.schedule.AutomationActionSpec
 import com.raulshma.lenscast.automation.schedule.AutomationConditionSpec
@@ -14,13 +17,11 @@ import com.raulshma.lenscast.capture.model.DetectionEventDeepLink
 import com.raulshma.lenscast.streaming.web.AutomationWebHandler
 import com.raulshma.lenscast.streaming.web.AuthWebHandler
 import com.raulshma.lenscast.streaming.web.WebUiLayoutPolicy
-import com.squareup.moshi.Types
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
 import java.util.TimeZone
 
 /**
@@ -40,30 +41,12 @@ import java.util.TimeZone
 class DtoContractFixtureTest {
 
     private val moshi = AppJson.moshi
-    private val mapAdapter = moshi.adapter<Map<String, Any?>>(
-        Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java),
-    )
-
-    /** Unit tests run from the app module dir; the fixtures live in web/contract. */
-    private fun fixtureFile(name: String): File =
-        listOf(File("../web/contract/$name"), File("web/contract/$name"))
-            .firstOrNull { it.exists() }
-            ?: error("Contract fixture $name not found; tried ../web/contract and web/contract")
 
     /** Field-order-insensitive deep comparison of the wire JSON vs the fixture. */
     private fun assertMatchesFixture(fixtureName: String, json: String) {
-        val actual = mapAdapter.fromJson(json)
-        val expected = mapAdapter.fromJson(fixtureFile(fixtureName).readText())
+        val actual = stringAnyMapAdapter.fromJson(json)
+        val expected = stringAnyMapAdapter.fromJson(fixtureFile(fixtureName).readText())
         assertEquals("Serialized DTO does not match contract fixture $fixtureName", expected, actual)
-    }
-
-    /** Moshi omits null object members; remove fixture-only nulls before a wire comparison. */
-    private fun withoutNullObjectMembers(value: Any?): Any? = when (value) {
-        is Map<*, *> -> value.entries.mapNotNull { (key, entry) ->
-            if (entry == null) null else key to withoutNullObjectMembers(entry)
-        }.toMap()
-        is List<*> -> value.map(::withoutNullObjectMembers)
-        else -> value
     }
 
     @Test
@@ -94,11 +77,11 @@ class DtoContractFixtureTest {
             "ui-layout.json did not decode through the AppJson DTO adapter"
         }
         @Suppress("UNCHECKED_CAST")
-        val expectedFixture = withoutNullObjectMembers(mapAdapter.fromJson(fixtureJson)) as Map<String, Any?>
+        val expectedFixture = withoutNullObjectMembers(stringAnyMapAdapter.fromJson(fixtureJson)) as Map<String, Any?>
         assertEquals(
             "Serialized DTO does not match contract fixture ui-layout.json",
             expectedFixture,
-            mapAdapter.fromJson(adapter.toJson(fixtureLayout)),
+            stringAnyMapAdapter.fromJson(adapter.toJson(fixtureLayout)),
         )
 
         // A fresh device returns the same schema, default column and five
@@ -111,7 +94,7 @@ class DtoContractFixtureTest {
         assertEquals(
             "Serialized default UI layout does not match the fixture's default-shaped fields",
             expectedDefault,
-            mapAdapter.fromJson(adapter.toJson(defaultLayout)),
+            stringAnyMapAdapter.fromJson(adapter.toJson(defaultLayout)),
         )
     }
 
@@ -245,7 +228,7 @@ class DtoContractFixtureTest {
                 height = null,
             ),
         )
-        val wire = requireNotNull(mapAdapter.fromJson(adapter.toJson(measured)))
+        val wire = requireNotNull(stringAnyMapAdapter.fromJson(adapter.toJson(measured)))
         assertEquals(mapOf("measuredBitrateKbps" to 0.0, "fps" to 0.0), wire["whepStream"])
     }
 
@@ -344,6 +327,39 @@ class DtoContractFixtureTest {
         assertMatchesFixture(
             "lenses.json",
             moshi.adapter(LensesResponseDto::class.java).toJson(lenses),
+        )
+    }
+
+    @Test
+    fun `stream clients response matches the stream clients fixture`() {
+        // Moshi emits every field here (the counts default to 0, maxHttp to
+        // StreamDefaults.MAX_HTTP_CLIENTS), so the fixture carries the whole
+        // shape — legacy roster, the RTSP sessions, and every lane count.
+        val clients = StreamClientsResponseDto(
+            httpClients = listOf("mjpeg_1"),
+            httpCount = 1,
+            rtspCount = 1,
+            rtspClients = listOf(
+                RtspClientDto(
+                    id = "3",
+                    remoteAddress = "192.168.1.50:51000",
+                    connectedAtMs = 1_788_825_600_000,
+                    transport = "RTP/AVP/TCP;interleaved",
+                    media = listOf("video", "audio", "sub"),
+                    playing = true,
+                    framesSent = 1234,
+                ),
+            ),
+            whepCount = 2,
+            h264Count = 1,
+            hlsCount = 3,
+            rtmpCount = 1,
+            whipCount = 0,
+            srtCount = 1,
+        )
+        assertMatchesFixture(
+            "stream-clients.json",
+            moshi.adapter(StreamClientsResponseDto::class.java).toJson(clients),
         )
     }
 
@@ -721,7 +737,7 @@ class DtoContractFixtureTest {
         )
         val json = moshi.adapter(DetectionStatsResponseDto::class.java).toJson(stats)
 
-        val shape = mapAdapter.fromJson(json)?.keys
+        val shape = stringAnyMapAdapter.fromJson(json)?.keys
         assertEquals(setOf("last24h", "last7d", "allTime", "perDay", "totalEvents", "topZones", "topLabels"), shape)
     }
 

@@ -298,13 +298,10 @@ object AutomationConditionCatalog {
      */
     fun sanitizeCondition(spec: AutomationConditionSpec): AutomationConditionSpec? {
         val type = typeFor(spec.type) ?: return null
-        val known = type.params.associateBy { it.name }
-        if (spec.params.keys.any { it !in known }) return null
-        val sanitized = LinkedHashMap<String, String>()
-        for (param in type.params) {
-            val canonical = AutomationParamValues.canonicalValue(param, spec.params[param.name])
-            if (canonical != null) sanitized[param.name] = canonical
-        }
+        // The shared ladder's unknown-key null drops the whole condition —
+        // an unknown condition is never met, the safe direction (see
+        // AutomationParamValues.sanitizeParams).
+        val sanitized = AutomationParamValues.sanitizeParams(type.params, spec.params) ?: return null
         return AutomationConditionSpec(type = spec.type, params = sanitized)
     }
 }

@@ -3,19 +3,9 @@
 // field map to display text over plain values, so vitest can pin every
 // mapping without a browser.
 
-import { pushStatusView, type PushStatusInput, type PushStatusLabelSet, type PushStatusView, type PushStatusWire } from './statusVariant'
+import { pushStatusView, type PushStatusInput, type PushStatusLabelSet, type PushStatusView } from './statusVariant'
 
-/** The rtmpStatus wire names on the status snapshot (absent on pre-RTMP firmware). */
-export type RtmpStatusWire = PushStatusWire
-
-export type RtmpStatusInput = PushStatusInput
-
-export type RtmpStatusView = PushStatusView
-
-/** The display strings rtmpStatusView emits — overridden by the i18n caller. */
-export type RtmpStatusLabelSet = PushStatusLabelSet
-
-export const RTMP_STATUS_LABELS_EN: RtmpStatusLabelSet = {
+export const RTMP_STATUS_LABELS_EN: PushStatusLabelSet = {
   idle: 'Idle',
   connecting: 'Connecting…',
   connected: 'Connected',
@@ -30,9 +20,9 @@ export const RTMP_STATUS_LABELS_EN: RtmpStatusLabelSet = {
  * localized ones.
  */
 export function rtmpStatusView(
-  input: RtmpStatusInput,
-  labels: RtmpStatusLabelSet = RTMP_STATUS_LABELS_EN,
-): RtmpStatusView {
+  input: PushStatusInput,
+  labels: PushStatusLabelSet = RTMP_STATUS_LABELS_EN,
+): PushStatusView {
   return pushStatusView(input, labels)
 }
 

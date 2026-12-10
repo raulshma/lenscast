@@ -6,15 +6,9 @@ import { t } from '../../../../../lib/i18n'
 import { hashRouter } from '../../../../../lib/router'
 import { startMaskEdit } from '../../../../../lib/maskEditStore'
 import { Panel, FieldRow, ToggleField, Select, TextInput, SliderField, Button, Badge, Empty, Led } from '../../../ui'
-import { SettingItem, useInspectorReadOnly } from '../../../ui/SettingItem'
+import { SettingItem, useGuardedWriter } from '../../../ui/SettingItem'
 import { MaskingEditField, MaskingEnabledField } from './fields'
-
-/** Wire value → i18n key for the masking-type options. */
-const MASK_KEYS: Record<MaskingType, string> = {
-  BLACKOUT: 'option.mask.blackout',
-  PIXELATE: 'option.mask.pixelate',
-  BLUR: 'option.mask.blur',
-}
+import { MASK_KEYS } from '../../../../../lib/labelKeys'
 
 interface Props {
   streaming: () => StreamingSettings
@@ -45,10 +39,7 @@ interface Props {
  * stream, the picture zones are drawn on.
  */
 export default function PrivacyMaskingPanel(props: Props) {
-  const readOnly = useInspectorReadOnly()
-  const update = (patch: Partial<StreamingSettings>) => {
-    if (!readOnly()) props.onUpdate(patch)
-  }
+  const { readOnly, guarded: update } = useGuardedWriter(() => props.onUpdate)
   const s = () => props.streaming()
   const zones = () => s().maskingZones ?? []
   const [expandedZoneId, setExpandedZoneId] = createSignal<string | null>(null)

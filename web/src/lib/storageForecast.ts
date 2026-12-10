@@ -6,7 +6,8 @@ import { API_DEFAULTS } from '../api/defaults'
 // vitest can pin every insufficient-data guard without a browser.
 // The retention/quota input clamps below are the StorageCard/StoragePanel
 // twins' shared free-typed-text guard (their number inputs debounce-save
-// only when the text parses, then clamp explicitly).
+// only when the text parses, then clamp explicitly); clampIntText is the
+// one ladder behind them and the MQTT broker-port inputs (both shells).
 
 const MS_PER_DAY = 86_400_000
 
@@ -23,14 +24,25 @@ export interface CaptureEdges {
 }
 
 /**
+ * Parses free-typed integer text and clamps it to [min, max]; null when the
+ * text is not a finite integer (the caller then skips the save, so partial
+ * typing never saves). The one clamp ladder behind the retention/quota
+ * clamps below and the MQTT broker-port inputs — parseInt semantics
+ * throughout, so "12x" parses as 12 and "512.9" as 512.
+ */
+export function clampIntText(raw: string, min: number, max: number): number | null {
+  const v = parseInt(raw, 10)
+  if (!Number.isFinite(v)) return null
+  return Math.min(max, Math.max(min, v))
+}
+
+/**
  * Parses a retention-days input (0 = forever) and clamps it to
  * [retentionMinDays, retentionMaxDays]; null when the text is not a finite
  * integer (the caller then skips the save, so partial typing never saves).
  */
 export function clampRetentionDays(raw: string): number | null {
-  const v = parseInt(raw, 10)
-  if (!Number.isFinite(v)) return null
-  return Math.min(API_DEFAULTS.retentionMaxDays, Math.max(API_DEFAULTS.retentionMinDays, v))
+  return clampIntText(raw, API_DEFAULTS.retentionMinDays, API_DEFAULTS.retentionMaxDays)
 }
 
 /**
@@ -38,9 +50,7 @@ export function clampRetentionDays(raw: string): number | null {
  * [storageQuotaMinMb, storageQuotaMaxMb]; null when not a finite integer.
  */
 export function clampQuotaMb(raw: string): number | null {
-  const v = parseInt(raw, 10)
-  if (!Number.isFinite(v)) return null
-  return Math.min(API_DEFAULTS.storageQuotaMaxMb, Math.max(API_DEFAULTS.storageQuotaMinMb, v))
+  return clampIntText(raw, API_DEFAULTS.storageQuotaMinMb, API_DEFAULTS.storageQuotaMaxMb)
 }
 
 export interface StorageForecastInput {

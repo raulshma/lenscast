@@ -111,8 +111,8 @@ class RecordingServiceTest {
 
     /** The start never came live: stopped was reported once, started never, and the service retired. */
     private fun assertFailedStartRetired() {
-        verify(exactly = 1) { app.controller.onServiceStopped() }
-        verify(exactly = 0) { app.controller.onServiceStarted(any(), any()) }
+        verify(exactly = 1) { app.controller.onStopped() }
+        verify(exactly = 0) { app.controller.onStarted(any(), any()) }
         assertTrue("the service retires itself", shadowOf(service).isStoppedBySelf)
     }
 
@@ -130,7 +130,7 @@ class RecordingServiceTest {
         verify(exactly = 0) { app.camera.unbindRecording() }
         assertFailedStartRetired()
         verify(exactly = 1) {
-            app.controller.onServiceFailed(
+            app.controller.onFailed(
                 RecordingFailureReason.START_FAILED,
                 RecordingFailurePolicy.DETAIL_FOREGROUND_START_REFUSED,
             )
@@ -139,7 +139,7 @@ class RecordingServiceTest {
         // The retired service's destroy adds nothing.
         service.onDestroy()
         assertEquals(1, app.keepAliveRefs)
-        verify(exactly = 1) { app.controller.onServiceStopped() }
+        verify(exactly = 1) { app.controller.onStopped() }
     }
 
     @Test
@@ -161,7 +161,7 @@ class RecordingServiceTest {
 
         // Pre-condition: onDestroy cleaned the temp, released every hold, and reported once.
         assertTrue(!tempFile.exists())
-        verify(exactly = 1) { app.controller.onServiceStopped() }
+        verify(exactly = 1) { app.controller.onStopped() }
 
         // A late Finalize (success and error) must neither re-report Stopped,
         // report a failure, re-release holds, touch history, nor delete a URI.
@@ -173,8 +173,8 @@ class RecordingServiceTest {
         assertEquals(0, app.keepAliveRefs)
         assertEquals(0, app.exclusiveSessionRefs)
         verify(exactly = 1) { app.camera.unbindRecording() }
-        verify(exactly = 1) { app.controller.onServiceStopped() }
-        verify(exactly = 0) { app.controller.onServiceFailed(any(), any()) }
+        verify(exactly = 1) { app.controller.onStopped() }
+        verify(exactly = 0) { app.controller.onFailed(any(), any()) }
         verify(exactly = 0) { app.captureHistoryStore.createVideoEntry(any(), any(), any(), any(), any()) }
         verify(exactly = 0) { app.captureHistoryStore.add(any()) }
     }

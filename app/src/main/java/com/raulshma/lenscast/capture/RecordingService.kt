@@ -8,7 +8,6 @@ import android.os.Build
 import android.os.IBinder
 import com.raulshma.lenscast.capture.model.RecordingConfig
 import com.raulshma.lenscast.capture.model.RecordingFailurePolicy
-import com.raulshma.lenscast.capture.model.RecordingFailureReason
 import com.raulshma.lenscast.core.ForegroundNotifications
 import com.raulshma.lenscast.core.MicAccess
 import kotlinx.coroutines.CoroutineScope
@@ -38,29 +37,9 @@ class RecordingService : Service() {
      * [RecordingHost], never the full graph — see the interface for why.
      */
     private val app: RecordingHost by lazy { applicationContext as RecordingHost }
-    private val recordingController: RecordingController by lazy { app.recordingController }
 
     /** Drains the encrypted Finalize promotion off the main executor. */
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
-    /**
-     * The session reports Started through [RecordingBackend.Callbacks] with
-     * the real (nullable) config — null when the intent carried no decodable
-     * config, as the service has always reported — so this adapter forwards
-     * the parameter straight to the controller.
-     */
-    private val callbacks = object : RecordingBackend.Callbacks {
-        override fun onStarted(startedAtMs: Long, config: RecordingConfig?) {
-            recordingController.onServiceStarted(startedAtMs, config)
-        }
-
-        override fun onFinalizing() = recordingController.onServiceFinalizing()
-
-        override fun onFailed(reason: RecordingFailureReason, detail: String?) =
-            recordingController.onServiceFailed(reason, detail)
-
-        override fun onStopped() = recordingController.onServiceStopped()
-    }
 
     private val hooks = object : RecordingTakeSession.Hooks {
         override val logTag: String = TAG
@@ -116,7 +95,7 @@ class RecordingService : Service() {
             settingsDataStore = app.settingsDataStore,
             captureHistoryStore = app.captureHistoryStore,
             mediaKeyProvider = { app.mediaKeyProvider },
-            callbacks = callbacks,
+            callbacks = app.recordingController,
             hooks = hooks,
         )
     }

@@ -132,11 +132,25 @@ val buildWebUi = npmScriptTask(
     failureFooter = "Then rebuild the Android project.",
 ) {
     val webSrc = file("${rootProject.projectDir}/web/src")
+    val webContract = file("${rootProject.projectDir}/web/contract")
     val webPkg = file("${rootProject.projectDir}/web/package.json")
     val webVite = file("${rootProject.projectDir}/web/vite.config.ts")
+    val webIndexHtml = file("${rootProject.projectDir}/web/index.html")
+    val webPublic = file("${rootProject.projectDir}/web/public")
     inputs.dir(webSrc)
+    // Runtime code imports contract JSON (lib/automation.ts,
+    // lib/motionSuggestion.ts), so web/contract is a build input like it
+    // already is for checkWebUiTypes/testWebUi — without it a fixture-only
+    // change ships a stale bundle. With web/src, index.html and public/
+    // that is Vite's real input set (plus package.json / vite.config.ts
+    // above): tailwind.config.js is deliberately not an input — Tailwind
+    // v4 is CSS-only here (`@import "tailwindcss"` + `@plugin` in
+    // web/src/App.css, no `@config`), so the file is never consumed.
+    inputs.dir(webContract)
     inputs.file(webPkg)
     inputs.file(webVite)
+    inputs.file(webIndexHtml)
+    inputs.dir(webPublic)
     outputs.dir(file("src/main/assets/webui"))
 }
 

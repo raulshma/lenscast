@@ -24,15 +24,15 @@ interface Props {
  */
 export default function ZoomFramePanel(props: Props) {
   const readOnly = useInspectorReadOnly()
-  const update = (patch: Partial<CameraSettings>) => {
-    if (!readOnly()) props.updateCamera(patch)
-  }
+  // No panel-side writer guard: every write goes through a registry field,
+  // whose `useFields.updateCamera` already blocks on read-only (and on an
+  // unhydrated camera) — the fields layer is the one guard here.
   // One required deterrence bundle per host (registry props); this section's ids never resolve to a deterrence field.
   const fieldProps: ControlFieldProps = {
     settings: props.settings,
     status: props.status ?? (() => null),
     deterrence: createDeterrence({ status: props.status ?? (() => null), readOnly }),
-    updateCamera: update,
+    updateCamera: props.updateCamera,
     readOnly,
     variant: 'builtin',
   }

@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import { pendingVerbState, scheduledStartMs, settleIntervalStatus, settleRecordingStatus } from './recordingSettle'
+import {
+  intervalVerbState,
+  pendingVerbState,
+  recordingVerbState,
+  scheduledStartMs,
+  settleIntervalStatus,
+  settleRecordingStatus,
+} from './recordingSettle'
 import type { RecordingFailure, RecordingStatus } from '../types'
 
 const IDLE: RecordingStatus = { isRecording: false, elapsedSeconds: 0, isScheduled: false, scheduledStartTimeMs: null }
@@ -207,5 +214,86 @@ describe('pendingVerbState', () => {
     expect(pendingVerbState(null, true, KEYS)).toEqual({ isPending: false, isStop: true, labelKey: KEYS.stop })
     expect(pendingVerbState('start', false, KEYS)).toEqual({ isPending: true, isStop: false, labelKey: KEYS.starting })
     expect(pendingVerbState('stop', true, KEYS)).toEqual({ isPending: true, isStop: true, labelKey: KEYS.stopping })
+  })
+})
+
+describe('recordingVerbState', () => {
+  it('defaults the idle start label and honors a caller-picked schedule label', () => {
+    expect(recordingVerbState(null, false, false)).toEqual({
+      isPending: false,
+      isStop: false,
+      labelKey: 'recording.start',
+    })
+    expect(recordingVerbState(null, false, false, 'recording.schedule')).toEqual({
+      isPending: false,
+      isStop: false,
+      labelKey: 'recording.schedule',
+    })
+    // An explicitly undefined start label falls back to recording.start,
+    // as the fields' optional `recordingStartLabelKey` accessor requires.
+    expect(recordingVerbState(null, false, false, undefined).labelKey).toBe('recording.start')
+  })
+
+  it('stops a live recording with recording.stop, an armed schedule with recording.stopScheduled', () => {
+    expect(recordingVerbState(null, true, false)).toEqual({
+      isPending: false,
+      isStop: true,
+      labelKey: 'recording.stop',
+    })
+    // Recording wins the stop label when both flags are set.
+    expect(recordingVerbState(null, true, true).labelKey).toBe('recording.stop')
+    expect(recordingVerbState(null, false, true)).toEqual({
+      isPending: false,
+      isStop: true,
+      labelKey: 'recording.stopScheduled',
+    })
+  })
+
+  it('pending actions override the start/stop labels, whatever the flags say', () => {
+    expect(recordingVerbState('start', false, false, 'recording.schedule')).toEqual({
+      isPending: true,
+      isStop: false,
+      labelKey: 'recording.starting',
+    })
+    expect(recordingVerbState('start', true, false)).toEqual({
+      isPending: true,
+      isStop: false,
+      labelKey: 'recording.starting',
+    })
+    expect(recordingVerbState('stop', true, false)).toEqual({
+      isPending: true,
+      isStop: true,
+      labelKey: 'recording.stopping',
+    })
+    expect(recordingVerbState('stop', false, true, 'recording.schedule')).toEqual({
+      isPending: true,
+      isStop: true,
+      labelKey: 'recording.stopping',
+    })
+  })
+})
+
+describe('intervalVerbState', () => {
+  it('derives the interval keys from pending and running state', () => {
+    expect(intervalVerbState(null, false)).toEqual({
+      isPending: false,
+      isStop: false,
+      labelKey: 'interval.start',
+    })
+    expect(intervalVerbState(null, true)).toEqual({
+      isPending: false,
+      isStop: true,
+      labelKey: 'interval.stop',
+    })
+    expect(intervalVerbState('start', false)).toEqual({
+      isPending: true,
+      isStop: false,
+      labelKey: 'interval.starting',
+    })
+    expect(intervalVerbState('stop', true)).toEqual({
+      isPending: true,
+      isStop: true,
+      labelKey: 'interval.stopping',
+    })
   })
 })

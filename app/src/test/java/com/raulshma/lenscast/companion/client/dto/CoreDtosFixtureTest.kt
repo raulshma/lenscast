@@ -1,12 +1,13 @@
 package com.raulshma.lenscast.companion.client.dto
 
+import com.raulshma.lenscast.contracttest.fixtureFile
+import com.raulshma.lenscast.contracttest.stringAnyMapAdapter
+import com.raulshma.lenscast.contracttest.withoutNullObjectMembers
 import com.raulshma.lenscast.core.AppJson
-import com.squareup.moshi.Types
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.io.File
 
 /**
  * The companion client's decode-side DTO lockstep: each test decodes the
@@ -19,11 +20,12 @@ import java.io.File
  *
  * Spot checks alone cannot see a server field with no companion mirror:
  * Moshi drops unknown keys on decode, so both sides of a companion-only
- * round trip miss it alike. [DeviceStatus], [SystemInfo] and
- * [RecordingStatus] are therefore pinned the settings DTOs' way
+ * round trip miss it alike. [DeviceStatus], [SystemInfo],
+ * [RecordingStatus] and [StreamClientsInfo] are therefore pinned the
+ * settings DTOs' way
  * (`SettingsDtosTest`): decode → re-encode → wire-map equality against
  * the fixture ([assertWireMapMatchesFixture]), which fails the moment a
- * fixture key has no companion field to carry it. Those three DTOs mirror
+ * fixture key has no companion field to carry it. Those DTOs mirror
  * the full server shape, so the map tests declare NO exclusions today;
  * a fixture key this client deliberately does not model must be added to
  * [declaredFixtureExclusions] with its reason, never subsetted silently
@@ -36,29 +38,21 @@ class CoreDtosFixtureTest {
 
     private val moshi = AppJson.moshi
 
-    /** Unit tests run from the app module dir; the fixtures live in web/contract. */
-    private fun fixtureFile(name: String): File =
-        listOf(File("../web/contract/$name"), File("web/contract/$name"))
-            .firstOrNull { it.exists() }
-            ?: error("Contract fixture $name not found; tried ../web/contract and web/contract")
-
     private inline fun <reified T> decode(name: String): T =
         moshi.adapter(T::class.java).fromJson(fixtureFile(name).readText())
             ?: error("Fixture $name decoded to null")
-
-    private val mapAdapter = moshi.adapter<Map<String, Any?>>(
-        Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java),
-    )
 
     /**
      * Fixture keys the companion DELIBERATELY does not model, per fixture,
      * each with its reason — the declared-exclusion discipline (mirroring
      * `CameraFieldCatalog.excludedDomainFields`): an exclusion is a named,
      * justified decision a reviewer can audit, never a silent subset.
-     * Empty for all three pinned fixtures today: [DeviceStatus],
-     * [SystemInfo] and [RecordingStatus] mirror the full server shape
+     * Empty for all pinned fixtures today: [DeviceStatus],
+     * [SystemInfo], [RecordingStatus] and [StreamClientsInfo] mirror the
+     * full server shape
      * (status `encodedStream`/`whepStream`, system battery-opt/torch/
-     * crash/heartbeat telemetry, recording `lastFailure` included), so
+     * crash/heartbeat telemetry, recording `lastFailure`, and the
+     * stream-clients roster/`rtspClients`/lane counts included), so
      * the wire-map assertions below compare against the unsubsetted
      * fixture documents.
      */
@@ -66,6 +60,7 @@ class CoreDtosFixtureTest {
         "status.json" to emptySet(),
         "system.json" to emptySet(),
         "recording-status.json" to emptySet(),
+        "stream-clients.json" to emptySet(),
     )
 
     /**
@@ -79,9 +74,9 @@ class CoreDtosFixtureTest {
     private fun assertWireMapMatchesFixture(fixtureName: String, reencodedJson: String) {
         val fixtureJson = fixtureFile(fixtureName).readText()
         @Suppress("UNCHECKED_CAST")
-        val expected = withoutNullObjectMembers(mapAdapter.fromJson(fixtureJson)) as MutableMap<String, Any?>
+        val expected = withoutNullObjectMembers(stringAnyMapAdapter.fromJson(fixtureJson)) as MutableMap<String, Any?>
         declaredFixtureExclusions[fixtureName].orEmpty().forEach { key -> expected.remove(key) }
-        val actual = mapAdapter.fromJson(reencodedJson)
+        val actual = stringAnyMapAdapter.fromJson(reencodedJson)
         assertEquals(
             "Re-encoded companion DTO does not match fixture $fixtureName " +
                 "(a companion field is missing, renamed, or retyped — Moshi drops " +
@@ -220,6 +215,41 @@ class CoreDtosFixtureTest {
         assertEquals(2.0, zoom.zoomRatio)
         assertEquals(false, zoom.selected)
         assertEquals(true, lenses.lenses[2].isFront)
+    }
+
+    @Test
+    fun `stream clients fixture decodes into StreamClientsInfo`() {
+        val clients = decode<StreamClientsInfo>("stream-clients.json")
+        assertEquals(listOf("mjpeg_1"), clients.httpClients)
+        assertEquals(1, clients.httpCount)
+        assertEquals(1, clients.rtspCount)
+        assertEquals(8, clients.maxHttp)
+        assertEquals(1, clients.rtspClients.size)
+        val rtsp = clients.rtspClients.single()
+        assertEquals("3", rtsp.id)
+        assertEquals("192.168.1.50:51000", rtsp.remoteAddress)
+        assertEquals(1_788_825_600_000L, rtsp.connectedAtMs)
+        assertEquals("RTP/AVP/TCP;interleaved", rtsp.transport)
+        assertEquals(listOf("video", "audio", "sub"), rtsp.media)
+        assertEquals(true, rtsp.playing)
+        assertEquals(1234L, rtsp.framesSent)
+        assertEquals(2, clients.whepCount)
+        assertEquals(1, clients.h264Count)
+        assertEquals(3, clients.hlsCount)
+        assertEquals(1, clients.rtmpCount)
+        assertEquals(0, clients.whipCount)
+        assertEquals(1, clients.srtCount)
+    }
+
+    @Test
+    fun `stream clients fixture re-encodes to the fixture map`() {
+        // Same fixture-map lockstep over GET /api/stream/clients: the
+        // `rtspClients` entries and every lane count must survive a
+        // companion decode→encode round trip (no declared exclusions).
+        val adapter = moshi.adapter(StreamClientsInfo::class.java)
+        val clients = adapter.fromJson(fixtureFile("stream-clients.json").readText())
+            ?: error("stream-clients.json decode failed")
+        assertWireMapMatchesFixture("stream-clients.json", adapter.toJson(clients))
     }
 
     @Test

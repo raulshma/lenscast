@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.IOException
 import java.util.UUID
 
 /**
@@ -544,57 +545,48 @@ class AddDeviceViewModel(
 
         // Step 1 — does the remote require a sign-in?
         _state.update { AddDeviceUiState.Testing(mode, form, PairingStep.AUTH_STATUS) }
-        val authStatus = try {
-            client.authStatus()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: CompanionApiException.PinMismatch) {
-            fail(mode, form, PairingFailure.PIN_MISMATCH)
-            return
-        } catch (e: CompanionApiException.Auth) {
-            // auth/status is a public self-check route; a 401 here is a
-            // non-LensCast or badly-broken remote — report it as failed auth.
-            fail(mode, form, PairingFailure.AUTH_REQUIRED)
-            return
-        } catch (e: CompanionApiException) {
-            fail(mode, form, PairingFailure.NETWORK_UNREACHABLE)
-            return
-        } catch (e: java.io.IOException) {
-            fail(mode, form, PairingFailure.NETWORK_UNREACHABLE)
-            return
+        // auth/status is a public self-check route; a 401 here is a
+        // non-LensCast or badly-broken remote — report it as failed auth
+        // (AUTH_REQUIRED, this step's probeStep auth verdict).
+        val authStatus = when (val outcome = probeStep(
+            mode = mode,
+            form = form,
+            authFailure = PairingFailure.AUTH_REQUIRED,
+            genericFailure = PairingFailure.NETWORK_UNREACHABLE,
+        ) { client.authStatus() }) {
+            is ProbeStepOutcome.Value -> outcome.value
+            is ProbeStepOutcome.Failed -> return
+            // Unreachable: a non-null authFailure above is fatal, never swallowed.
+            ProbeStepOutcome.AuthIgnored -> return
         }
 
         // Step 2 — the auth lane.
         if (authStatus.required) {
             when (input.authKind) {
                 CompanionAuthKind.BASIC -> {
-                    if (input.username == null || input.password == null) {
+                    val username = input.username
+                    val password = input.password
+                    if (username == null || password == null) {
                         fail(mode, form, PairingFailure.NO_CREDENTIALS)
                         return
                     }
                     _state.update { AddDeviceUiState.Testing(mode, form, PairingStep.SIGN_IN) }
-                    try {
-                        val login = client.login(input.username, input.password)
-                        if (!login.success) {
-                            fail(mode, form, PairingFailure.LOGIN_FAILED)
-                            return
-                        }
-                        revealedRole = login.role
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: CompanionApiException.Auth) {
+                    val login = when (val outcome = probeStep(
+                        mode = mode,
+                        form = form,
+                        authFailure = PairingFailure.LOGIN_FAILED,
+                        genericFailure = PairingFailure.NETWORK_UNREACHABLE,
+                    ) { client.login(username, password) }) {
+                        is ProbeStepOutcome.Value -> outcome.value
+                        is ProbeStepOutcome.Failed -> return
+                        // Unreachable: a non-null authFailure above is fatal, never swallowed.
+                        ProbeStepOutcome.AuthIgnored -> return
+                    }
+                    if (!login.success) {
                         fail(mode, form, PairingFailure.LOGIN_FAILED)
                         return
-                    } catch (e: CompanionApiException.PinMismatch) {
-                        fail(mode, form, PairingFailure.PIN_MISMATCH)
-                        return
-                    } catch (e: CompanionApiException) {
-                        fail(mode, form, PairingFailure.NETWORK_UNREACHABLE)
-                        return
-                    } catch (e: java.io.IOException) {
-                        fail(mode, form, PairingFailure.NETWORK_UNREACHABLE)
-                        return
                     }
+                    revealedRole = login.role
                 }
                 CompanionAuthKind.TOKEN -> {
                     if (input.token == null) {
@@ -602,28 +594,23 @@ class AddDeviceViewModel(
                         return
                     }
                     _state.update { AddDeviceUiState.Testing(mode, form, PairingStep.SIGN_IN) }
-                    try {
-                        // Reachability only — see the class KDoc's token
-                        // semantics (the session self-check never 401s and
-                        // its answer describes the cookie, not the token).
-                        client.authSession()
-                        revealedRole = null
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: CompanionApiException.PinMismatch) {
-                        fail(mode, form, PairingFailure.PIN_MISMATCH)
-                        return
-                    } catch (e: CompanionApiException.Auth) {
-                        // Not expected from a LensCast server (the route is
-                        // public); some other firmware may 401 it — a token
-                        // presents no cookie, so treat this as "reachable,
-                        // role unknown" and let step 3 exercise the token.
-                    } catch (e: CompanionApiException) {
-                        fail(mode, form, PairingFailure.NETWORK_UNREACHABLE)
-                        return
-                    } catch (e: java.io.IOException) {
-                        fail(mode, form, PairingFailure.NETWORK_UNREACHABLE)
-                        return
+                    // Reachability only — see the class KDoc's token
+                    // semantics (the session self-check never 401s and
+                    // its answer describes the cookie, not the token).
+                    // authFailure = null is the deliberate TOKEN swallow:
+                    // not expected from a LensCast server (the route is
+                    // public); some other firmware may 401 it — a token
+                    // presents no cookie, so treat this as "reachable,
+                    // role unknown" and let step 3 exercise the token.
+                    when (probeStep(
+                        mode = mode,
+                        form = form,
+                        authFailure = null,
+                        genericFailure = PairingFailure.NETWORK_UNREACHABLE,
+                    ) { client.authSession() }) {
+                        is ProbeStepOutcome.Value -> revealedRole = null
+                        ProbeStepOutcome.AuthIgnored -> Unit
+                        is ProbeStepOutcome.Failed -> return
                     }
                 }
             }
@@ -631,30 +618,97 @@ class AddDeviceViewModel(
 
         // Step 3 — the authenticated reachability test.
         _state.update { AddDeviceUiState.Testing(mode, form, PairingStep.STATUS) }
-        try {
-            client.getStatus()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: CompanionApiException.PinMismatch) {
-            fail(mode, form, PairingFailure.PIN_MISMATCH)
-            return
-        } catch (e: CompanionApiException.Auth) {
-            fail(
-                mode,
-                form,
-                if (input.authKind == CompanionAuthKind.BASIC) PairingFailure.LOGIN_FAILED
-                else PairingFailure.AUTH_REQUIRED,
-            )
-            return
-        } catch (e: CompanionApiException) {
-            fail(mode, form, PairingFailure.REQUEST_FAILED)
-            return
-        } catch (e: java.io.IOException) {
-            fail(mode, form, PairingFailure.NETWORK_UNREACHABLE)
-            return
+        // The one BASIC-dependent Auth verdict and the one REQUEST_FAILED
+        // generic verdict ride as this step's probeStep parameters.
+        when (probeStep(
+            mode = mode,
+            form = form,
+            authFailure = if (input.authKind == CompanionAuthKind.BASIC) {
+                PairingFailure.LOGIN_FAILED
+            } else {
+                PairingFailure.AUTH_REQUIRED
+            },
+            genericFailure = PairingFailure.REQUEST_FAILED,
+        ) { client.getStatus() }) {
+            is ProbeStepOutcome.Value -> Unit
+            is ProbeStepOutcome.Failed -> return
+            // Unreachable: a non-null authFailure above is fatal, never swallowed.
+            ProbeStepOutcome.AuthIgnored -> return
         }
 
         _state.update { AddDeviceUiState.Tested(mode = mode, form = form, role = revealedRole) }
+    }
+
+    /** The verdict of one [probeStep] — see its KDoc for the mapping. */
+    private sealed interface ProbeStepOutcome<out T> {
+
+        /** The block answered; [value] is its result. */
+        data class Value<T>(val value: T) : ProbeStepOutcome<T>
+
+        /**
+         * The block answered Auth but the step passed `authFailure = null`,
+         * so the 401 is deliberately swallowed as "reachable" (the TOKEN
+         * session step only — an explicit call-site choice, never a
+         * helper-side special case).
+         */
+        data object AuthIgnored : ProbeStepOutcome<Nothing>
+
+        /**
+         * A fatal verdict: [fail] has already published [failure], so the
+         * caller simply stops the chain (returns) — the fail-and-stop
+         * protocol lives in [probeStep], not at each call site.
+         */
+        data class Failed(val failure: PairingFailure) : ProbeStepOutcome<Nothing>
+    }
+
+    /**
+     * One pairing-probe step with the full verdict ladder — the pairing
+     * twin of the console's `runCommand`: cancellation rethrows untouched,
+     * pin mismatch always fails PIN_MISMATCH, a plain [IOException] always
+     * fails NETWORK_UNREACHABLE, and only the Auth and generic
+     * [CompanionApiException] verdicts vary per step, entered as:
+     *
+     * - [authFailure]: the failure an Auth (401) ends in — BASIC-dependent
+     *   at the status step, chosen here at the call site; `null` explicitly
+     *   swallows Auth ([ProbeStepOutcome.AuthIgnored], the TOKEN session
+     *   step's deliberate non-fatal 401).
+     * - [genericFailure]: any other [CompanionApiException] — NETWORK_UNREACHABLE
+     *   at every step except the status read's REQUEST_FAILED.
+     *
+     * Catch order is the subclass order the old hand-rolled ladders shared:
+     * PinMismatch/Auth (siblings, so their relative order is immaterial —
+     * the BASIC ladder originally caught Auth first) before the generic
+     * CompanionApiException, which must precede IOException because
+     * CompanionApiException extends it. On a fatal verdict [fail] has
+     * already published the Failed state when [ProbeStepOutcome.Failed]
+     * returns; Value and AuthIgnored continue the chain.
+     */
+    private suspend fun <T> probeStep(
+        mode: AddDeviceMode,
+        form: PairingForm,
+        authFailure: PairingFailure?,
+        genericFailure: PairingFailure,
+        block: suspend () -> T,
+    ): ProbeStepOutcome<T> = try {
+        ProbeStepOutcome.Value(block())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: CompanionApiException.PinMismatch) {
+        fail(mode, form, PairingFailure.PIN_MISMATCH)
+        ProbeStepOutcome.Failed(PairingFailure.PIN_MISMATCH)
+    } catch (e: CompanionApiException.Auth) {
+        if (authFailure == null) {
+            ProbeStepOutcome.AuthIgnored
+        } else {
+            fail(mode, form, authFailure)
+            ProbeStepOutcome.Failed(authFailure)
+        }
+    } catch (e: CompanionApiException) {
+        fail(mode, form, genericFailure)
+        ProbeStepOutcome.Failed(genericFailure)
+    } catch (e: IOException) {
+        fail(mode, form, PairingFailure.NETWORK_UNREACHABLE)
+        ProbeStepOutcome.Failed(PairingFailure.NETWORK_UNREACHABLE)
     }
 
     private suspend fun fail(mode: AddDeviceMode, form: PairingForm, failure: PairingFailure) {

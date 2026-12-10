@@ -1,0 +1,23 @@
+{
+  "httpClients": ["mjpeg_1"],
+  "httpCount": 1,
+  "rtspCount": 1,
+  "maxHttp": 8,
+  "rtspClients": [
+    {
+      "id": "3",
+      "remoteAddress": "192.168.1.50:51000",
+      "connectedAtMs": 1788825600000,
+      "transport": "RTP/AVP/TCP;interleaved",
+      "media": ["video", "audio", "sub"],
+      "playing": true,
+      "framesSent": 1234
+    }
+  ],
+  "whepCount": 2,
+  "h264Count": 1,
+  "hlsCount": 3,
+  "rtmpCount": 1,
+  "whipCount": 0,
+  "srtCount": 1
+}

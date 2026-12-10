@@ -293,14 +293,8 @@ class CameraViewModel(
         // The persisted self-timer mode is the countdown's source of truth:
         // flipping it to OFF mid-countdown cancels the countdown, whatever
         // setter path wrote the mode (the settings screen's dropdown today,
-        // any quick-setting write tomorrow).
-        viewModelScope.launch {
-            settingsDataStore.selfTimer.collect { mode ->
-                if (mode == SelfTimerMode.OFF && selfTimerRunner.state.value is CountdownState.Counting) {
-                    selfTimerRunner.cancelCountdown()
-                }
-            }
-        }
+        // any quick-setting write tomorrow). The runner owns that collector.
+        selfTimerRunner.observeSelfTimerModes(settingsDataStore.selfTimer)
 
         checkPermission()
     }

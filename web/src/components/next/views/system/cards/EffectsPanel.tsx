@@ -3,31 +3,9 @@ import { SCENE_MODE_OPTIONS } from '../../../../../types'
 import { API_DEFAULTS } from '../../../../../api/defaults'
 import { t } from '../../../../../lib/i18n'
 import { Panel, FieldRow, Select } from '../../../ui'
-import { SettingItem, useInspectorReadOnly } from '../../../ui/SettingItem'
+import { SettingItem, useGuardedWriter } from '../../../ui/SettingItem'
 import { HdrField, StabilizationField } from './fields'
-
-/** Wire value → i18n key for the scene-mode options ('' = Auto). */
-const SCENE_KEYS: Record<string, string> = {
-  '': 'common.auto',
-  ACTION: 'option.scene.action',
-  BARCODE: 'option.scene.barcode',
-  BEACH: 'option.scene.beach',
-  CANDLELIGHT: 'option.scene.candlelight',
-  FACE_PRIORITY: 'option.scene.facePriority',
-  FACE_PRIORITY_LOW_LIGHT: 'option.scene.facePriorityLowLight',
-  FIREWORKS: 'option.scene.fireworks',
-  HIGH_SPEED_VIDEO: 'option.scene.highSpeedVideo',
-  LANDSCAPE: 'option.scene.landscape',
-  NIGHT: 'option.scene.night',
-  NIGHT_PORTRAIT: 'option.scene.nightPortrait',
-  PARTY: 'option.scene.party',
-  PORTRAIT: 'option.scene.portrait',
-  SNOW: 'option.scene.snow',
-  SPORTS: 'option.scene.sports',
-  STEADYPHOTO: 'option.scene.steadyPhoto',
-  SUNSET: 'option.scene.sunset',
-  THEATRE: 'option.scene.theatre',
-}
+import { SCENE_KEYS } from '../../../../../lib/cameraLabels'
 
 interface Props {
   settings: () => AllSettings | null
@@ -40,14 +18,15 @@ interface Props {
  * registry order: this panel's scene-first order is its own.
  */
 export default function EffectsPanel(props: Props) {
-  const readOnly = useInspectorReadOnly()
-  const update = (patch: Partial<CameraSettings>) => {
-    if (!readOnly()) props.updateCamera(patch)
-  }
+  // One guard layer per write path: the scene select below writes directly,
+  // so it takes the guarded writer; the stabilization/HDR fields write
+  // through `useFields.updateCamera`, which guards itself, so they take
+  // the raw writer.
+  const { readOnly, guarded: update } = useGuardedWriter(() => props.updateCamera)
   const s = () => props.settings()
   const fieldProps = {
     settings: props.settings,
-    updateCamera: update,
+    updateCamera: props.updateCamera,
     readOnly,
     variant: 'builtin' as const,
   }

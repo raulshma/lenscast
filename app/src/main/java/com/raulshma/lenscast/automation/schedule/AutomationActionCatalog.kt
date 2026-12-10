@@ -709,16 +709,10 @@ object AutomationActionCatalog {
      */
     fun sanitizeAction(spec: AutomationActionSpec): AutomationActionSpec? {
         val type = typeFor(spec.type) ?: return null
-        val known = type.params.associateBy { it.name }
-        // An unknown key is a schema violation, not a value problem: the
-        // writer believed in a parameter this build has never heard of, so
-        // its other values cannot be trusted to mean what they say either.
-        if (spec.params.keys.any { it !in known }) return null
-        val sanitized = LinkedHashMap<String, String>()
-        for (param in type.params) {
-            val canonical = AutomationParamValues.canonicalValue(param, spec.params[param.name]) ?: continue
-            sanitized[param.name] = canonical
-        }
+        // The shared ladder's unknown-key null drops the whole action: a
+        // schema violation means the writer's other values cannot be
+        // trusted either (see AutomationParamValues.sanitizeParams).
+        val sanitized = AutomationParamValues.sanitizeParams(type.params, spec.params) ?: return null
         return AutomationActionSpec(type = spec.type, params = sanitized)
     }
 

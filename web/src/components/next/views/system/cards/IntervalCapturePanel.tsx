@@ -1,19 +1,13 @@
 import { Show } from 'solid-js'
 import type { FlashMode, IntervalCaptureConfig } from '../../../../../types'
-import { pendingVerbState, type PendingAction } from '../../../../../lib/recordingSettle'
+import { intervalVerbState, type PendingAction } from '../../../../../lib/recordingSettle'
 import { FLASH_MODE_LABELS } from '../../../../../types'
 import { API_DEFAULTS } from '../../../../../api/defaults'
 import { t } from '../../../../../lib/i18n'
 import { Panel, SliderField, FieldRow, Select, Led, type SelectOption } from '../../../ui'
-import { SettingItem, useInspectorReadOnly } from '../../../ui/SettingItem'
+import { SettingItem, useGuardedWriter } from '../../../ui/SettingItem'
 import { IntervalStartStopField } from './fields'
-
-/** Wire value → i18n key for the flash options. */
-const FLASH_KEYS: Record<FlashMode, string> = {
-  OFF: 'common.off',
-  ON: 'common.on',
-  AUTO: 'common.auto',
-}
+import { FLASH_KEYS } from '../../../../../lib/cameraLabels'
 
 interface Props {
   intervalConfig: () => IntervalCaptureConfig
@@ -32,21 +26,9 @@ interface Props {
  * run is live, with a rec LED on the header while it is.
  */
 export default function IntervalCapturePanel(props: Props) {
-  const readOnly = useInspectorReadOnly()
-  const setConfig = (value: IntervalCaptureConfig) => {
-    if (!readOnly()) props.setIntervalConfig(value)
-  }
+  const { readOnly, guarded: setConfig } = useGuardedWriter(() => props.setIntervalConfig)
   const cfg = () => props.intervalConfig()
-  const verb = () => pendingVerbState(
-    props.intervalPending?.() ?? null,
-    props.intervalRunning(),
-    {
-      start: 'interval.start',
-      starting: 'interval.starting',
-      stop: 'interval.stop',
-      stopping: 'interval.stopping',
-    },
-  )
+  const verb = () => intervalVerbState(props.intervalPending?.() ?? null, props.intervalRunning())
   const isPending = () => verb().isPending
 
   const flashOptions = (): SelectOption[] =>

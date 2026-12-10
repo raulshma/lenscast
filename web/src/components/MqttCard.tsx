@@ -4,6 +4,7 @@ import { API_DEFAULTS } from '../api/defaults'
 import SettingsCard from './SettingsCard'
 import ToggleRow from './ToggleRow'
 import { t } from '../lib/i18n'
+import { clampIntText } from '../lib/storageForecast'
 import { streamToggle } from '../lib/streamToggle'
 
 interface Props {
@@ -90,12 +91,16 @@ export default function MqttCard(props: Props) {
             id="mqtt-broker-port"
             type="number"
             class="field-input field-input-full"
-            min={1}
-            max={65535}
+            min={API_DEFAULTS.mqttBrokerPortMin}
+            max={API_DEFAULTS.mqttBrokerPortMax}
             value={stream()?.mqttBrokerPort ?? API_DEFAULTS.mqttBrokerPort}
             onInput={(e) => {
-              const v = parseInt(e.currentTarget.value, 10)
-              if (Number.isFinite(v)) props.updateStreamingDebounced({ mqttBrokerPort: v })
+              // Parity with the next MqttPanel: min/max stop the spinners but
+              // not free-typed text, so clamp explicitly via the one ladder
+              // in lib/storageForecast (the classic card previously saved
+              // the unclamped integer to the optimistic mirror).
+              const v = clampIntText(e.currentTarget.value, API_DEFAULTS.mqttBrokerPortMin, API_DEFAULTS.mqttBrokerPortMax)
+              if (v !== null) props.updateStreamingDebounced({ mqttBrokerPort: v })
             }}
           />
         </div>

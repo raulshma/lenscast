@@ -54,12 +54,8 @@ export interface AuditLogDeps {
 
 export interface AuditLog {
   audit: Accessor<AuditLogResponse | null>
-  setAudit: Setter<AuditLogResponse | null>
   busy: Accessor<boolean>
-  setBusy: Setter<boolean>
   error: Accessor<string>
-  setError: Setter<string>
-  readOnly: Accessor<boolean>
   /** The next panel's clear-confirm dialog open state (unused by the classic card). */
   confirmClear: Accessor<boolean>
   setConfirmClear: Setter<boolean>
@@ -149,10 +145,9 @@ export function createAuditLog(deps: AuditLogDeps = {}): AuditLog {
   })
 
   return {
-    audit, setAudit,
-    busy, setBusy,
-    error, setError,
-    readOnly,
+    audit,
+    busy,
+    error,
     confirmClear, setConfirmClear,
     refresh,
     clear,

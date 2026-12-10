@@ -143,8 +143,8 @@ export default function SecurityPanel(props: Props) {
               label={t('security.preRoll')}
               hint={t('security.preRollHint')}
               display={`${form.motionPreRollSeconds()}s`}
-              min={0}
-              max={15}
+              min={API_DEFAULTS.motionPreRollMinSeconds}
+              max={API_DEFAULTS.motionPreRollMaxSeconds}
               step={1}
               disabled={readOnly()}
               value={form.motionPreRollSeconds()}
@@ -154,8 +154,8 @@ export default function SecurityPanel(props: Props) {
               label={t('security.postRoll')}
               hint={t('security.postRollHint')}
               display={`${form.motionPostRollSeconds()}s`}
-              min={0}
-              max={120}
+              min={API_DEFAULTS.motionPostRollMinSeconds}
+              max={API_DEFAULTS.motionPostRollMaxSeconds}
               step={5}
               disabled={readOnly()}
               value={form.motionPostRollSeconds()}
@@ -304,8 +304,8 @@ export default function SecurityPanel(props: Props) {
           <SliderField
             label={t('security.threshold')}
             display={`${form.soundThresholdPercent()}%`}
-            min={1}
-            max={100}
+            min={API_DEFAULTS.soundThresholdMinPercent}
+            max={API_DEFAULTS.soundThresholdMaxPercent}
             step={1}
             disabled={readOnly()}
             value={form.soundThresholdPercent()}

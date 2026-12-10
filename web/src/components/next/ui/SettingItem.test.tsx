@@ -6,6 +6,7 @@ import {
   InspectorSectionContext,
   SettingItem,
   useGuardedStreamingSave,
+  useGuardedWriter,
   useInspectorReadOnly,
 } from './SettingItem'
 
@@ -118,12 +119,14 @@ describe('useGuardedStreamingSave', () => {
   } = {}) {
     const save = vi.fn((_patch: { enabled?: boolean }) => {})
     const saveDebounced = vi.fn((_patch: { enabled?: boolean }) => {})
+    // One props object for the mount's life, so a test can swap a writer
+    // field on it — the adapter must re-read the field at call time.
+    const writers = opts.debounced === false
+      ? { updateStreamingAndSave: save }
+      : { updateStreamingAndSave: save, updateStreamingDebounced: saveDebounced }
     let api: ReturnType<typeof useGuardedStreamingSave<{ enabled?: boolean }>>
     const Probe = () => {
-      api = useGuardedStreamingSave(
-        opts.debounced === false ? { updateStreamingAndSave: save } : { updateStreamingAndSave: save, updateStreamingDebounced: saveDebounced },
-        opts.extra,
-      )
+      api = useGuardedStreamingSave(writers, opts.extra)
       return <span>probe</span>
     }
     render(() => (
@@ -135,7 +138,7 @@ describe('useGuardedStreamingSave', () => {
         )
         : <Probe />
     ))
-    return { save, saveDebounced, api: () => api! }
+    return { save, saveDebounced, writers, api: () => api! }
   }
 
   it('forwards both writers while writable', () => {
@@ -169,5 +172,97 @@ describe('useGuardedStreamingSave', () => {
     expect(() => api().saveDebounced({ enabled: true })).not.toThrow()
     api().save({ enabled: true })
     expect(save).toHaveBeenCalledExactlyOnceWith({ enabled: true })
+  })
+
+  it('resolves writers at call time, so a replaced prop writer is never stale', () => {
+    const { save, saveDebounced, writers, api } = mountGuarded()
+    const replacementSave = vi.fn((_patch: { enabled?: boolean }) => {})
+    const replacementDebounced = vi.fn((_patch: { enabled?: boolean }) => {})
+
+    api().save({ enabled: true })
+    api().saveDebounced({ enabled: true })
+    expect(save).toHaveBeenCalledExactlyOnceWith({ enabled: true })
+    expect(saveDebounced).toHaveBeenCalledExactlyOnceWith({ enabled: true })
+
+    // Solid replaced the prop closures after mount: the guarded writers
+    // must call the replacements, never the mount-time snapshots.
+    writers.updateStreamingAndSave = replacementSave
+    writers.updateStreamingDebounced = replacementDebounced
+    api().save({ enabled: false })
+    api().saveDebounced({ enabled: false })
+    expect(replacementSave).toHaveBeenCalledExactlyOnceWith({ enabled: false })
+    expect(replacementDebounced).toHaveBeenCalledExactlyOnceWith({ enabled: false })
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(saveDebounced).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('useGuardedWriter', () => {
+  function mountWriter(opts: {
+    providerReadOnly?: Accessor<boolean>
+    extra?: Accessor<boolean>
+    writerAccessor?: Accessor<((patch: { enabled?: boolean }, index: number) => void) | undefined>
+  } = {}) {
+    const write = vi.fn((_patch: { enabled?: boolean }, _index: number) => {})
+    let api: ReturnType<typeof useGuardedWriter<[{ enabled?: boolean }, number]>>
+    const Probe = () => {
+      api = useGuardedWriter(
+        opts.writerAccessor ?? (() => write),
+        opts.extra,
+      )
+      return <span>probe</span>
+    }
+    render(() => (
+      opts.providerReadOnly
+        ? (
+          <InspectorSectionContext.Provider value={{ hiddenItems: () => [], readOnly: opts.providerReadOnly }}>
+            <Probe />
+          </InspectorSectionContext.Provider>
+        )
+        : <Probe />
+    ))
+    return { write, api: () => api! }
+  }
+
+  it('forwards every argument while writable', () => {
+    const { write, api } = mountWriter()
+    api().guarded({ enabled: true }, 3)
+    expect(write).toHaveBeenCalledExactlyOnceWith({ enabled: true }, 3)
+    expect(api().readOnly()).toBe(false)
+  })
+
+  it('refuses the writer for a read-only inspector', () => {
+    const { write, api } = mountWriter({ providerReadOnly: () => true })
+    api().guarded({ enabled: true }, 3)
+    expect(write).not.toHaveBeenCalled()
+    expect(api().readOnly()).toBe(true)
+  })
+
+  it('refuses the writer on an extra (prop-only) verdict with no provider', () => {
+    const { write, api } = mountWriter({ extra: () => true })
+    api().guarded({ enabled: true }, 3)
+    expect(write).not.toHaveBeenCalled()
+  })
+
+  it('an absent writer is a no-op, not a throw', () => {
+    const { api } = mountWriter({ writerAccessor: () => undefined })
+    expect(() => api().guarded({ enabled: true }, 3)).not.toThrow()
+  })
+
+  it('resolves the writer at call time, so a swapped accessor writer is never stale', () => {
+    const first = vi.fn((_patch: { enabled?: boolean }, _index: number) => {})
+    const second = vi.fn((_patch: { enabled?: boolean }, _index: number) => {})
+    const [writer, setWriter] = createSignal<((patch: { enabled?: boolean }, index: number) => void) | undefined>(first)
+    const { api } = mountWriter({ writerAccessor: writer })
+
+    api().guarded({ enabled: true }, 1)
+    expect(first).toHaveBeenCalledExactlyOnceWith({ enabled: true }, 1)
+
+    // The prop closure was replaced after mount: the guarded writer
+    // must call the new one, never the stale mount-time snapshot.
+    setWriter(() => second)
+    api().guarded({ enabled: false }, 2)
+    expect(second).toHaveBeenCalledExactlyOnceWith({ enabled: false }, 2)
+    expect(first).toHaveBeenCalledTimes(1)
   })
 })

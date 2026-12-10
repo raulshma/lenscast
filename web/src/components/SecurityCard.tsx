@@ -68,8 +68,8 @@ export default function SecurityCard(props: Props) {
             id="motion-sensitivity-slider"
             type="range"
             class="custom-range"
-            min={1}
-            max={100}
+            min={API_DEFAULTS.motionSensitivityMinPercent}
+            max={API_DEFAULTS.motionSensitivityMaxPercent}
             step={1}
             value={form.motionSensitivityPercent()}
             onInput={(e) => form.saveDebounced({ motionSensitivityPercent: parseInt(e.currentTarget.value) })}
@@ -106,8 +106,8 @@ export default function SecurityCard(props: Props) {
               id="motion-preroll-slider"
               type="range"
               class="custom-range"
-              min={0}
-              max={15}
+              min={API_DEFAULTS.motionPreRollMinSeconds}
+              max={API_DEFAULTS.motionPreRollMaxSeconds}
               step={1}
               value={form.motionPreRollSeconds()}
               onInput={(e) => form.saveDebounced({ motionPreRollSeconds: parseInt(e.currentTarget.value) })}
@@ -122,8 +122,8 @@ export default function SecurityCard(props: Props) {
             id="motion-postroll-slider"
             type="range"
             class="custom-range"
-            min={0}
-            max={120}
+            min={API_DEFAULTS.motionPostRollMinSeconds}
+            max={API_DEFAULTS.motionPostRollMaxSeconds}
             step={5}
             value={form.motionPostRollSeconds()}
             onInput={(e) => form.saveDebounced({ motionPostRollSeconds: parseInt(e.currentTarget.value) })}
@@ -244,8 +244,8 @@ export default function SecurityCard(props: Props) {
             id="sound-threshold-slider"
             type="range"
             class="custom-range"
-            min={1}
-            max={100}
+            min={API_DEFAULTS.soundThresholdMinPercent}
+            max={API_DEFAULTS.soundThresholdMaxPercent}
             step={1}
             value={form.soundThresholdPercent()}
             onInput={(e) => form.saveDebounced({ soundThresholdPercent: parseInt(e.currentTarget.value) })}

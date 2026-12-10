@@ -29,7 +29,8 @@ import {
 import { API_DEFAULTS } from '../../../../../api/defaults'
 import { type Deterrence } from '../../../../../hooks/createDeterrence'
 import { t } from '../../../../../lib/i18n'
-import { FOCUS_MODE_I18N_KEYS, WB_MODE_I18N_KEYS } from '../../../../../lib/cameraLabels'
+import { FOCUS_MODE_I18N_KEYS, HDR_KEYS, NIGHT_VISION_KEYS, WB_MODE_I18N_KEYS } from '../../../../../lib/cameraLabels'
+import { QUALITY_KEYS } from '../../../../../lib/labelKeys'
 import {
   clampExposureIndex,
   clampExposureTimeNs,
@@ -45,7 +46,7 @@ import {
 } from '../../../../../lib/cameraControlsPolicy'
 import { maskEditActive } from '../../../../../lib/maskEditStore'
 import { fullSensorCropHint, rawCaptureHint } from '../../../../../lib/photoCapture'
-import { pendingVerbState, type PendingAction } from '../../../../../lib/recordingSettle'
+import { intervalVerbState, recordingVerbState, type PendingAction } from '../../../../../lib/recordingSettle'
 import { channelStates, type ChannelState } from '../../../lib/telemetry'
 import {
   Button,
@@ -169,22 +170,6 @@ const STREAM_RESOLUTIONS: readonly SelectOption[] = [
   { value: '1080p', label: '1080p' },
   { value: '1080p43', label: '1080p (4:3)' },
 ]
-
-const HDR_KEYS: Record<HdrMode, string> = {
-  OFF: 'common.off',
-  ON: 'common.on',
-  AUTO: 'common.auto',
-}
-const NIGHT_VISION_KEYS: Record<NightVisionMode, string> = {
-  OFF: 'common.off',
-  AUTO: 'common.auto',
-  ON: 'option.irOn',
-}
-const QUALITY_KEYS: Record<RecordingQuality, string> = {
-  HIGH: 'option.quality.high',
-  MEDIUM: 'option.quality.medium',
-  LOW: 'option.quality.low',
-}
 
 /**
  * The readers/writers every field shares, over just the members it reads —
@@ -934,13 +919,13 @@ export function MotionSensitivityField(props: StreamingFieldProps) {
     <SliderField
       label={t('security.sensitivity')}
       display={`${f.streaming()?.motionSensitivityPercent ?? API_DEFAULTS.motionSensitivityPercent}%`}
-      min={1}
-      max={100}
+      min={API_DEFAULTS.motionSensitivityMinPercent}
+      max={API_DEFAULTS.motionSensitivityMaxPercent}
       step={1}
       value={f.streaming()?.motionSensitivityPercent ?? API_DEFAULTS.motionSensitivityPercent}
       disabled={f.streamingDisabled() || !motionEnabled()}
       onChange={(value) => {
-        if (motionEnabled()) f.saveStreaming({ motionSensitivityPercent: Math.min(Math.max(value, 1), 100) }, true)
+        if (motionEnabled()) f.saveStreaming({ motionSensitivityPercent: Math.min(Math.max(value, API_DEFAULTS.motionSensitivityMinPercent), API_DEFAULTS.motionSensitivityMaxPercent) }, true)
       }}
     />
   )
@@ -1031,15 +1016,11 @@ export function MaskingEditField(props: StreamingFieldProps & NonDeterrenceActio
 
 export function RecordingStartStopField(props: NonDeterrenceActionFieldProps) {
   const f = useFields(props)
-  const verb = () => pendingVerbState(
+  const verb = () => recordingVerbState(
     props.recordingPending?.() ?? null,
-    (props.isRecording?.() ?? false) || (props.isScheduled?.() ?? false),
-    {
-      start: props.recordingStartLabelKey?.() ?? 'recording.start',
-      starting: 'recording.starting',
-      stop: props.isRecording?.() ? 'recording.stop' : 'recording.stopScheduled',
-      stopping: 'recording.stopping',
-    },
+    props.isRecording?.() ?? false,
+    props.isScheduled?.() ?? false,
+    props.recordingStartLabelKey?.(),
   )
   const label = () => t(verb().labelKey)
   const button = (
@@ -1072,15 +1053,11 @@ const FALLBACK_RECORDING_CONFIG: RecordingConfig = {
 function useRecordingConfig(props: NonDeterrenceActionFieldProps) {
   const f = useFields(props)
   const cfg = () => props.recordingConfig?.() ?? FALLBACK_RECORDING_CONFIG
-  const verb = () => pendingVerbState(
+  const verb = () => recordingVerbState(
     props.recordingPending?.() ?? null,
-    (props.isRecording?.() ?? false) || (props.isScheduled?.() ?? false),
-    {
-      start: props.recordingStartLabelKey?.() ?? 'recording.start',
-      starting: 'recording.starting',
-      stop: props.isRecording?.() ? 'recording.stop' : 'recording.stopScheduled',
-      stopping: 'recording.stopping',
-    },
+    props.isRecording?.() ?? false,
+    props.isScheduled?.() ?? false,
+    props.recordingStartLabelKey?.(),
   )
   const frozen = () => f.readOnly() || (props.isRecording?.() ?? false) || verb().isPending
   const setConfig = (value: RecordingConfig) => {
@@ -1121,16 +1098,7 @@ export function RecordingQualityField(props: NonDeterrenceActionFieldProps) {
 
 export function IntervalStartStopField(props: NonDeterrenceActionFieldProps) {
   const f = useFields(props)
-  const verb = () => pendingVerbState(
-    props.intervalPending?.() ?? null,
-    props.intervalRunning?.() ?? false,
-    {
-      start: 'interval.start',
-      starting: 'interval.starting',
-      stop: 'interval.stop',
-      stopping: 'interval.stopping',
-    },
-  )
+  const verb = () => intervalVerbState(props.intervalPending?.() ?? null, props.intervalRunning?.() ?? false)
   const label = () => t(verb().labelKey)
   const button = (
     <Button

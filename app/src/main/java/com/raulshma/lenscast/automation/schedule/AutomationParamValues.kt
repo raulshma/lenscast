@@ -40,6 +40,34 @@ internal object AutomationParamValues {
     }
 
     /**
+     * The one sanitize ladder every automation catalog (action, trigger,
+     * condition) runs over a raw params map: validate against [specs] and
+     * canonicalize into a schema-ordered map, or null when a raw key is not
+     * in the schema — the caller keeps its own verdict for that null (an
+     * action is dropped, a trigger's params degrade at the rule layer, a
+     * condition is never met). An unknown key is a schema violation, not a
+     * value problem: the writer believed in a parameter this build has
+     * never heard of, so its other values cannot be trusted to mean what
+     * they say either. Otherwise params fold in schema order through
+     * [canonicalValue] into a [LinkedHashMap], skipping any param whose
+     * canonical value is null (an absent optional, or an invalid value on a
+     * defaultless optional — both read as absent).
+     */
+    fun sanitizeParams(
+        specs: List<AutomationParamSpec>,
+        raw: Map<String, String>,
+    ): Map<String, String>? {
+        val known = specs.associateBy { it.name }
+        if (raw.keys.any { it !in known }) return null
+        val sanitized = LinkedHashMap<String, String>()
+        for (param in specs) {
+            val canonical = canonicalValue(param, raw[param.name]) ?: continue
+            sanitized[param.name] = canonical
+        }
+        return sanitized
+    }
+
+    /**
      * One spec's effective value at evaluation time: the sanitized entry if
      * present, else the documented default. Evaluation reads through this
      * rather than trusting the persisted map, so a map sanitized to empty

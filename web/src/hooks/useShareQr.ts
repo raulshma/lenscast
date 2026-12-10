@@ -34,8 +34,6 @@ export interface ShareQrDeps {
 
 export interface ShareQr {
   qrError: Accessor<boolean>
-  /** The bound canvas element, once the skin's ref runs. */
-  canvas: Accessor<HTMLCanvasElement | undefined>
   /** The skin canvas's `ref` callback. */
   bindCanvas: (el: HTMLCanvasElement) => void
 }
@@ -64,7 +62,6 @@ export function createShareQr(deps: ShareQrDeps): ShareQr {
 
   return {
     qrError,
-    canvas: () => canvasEl,
     bindCanvas,
   }
 }

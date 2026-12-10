@@ -1,10 +1,13 @@
 import { t } from './i18n'
-import type { FocusMode, LensInfo, WhiteBalance } from '../types'
+import type { FlashMode, FocusMode, HdrMode, LensInfo, NightVisionMode, WhiteBalance } from '../types'
 
 // The camera labels every camera-control surface shares: lens chip names
-// (classic LensSelector, next LensPanel, the camera strip) and the focus/WB
-// option maps (settings cards, the strip's quick-selects). One source so a
-// renamed wire value or catalog key lands everywhere at once.
+// (classic LensSelector, next LensPanel, the camera strip) and the camera
+// capture option maps — focus/WB (settings cards, the strip's quick-selects),
+// scene/HDR/night-vision/flash (the effects, night-vision and interval-
+// capture cards in both skins). One source so a renamed wire value or
+// catalog key lands everywhere at once. Non-camera wire→i18n maps (overlay
+// position, masking type, recording quality) live in ./labelKeys instead.
 
 export function fmtFocalLength(fl: number): string {
   if (fl <= 0) return ''
@@ -69,6 +72,50 @@ export const WB_MODE_I18N_KEYS: Record<WhiteBalance, string> = {
   INDOOR: 'option.wb.indoor',
   FLUORESCENT: 'option.wb.fluorescent',
   MANUAL: 'common.manual',
+}
+
+/** Wire value → i18n key for the scene-mode options ('' = Auto). */
+export const SCENE_KEYS: Record<string, string> = {
+  '': 'common.auto',
+  ACTION: 'option.scene.action',
+  BARCODE: 'option.scene.barcode',
+  BEACH: 'option.scene.beach',
+  CANDLELIGHT: 'option.scene.candlelight',
+  FACE_PRIORITY: 'option.scene.facePriority',
+  FACE_PRIORITY_LOW_LIGHT: 'option.scene.facePriorityLowLight',
+  FIREWORKS: 'option.scene.fireworks',
+  HIGH_SPEED_VIDEO: 'option.scene.highSpeedVideo',
+  LANDSCAPE: 'option.scene.landscape',
+  NIGHT: 'option.scene.night',
+  NIGHT_PORTRAIT: 'option.scene.nightPortrait',
+  PARTY: 'option.scene.party',
+  PORTRAIT: 'option.scene.portrait',
+  SNOW: 'option.scene.snow',
+  SPORTS: 'option.scene.sports',
+  STEADYPHOTO: 'option.scene.steadyPhoto',
+  SUNSET: 'option.scene.sunset',
+  THEATRE: 'option.scene.theatre',
+}
+
+/** Wire value → i18n key for the HDR options. */
+export const HDR_KEYS: Record<HdrMode, string> = {
+  OFF: 'common.off',
+  ON: 'common.on',
+  AUTO: 'common.auto',
+}
+
+/** Wire value → i18n key for the night-vision options. */
+export const NIGHT_VISION_KEYS: Record<NightVisionMode, string> = {
+  OFF: 'common.off',
+  AUTO: 'common.auto',
+  ON: 'option.irOn',
+}
+
+/** Wire value → i18n key for the flash options. */
+export const FLASH_KEYS: Record<FlashMode, string> = {
+  OFF: 'common.off',
+  ON: 'common.on',
+  AUTO: 'common.auto',
 }
 
 /**

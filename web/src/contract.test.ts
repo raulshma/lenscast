@@ -17,10 +17,12 @@ import {
   type MotionLive,
   type RecordingSessionsResponse,
   type RecordingStatus,
+  type RtspClient,
   type SessionRole,
   type SettingsExport,
   type SuppressedEpisodesResponse,
   type SuppressedSnapshotResponse,
+  type StreamClients,
   type SystemInfo,
   type WebUiLayoutDto,
   FRAME_RATE_OPTIONS,
@@ -33,6 +35,7 @@ import galleryFixture from '../contract/gallery.json'
 import recordingStatusFixture from '../contract/recording-status.json'
 import recordingSessionsFixture from '../contract/recording-sessions.json'
 import lensesFixture from '../contract/lenses.json'
+import streamClientsFixture from '../contract/stream-clients.json'
 import motionCaptureFixture from '../contract/motion-capture.json'
 import motionLiveFixture from '../contract/motion-live.json'
 import intervalCaptureStatusFixture from '../contract/interval-capture-status.json'
@@ -218,6 +221,30 @@ const WEB_UI_SECTION_KEYS = [
   'items',
 ]
 const WEB_UI_PRESET_KEYS = ['id', 'name', 'column', 'sections']
+
+/** The exact /api/stream/clients wire keys (types.ts StreamClients/RtspClient). */
+const STREAM_CLIENTS_KEYS = [
+  'httpClients',
+  'httpCount',
+  'rtspCount',
+  'maxHttp',
+  'rtspClients',
+  'whepCount',
+  'h264Count',
+  'hlsCount',
+  'rtmpCount',
+  'whipCount',
+  'srtCount',
+]
+const RTSP_CLIENT_KEYS = [
+  'id',
+  'remoteAddress',
+  'connectedAtMs',
+  'transport',
+  'media',
+  'playing',
+  'framesSent',
+]
 const DEFAULT_WEB_UI_SECTION_IDS = ['channels', 'storage', 'clients', 'masking-quick', 'system-info']
 
 describe('DTO contract fixtures', () => {
@@ -350,6 +377,17 @@ describe('DTO contract fixtures', () => {
       if (lens.kind === 'ZOOM') {
         expect(lens.zoomRatio).toBeGreaterThan(0)
       }
+    }
+  })
+
+  it('stream clients fixture assigns to StreamClients', () => {
+    const clients: StreamClients = streamClientsFixture as StreamClients
+    expectKeys(clients as unknown as Record<string, unknown>, STREAM_CLIENTS_KEYS)
+    expect(clients.rtspClients!.length).toBeGreaterThan(0)
+    for (const client of clients.rtspClients ?? []) {
+      const rtspClient: RtspClient = client
+      expectKeys(rtspClient as unknown as Record<string, unknown>, RTSP_CLIENT_KEYS)
+      expect(Array.isArray(rtspClient.media)).toBe(true)
     }
   })
 
@@ -721,6 +759,7 @@ describe('API_DEFAULTS lockstep with the fixtures', () => {
     expect(streaming.webStreamingEnabled).toBe(API_DEFAULTS.webStreamingEnabled)
     expect(streaming.jpegQuality).toBe(API_DEFAULTS.jpegQuality)
     expect(streaming.adaptiveBitrateEnabled).toBe(API_DEFAULTS.adaptiveBitrateEnabled)
+    expect(streaming.adaptiveEncodedBitrateEnabled).toBe(API_DEFAULTS.adaptiveEncodedBitrateEnabled)
     expect(streaming.showPreview).toBe(API_DEFAULTS.showPreview)
     expect(streaming.streamAudioEnabled).toBe(API_DEFAULTS.streamAudioEnabled)
     expect(streaming.streamAudioBitrateKbps).toBe(API_DEFAULTS.streamAudioBitrateKbps)
@@ -728,6 +767,9 @@ describe('API_DEFAULTS lockstep with the fixtures', () => {
     expect(streaming.streamAudioEchoCancellation).toBe(API_DEFAULTS.streamAudioEchoCancellation)
     expect(streaming.recordingAudioEnabled).toBe(API_DEFAULTS.recordingAudioEnabled)
     expect(streaming.rtspEnabled).toBe(API_DEFAULTS.rtspEnabled)
+    expect(streaming.rtspTlsEnabled).toBe(API_DEFAULTS.rtspTlsEnabled)
+    expect(streaming.rtspBasicAuthCompat).toBe(API_DEFAULTS.rtspBasicAuthCompat)
+    expect(streaming.rtspSubStreamEnabled).toBe(API_DEFAULTS.rtspSubStreamEnabled)
     expect(streaming.rtspPort).toBe(API_DEFAULTS.rtspPort)
     expect(streaming.rtspInputFormat).toBe(API_DEFAULTS.rtspInputFormat)
     // RTMP push: the push URL round-trips raw (judged at start time, not saved).
@@ -739,6 +781,8 @@ describe('API_DEFAULTS lockstep with the fixtures', () => {
     expect(streaming.whipUrl).toBe(API_DEFAULTS.whipUrl)
     expect(streaming.whipToken).toBe(API_DEFAULTS.whipToken)
     expect(streaming.whipStunServer).toBe(API_DEFAULTS.whipStunServer)
+    // SRT push: the third push lane's enable flag (its URL is write-only).
+    expect(streaming.srtEnabled).toBe(API_DEFAULTS.srtEnabled)
   })
 
   it('overlay fallbacks match the settings fixture defaults', () => {
@@ -749,10 +793,15 @@ describe('API_DEFAULTS lockstep with the fixtures', () => {
     expect(streaming.overlayFontSize).toBe(API_DEFAULTS.overlayFontSize)
     expect(streaming.overlayPadding).toBe(API_DEFAULTS.overlayPadding)
     expect(streaming.overlayLineHeight).toBe(API_DEFAULTS.overlayLineHeight)
+    expect(streaming.showTimestamp).toBe(API_DEFAULTS.showTimestamp)
+    expect(streaming.showBranding).toBe(API_DEFAULTS.showBranding)
+    expect(streaming.showStatus).toBe(API_DEFAULTS.showStatus)
+    expect(streaming.showCustomText).toBe(API_DEFAULTS.showCustomText)
   })
 
   it('watchdog fallbacks match the settings fixture defaults', () => {
     expect(streaming.watchdogEnabled).toBe(API_DEFAULTS.watchdogEnabled)
+    expect(streaming.mjpegStaleReapEnabled).toBe(API_DEFAULTS.mjpegStaleReapEnabled)
     expect(streaming.watchdogMaxRetries).toBe(API_DEFAULTS.watchdogMaxRetries)
     expect(streaming.watchdogCheckIntervalSeconds).toBe(API_DEFAULTS.watchdogCheckIntervalSeconds)
   })
@@ -778,6 +827,8 @@ describe('API_DEFAULTS lockstep with the fixtures', () => {
     expect(streaming.soundClassificationEnabled).toBe(API_DEFAULTS.soundClassificationEnabled)
     expect(streaming.soundClassificationConfidencePercent).toBe(API_DEFAULTS.soundClassificationConfidencePercent)
     expect(streaming.soundClassificationAllowedClasses).toEqual(API_DEFAULTS.soundClassificationAllowedClasses)
+    expect(streaming.maskingEnabled).toBe(API_DEFAULTS.maskingEnabled)
+    expect(streaming.soundTriggerEnabled).toBe(API_DEFAULTS.soundTriggerEnabled)
     expect(streaming.webhookEnabled).toBe(API_DEFAULTS.webhookEnabled)
     expect(streaming.webhookUrl).toBe(API_DEFAULTS.webhookUrl)
     expect(streaming.webhookHeaders).toBe(API_DEFAULTS.webhookHeaders)
@@ -811,6 +862,7 @@ describe('API_DEFAULTS lockstep with the fixtures', () => {
     expect(streaming.mqttPassword).toBe(API_DEFAULTS.mqttPassword)
     expect(streaming.mqttTls).toBe(API_DEFAULTS.mqttTls)
     expect(streaming.mqttDiscoveryPrefix).toBe(API_DEFAULTS.mqttDiscoveryPrefix)
+    expect(streaming.mqttTelemetryEnabled).toBe(API_DEFAULTS.mqttTelemetryEnabled)
     expect(streaming.pushEnabled).toBe(API_DEFAULTS.pushEnabled)
     expect(streaming.unifiedPushEnabled).toBe(API_DEFAULTS.unifiedPushEnabled)
   })
@@ -839,6 +891,11 @@ describe('API_DEFAULTS lockstep with the fixtures', () => {
     expect(streaming.eventRetentionDays).toBe(API_DEFAULTS.eventRetentionDays)
     expect(streaming.storageQuotaMb).toBe(API_DEFAULTS.storageQuotaMb)
     expect(streaming.mediaEncryptionEnabled).toBe(API_DEFAULTS.mediaEncryptionEnabled)
+    expect(streaming.photoResolution).toBe(API_DEFAULTS.photoResolution)
+    expect(streaming.photoAspectRatio).toBe(API_DEFAULTS.photoAspectRatio)
+    expect(streaming.photoJpegQuality).toBe(API_DEFAULTS.photoJpegQuality)
+    expect(streaming.photoMaximizeQuality).toBe(API_DEFAULTS.photoMaximizeQuality)
+    expect(streaming.rawCaptureEnabled).toBe(API_DEFAULTS.rawCaptureEnabled)
   })
 
   it('system fixture assigns to SystemInfo', () => {
@@ -1095,6 +1152,35 @@ describe('API_DEFAULTS lockstep with the fixtures', () => {
     expect(streaming.motionCooldownSeconds).toBeLessThanOrEqual(API_DEFAULTS.detectionCooldownMaxSeconds)
     expect(streaming.soundCooldownSeconds).toBeGreaterThanOrEqual(API_DEFAULTS.detectionCooldownMinSeconds)
     expect(streaming.soundCooldownSeconds).toBeLessThanOrEqual(API_DEFAULTS.detectionCooldownMaxSeconds)
+
+    // Motion/sound slider bounds match StreamDefaults MOTION_SENSITIVITY_
+    // MIN..MAX, MOTION_PRE_ROLL_MIN_SECONDS..MAX_SECONDS, MOTION_POST_ROLL_
+    // MIN_SECONDS..MAX_SECONDS and SOUND_THRESHOLD_MIN..MAX exactly.
+    expect(API_DEFAULTS.motionSensitivityMinPercent).toBe(1)
+    expect(API_DEFAULTS.motionSensitivityMaxPercent).toBe(100)
+    expect(streaming.motionSensitivityPercent).toBeGreaterThanOrEqual(API_DEFAULTS.motionSensitivityMinPercent)
+    expect(streaming.motionSensitivityPercent).toBeLessThanOrEqual(API_DEFAULTS.motionSensitivityMaxPercent)
+
+    expect(API_DEFAULTS.motionPreRollMinSeconds).toBe(0)
+    expect(API_DEFAULTS.motionPreRollMaxSeconds).toBe(15)
+    expect(streaming.motionPreRollSeconds).toBeGreaterThanOrEqual(API_DEFAULTS.motionPreRollMinSeconds)
+    expect(streaming.motionPreRollSeconds).toBeLessThanOrEqual(API_DEFAULTS.motionPreRollMaxSeconds)
+
+    expect(API_DEFAULTS.motionPostRollMinSeconds).toBe(0)
+    expect(API_DEFAULTS.motionPostRollMaxSeconds).toBe(120)
+    expect(streaming.motionPostRollSeconds).toBeGreaterThanOrEqual(API_DEFAULTS.motionPostRollMinSeconds)
+    expect(streaming.motionPostRollSeconds).toBeLessThanOrEqual(API_DEFAULTS.motionPostRollMaxSeconds)
+
+    expect(API_DEFAULTS.soundThresholdMinPercent).toBe(1)
+    expect(API_DEFAULTS.soundThresholdMaxPercent).toBe(100)
+    expect(streaming.soundThresholdPercent).toBeGreaterThanOrEqual(API_DEFAULTS.soundThresholdMinPercent)
+    expect(streaming.soundThresholdPercent).toBeLessThanOrEqual(API_DEFAULTS.soundThresholdMaxPercent)
+
+    // MQTT broker-port bounds match StreamDefaults MQTT_PORT_MIN..MAX exactly.
+    expect(API_DEFAULTS.mqttBrokerPortMin).toBe(1)
+    expect(API_DEFAULTS.mqttBrokerPortMax).toBe(65535)
+    expect(streaming.mqttBrokerPort).toBeGreaterThanOrEqual(API_DEFAULTS.mqttBrokerPortMin)
+    expect(streaming.mqttBrokerPort).toBeLessThanOrEqual(API_DEFAULTS.mqttBrokerPortMax)
 
     // Masking pixelate/blur bounds match OverlaySettings.MaskingZone
     // PIXELATE_SIZE_MIN..MAX / BLUR_RADIUS_MIN..MAX exactly.

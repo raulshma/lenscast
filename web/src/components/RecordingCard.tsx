@@ -1,18 +1,13 @@
-import { Show, createSignal } from 'solid-js'
+import { Show } from 'solid-js'
 import SettingsCard from './SettingsCard'
 import StatusChip from './StatusChip'
 import type { RecordingConfig, RecordingQuality } from '../types'
-import { pendingVerbState, scheduledStartMs, type PendingAction } from '../lib/recordingSettle'
+import { recordingVerbState, type PendingAction } from '../lib/recordingSettle'
+import { createRecordingScheduleStart } from '../hooks/createRecordingScheduleStart'
 import { RECORDING_QUALITY_LABELS } from '../types'
 import { API_DEFAULTS } from '../api/defaults'
 import { formatTime, t } from '../lib/i18n'
-
-/** Wire value → i18n key for the recording-quality options. */
-const QUALITY_KEYS: Record<RecordingQuality, string> = {
-  HIGH: 'option.quality.high',
-  MEDIUM: 'option.quality.medium',
-  LOW: 'option.quality.low',
-}
+import { QUALITY_KEYS } from '../lib/labelKeys'
 
 interface Props {
   recordingConfig: () => RecordingConfig
@@ -28,30 +23,19 @@ interface Props {
 
 export default function RecordingCard(props: Props) {
   const cfg = () => props.recordingConfig()
-  const [scheduleTimeStr, setScheduleTimeStr] = createSignal('')
-  const verb = () => pendingVerbState(
+  const { scheduleTimeStr, setScheduleTimeStr, recordingStartLabelKey, handleStartAction } =
+    createRecordingScheduleStart({
+      cfg,
+      setConfig: (v) => props.setRecordingConfig(v),
+      onStartRecording: () => props.handleStartRecording(),
+    })
+  const verb = () => recordingVerbState(
     props.recordingPending?.() ?? null,
-    props.isRecording() || props.isScheduled(),
-    {
-      start: scheduleTimeStr() ? 'recording.schedule' : 'recording.start',
-      starting: 'recording.starting',
-      stop: props.isRecording() ? 'recording.stop' : 'recording.stopScheduled',
-      stopping: 'recording.stopping',
-    },
+    props.isRecording(),
+    props.isScheduled(),
+    recordingStartLabelKey(),
   )
   const isPending = () => verb().isPending
-
-  const handleStartAction = () => {
-    const timeStr = scheduleTimeStr()
-    if (timeStr) {
-      // Shared HH:mm materialization (lib/recordingSettle's
-      // scheduledStartMs, mirroring Kotlin's scheduledStartFor).
-      props.setRecordingConfig({ ...cfg(), startTimeMs: scheduledStartMs(timeStr, Date.now()) })
-    } else {
-      props.setRecordingConfig({ ...cfg(), startTimeMs: null })
-    }
-    props.handleStartRecording()
-  }
 
   return (
     <SettingsCard

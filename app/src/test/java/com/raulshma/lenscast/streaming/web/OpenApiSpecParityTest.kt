@@ -1,5 +1,7 @@
 package com.raulshma.lenscast.streaming.web
 
+import com.raulshma.lenscast.contracttest.fixtureFile
+import com.raulshma.lenscast.contracttest.stringAnyMapAdapter
 import io.mockk.mockk
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -28,6 +30,10 @@ import java.io.File
  *     carries both fail. `nullable`-marked properties are the one allowance
  *     (Moshi omits the null on the wire, so the fixture may legitimately
  *     leave them out), and every `required` field must appear in the fixture.
+ *  4. Every `$ref` in the document resolves to a defined schema — the
+ *     fixture checks above never resolve references, so a route naming a
+ *     schema the `schemas` block never defines (a dangling `$ref` in the
+ *     served `/api/openapi.json`) would otherwise ship undetected.
  */
 class OpenApiSpecParityTest {
 
@@ -129,6 +135,28 @@ class OpenApiSpecParityTest {
         assertNotNull(OpenApiSpec.document["paths"])
     }
 
+    @Test
+    fun `every schema reference in the spec resolves to a defined schema`() {
+        val defined = OpenApiSpec.schemas().keys
+        val refs = mutableListOf<String>()
+        fun collect(node: Any?) {
+            when (node) {
+                is Map<*, *> -> node.forEach { (key, value) ->
+                    if (key == "\$ref" && value is String) refs += value else collect(value)
+                }
+                is List<*> -> node.forEach { collect(it) }
+            }
+        }
+        collect(OpenApiSpec.document)
+        val prefix = "#/components/schemas/"
+        val unresolved = refs.filterNot { it.startsWith(prefix) && it.removePrefix(prefix) in defined }
+        assertTrue(
+            "Spec \$refs without a defined schema: $unresolved — define the schema in schemasBlock() " +
+                "(the served /api/openapi.json must not dangle)",
+            unresolved.isEmpty(),
+        )
+    }
+
     // ── fixture sanity: x-fixture schemas ↔ web/contract fixtures ──
 
     /**
@@ -206,11 +234,6 @@ class OpenApiSpecParityTest {
         auditLog = mockk(relaxed = true),
     )
 
-    private fun fixtureFile(name: String): File =
-        listOf(File("../web/contract/$name"), File("web/contract/$name"))
-            .firstOrNull { it.exists() }
-            ?: error("Contract fixture $name not found; tried ../web/contract and web/contract")
-
     /**
      * The fixture (section) an `x-fixture` names: a bare file name pins the
      * document root (`settings.json`), a `file#/section` pointer pins a
@@ -236,10 +259,6 @@ class OpenApiSpecParityTest {
         return requireNotNull(section) { "x-fixture $fixtureName is not a JSON object" }
     }
 
-    private val mapAdapter = com.raulshma.lenscast.core.AppJson.moshi.adapter<Map<String, Any?>>(
-        com.squareup.moshi.Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java),
-    )
-
     private fun fixtureMap(file: File): Map<String, Any?> =
-        requireNotNull(mapAdapter.fromJson(file.readText())) { "Fixture ${file.name} is not a JSON object" }
+        requireNotNull(stringAnyMapAdapter.fromJson(file.readText())) { "Fixture ${file.name} is not a JSON object" }
 }

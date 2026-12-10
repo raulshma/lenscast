@@ -68,7 +68,8 @@ sealed interface RecordingStart {
 /**
  * Backend transport for [RecordingController]: either [RecordingService]
  * (CameraX VideoCapture) or an in-process muxer ([PreRollMuxerRecorder]).
- * Both report transitions back through `onServiceStarted`/`Finalizing`/`Failed`/`Stopped`.
+ * Both report transitions back through [Callbacks] — [RecordingController]
+ * itself implements it, its overrides delegating to its `onService*` bodies.
  */
 interface RecordingBackend {
     interface Callbacks {
@@ -92,8 +93,10 @@ interface RecordingBackend {
  * Single owner of recording choreography: intent construction for
  * [RecordingService] (or an injected pre-roll [RecordingBackend]), delay-until
  * scheduling, and the observable [RecordingState]. The backend reports what
- * actually happened through the `onService*` callbacks — the controller never
- * guesses live state; callers only ever start/stop and observe.
+ * actually happened through [RecordingBackend.Callbacks] — implemented by
+ * this controller itself, its overrides delegating to the `onService*`
+ * bodies — so the controller never guesses live state; callers only ever
+ * start/stop and observe.
  *
  * All mutators are serialized on [lock]: they are called from Main (service,
  * ViewModels) and from the scheduler scope concurrently.
@@ -112,7 +115,7 @@ class RecordingController(
      * promotion is refused outright and the clip is lost.
      */
     private val hostHoldsCameraStanding: () -> Boolean = { false },
-) : ClipRecorder {
+) : ClipRecorder, RecordingBackend.Callbacks {
 
     private val lock = Any()
 
@@ -170,33 +173,12 @@ class RecordingController(
         }
     }
 
-    private val preRollBackend: RecordingBackend? = preRollBackendFactory?.invoke(
-        object : RecordingBackend.Callbacks {
-            override fun onStarted(startedAtMs: Long, config: RecordingConfig?) =
-                onServiceStarted(startedAtMs, config)
+    // `this` escapes into the factories at construction, but both backends
+    // only store it and call back from start() onward — never during their
+    // own construction — so no report can land before init finishes.
+    private val preRollBackend: RecordingBackend? = preRollBackendFactory?.invoke(this)
 
-            override fun onFinalizing() = onServiceFinalizing()
-
-            override fun onFailed(reason: RecordingFailureReason, detail: String?) =
-                onServiceFailed(reason, detail)
-
-            override fun onStopped() = onServiceStopped()
-        },
-    )
-
-    private val hostedBackend: RecordingBackend? = hostedBackendFactory?.invoke(
-        object : RecordingBackend.Callbacks {
-            override fun onStarted(startedAtMs: Long, config: RecordingConfig?) =
-                onServiceStarted(startedAtMs, config)
-
-            override fun onFinalizing() = onServiceFinalizing()
-
-            override fun onFailed(reason: RecordingFailureReason, detail: String?) =
-                onServiceFailed(reason, detail)
-
-            override fun onStopped() = onServiceStopped()
-        },
-    )
+    private val hostedBackend: RecordingBackend? = hostedBackendFactory?.invoke(this)
 
     private var activeBackend: RecordingBackend? = null
 
@@ -308,6 +290,17 @@ class RecordingController(
     }
 
     // ── Service reports: the only writers of live state ──
+    // ── RecordingBackend.Callbacks: the one name translation ──
+
+    override fun onStarted(startedAtMs: Long, config: RecordingConfig?) =
+        onServiceStarted(startedAtMs, config)
+
+    override fun onFinalizing() = onServiceFinalizing()
+
+    override fun onFailed(reason: RecordingFailureReason, detail: String?) =
+        onServiceFailed(reason, detail)
+
+    override fun onStopped() = onServiceStopped()
 
     fun onServiceStarted(startedAtMs: Long, config: RecordingConfig?) {
         synchronized(lock) {

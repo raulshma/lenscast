@@ -1,10 +1,11 @@
-import { Show, createSignal } from 'solid-js'
+import { Show } from 'solid-js'
 import type { RecordingConfig } from '../../../../../types'
-import { pendingVerbState, scheduledStartMs, type PendingAction } from '../../../../../lib/recordingSettle'
+import { recordingVerbState, type PendingAction } from '../../../../../lib/recordingSettle'
+import { createRecordingScheduleStart } from '../../../../../hooks/createRecordingScheduleStart'
 import { API_DEFAULTS } from '../../../../../api/defaults'
 import { formatTime, t } from '../../../../../lib/i18n'
 import { Panel, SliderField, Field, TextInput, Badge, Led } from '../../../ui'
-import { SettingItem, useInspectorReadOnly } from '../../../ui/SettingItem'
+import { SettingItem, useGuardedWriter } from '../../../ui/SettingItem'
 import { RecordingAudioField, RecordingQualityField, RecordingStartStopField } from './fields'
 
 interface Props {
@@ -27,36 +28,32 @@ interface Props {
  * tomorrow when it already passed today) into startTimeMs at start.
  */
 export default function RecordingPanel(props: Props) {
-  const readOnly = useInspectorReadOnly()
-  const setConfig = (value: RecordingConfig) => {
-    if (!readOnly()) props.setRecordingConfig(value)
-  }
+  // One guard layer per write path: the sliders below write directly, so
+  // they take the guarded writer; the audio/quality fields guard their own
+  // `setRecordingConfig` in fields.tsx (`useRecordingConfig`, over the
+  // `readOnly` prop), so they take the raw writer. The start choreography
+  // takes the raw writer too: the hook's own `readOnly` gate (passed below)
+  // is the single layer for that path — its `handleStartAction` returns
+  // before any write, and it writes only through `deps.setConfig` there.
+  const { readOnly, guarded: setConfig } = useGuardedWriter(() => props.setRecordingConfig)
   const cfg = () => props.recordingConfig()
-  const [scheduleTimeStr, setScheduleTimeStr] = createSignal('')
-  const verb = () => pendingVerbState(
+  const { scheduleTimeStr, setScheduleTimeStr, recordingStartLabelKey, handleStartAction } =
+    createRecordingScheduleStart({
+      cfg,
+      // Raw writer: the hook's `readOnly` gate below is the one guard
+      // layer for the start path (the guarded `setConfig` above would
+      // double-guard it); the sliders keep the guarded writer.
+      setConfig: props.setRecordingConfig,
+      onStartRecording: () => props.handleStartRecording(),
+      readOnly,
+    })
+  const verb = () => recordingVerbState(
     props.recordingPending?.() ?? null,
-    props.isRecording() || props.isScheduled(),
-    {
-      start: scheduleTimeStr() ? 'recording.schedule' : 'recording.start',
-      starting: 'recording.starting',
-      stop: props.isRecording() ? 'recording.stop' : 'recording.stopScheduled',
-      stopping: 'recording.stopping',
-    },
+    props.isRecording(),
+    props.isScheduled(),
+    recordingStartLabelKey(),
   )
   const isPending = () => verb().isPending
-
-  const handleStartAction = () => {
-    if (readOnly()) return
-    const timeStr = scheduleTimeStr()
-    if (timeStr) {
-      // Shared HH:mm materialization (lib/recordingSettle's
-      // scheduledStartMs, mirroring Kotlin's scheduledStartFor).
-      setConfig({ ...cfg(), startTimeMs: scheduledStartMs(timeStr, Date.now()) })
-    } else {
-      setConfig({ ...cfg(), startTimeMs: null })
-    }
-    props.handleStartRecording()
-  }
 
   return (
     <Panel
@@ -100,7 +97,7 @@ export default function RecordingPanel(props: Props) {
       <SettingItem id="recording.audio">
         <RecordingAudioField
           recordingConfig={props.recordingConfig}
-          setRecordingConfig={setConfig}
+          setRecordingConfig={props.setRecordingConfig}
           isRecording={props.isRecording}
           recordingPending={props.recordingPending}
           readOnly={readOnly}
@@ -111,7 +108,7 @@ export default function RecordingPanel(props: Props) {
       <SettingItem id="recording.quality">
         <RecordingQualityField
           recordingConfig={props.recordingConfig}
-          setRecordingConfig={setConfig}
+          setRecordingConfig={props.setRecordingConfig}
           isRecording={props.isRecording}
           recordingPending={props.recordingPending}
           readOnly={readOnly}
@@ -166,7 +163,7 @@ export default function RecordingPanel(props: Props) {
         recordingPending={props.recordingPending}
         isRecording={props.isRecording}
         isScheduled={props.isScheduled}
-        recordingStartLabelKey={() => (scheduleTimeStr() ? 'recording.schedule' : 'recording.start')}
+        recordingStartLabelKey={recordingStartLabelKey}
         onStartRecording={handleStartAction}
         onStopRecording={props.handleStopRecording}
         readOnly={readOnly}

@@ -17,16 +17,16 @@ interface Props {
 /** White-balance preset + temperature, as the shared fields in section order. */
 export default function WhiteBalancePanel(props: Props) {
   const readOnly = useInspectorReadOnly()
-  const update = (patch: Partial<CameraSettings>) => {
-    if (!readOnly()) props.updateCamera(patch)
-  }
+  // No panel-side writer guard: every write goes through a registry field,
+  // whose `useFields.updateCamera` already blocks on read-only (and on an
+  // unhydrated camera) — the fields layer is the one guard here.
   // The registry's props carry the required deterrence bundle (one per host);
   // this section's ids never resolve to a deterrence field, so it is inert here.
   const deterrence = createDeterrence({ status: () => null, readOnly })
   const fieldProps: ControlFieldProps = {
     deterrence,
     settings: props.settings,
-    updateCamera: update,
+    updateCamera: props.updateCamera,
     readOnly,
     variant: 'builtin',
   }

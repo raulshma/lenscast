@@ -5,16 +5,9 @@ import { API_DEFAULTS } from '../../../../../api/defaults'
 import { t } from '../../../../../lib/i18n'
 import { illuminanceLuxValue, illuminanceUnavailable } from '../../../../../lib/illuminance'
 import { Panel, FieldRow, ToggleField, Select, TextInput, SliderField, Led } from '../../../ui'
-import { SettingItem, useInspectorReadOnly } from '../../../ui/SettingItem'
+import { SettingItem, useGuardedWriter } from '../../../ui/SettingItem'
 import { OverlayEnabledField } from './fields'
-
-/** Wire value → i18n key for the overlay-position options. */
-const POS_KEYS: Record<OverlayPosition, string> = {
-  TOP_LEFT: 'option.pos.topLeft',
-  TOP_RIGHT: 'option.pos.topRight',
-  BOTTOM_LEFT: 'option.pos.bottomLeft',
-  BOTTOM_RIGHT: 'option.pos.bottomRight',
-}
+import { POS_KEYS } from '../../../../../lib/labelKeys'
 
 interface Props {
   streaming: () => StreamingSettings
@@ -23,10 +16,7 @@ interface Props {
 }
 
 export default function OverlayPanel(props: Props) {
-  const readOnly = useInspectorReadOnly()
-  const update = (patch: Partial<StreamingSettings>) => {
-    if (!readOnly()) props.onUpdate(patch)
-  }
+  const { readOnly, guarded: update } = useGuardedWriter(() => props.onUpdate)
   const s = () => props.streaming()
   const lux = () => illuminanceLuxValue(props.status())
   const unavailable = () => illuminanceUnavailable(props.status())
