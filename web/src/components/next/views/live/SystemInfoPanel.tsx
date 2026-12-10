@@ -1,9 +1,10 @@
 import { createResource, createSignal, For, Show } from 'solid-js'
 import type { JSX } from 'solid-js'
 import type { SystemInfo } from '../../../../types'
-import { getSystemInfo, getStatus, resetCamera, restartApp } from '../../../../api/client'
+import { getSystemInfo, getStatus } from '../../../../api/client'
 import { formatBytes } from '../../../../format'
-import { reliabilityAdvisories, restartRefusalDisplay, resetCameraFailureDisplay } from '../../../../lib/reliabilityHints'
+import { reliabilityAdvisories } from '../../../../lib/reliabilityHints'
+import { createSystemActions } from '../../../../hooks/useSystemActions'
 import { t } from '../../../../lib/i18n'
 import { Button, ConfirmDialog, FieldRow, Panel, Skeleton } from '../../ui'
 import { SettingItem, useInspectorSection } from '../../ui/SettingItem'
@@ -46,58 +47,15 @@ export default function SystemInfoPanel() {
   // diagnosis and the lever.
   const [status, statusActions] = createResource(() => getStatus())
   const [confirmOpen, setConfirmOpen] = createSignal(false)
-  const [restarting, setRestarting] = createSignal(false)
-  const [restartFailure, setRestartFailure] = createSignal('')
-  const [resetting, setResetting] = createSignal(false)
-  const [resetDone, setResetDone] = createSignal(false)
-  const [resetFailure, setResetFailure] = createSignal('')
-
-  // Issue #18's App-Restart button: the device schedules its own relaunch and
-  // quits, so a dead connection here is the happy path — the note is shown
-  // either way and the dashboard's status polling reconnects to the fresh
-  // session. The typed refusal (blueprint item 8) is different: the
-  // pre-check refused BEFORE the device quit — nothing restarted, so the
-  // localized failure replaces the restarting note and the dialog closes.
-  const onRestart = async (mode: 'soft' | 'process') => {
-    if (readOnly()) return
-    setConfirmOpen(false)
-    setRestarting(true)
-    setRestartFailure('')
-    try {
-      const result = await restartApp(mode)
-      if (result.success === false) {
-        const display = restartRefusalDisplay(result)
-        setRestartFailure('messageKey' in display ? t(display.messageKey) : display.deviceHint)
-        setRestarting(false)
-      }
-    } catch {
-      // Expected: the teardown can kill the connection before the OK lands.
-    }
-  }
-
-  // The reset-camera lever (blueprint item 10): one bounded rebind, the
-  // server never stops — the answer is typed, so a policy refusal surfaces
-  // its reason instead of a silent shrug.
-  const onResetCamera = async () => {
-    if (readOnly()) return
-    setResetting(true)
-    setResetDone(false)
-    setResetFailure('')
-    try {
-      const result = await resetCamera()
-      if (result.success) {
-        setResetDone(true)
-        // Re-fetch the camera line so the row's state reflects the rebind.
-        statusActions.refetch()
-      } else {
-        const display = resetCameraFailureDisplay(result)
-        setResetFailure('messageKey' in display ? t(display.messageKey) : display.deviceHint)
-      }
-    } catch {
-      setResetFailure(t('system.resetCameraDenied.generic'))
-    }
-    setResetting(false)
-  }
+  // Thin skin over hooks/useSystemActions (the useClientsList precedent):
+  // the factory owns the restart/reset semantics (with the readOnly
+  // gates); this panel keeps the diagnostics markup and the ConfirmDialog
+  // in front of a restart.
+  const {
+    restarting, restartFailure,
+    resetting, resetDone, resetFailure,
+    restart, resetCamera: onResetCamera,
+  } = createSystemActions({ readOnly, refetchStatus: () => statusActions.refetch() })
 
   // The reliability callouts (blueprint item 7): the Show above is not
   // keyed, so the accessor guards the undefined case rows() also guards.
@@ -230,8 +188,8 @@ export default function SystemInfoPanel() {
         busy={restarting()}
         confirmLabel={t('system.restartButton')}
         alternativeLabel={t('system.softRestartButton')}
-        onAlternative={() => onRestart('soft')}
-        onConfirm={() => onRestart('process')}
+        onAlternative={() => { if (!readOnly()) { setConfirmOpen(false); void restart('soft') } }}
+        onConfirm={() => { if (!readOnly()) { setConfirmOpen(false); void restart('process') } }}
         onClose={() => setConfirmOpen(false)}
       />
     </Panel>

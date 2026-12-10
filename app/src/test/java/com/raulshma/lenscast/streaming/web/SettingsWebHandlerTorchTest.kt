@@ -1,8 +1,7 @@
 package com.raulshma.lenscast.streaming.web
 
 import android.app.Application
-import com.raulshma.lenscast.capture.ml.AudioModelStore
-import com.raulshma.lenscast.capture.ml.DetectionModelStore
+import com.raulshma.lenscast.capture.ml.DownloadedModelStore
 import com.raulshma.lenscast.data.SettingsDataStore
 import io.mockk.every
 import io.mockk.mockk
@@ -54,10 +53,10 @@ class SettingsWebHandlerTorchTest {
         store = SettingsDataStore(application)
         handler = SettingsWebHandler(
             settingsDataStore = store,
-            detectionModelStore = mockk<DetectionModelStore>(relaxed = true) {
-                every { state } returns MutableStateFlow(DetectionModelStore.State.NotDownloaded)
+            detectionModelStore = mockk<DownloadedModelStore>(relaxed = true) {
+                every { state } returns MutableStateFlow(DownloadedModelStore.State.NotDownloaded)
             },
-            audioModelStore = mockk<AudioModelStore>(relaxed = true),
+            audioModelStore = mockk<DownloadedModelStore>(relaxed = true),
         )
     }
 

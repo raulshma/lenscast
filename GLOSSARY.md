@@ -34,10 +34,11 @@ reliability wave — each term names a real module or invariant in the code now.
   composition root (`MainApplication`); the *choreography* belongs to the
   reliability modules.
 
-- **Live-output snapshot** — `StreamingManager.LiveOutputs` /
-  `snapshotLiveOutputs` / `restoreLiveOutputs`: recovery snapshots the five
-  `isActive()` live facts (never stored intent), and restore reuses the gated
-  starts only for outputs that were live and are dark now — so MEDIUM/HARD
+- **Live-output snapshot** — the opaque `LiveOutputSnapshot` /
+  `OutputSet.snapshot` / `restore` (the manager's `snapshotLiveOutputs` /
+  `restoreLiveOutputs` delegate): recovery snapshots the outputs' `isActive()`
+  live facts (never stored intent), and restore reuses the gated starts only
+  for outputs that were live, are enabled, and are dark now — so MEDIUM/HARD
   recovery never loses an enabled push nor force-starts a disabled one.
 
 - **Reliability runtime** — the concept spanning "alarm fired" → "verdict

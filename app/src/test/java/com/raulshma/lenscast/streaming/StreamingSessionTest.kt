@@ -133,14 +133,27 @@ class StreamingSessionTest {
 
     // ── helpers ──
 
-    /** A pre-disturbance live-output snapshot; the manager owns the inventory. */
+    /**
+     * A pre-disturbance live-output snapshot; the manager owns the inventory.
+     * The snapshot is opaque to the session — this helper is the one place
+     * that builds it from named bits, mirroring what the manager's OutputSet
+     * snapshot would have captured.
+     */
     private fun liveOutputs(
         web: Boolean = false,
         rtsp: Boolean = false,
         rtmp: Boolean = false,
         srt: Boolean = false,
         whip: Boolean = false,
-    ) = StreamingManager.LiveOutputs(web, rtsp, rtmp, srt, whip)
+    ): LiveOutputSnapshot = LiveOutputSnapshot(
+        buildSet {
+            if (web) add(OutputId.WEB)
+            if (rtsp) add(OutputId.RTSP)
+            if (rtmp) add(OutputId.RTMP)
+            if (srt) add(OutputId.SRT)
+            if (whip) add(OutputId.WHIP)
+        },
+    )
 
     /**
      * Runs the suspend [block] on a worker thread while the test thread
@@ -587,18 +600,17 @@ class StreamingSessionTest {
                 assertTrue(parkedInRecoveryRestart.await(10, TimeUnit.SECONDS))
 
                 val ladder = launch(Dispatchers.IO) {
-                    val softRestart = SoftRestartLadder(
-                        stopRecording = { order.add("stopRecording") },
-                        stopServer = { order.add("stopServer") },
-                        // The production wiring: the lock's non-locking half,
-                        // because the whole run already holds the lock.
-                        rebindCamera = {
-                            order.add("rebindCamera")
-                            session.recoverLocked(WatchdogPolicy.RecoveryTier.SOFT)
-                        },
-                        startServer = { order.add("startServer"); StreamStartOutcome.Started },
+                    // The production seam: the caller supplies only the
+                    // recording/server steps; the session assembles the
+                    // ladder (lock, SOFT rebind, flag) itself, so there is
+                    // no hand-rolled protocol left to get wrong.
+                    verdict = session.softRestart(
+                        StreamingSession.SoftRestartSteps(
+                            stopRecording = { order.add("stopRecording") },
+                            stopServer = { order.add("stopServer") },
+                            startServer = { order.add("startServer"); StreamStartOutcome.Started },
+                        ),
                     )
-                    verdict = session.runChoreographed { softRestart.run() }
                 }
 
                 // The ladder must PARK on the choreography lock: no step may
@@ -607,7 +619,7 @@ class StreamingSessionTest {
                     Thread.sleep(10)
                     assertTrue(
                         "ladder stepped while the recovery still held the choreography lock",
-                        order.none { it.startsWith("stop") || it.startsWith("rebindCamera") || it.startsWith("start") },
+                        order.none { it.startsWith("stop") || it.startsWith("rebindRecovery") || it.startsWith("start") },
                     )
                 }
 
@@ -618,10 +630,13 @@ class StreamingSessionTest {
         }
 
         assertEquals(SoftRestartLadder.Result.Restarted, verdict)
+        // The ladder's rebind is the session's own SOFT step (no caller-
+        // supplied marker): its "rebindRecovery" landing between stopServer
+        // and startServer is the internal step in the sequence.
         assertEquals(
             listOf(
                 "snapshot", "pause", "restart", "rebindRecovery", "restore",
-                "stopRecording", "stopServer", "rebindCamera", "rebindRecovery", "startServer",
+                "stopRecording", "stopServer", "rebindRecovery", "startServer",
             ),
             order.toList(),
         )
@@ -820,13 +835,20 @@ class StreamingSessionTest {
     }
 
     @Test
-    fun `server foreground is preserved during runChoreographed soft restart`() {
+    fun `server foreground is preserved while a soft restart runs`() {
         drainStoppedServices()
 
+        // Through the softRestart seam: the in-progress flag stands for
+        // the ladder's whole run, so the idle transition probed from
+        // inside a step must not stop the foreground service.
         runWithMainPumped {
-            session.runChoreographed {
-                session.stopServerForegroundIfIdle()
-            }
+            session.softRestart(
+                StreamingSession.SoftRestartSteps(
+                    stopRecording = {},
+                    stopServer = { session.stopServerForegroundIfIdle() },
+                    startServer = { StreamStartOutcome.Started },
+                ),
+            )
         }
 
         assertNull(shadowOf(appContext).nextStoppedService)

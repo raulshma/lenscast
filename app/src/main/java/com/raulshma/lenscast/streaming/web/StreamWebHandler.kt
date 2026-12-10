@@ -227,6 +227,9 @@ class StreamWebHandler(
     }
 
     fun listClients(): String {
+        // One connect-info snapshot carries every lane's count (the five
+        // outputs' roster assembly lives in the OutputSet behind it) — the
+        // roster answers from a single read instead of re-assembling per lane.
         val info = streamingManager.getConnectInfo()
         return clientsAdapter.toJson(
             StreamClientsResponseDto(
@@ -245,12 +248,12 @@ class StreamWebHandler(
                         framesSent = client.framesSent,
                     )
                 },
-                whepCount = streamingManager.whepClientCount(),
-                h264Count = streamingManager.wsVideoClientCount(),
-                hlsCount = streamingManager.hlsClientCount(),
-                rtmpCount = streamingManager.rtmpConnectedClientCount(),
-                whipCount = streamingManager.whipConnectedClientCount(),
-                srtCount = streamingManager.srtConnectedClientCount(),
+                whepCount = info.whepClients,
+                h264Count = info.wsVideoClients,
+                hlsCount = info.hlsClients,
+                rtmpCount = info.rtmpClients,
+                whipCount = info.whipClients,
+                srtCount = info.srtClients,
             )
         )
     }

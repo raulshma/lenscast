@@ -77,7 +77,7 @@ object SecretWireAdapter : JsonAdapter<Secret>() {
 /**
  * The write-only-secret update rule in one place: every settings write path
  * (the Web API handler's PUT loop, the import path that reuses it, the
- * in-app SettingsViewModel) decides keep-vs-overwrite through this object
+ * in-app settings screens) decides keep-vs-overwrite through this object
  * instead of a hand-rolled `isNotEmpty` guard per field.
  *
  * Whitespace is content: only `null` or the empty string keeps the stored

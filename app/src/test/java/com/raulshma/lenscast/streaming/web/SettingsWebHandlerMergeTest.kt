@@ -1,8 +1,7 @@
 package com.raulshma.lenscast.streaming.web
 
 import android.app.Application
-import com.raulshma.lenscast.capture.ml.AudioModelStore
-import com.raulshma.lenscast.capture.ml.DetectionModelStore
+import com.raulshma.lenscast.capture.ml.DownloadedModelStore
 import com.raulshma.lenscast.core.AppJson
 import com.raulshma.lenscast.data.SettingPref
 import com.raulshma.lenscast.data.SettingsDataStore
@@ -47,8 +46,8 @@ class SettingsWebHandlerMergeTest {
     private lateinit var store: SettingsDataStore
     private lateinit var handler: SettingsWebHandler
 
-    private val detectionModelStore = mockk<DetectionModelStore>(relaxed = true) {
-        every { state } returns MutableStateFlow(DetectionModelStore.State.NotDownloaded)
+    private val detectionModelStore = mockk<DownloadedModelStore>(relaxed = true) {
+        every { state } returns MutableStateFlow(DownloadedModelStore.State.NotDownloaded)
     }
 
     /** The committed disk value of one setting — the same seam the handler answers from. */
@@ -64,7 +63,7 @@ class SettingsWebHandlerMergeTest {
         handler = SettingsWebHandler(
             settingsDataStore = store,
             detectionModelStore = detectionModelStore,
-            audioModelStore = mockk<AudioModelStore>(relaxed = true),
+            audioModelStore = mockk<DownloadedModelStore>(relaxed = true),
         )
     }
 

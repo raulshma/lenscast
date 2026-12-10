@@ -1,78 +1,24 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
+import { For, Show } from 'solid-js'
 import SettingsCard from './SettingsCard'
+import type { SavedCamera } from '../lib/multicamStorage'
 import {
-  type CameraCredentials,
-  type SavedCamera,
-  type TileMode,
-  authHeaders,
-  captureRequest,
-  mediaUrl,
-  nextGlobalMode,
-  normalizeMode,
-  parseCameras,
-  tileRefreshMs,
-  withMode,
-} from '../lib/multicamStorage'
-import { SNAPSHOT_PATH, tileBadgeKind, tileRung } from '../lib/tileRung'
-import { newId } from '../lib/ids'
+  REFRESH_CHOICES,
+  createCameraTile,
+  createMultiCamDeck,
+  type CameraPatch,
+  type CaptureStatus,
+} from '../hooks/useMultiCam'
 import { t, tCount } from '../lib/i18n'
 
 /**
  * Known limitation: browsers cannot browse mDNS (.local) names, so remote
  * camera URLs are manual entries — e.g. http://192.168.1.55:8080 (the URL
  * shown on each phone's Connect sheet).
+ *
+ * Behavior lives in hooks/useMultiCam (createCameraTile/createMultiCamDeck,
+ * the useCameraControls factory pattern); this file is the classic thin
+ * skin — multicam-* markup only.
  */
-
-// Remote LensCast media routes (server-side: StreamingServer.kt) live in
-// lib/tileRung. Plain <img> needs no CORS, but both routes sit behind the
-// camera's auth when enabled — credential-carrying tiles fetch their frames
-// instead (see CameraTile).
-
-const STORAGE_KEY = 'lenscast.multicam.cameras'
-
-type TileStatus = 'loading' | 'online' | 'offline'
-/** Per-tile outcome of the last "Capture all" volley. */
-type CaptureStatus = 'sending' | 'sent' | 'failed'
-
-/** The snapshot auto-refresh choices, in seconds (the 5 s rung notes "default"). */
-const REFRESH_CHOICES = [2000, 5000, 10000, 30000]
-
-function loadCameras(): SavedCamera[] {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY)
-    if (!raw) return []
-    return parseCameras(JSON.parse(raw))
-  } catch {
-    return []
-  }
-}
-
-function persistCameras(cameras: SavedCamera[]) {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(cameras))
-  } catch {
-    // Private-mode storage failures keep the in-memory list working.
-  }
-}
-
-/** Validated origin (http/https only), or null when the URL is unusable. */
-function normalizeBaseUrl(raw: string): string | null {
-  try {
-    const url = new URL(raw.trim())
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
-    return url.origin
-  } catch {
-    return null
-  }
-}
-
-function hostLabel(baseUrl: string): string {
-  try {
-    return new URL(baseUrl).host
-  } catch {
-    return baseUrl
-  }
-}
 
 /**
  * One camera tile: name/status badge over an auto-refreshing snapshot (or
@@ -86,279 +32,100 @@ function hostLabel(baseUrl: string): string {
 function CameraTile(props: {
   camera: SavedCamera
   onRemove: (id: string) => void
-  onUpdate: (id: string, patch: Partial<Pick<SavedCamera, 'name' | 'baseUrl' | 'mode' | 'auth' | 'refreshMs'>>) => void
+  onUpdate: (id: string, patch: CameraPatch) => void
   captureStatus: () => CaptureStatus | undefined
 }) {
-  // Tiles with credentials are snapshot-only (see the component comment).
-  const [mode, setMode] = createSignal<TileMode>(props.camera.auth ? 'snapshot' : normalizeMode(props.camera.mode))
-  const [liveBroken, setLiveBroken] = createSignal(false)
-  const [status, setStatus] = createSignal<TileStatus>('loading')
-  const [editing, setEditing] = createSignal(false)
-  const [editName, setEditName] = createSignal(props.camera.name)
-  const [editUrl, setEditUrl] = createSignal(props.camera.baseUrl)
-  const [editAuthKind, setEditAuthKind] = createSignal<'none' | 'token' | 'basic'>(props.camera.auth?.kind ?? 'none')
-  const [editToken, setEditToken] = createSignal(props.camera.auth?.kind === 'token' ? props.camera.auth.token : '')
-  const [editUser, setEditUser] = createSignal(props.camera.auth?.kind === 'basic' ? props.camera.auth.username : '')
-  const [editPass, setEditPass] = createSignal(props.camera.auth?.kind === 'basic' ? props.camera.auth.password : '')
-  const [editRefreshMs, setEditRefreshMs] = createSignal(tileRefreshMs(props.camera))
-  const [editError, setEditError] = createSignal('')
-
-  // Credential-free snapshot rung: the plain <img> cache-buster tick.
-  const [tick, setTick] = createSignal(0)
-  // The credential-carrying rung's rendered frame (an object URL).
-  const [frameUrl, setFrameUrl] = createSignal<string | null>(null)
-  // The tile <img>: its ref exists so unmount can clear src — removing a
-  // multipart <img> without clearing src leaves the load (and the remote
-  // device's viewer slot) running in Chromium (issue #38).
-  const [tileImg, setTileImg] = createSignal<HTMLImageElement | null>(null)
-
-  // The tile's own auto-refresh, at its configured period — only the
-  // snapshot rung needs a tick. Paused like every poll lane while hidden.
-  createEffect(() => {
-    if (mode() !== 'snapshot') return
-    const period = tileRefreshMs(props.camera)
-    const timer = setInterval(() => {
-      if (typeof document !== 'undefined' && document.hidden) return
-      setTick((t) => t + 1)
-    }, period)
-    onCleanup(() => clearInterval(timer))
+  const tile = createCameraTile(() => props.camera, {
+    onRemove: (id) => props.onRemove(id),
+    onUpdate: (id, patch) => props.onUpdate(id, patch),
+    captureStatus: props.captureStatus,
   })
-
-  // Follow persisted-mode changes arriving from outside the tile ("Live
-  // all"); an effect with the previous value keeps a transient snapshot
-  // fallback (liveBroken) from being clobbered by unrelated re-renders.
-  // Credential tiles always resolve to snapshots.
-  createEffect((prev: TileMode | undefined) => {
-    const persisted: TileMode = props.camera.auth ? 'snapshot' : normalizeMode(props.camera.mode)
-    if (prev !== undefined && persisted !== prev) {
-      setMode(persisted)
-      setLiveBroken(false)
-    }
-    return persisted
-  })
-
-  // The credential-carrying rung: fetch the snapshot with auth headers and
-  // render the blob. On failure the frame is dropped and the plain <img>
-  // rung gets a try (the remote may have auth off after all).
-  // Race discipline: each request carries the tick that spawned it, and a
-  // response landing after a newer tick (or after the tile is gone) revokes
-  // its own object URL and walks away — an older tick's slower response
-  // must never revoke the newer frame's URL, and a response landing after
-  // the tile's cleanup must never store a URL nothing will ever revoke.
-  let tileDisposed = false
-  createEffect(() => {
-    const auth = props.camera.auth
-    if (!auth || mode() !== 'snapshot') return
-    const requestTick = tick()
-    const path = `${SNAPSHOT_PATH}?t=${requestTick}`
-    setStatus('loading')
-    void (async () => {
-      try {
-        const res = await fetch(mediaUrl(props.camera.baseUrl, path, props.camera), {
-          headers: authHeaders(auth),
-          mode: 'cors',
-        })
-        if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        const blob = await res.blob()
-        const next = URL.createObjectURL(blob)
-        if (tileDisposed || tick() !== requestTick) {
-          // Superseded (or unmounted): this URL was never stored, so
-          // revoking it here is the URL's only lease end.
-          URL.revokeObjectURL(next)
-          return
-        }
-        setFrameUrl((prev) => {
-          if (prev) URL.revokeObjectURL(prev)
-          return next
-        })
-        setStatus('online')
-      } catch {
-        // A stale failure must not blank a newer tick's frame either.
-        if (tileDisposed || tick() !== requestTick) return
-        setFrameUrl((prev) => {
-          if (prev) URL.revokeObjectURL(prev)
-          return null
-        })
-      }
-    })()
-  })
-  onCleanup(() => {
-    tileDisposed = true
-    const img = tileImg()
-    if (img?.getAttribute('src')) img.removeAttribute('src')
-    setFrameUrl((prev) => {
-      if (prev) URL.revokeObjectURL(prev)
-      return null
-    })
-  })
-
-  // The tile's media source, derived and never stored (lib/tileRung): the
-  // held auth frame, else the live MJPEG rung, else the cache-busted
-  // snapshot. It only READS the primitives the writers set — the wave-6
-  // revoke discipline is untouched (revocation invalidates the browser
-  // resource, not the string read here), and onError/onLoad below keep
-  // reading frameUrl()/mode() directly.
-  const rung = createMemo(() => tileRung(frameUrl(), mode(), tick(), props.camera))
-  const badgeKind = createMemo(() => tileBadgeKind(status(), mode()))
-
-  function startEdit() {
-    setEditName(props.camera.name)
-    setEditUrl(props.camera.baseUrl)
-    setEditAuthKind(props.camera.auth?.kind ?? 'none')
-    setEditToken(props.camera.auth?.kind === 'token' ? props.camera.auth.token : '')
-    setEditUser(props.camera.auth?.kind === 'basic' ? props.camera.auth.username : '')
-    setEditPass(props.camera.auth?.kind === 'basic' ? props.camera.auth.password : '')
-    setEditRefreshMs(tileRefreshMs(props.camera))
-    setEditError('')
-    setEditing(true)
-  }
-
-  function editedCredentials(): CameraCredentials | undefined {
-    if (editAuthKind() === 'token') {
-      const token = editToken().trim()
-      return token ? { kind: 'token', token } : undefined
-    }
-    if (editAuthKind() === 'basic') {
-      const username = editUser().trim()
-      return username ? { kind: 'basic', username, password: editPass() } : undefined
-    }
-    return undefined
-  }
-
-  function saveEdit() {
-    const normalized = normalizeBaseUrl(editUrl())
-    if (!normalized) {
-      setEditError(t('multicam.invalidUrl'))
-      return
-    }
-    props.onUpdate(props.camera.id, {
-      name: editName().trim() || hostLabel(normalized),
-      baseUrl: normalized,
-      auth: editedCredentials(),
-      refreshMs: editRefreshMs(),
-    })
-    setEditing(false)
-  }
-
-  function toggleMode() {
-    if (props.camera.auth) return // snapshot-only, see above
-    const next: TileMode = mode() === 'snapshot' ? 'live' : 'snapshot'
-    setStatus('loading')
-    setLiveBroken(false)
-    setFrameUrl(null)
-    setMode(next)
-    props.onUpdate(props.camera.id, { mode: next })
-  }
-
-  const captureLabel = () => {
-    switch (props.captureStatus()) {
-      case 'sending': return t('multicam.capturing')
-      case 'sent': return t('multicam.capture.sent')
-      case 'failed': return t('multicam.capture.failed')
-      default: return null
-    }
-  }
 
   return (
-    <div class="multicam-tile" classList={{ 'multicam-tile-offline': status() === 'offline' }}>
+    <div class="multicam-tile" classList={{ 'multicam-tile-offline': tile.status() === 'offline' }}>
       <div class="multicam-tile-media">
         <img
-          ref={setTileImg}
+          ref={tile.tileImgRef}
           class="multicam-tile-img"
           alt={t('multicam.previewAlt', { name: props.camera.name })}
-          src={rung().url}
+          src={tile.rung().url}
           loading="lazy"
-          onError={() => {
-            // A failed object URL just re-runs the next fetch tick.
-            if (frameUrl()) {
-              setFrameUrl(null)
-              return
-            }
-            // The MJPEG rung is best-effort: when it fails, retry via the
-            // snapshot rung this session; only a failing snapshot marks the
-            // tile offline.
-            if (mode() === 'live' && !liveBroken()) {
-              setLiveBroken(true)
-              setMode('snapshot')
-              return
-            }
-            setStatus('offline')
-          }}
-          onLoad={() => setStatus('online')}
+          onError={tile.handleImgError}
+          onLoad={tile.handleImgLoad}
         />
         {/* The stylesheet has no .multicam-badge-loading rule: a loading
             tile has always carried the offline badge styling while its text
             shows the '…' placeholder — the class map below keeps that. */}
         <span
-          class={`multicam-badge multicam-badge-${badgeKind() === 'loading' ? 'offline' : badgeKind()}`}
+          class={`multicam-badge multicam-badge-${tile.badge() === 'loading' ? 'offline' : tile.badge()}`}
         >
-          {badgeKind() === 'live'
+          {tile.badge() === 'live'
             ? t('multicam.tile.live')
-            : badgeKind() === 'online' ? t('multicam.tile.online')
-            : badgeKind() === 'offline' ? t('multicam.tile.offline') : '…'}
+            : tile.badge() === 'online' ? t('multicam.tile.online')
+            : tile.badge() === 'offline' ? t('multicam.tile.offline') : '…'}
         </span>
-        <Show when={captureLabel()}>
-          <span class={`multicam-badge multicam-capture-badge multicam-capture-${props.captureStatus()}`}>
-            {captureLabel()}
+        <Show when={tile.captureLabel()}>
+          <span class={`multicam-badge multicam-capture-badge multicam-capture-${tile.captureStatus()}`}>
+            {tile.captureLabel()}
           </span>
         </Show>
       </div>
       <div class="multicam-tile-bar">
-        <Show when={!editing()} fallback={
+        <Show when={!tile.editing()} fallback={
           <div class="multicam-edit-form">
             <input
               class="field-input multicam-edit-input"
               type="text"
               placeholder={t('multicam.edit.name')}
-              value={editName()}
-              onInput={(e) => setEditName(e.currentTarget.value)}
+              value={tile.editName()}
+              onInput={(e) => tile.setEditName(e.currentTarget.value)}
             />
             <input
               class="field-input multicam-edit-input"
               type="text"
               placeholder="http://192.168.1.55:8080"
-              value={editUrl()}
-              onInput={(e) => setEditUrl(e.currentTarget.value)}
+              value={tile.editUrl()}
+              onInput={(e) => tile.setEditUrl(e.currentTarget.value)}
             />
             <div class="multicam-edit-row">
               <label class="multicam-edit-label" for={`multicam-auth-${props.camera.id}`}>{t('multicam.edit.auth')}</label>
               <select
                 id={`multicam-auth-${props.camera.id}`}
                 class="field-select multicam-edit-select"
-                value={editAuthKind()}
-                onChange={(e) => setEditAuthKind(e.currentTarget.value as 'none' | 'token' | 'basic')}
+                value={tile.editAuthKind()}
+                onChange={(e) => tile.setEditAuthKind(e.currentTarget.value as 'none' | 'token' | 'basic')}
               >
                 <option value="none">{t('multicam.edit.authNone')}</option>
                 <option value="token">{t('multicam.edit.authToken')}</option>
                 <option value="basic">{t('multicam.edit.authBasic')}</option>
               </select>
             </div>
-            <Show when={editAuthKind() === 'token'}>
+            <Show when={tile.editAuthKind() === 'token'}>
               <input
                 class="field-input multicam-edit-input"
                 type="password"
                 placeholder={t('multicam.edit.tokenPlaceholder')}
                 autocomplete="off"
-                value={editToken()}
-                onInput={(e) => setEditToken(e.currentTarget.value)}
+                value={tile.editToken()}
+                onInput={(e) => tile.setEditToken(e.currentTarget.value)}
               />
             </Show>
-            <Show when={editAuthKind() === 'basic'}>
+            <Show when={tile.editAuthKind() === 'basic'}>
               <input
                 class="field-input multicam-edit-input"
                 type="text"
                 placeholder={t('multicam.edit.userPlaceholder')}
                 autocomplete="off"
-                value={editUser()}
-                onInput={(e) => setEditUser(e.currentTarget.value)}
+                value={tile.editUser()}
+                onInput={(e) => tile.setEditUser(e.currentTarget.value)}
               />
               <input
                 class="field-input multicam-edit-input"
                 type="password"
                 placeholder={t('multicam.edit.passPlaceholder')}
                 autocomplete="off"
-                value={editPass()}
-                onInput={(e) => setEditPass(e.currentTarget.value)}
+                value={tile.editPass()}
+                onInput={(e) => tile.setEditPass(e.currentTarget.value)}
               />
             </Show>
             <div class="multicam-edit-row">
@@ -366,27 +133,27 @@ function CameraTile(props: {
               <select
                 id={`multicam-refresh-${props.camera.id}`}
                 class="field-select multicam-edit-select"
-                value={String(editRefreshMs())}
-                onChange={(e) => setEditRefreshMs(Number(e.currentTarget.value))}
+                value={String(tile.editRefreshMs())}
+                onChange={(e) => tile.setEditRefreshMs(Number(e.currentTarget.value))}
               >
                 <For each={REFRESH_CHOICES}>
                   {(ms) => <option value={String(ms)}>{ms === 5000 ? t('multicam.refresh.default') : `${ms / 1000} s`}</option>}
                 </For>
               </select>
             </div>
-            <Show when={editAuthKind() !== 'none'}>
+            <Show when={tile.editAuthKind() !== 'none'}>
               <div class="multicam-auth-warning" role="note">
                 {t('multicam.edit.credsWarning')}
               </div>
             </Show>
-            <Show when={editError()}>
-              <span class="multicam-form-error">{editError()}</span>
+            <Show when={tile.editError()}>
+              <span class="multicam-form-error">{tile.editError()}</span>
             </Show>
             <div class="multicam-edit-actions">
-              <button type="button" class="action-btn action-btn-ghost" onClick={saveEdit}>
+              <button type="button" class="action-btn action-btn-ghost" onClick={tile.saveEdit}>
                 <span>{t('common.save')}</span>
               </button>
-              <button type="button" class="action-btn action-btn-ghost" onClick={() => setEditing(false)}>
+              <button type="button" class="action-btn action-btn-ghost" onClick={tile.cancelEdit}>
                 <span>{t('common.cancel')}</span>
               </button>
             </div>
@@ -400,10 +167,10 @@ function CameraTile(props: {
               disabled={!!props.camera.auth}
               title={props.camera.auth
                 ? t('multicam.tile.authLive')
-                : mode() === 'snapshot' ? t('multicam.tile.toLive') : t('multicam.tile.toSnapshots')}
-              onClick={toggleMode}
+                : tile.mode() === 'snapshot' ? t('multicam.tile.toLive') : t('multicam.tile.toSnapshots')}
+              onClick={tile.toggleMode}
             >
-              {mode() === 'snapshot' ? t('multicam.tile.live') : t('multicam.tile.snapshots')}
+              {tile.mode() === 'snapshot' ? t('multicam.tile.live') : t('multicam.tile.snapshots')}
             </button>
             <a
               class="multicam-mini-btn"
@@ -414,21 +181,21 @@ function CameraTile(props: {
             >
               {t('multicam.tile.dashboard')}
             </a>
-            <button type="button" class="multicam-mini-btn" title={t('multicam.tile.editTitle')} onClick={startEdit}>
+            <button type="button" class="multicam-mini-btn" title={t('multicam.tile.editTitle')} onClick={tile.startEdit}>
               {t('multicam.tile.edit')}
             </button>
             <button
               type="button"
               class="multicam-mini-btn multicam-mini-btn-danger"
               title={t('multicam.tile.removeTitle')}
-              onClick={() => props.onRemove(props.camera.id)}
+              onClick={tile.remove}
             >
               {t('multicam.tile.remove')}
             </button>
           </div>
         </Show>
       </div>
-      <Show when={status() === 'offline'}>
+      <Show when={tile.status() === 'offline'}>
         <div class="multicam-offline-hint">
           {t('multicam.offlineHint')}
         </div>
@@ -447,91 +214,7 @@ function CameraTile(props: {
  * capture route on every camera with its credentials.
  */
 export default function MultiCamCard() {
-  const [cameras, setCameras] = createSignal<SavedCamera[]>([])
-  const [hydrated, setHydrated] = createSignal(false)
-  const [capturing, setCapturing] = createSignal(false)
-  const [captureResults, setCaptureResults] = createSignal<Record<string, CaptureStatus>>({})
-  const [name, setName] = createSignal('')
-  const [url, setUrl] = createSignal('')
-  const [formError, setFormError] = createSignal('')
-
-  function update(patch: (current: SavedCamera[]) => SavedCamera[]) {
-    setCameras((current) => {
-      const next = patch(current)
-      persistCameras(next)
-      return next
-    })
-  }
-
-  function addCamera(e: Event) {
-    e.preventDefault()
-    const normalized = normalizeBaseUrl(url())
-    if (!normalized) {
-      setFormError(t('multicam.invalidUrl'))
-      return
-    }
-    if (cameras().some((c) => c.baseUrl === normalized)) {
-      setFormError(t('multicam.dupUrl'))
-      return
-    }
-    setFormError('')
-    update((current) => [
-      ...current,
-      { id: `cam-${newId()}`, name: name().trim() || hostLabel(normalized), baseUrl: normalized },
-    ])
-    setName('')
-    setUrl('')
-  }
-
-  // The volley's 'sending'/'sent'/'failed' badges clear themselves 4 s after
-  // the volley lands — but exactly one reset may be pending: a volley
-  // started while a previous reset is pending cancels it first, or the old
-  // timer would wipe the new volley's 'sending' badges mid-flight. Unmount
-  // cancels the timer with the rest of the card.
-  let captureResetTimer: ReturnType<typeof setTimeout> | null = null
-  onCleanup(() => { if (captureResetTimer) clearTimeout(captureResetTimer) })
-
-  /**
-   * POST /api/capture on every camera with its credentials. The
-   * readable rung (cors mode) only succeeds against servers that send CORS
-   * headers — today's builds don't, so the rejection falls back to an
-   * opaque no-cors fire (the request still reaches the camera and triggers
-   * the capture; the outcome is just unverifiable from the browser).
-   */
-  async function captureAll() {
-    if (capturing()) return
-    const targets = [...cameras()]
-    if (targets.length === 0) return
-    // A newer volley supersedes the previous one's pending reset — but a
-    // volley that never starts (guard clauses above) must leave it alone,
-    // or the previous volley's badges would never clear.
-    if (captureResetTimer) clearTimeout(captureResetTimer)
-    setCapturing(true)
-    setCaptureResults(Object.fromEntries(targets.map((c) => [c.id, 'sending' as CaptureStatus])))
-    await Promise.all(targets.map(async (cam) => {
-      const req = captureRequest(cam)
-      let outcome: CaptureStatus
-      try {
-        const res = await fetch(req.url, { method: 'POST', headers: req.headers })
-        outcome = res.ok ? 'sent' : 'failed'
-      } catch {
-        try {
-          await fetch(req.url, { method: 'POST', mode: 'no-cors' })
-          outcome = 'sent'
-        } catch {
-          outcome = 'failed'
-        }
-      }
-      setCaptureResults((current) => ({ ...current, [cam.id]: outcome }))
-    }))
-    setCapturing(false)
-    captureResetTimer = setTimeout(() => setCaptureResults({}), 4000)
-  }
-
-  onMount(() => {
-    setCameras(loadCameras())
-    setHydrated(true)
-  })
+  const deck = createMultiCamDeck()
 
   return (
     <SettingsCard
@@ -547,25 +230,25 @@ export default function MultiCamCard() {
     >
       <div class="field-group">
         <div class="field-row">
-          <span class="field-label">{tCount('multicam.count', cameras().length)}</span>
+          <span class="field-label">{tCount('multicam.count', deck.cameras().length)}</span>
           <div class="flex items-center gap-2">
             <button
               type="button"
               class="action-btn action-btn-ghost"
-              disabled={cameras().length === 0 || capturing()}
+              disabled={deck.cameras().length === 0 || deck.capturing()}
               title={t('multicam.captureAllTitle')}
-              onClick={() => void captureAll()}
+              onClick={() => void deck.captureAll()}
             >
-              <span>{capturing() ? t('multicam.capturing') : t('multicam.captureAll')}</span>
+              <span>{deck.capturing() ? t('multicam.capturing') : t('multicam.captureAll')}</span>
             </button>
             <button
               type="button"
               class="action-btn action-btn-ghost"
-              disabled={cameras().length === 0}
+              disabled={deck.cameras().length === 0}
               title={t('multicam.toggleAllTitle')}
-              onClick={() => update((current) => withMode(current, nextGlobalMode(current)))}
+              onClick={deck.toggleAll}
             >
-              <span>{nextGlobalMode(cameras()) === 'live' ? t('multicam.liveAll') : t('multicam.snapshotsAll')}</span>
+              <span>{deck.nextGlobalMode() === 'live' ? t('multicam.liveAll') : t('multicam.snapshotsAll')}</span>
             </button>
           </div>
         </div>
@@ -575,42 +258,42 @@ export default function MultiCamCard() {
         </div>
       </div>
 
-      <Show when={hydrated() && cameras().length > 0}>
+      <Show when={deck.hydrated() && deck.cameras().length > 0}>
         <div class="multicam-grid">
-          <For each={cameras()}>
+          <For each={deck.cameras()}>
             {(camera) => (
               <CameraTile
                 camera={camera}
-                captureStatus={() => captureResults()[camera.id]}
-                onRemove={(id) => update((current) => current.filter((c) => c.id !== id))}
-                onUpdate={(id, patch) => update((current) => current.map((c) => (c.id === id ? { ...c, ...patch } : c)))}
+                captureStatus={() => deck.results()[camera.id]}
+                onRemove={deck.remove}
+                onUpdate={deck.updateCamera}
               />
             )}
           </For>
         </div>
       </Show>
 
-      <form class="multicam-add-form" onSubmit={addCamera}>
+      <form class="multicam-add-form" onSubmit={(e) => deck.addCamera(e)}>
         <input
           class="field-input multicam-add-name"
           type="text"
           placeholder={t('multicam.namePlaceholder')}
-          value={name()}
-          onInput={(e) => setName(e.currentTarget.value)}
+          value={deck.name()}
+          onInput={(e) => deck.setName(e.currentTarget.value)}
         />
         <input
           class="field-input multicam-add-url"
           type="text"
           placeholder="http://192.168.1.55:8080"
-          value={url()}
-          onInput={(e) => setUrl(e.currentTarget.value)}
+          value={deck.url()}
+          onInput={(e) => deck.setUrl(e.currentTarget.value)}
         />
         <button type="submit" class="action-btn">
           <span>{t('multicam.add')}</span>
         </button>
       </form>
-      <Show when={formError()}>
-        <div class="multicam-form-error" role="alert">{formError()}</div>
+      <Show when={deck.formError()}>
+        <div class="multicam-form-error" role="alert">{deck.formError()}</div>
       </Show>
     </SettingsCard>
   )

@@ -3,8 +3,9 @@ import type { FlashMode, IntervalCaptureConfig } from '../../../../../types'
 import { pendingVerbState, type PendingAction } from '../../../../../lib/recordingSettle'
 import { FLASH_MODE_LABELS } from '../../../../../types'
 import { t } from '../../../../../lib/i18n'
-import { Panel, SliderField, FieldRow, Select, Button, Led, type SelectOption } from '../../../ui'
+import { Panel, SliderField, FieldRow, Select, Led, type SelectOption } from '../../../ui'
 import { SettingItem, useInspectorSection } from '../../../ui/SettingItem'
+import { IntervalStartStopField } from './fields'
 
 /** Wire value → i18n key for the flash options. */
 const FLASH_KEYS: Record<FlashMode, string> = {
@@ -47,7 +48,6 @@ export default function IntervalCapturePanel(props: Props) {
     },
   )
   const isPending = () => verb().isPending
-  const verbLabel = () => t(verb().labelKey)
 
   const flashOptions = (): SelectOption[] =>
     Object.keys(FLASH_MODE_LABELS).map((k) => ({ value: k, label: t(FLASH_KEYS[k as FlashMode]) }))
@@ -107,19 +107,15 @@ export default function IntervalCapturePanel(props: Props) {
       <SettingItem id="interval.start-stop">
       {/* Start/Stop — a quiet outline start: this rack pairs the verb with
           the recording panel's, and two amber primaries would shout. */}
-      <Button
-        variant={verb().isStop ? 'danger' : 'secondary'}
-        size="sm"
-        disabled={readOnly() || isPending()}
-        onClick={() => {
-          if (readOnly() || isPending()) return
-          if (props.intervalRunning()) props.handleStopIntervalCapture()
-          else props.handleStartIntervalCapture()
-        }}
-        ariaLabel={verbLabel()}
-      >
-        {verbLabel()}
-      </Button>
+      <IntervalStartStopField
+        intervalRunning={props.intervalRunning}
+        intervalCompleted={props.intervalCompleted}
+        intervalPending={props.intervalPending}
+        onStartIntervalCapture={props.handleStartIntervalCapture}
+        onStopIntervalCapture={props.handleStopIntervalCapture}
+        readOnly={readOnly}
+        variant="builtin"
+      />
       </SettingItem>
     </Panel>
   )

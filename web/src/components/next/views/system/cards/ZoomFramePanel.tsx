@@ -1,84 +1,53 @@
-import type { AllSettings, CameraSettings, OutputRotation, Resolution } from '../../../../../types'
-import { RESOLUTION_LABELS, FRAME_RATE_OPTIONS, OUTPUT_ROTATION_OPTIONS } from '../../../../../types'
-import { API_DEFAULTS } from '../../../../../api/defaults'
+import { For } from 'solid-js'
+import { Dynamic } from 'solid-js/web'
+import type { AllSettings, CameraSettings, DeviceStatus } from '../../../../../types'
 import { t } from '../../../../../lib/i18n'
-import { Panel, SliderField, FieldRow, Select, ToggleField } from '../../../ui'
+import { Panel } from '../../../ui'
 import { SettingItem, useInspectorSection } from '../../../ui/SettingItem'
+import { createDeterrence } from '../../../../../hooks/createDeterrence'
+import type { ControlFieldProps } from './fields'
+import { CONTROL_FIELDS } from '../../live/controlItemCatalog'
+import { inspectorSection } from '../../live/inspectorRegistry'
 
 interface Props {
   settings: () => AllSettings | null
+  /** Device zoom ceiling; absent on hosts that have no status to hand over. */
+  status?: () => DeviceStatus | null
   updateCamera: (patch: Partial<CameraSettings>) => void
 }
 
+/**
+ * Zoom / frame rate / resolution / rotation / orientation lock, as the
+ * shared fields in the zoom-frame section's order. The zoom ceiling is the
+ * device's published `zoomRange.max` (the old hardcoded 10 is only the
+ * pre-status fallback now).
+ */
 export default function ZoomFramePanel(props: Props) {
   const inspector = useInspectorSection()
   const readOnly = () => inspector?.readOnly() === true
   const update = (patch: Partial<CameraSettings>) => {
     if (!readOnly()) props.updateCamera(patch)
   }
-  const s = () => props.settings()
+  // One required deterrence bundle per host (registry props); this section's ids never resolve to a deterrence field.
+  const fieldProps: ControlFieldProps = {
+    settings: props.settings,
+    status: props.status ?? (() => null),
+    deterrence: createDeterrence({ status: props.status ?? (() => null), readOnly }),
+    updateCamera: update,
+    readOnly,
+    variant: 'builtin',
+  }
+  const itemIds = inspectorSection('zoom-frame')!.itemIds
 
   return (
     <Panel title={t('zoomframe.title')}>
-      {/* Zoom */}
-      <SettingItem id="zoomFrame.zoom">
-      <SliderField
-        disabled={readOnly()}
-        label={t('zoomframe.zoom')}
-        display={`${(s()?.camera?.zoomRatio ?? API_DEFAULTS.cameraZoomRatio).toFixed(1)}x`}
-        min={1}
-        max={10}
-        step={0.1}
-        value={s()?.camera?.zoomRatio ?? API_DEFAULTS.cameraZoomRatio}
-        onChange={(v) => update({ zoomRatio: v })}
-      />
-      </SettingItem>
-
-      {/* Frame Rate */}
-      <SettingItem id="zoomFrame.frameRate">
-      <FieldRow label={t('zoomframe.frameRate')}>
-        <Select
-          disabled={readOnly()}
-          value={String(s()?.camera?.frameRate ?? API_DEFAULTS.cameraFrameRate)}
-          options={FRAME_RATE_OPTIONS.map((r) => ({ value: String(r), label: `${r} fps` }))}
-          onChange={(v) => update({ frameRate: parseInt(v) })}
-          ariaLabel={t('zoomframe.frameRate')}
-        />
-      </FieldRow>
-      </SettingItem>
-
-      {/* Resolution */}
-      <SettingItem id="zoomFrame.resolution">
-      <FieldRow label={t('common.resolution')}>
-        <Select
-          disabled={readOnly()}
-          value={s()?.camera?.resolution ?? API_DEFAULTS.cameraResolution}
-          options={Object.entries(RESOLUTION_LABELS).map(([k, v]) => ({ value: k, label: v }))}
-          onChange={(v) => update({ resolution: v as Resolution })}
-          ariaLabel={t('common.resolution')}
-        />
-      </FieldRow>
-      </SettingItem>
-
-      <SettingItem id="zoomFrame.rotation">
-      <FieldRow label={t('zoomframe.rotation')}>
-        <Select
-          disabled={readOnly()}
-          value={String(s()?.camera?.outputRotation ?? API_DEFAULTS.cameraOutputRotation)}
-          options={OUTPUT_ROTATION_OPTIONS.map((r) => ({ value: String(r), label: `${r}°` }))}
-          onChange={(v) => update({ outputRotation: parseInt(v) as OutputRotation })}
-          ariaLabel={t('zoomframe.rotation')}
-        />
-      </FieldRow>
-      </SettingItem>
-      <SettingItem id="zoomFrame.orientationLocked">
-      <ToggleField
-        disabled={readOnly()}
-        label={t('zoomframe.orientationLocked')}
-        checked={s()?.camera?.orientationLocked ?? API_DEFAULTS.cameraOrientationLocked}
-        onChange={(v) => update({ orientationLocked: v })}
-      />
-      </SettingItem>
+      <For each={itemIds}>
+        {(id) => (
+          <SettingItem id={id}>
+            <Dynamic component={CONTROL_FIELDS[id]} {...fieldProps} />
+          </SettingItem>
+        )}
+      </For>
     </Panel>
   )
 }

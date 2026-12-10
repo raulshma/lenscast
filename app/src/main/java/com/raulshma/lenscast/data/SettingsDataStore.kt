@@ -1137,35 +1137,62 @@ private fun decodeCameraSettings(prefs: Preferences): CameraSettings = CameraSet
 )
 
 private fun encodeCameraSettings(prefs: MutablePreferences, settings: CameraSettings) {
+    // The save-side clamp owner (the Settings Store invariant): every
+    // bounded camera field coerces HERE, whatever the writer (in-app
+    // editor, automation merge, Web API catalog rebuild) — the bounds are
+    // the CameraSettings companion's persistence bounds, and the device's
+    // live ranges still win at apply time. One deliberate exception:
+    // exposure compensation is NOT clamped here, because the in-app
+    // quick-setting slider spans the device's live AE-compensation range
+    // verbatim (CameraService publishes it uncapped, unlike zoom's
+    // effectiveZoomRange) — a device advertising wider than the web
+    // persistence bound legitimately persists beyond it, and the plan
+    // clamps to the live range at apply. The web boundary keeps its ±12
+    // clamp in CameraFieldCatalog, byte-identical to the hand ladder this
+    // replaced. The nullable-positive rule (iso/exposureTime) also lives
+    // here: a non-positive manual value is auto, never a stored manual 0.
     prefs[Keys.EXPOSURE_COMPENSATION] = settings.exposureCompensation
-    if (settings.iso != null) {
-        prefs[Keys.ISO] = settings.iso
+    val iso = settings.iso?.takeIf { it > 0 }
+    if (iso != null) {
+        prefs[Keys.ISO] = iso
         prefs[Keys.ISO_AUTO] = "false"
     } else {
         prefs[Keys.ISO_AUTO] = "true"
     }
-    if (settings.exposureTime != null) {
-        prefs[Keys.EXPOSURE_TIME] = settings.exposureTime
+    val exposureTime = settings.exposureTime?.takeIf { it > 0 }
+    if (exposureTime != null) {
+        prefs[Keys.EXPOSURE_TIME] = exposureTime
         prefs[Keys.EXPOSURE_TIME_AUTO] = "false"
     } else {
         prefs[Keys.EXPOSURE_TIME_AUTO] = "true"
     }
     prefs[Keys.FOCUS_MODE] = settings.focusMode.name
-    if (settings.focusDistance != null) {
-        prefs[Keys.FOCUS_DISTANCE] = settings.focusDistance
+    val focusDistance = settings.focusDistance?.coerceIn(0f, CameraSettings.FOCUS_DISTANCE_MAX)
+    if (focusDistance != null) {
+        prefs[Keys.FOCUS_DISTANCE] = focusDistance
         prefs[Keys.FOCUS_DISTANCE_NULL] = "false"
     } else {
         prefs[Keys.FOCUS_DISTANCE_NULL] = "true"
     }
     prefs[Keys.WHITE_BALANCE] = settings.whiteBalance.name
-    if (settings.colorTemperature != null) {
-        prefs[Keys.COLOR_TEMPERATURE] = settings.colorTemperature
+    val colorTemperature = settings.colorTemperature?.coerceIn(
+        CameraSettings.COLOR_TEMPERATURE_MIN,
+        CameraSettings.COLOR_TEMPERATURE_MAX,
+    )
+    if (colorTemperature != null) {
+        prefs[Keys.COLOR_TEMPERATURE] = colorTemperature
         prefs[Keys.COLOR_TEMPERATURE_NULL] = "false"
     } else {
         prefs[Keys.COLOR_TEMPERATURE_NULL] = "true"
     }
-    prefs[Keys.ZOOM_RATIO] = settings.zoomRatio
-    prefs[Keys.FRAME_RATE] = settings.frameRate
+    prefs[Keys.ZOOM_RATIO] = settings.zoomRatio.coerceIn(
+        CameraSettings.ZOOM_RATIO_MIN,
+        CameraSettings.ZOOM_RATIO_MAX,
+    )
+    prefs[Keys.FRAME_RATE] = settings.frameRate.coerceIn(
+        CameraSettings.FRAME_RATE_MIN,
+        CameraSettings.FRAME_RATE_MAX,
+    )
     prefs[Keys.RESOLUTION] = settings.resolution.name
     writeBool(prefs, Keys.STABILIZATION, settings.stabilization)
     prefs[Keys.HDR_MODE] = settings.hdrMode.name
@@ -1573,7 +1600,7 @@ class SettingsDataStore(
     }
 
     // Every setting is shared exactly once, derived from its descriptor.
-    // Consumers (SettingsViewModel, Web API handlers, SettingsApplier) read
+    // Consumers (the settings screens' source, Web API handlers, SettingsApplier) read
     // these StateFlows directly instead of re-wrapping the flows with
     // hand-retyped initial values.
     private fun <T> SettingPref<T>.shared(): StateFlow<T> = context.dataStore.data.map(decode)

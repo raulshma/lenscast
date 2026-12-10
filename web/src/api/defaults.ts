@@ -159,7 +159,7 @@ export const API_DEFAULTS = {
   mlModelState: 'not_downloaded',
   mlModelProgress: -1,
   mlModelError: '',
-  /** Human-facing model size for the Detection Model row (DetectionModelStore.DISPLAY_SIZE_MB). */
+  /** Human-facing model size for the Detection Model row (DetectionModelSpec.displaySizeMb). */
   mlModelSizeLabel: '4.4 MB',
   mlMinScoreMinPercent: 10,
   mlMinScoreMaxPercent: 95,
@@ -261,7 +261,16 @@ export const API_DEFAULTS = {
   // fields (the Kotlin defaults are null), kept here so they live in one place.
   cameraExposureCompensation: 0,
   cameraIso: 800,
+  // ISO bounds before the device publishes its range on /api/status, and
+  // the exposure-time bounds (ms) both panels always declared — the single
+  // home for the camera field bounds `fields.tsx` used to re-type (its
+  // `ISO_FALLBACK_RANGE` / `EXPOSURE_TIME_MIN_MS` / `_MAX_MS` re-exports
+  // read from here).
+  cameraIsoMin: 100,
+  cameraIsoMax: 32_000,
   cameraExposureTime: 10_000_000,
+  cameraExposureTimeMinMs: 0.1,
+  cameraExposureTimeMaxMs: 500,
   cameraFocusMode: 'AUTO',
   cameraFocusDistance: 0,
   cameraWhiteBalance: 'AUTO',

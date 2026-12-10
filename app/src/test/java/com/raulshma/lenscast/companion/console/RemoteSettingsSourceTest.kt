@@ -661,9 +661,9 @@ class RemoteSettingsSourceTest {
                 ),
             )
             assertEquals(
-                com.raulshma.lenscast.capture.ml.DetectionModelStore.State.Ready::class,
+                com.raulshma.lenscast.capture.ml.DownloadedModelStore.State.Ready::class,
                 withTimeout(5_000) {
-                    src.detectionModelState.first { it is com.raulshma.lenscast.capture.ml.DetectionModelStore.State.Ready }
+                    src.detectionModelState.first { it is com.raulshma.lenscast.capture.ml.DownloadedModelStore.State.Ready }
                 }::class,
             )
             Unit

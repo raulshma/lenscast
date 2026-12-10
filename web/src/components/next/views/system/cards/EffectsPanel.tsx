@@ -1,9 +1,10 @@
-import type { AllSettings, CameraSettings, HdrMode } from '../../../../../types'
-import { SCENE_MODE_OPTIONS, HDR_LABELS } from '../../../../../types'
+import type { AllSettings, CameraSettings } from '../../../../../types'
+import { SCENE_MODE_OPTIONS } from '../../../../../types'
 import { API_DEFAULTS } from '../../../../../api/defaults'
 import { t } from '../../../../../lib/i18n'
-import { Panel, FieldRow, Select, ToggleField } from '../../../ui'
+import { Panel, FieldRow, Select } from '../../../ui'
 import { SettingItem, useInspectorSection } from '../../../ui/SettingItem'
+import { HdrField, StabilizationField } from './fields'
 
 /** Wire value → i18n key for the scene-mode options ('' = Auto). */
 const SCENE_KEYS: Record<string, string> = {
@@ -28,18 +29,16 @@ const SCENE_KEYS: Record<string, string> = {
   THEATRE: 'option.scene.theatre',
 }
 
-/** Wire value → i18n key for the HDR options. */
-const HDR_KEYS: Record<HdrMode, string> = {
-  OFF: 'common.off',
-  ON: 'common.on',
-  AUTO: 'common.auto',
-}
-
 interface Props {
   settings: () => AllSettings | null
   updateCamera: (patch: Partial<CameraSettings>) => void
 }
 
+/**
+ * Scene mode (panel-only, not custom-pinnable — see FIELD_EXCLUSIONS),
+ * stabilization and HDR as the shared fields. Explicit composition, not the
+ * registry order: this panel's scene-first order is its own.
+ */
 export default function EffectsPanel(props: Props) {
   const inspector = useInspectorSection()
   const readOnly = () => inspector?.readOnly() === true
@@ -47,6 +46,12 @@ export default function EffectsPanel(props: Props) {
     if (!readOnly()) props.updateCamera(patch)
   }
   const s = () => props.settings()
+  const fieldProps = {
+    settings: props.settings,
+    updateCamera: update,
+    readOnly,
+    variant: 'builtin' as const,
+  }
 
   return (
     <Panel title={t('effects.title')}>
@@ -63,27 +68,12 @@ export default function EffectsPanel(props: Props) {
       </FieldRow>
       </SettingItem>
 
-      {/* Stabilization */}
       <SettingItem id="effects.stabilization">
-      <ToggleField
-        disabled={readOnly()}
-        label={t('effects.stabilization')}
-        checked={s()?.camera?.stabilization ?? API_DEFAULTS.cameraStabilization}
-        onChange={() => update({ stabilization: !(s()?.camera?.stabilization ?? API_DEFAULTS.cameraStabilization) })}
-      />
+        <StabilizationField {...fieldProps} />
       </SettingItem>
 
-      {/* HDR */}
       <SettingItem id="effects.hdr">
-      <FieldRow label={t('effects.hdr')}>
-        <Select
-          disabled={readOnly()}
-          value={s()?.camera?.hdrMode ?? API_DEFAULTS.cameraHdrMode}
-          options={Object.keys(HDR_LABELS).map((k) => ({ value: k, label: t(HDR_KEYS[k as HdrMode]) }))}
-          onChange={(v) => update({ hdrMode: v as HdrMode })}
-          ariaLabel={t('effects.hdr')}
-        />
-      </FieldRow>
+        <HdrField {...fieldProps} />
       </SettingItem>
     </Panel>
   )

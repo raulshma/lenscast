@@ -26,8 +26,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardActions
 import com.raulshma.lenscast.R
 import com.raulshma.lenscast.capture.MotionArmingPolicy
-import com.raulshma.lenscast.capture.ml.AudioModelStore
-import com.raulshma.lenscast.capture.ml.DetectionModelStore
+import com.raulshma.lenscast.capture.ml.AudioModelSpec
+import com.raulshma.lenscast.capture.ml.DetectionModelSpec
+import com.raulshma.lenscast.capture.ml.DownloadedModelStore
 import com.raulshma.lenscast.capture.motion.MotionCounters
 import com.raulshma.lenscast.capture.motion.MotionSuggestion
 import com.raulshma.lenscast.capture.motion.MotionSuggestionPolicy
@@ -42,44 +43,44 @@ import com.raulshma.lenscast.ui.components.DayMaskChips
  * Settings Applier applies values to the runtime detectors.
  */
 @Composable
-fun DetectionSettingsSection(viewModel: SettingsViewModel, onOpenEventLog: (() -> Unit)? = null) {
-    val capabilities by viewModel.capabilities.collectAsState()
-    val motionDetectionEnabled by viewModel.motionDetectionEnabled.collectAsState()
-    val motionSensitivity by viewModel.motionSensitivityPercent.collectAsState()
-    val motionRecordingEnabled by viewModel.motionRecordingEnabled.collectAsState()
-    val motionPreRoll by viewModel.motionPreRollSeconds.collectAsState()
-    val motionPostRoll by viewModel.motionPostRollSeconds.collectAsState()
-    val armScheduleEnabled by viewModel.motionArmScheduleEnabled.collectAsState()
-    val armStartMinute by viewModel.motionArmStartMinute.collectAsState()
-    val armEndMinute by viewModel.motionArmEndMinute.collectAsState()
-    val armDaysMask by viewModel.motionArmDaysMask.collectAsState()
-    val soundEnabled by viewModel.soundDetectionEnabled.collectAsState()
-    val soundThreshold by viewModel.soundThresholdPercent.collectAsState()
-    val soundAdaptiveFloor by viewModel.soundAdaptiveNoiseFloor.collectAsState()
-    val soundRecordingEnabled by viewModel.soundRecordingEnabled.collectAsState()
-    val soundClassificationEnabled by viewModel.soundClassificationEnabled.collectAsState()
-    val soundClassificationConfidence by viewModel.soundClassificationConfidencePercent.collectAsState()
-    val soundClassificationAllowed by viewModel.soundClassificationAllowedClasses.collectAsState()
-    val soundTriggerEnabled by viewModel.soundTriggerEnabled.collectAsState()
-    val soundTriggerClasses by viewModel.soundTriggerClasses.collectAsState()
-    val audioModelState by viewModel.audioModelState.collectAsState()
-    val motionCooldown by viewModel.motionCooldownSeconds.collectAsState()
-    val soundCooldown by viewModel.soundCooldownSeconds.collectAsState()
-    val mlEnabled by viewModel.mlDetectionEnabled.collectAsState()
-    val mlMinScore by viewModel.mlMinScorePercent.collectAsState()
-    val mlPerson by viewModel.mlIncludePerson.collectAsState()
-    val mlPets by viewModel.mlIncludePets.collectAsState()
-    val mlVehicles by viewModel.mlIncludeVehicles.collectAsState()
-    val modelState by viewModel.detectionModelState.collectAsState()
-    val motionCounters by viewModel.motionCounters.collectAsState()
-    val notificationEnabled by viewModel.detectionNotificationsEnabled.collectAsState()
-    val quietHoursEnabled by viewModel.alertQuietHoursEnabled.collectAsState()
-    val quietHoursStart by viewModel.alertQuietHoursStartMinute.collectAsState()
-    val quietHoursEnd by viewModel.alertQuietHoursEndMinute.collectAsState()
-    val tamperEnabled by viewModel.tamperDetectionEnabled.collectAsState()
-    val pushEnabled by viewModel.pushEnabled.collectAsState()
-    val unifiedPushEnabled by viewModel.unifiedPushEnabled.collectAsState()
-    val pushVapidSubject by viewModel.pushVapidSubject.collectAsState()
+fun DetectionSettingsSection(source: SettingsSource, onOpenEventLog: (() -> Unit)? = null) {
+    val capabilities by source.capabilities.collectAsState()
+    val motionDetectionEnabled by source.motionDetectionEnabled.collectAsState()
+    val motionSensitivity by source.motionSensitivityPercent.collectAsState()
+    val motionRecordingEnabled by source.motionRecordingEnabled.collectAsState()
+    val motionPreRoll by source.motionPreRollSeconds.collectAsState()
+    val motionPostRoll by source.motionPostRollSeconds.collectAsState()
+    val armScheduleEnabled by source.motionArmScheduleEnabled.collectAsState()
+    val armStartMinute by source.motionArmStartMinute.collectAsState()
+    val armEndMinute by source.motionArmEndMinute.collectAsState()
+    val armDaysMask by source.motionArmDaysMask.collectAsState()
+    val soundEnabled by source.soundDetectionEnabled.collectAsState()
+    val soundThreshold by source.soundThresholdPercent.collectAsState()
+    val soundAdaptiveFloor by source.soundAdaptiveNoiseFloor.collectAsState()
+    val soundRecordingEnabled by source.soundRecordingEnabled.collectAsState()
+    val soundClassificationEnabled by source.soundClassificationEnabled.collectAsState()
+    val soundClassificationConfidence by source.soundClassificationConfidencePercent.collectAsState()
+    val soundClassificationAllowed by source.soundClassificationAllowedClasses.collectAsState()
+    val soundTriggerEnabled by source.soundTriggerEnabled.collectAsState()
+    val soundTriggerClasses by source.soundTriggerClasses.collectAsState()
+    val audioModelState by source.audioModelState.collectAsState()
+    val motionCooldown by source.motionCooldownSeconds.collectAsState()
+    val soundCooldown by source.soundCooldownSeconds.collectAsState()
+    val mlEnabled by source.mlDetectionEnabled.collectAsState()
+    val mlMinScore by source.mlMinScorePercent.collectAsState()
+    val mlPerson by source.mlIncludePerson.collectAsState()
+    val mlPets by source.mlIncludePets.collectAsState()
+    val mlVehicles by source.mlIncludeVehicles.collectAsState()
+    val modelState by source.detectionModelState.collectAsState()
+    val motionCounters by source.motionCounters.collectAsState()
+    val notificationEnabled by source.detectionNotificationsEnabled.collectAsState()
+    val quietHoursEnabled by source.alertQuietHoursEnabled.collectAsState()
+    val quietHoursStart by source.alertQuietHoursStartMinute.collectAsState()
+    val quietHoursEnd by source.alertQuietHoursEndMinute.collectAsState()
+    val tamperEnabled by source.tamperDetectionEnabled.collectAsState()
+    val pushEnabled by source.pushEnabled.collectAsState()
+    val unifiedPushEnabled by source.unifiedPushEnabled.collectAsState()
+    val pushVapidSubject by source.pushVapidSubject.collectAsState()
 
     SettingsSection(title = stringResource(R.string.detection_section_title)) {
         // Persisted toggles: the screen writes the store, the Settings
@@ -87,7 +88,7 @@ fun DetectionSettingsSection(viewModel: SettingsViewModel, onOpenEventLog: (() -
         SwitchSetting(
             title = stringResource(R.string.detection_motion),
             checked = motionDetectionEnabled,
-            onCheckedChange = { viewModel.updateMotionDetectionEnabled(it) }
+            onCheckedChange = { source.updateMotionDetectionEnabled(it) }
         )
         if (onOpenEventLog != null) {
             TextButton(onClick = onOpenEventLog) {
@@ -99,13 +100,13 @@ fun DetectionSettingsSection(viewModel: SettingsViewModel, onOpenEventLog: (() -
                 title = stringResource(R.string.detection_motion_sensitivity),
                 value = motionSensitivity.toFloat(),
                 range = StreamDefaultsRange.MOTION_SENSITIVITY,
-                onValueChange = { viewModel.updateMotionSensitivity(it.toInt()) }
+                onValueChange = { source.updateMotionSensitivity(it.toInt()) }
             )
             SliderSetting(
                 title = stringResource(R.string.detection_event_cooldown),
                 value = motionCooldown.toFloat(),
                 range = StreamDefaultsRange.MOTION_COOLDOWN,
-                onValueChange = { viewModel.updateMotionCooldownSeconds(it.toInt()) }
+                onValueChange = { source.updateMotionCooldownSeconds(it.toInt()) }
             )
             // The cooldown is the quiet time that ends a motion session: the
             // motion inside it is the same event.
@@ -117,7 +118,7 @@ fun DetectionSettingsSection(viewModel: SettingsViewModel, onOpenEventLog: (() -
             SwitchSetting(
                 title = stringResource(R.string.detection_record_on_motion),
                 checked = motionRecordingEnabled,
-                onCheckedChange = { viewModel.updateMotionRecordingEnabled(it) }
+                onCheckedChange = { source.updateMotionRecordingEnabled(it) }
             )
             if (motionRecordingEnabled) {
                 SliderSetting(
@@ -125,7 +126,7 @@ fun DetectionSettingsSection(viewModel: SettingsViewModel, onOpenEventLog: (() -
                     value = motionPreRoll.toFloat(),
                     range = StreamDefaultsRange.MOTION_PRE_ROLL,
                     steps = StreamDefaultsRange.MOTION_PRE_ROLL_STEPS,
-                    onValueChange = { viewModel.updateMotionPreRollSeconds(it.toInt()) }
+                    onValueChange = { source.updateMotionPreRollSeconds(it.toInt()) }
                 )
                 Text(
                     text = stringResource(R.string.detection_pre_roll_description),
@@ -136,7 +137,7 @@ fun DetectionSettingsSection(viewModel: SettingsViewModel, onOpenEventLog: (() -
                     title = stringResource(R.string.detection_post_roll),
                     value = motionPostRoll.toFloat(),
                     range = StreamDefaultsRange.MOTION_POST_ROLL,
-                    onValueChange = { viewModel.updateMotionPostRollSeconds(it.toInt()) }
+                    onValueChange = { source.updateMotionPostRollSeconds(it.toInt()) }
                 )
                 Text(
                     text = stringResource(R.string.detection_post_roll_description),
@@ -147,7 +148,7 @@ fun DetectionSettingsSection(viewModel: SettingsViewModel, onOpenEventLog: (() -
             SwitchSetting(
                 title = stringResource(R.string.detection_arm_on_schedule),
                 checked = armScheduleEnabled,
-                onCheckedChange = { viewModel.updateMotionArmScheduleEnabled(it) }
+                onCheckedChange = { source.updateMotionArmScheduleEnabled(it) }
             )
             if (armScheduleEnabled) {
                 SliderSetting(
@@ -155,19 +156,19 @@ fun DetectionSettingsSection(viewModel: SettingsViewModel, onOpenEventLog: (() -
                     value = armStartMinute.toFloat(),
                     range = StreamDefaultsRange.MINUTE_OF_DAY,
                     steps = 95,
-                    onValueChange = { viewModel.updateMotionArmStartMinute(it.toInt()) }
+                    onValueChange = { source.updateMotionArmStartMinute(it.toInt()) }
                 )
                 SliderSetting(
                     title = stringResource(R.string.detection_arm_until),
                     value = armEndMinute.toFloat(),
                     range = StreamDefaultsRange.MINUTE_OF_DAY,
                     steps = 95,
-                    onValueChange = { viewModel.updateMotionArmEndMinute(it.toInt()) }
+                    onValueChange = { source.updateMotionArmEndMinute(it.toInt()) }
                 )
                 DayMaskChips(
                     daysMask = armDaysMask,
                     onToggleDay = { isoDay ->
-                        viewModel.updateMotionArmDaysMask(
+                        source.updateMotionArmDaysMask(
                             MotionArmingPolicy.toggleDay(armDaysMask, isoDay),
                         )
                     },
@@ -178,19 +179,19 @@ fun DetectionSettingsSection(viewModel: SettingsViewModel, onOpenEventLog: (() -
         SwitchSetting(
             title = stringResource(R.string.detection_sound),
             checked = soundEnabled,
-            onCheckedChange = { viewModel.updateSoundDetectionEnabled(it) }
+            onCheckedChange = { source.updateSoundDetectionEnabled(it) }
         )
         if (soundEnabled) {
             SliderSetting(
                 title = stringResource(R.string.detection_sound_threshold),
                 value = soundThreshold.toFloat(),
                 range = StreamDefaultsRange.SOUND_THRESHOLD,
-                onValueChange = { viewModel.updateSoundThresholdPercent(it.toInt()) }
+                onValueChange = { source.updateSoundThresholdPercent(it.toInt()) }
             )
             SwitchSetting(
                 title = stringResource(R.string.detection_adaptive_noise_floor),
                 checked = soundAdaptiveFloor,
-                onCheckedChange = { viewModel.updateSoundAdaptiveNoiseFloor(it) }
+                onCheckedChange = { source.updateSoundAdaptiveNoiseFloor(it) }
             )
             if (soundAdaptiveFloor) {
                 Text(
@@ -203,12 +204,12 @@ fun DetectionSettingsSection(viewModel: SettingsViewModel, onOpenEventLog: (() -
                 title = stringResource(R.string.detection_event_cooldown),
                 value = soundCooldown.toFloat(),
                 range = StreamDefaultsRange.SOUND_COOLDOWN,
-                onValueChange = { viewModel.updateSoundCooldownSeconds(it.toInt()) }
+                onValueChange = { source.updateSoundCooldownSeconds(it.toInt()) }
             )
             SwitchSetting(
                 title = stringResource(R.string.detection_record_on_sound),
                 checked = soundRecordingEnabled,
-                onCheckedChange = { viewModel.updateSoundRecordingEnabled(it) }
+                onCheckedChange = { source.updateSoundRecordingEnabled(it) }
             )
             if (soundRecordingEnabled) {
                 Text(
@@ -220,7 +221,7 @@ fun DetectionSettingsSection(viewModel: SettingsViewModel, onOpenEventLog: (() -
             SwitchSetting(
                 title = stringResource(R.string.detection_sound_classification),
                 checked = soundClassificationEnabled,
-                onCheckedChange = { viewModel.updateSoundClassificationEnabled(it) }
+                onCheckedChange = { source.updateSoundClassificationEnabled(it) }
             )
             if (soundClassificationEnabled) {
                 // Annotate-only: the RMS event always fires; classification
@@ -235,7 +236,7 @@ fun DetectionSettingsSection(viewModel: SettingsViewModel, onOpenEventLog: (() -
                     value = soundClassificationConfidence.toFloat(),
                     range = StreamDefaultsRange.SOUND_CLASSIFICATION,
                     steps = StreamDefaultsRange.SOUND_CLASSIFICATION_STEPS,
-                    onValueChange = { viewModel.updateSoundClassificationConfidencePercent(it.toInt()) }
+                    onValueChange = { source.updateSoundClassificationConfidencePercent(it.toInt()) }
                 )
                 SoundClassChips(
                     allowed = soundClassificationAllowed,
@@ -247,7 +248,7 @@ fun DetectionSettingsSection(viewModel: SettingsViewModel, onOpenEventLog: (() -
                         }
                         // The store's descriptor folds an all-off save back to
                         // the curated default, like the arm-schedule's day mask.
-                        viewModel.updateSoundClassificationAllowedClasses(next)
+                        source.updateSoundClassificationAllowedClasses(next)
                     }
                 )
                 // The second decision path: opt-in class triggers. A chosen
@@ -257,7 +258,7 @@ fun DetectionSettingsSection(viewModel: SettingsViewModel, onOpenEventLog: (() -
                 SwitchSetting(
                     title = stringResource(R.string.detection_sound_trigger),
                     checked = soundTriggerEnabled,
-                    onCheckedChange = { viewModel.updateSoundTriggerEnabled(it) }
+                    onCheckedChange = { source.updateSoundTriggerEnabled(it) }
                 )
                 if (soundTriggerEnabled) {
                     Text(
@@ -275,7 +276,7 @@ fun DetectionSettingsSection(viewModel: SettingsViewModel, onOpenEventLog: (() -
                             }
                             // Same narrowing convention as the allow-list: an
                             // all-off save folds back to the curated default.
-                            viewModel.updateSoundTriggerClasses(next)
+                            source.updateSoundTriggerClasses(next)
                         }
                     )
                 }
@@ -287,7 +288,7 @@ fun DetectionSettingsSection(viewModel: SettingsViewModel, onOpenEventLog: (() -
                 audioModelState?.let { state ->
                     AudioModelRow(
                         state = state,
-                        onDownload = { viewModel.downloadAudioModel() },
+                        onDownload = { source.downloadAudioModel() },
                     )
                 }
             }
@@ -295,13 +296,13 @@ fun DetectionSettingsSection(viewModel: SettingsViewModel, onOpenEventLog: (() -
         SwitchSetting(
             title = stringResource(R.string.detection_local_alerts),
             checked = notificationEnabled,
-            onCheckedChange = { viewModel.updateDetectionNotificationsEnabled(it) }
+            onCheckedChange = { source.updateDetectionNotificationsEnabled(it) }
         )
         if (notificationEnabled) {
             SwitchSetting(
                 title = stringResource(R.string.detection_quiet_hours),
                 checked = quietHoursEnabled,
-                onCheckedChange = { viewModel.updateAlertQuietHoursEnabled(it) }
+                onCheckedChange = { source.updateAlertQuietHoursEnabled(it) }
             )
             if (quietHoursEnabled) {
                 Text(
@@ -314,26 +315,26 @@ fun DetectionSettingsSection(viewModel: SettingsViewModel, onOpenEventLog: (() -
                     value = quietHoursStart.toFloat(),
                     range = StreamDefaultsRange.MINUTE_OF_DAY,
                     steps = 95,
-                    onValueChange = { viewModel.updateAlertQuietHoursStartMinute(it.toInt()) }
+                    onValueChange = { source.updateAlertQuietHoursStartMinute(it.toInt()) }
                 )
                 SliderSetting(
                     title = stringResource(R.string.detection_quiet_until),
                     value = quietHoursEnd.toFloat(),
                     range = StreamDefaultsRange.MINUTE_OF_DAY,
                     steps = 95,
-                    onValueChange = { viewModel.updateAlertQuietHoursEndMinute(it.toInt()) }
+                    onValueChange = { source.updateAlertQuietHoursEndMinute(it.toInt()) }
                 )
             }
         }
         SwitchSetting(
             title = stringResource(R.string.detection_tamper),
             checked = tamperEnabled,
-            onCheckedChange = { viewModel.updateTamperDetectionEnabled(it) }
+            onCheckedChange = { source.updateTamperDetectionEnabled(it) }
         )
         SwitchSetting(
             title = stringResource(R.string.detection_push),
             checked = pushEnabled,
-            onCheckedChange = { viewModel.updatePushEnabled(it) }
+            onCheckedChange = { source.updatePushEnabled(it) }
         )
         if (pushEnabled) {
             // Web Push pushes to dashboards subscribed through the web UI's
@@ -352,7 +353,7 @@ fun DetectionSettingsSection(viewModel: SettingsViewModel, onOpenEventLog: (() -
         SwitchSetting(
             title = stringResource(R.string.detection_unifiedpush),
             checked = unifiedPushEnabled,
-            onCheckedChange = { viewModel.updateUnifiedPushEnabled(it) }
+            onCheckedChange = { source.updateUnifiedPushEnabled(it) }
         )
         if (unifiedPushEnabled) {
             // UnifiedPush targets are receiver endpoints registered through
@@ -375,7 +376,7 @@ fun DetectionSettingsSection(viewModel: SettingsViewModel, onOpenEventLog: (() -
             val vapidSubjectUsable = VapidSubjectPolicy.isUsable(pushVapidSubject)
             OutlinedTextField(
                 value = pushVapidSubject,
-                onValueChange = { viewModel.updatePushVapidSubject(it) },
+                onValueChange = { source.updatePushVapidSubject(it) },
                 label = { Text(stringResource(R.string.detection_push_vapid_subject)) },
                 isError = !vapidSubjectUsable,
                 supportingText = if (!vapidSubjectUsable) {
@@ -390,7 +391,7 @@ fun DetectionSettingsSection(viewModel: SettingsViewModel, onOpenEventLog: (() -
         SwitchSetting(
             title = stringResource(R.string.detection_ml),
             checked = mlEnabled,
-            onCheckedChange = { viewModel.updateMlDetectionEnabled(it) }
+            onCheckedChange = { source.updateMlDetectionEnabled(it) }
         )
         if (mlEnabled) {
             // Applies on top of motion detection: motion still arms the event;
@@ -405,29 +406,29 @@ fun DetectionSettingsSection(viewModel: SettingsViewModel, onOpenEventLog: (() -
                 value = mlMinScore.toFloat(),
                 range = StreamDefaultsRange.ML_SCORE_PERCENT,
                 steps = StreamDefaultsRange.ML_SCORE_STEPS,
-                onValueChange = { viewModel.updateMlMinScorePercent(it.toInt()) }
+                onValueChange = { source.updateMlMinScorePercent(it.toInt()) }
             )
             SwitchSetting(
                 title = stringResource(R.string.detection_alert_people),
                 checked = mlPerson,
-                onCheckedChange = { viewModel.updateMlIncludePerson(it) }
+                onCheckedChange = { source.updateMlIncludePerson(it) }
             )
             SwitchSetting(
                 title = stringResource(R.string.detection_alert_animals),
                 checked = mlPets,
-                onCheckedChange = { viewModel.updateMlIncludePets(it) }
+                onCheckedChange = { source.updateMlIncludePets(it) }
             )
             SwitchSetting(
                 title = stringResource(R.string.detection_alert_vehicles),
                 checked = mlVehicles,
-                onCheckedChange = { viewModel.updateMlIncludeVehicles(it) }
+                onCheckedChange = { source.updateMlIncludeVehicles(it) }
             )
             // The model ships outside the APK — this row is its only
             // user-facing fetch control (the detection gate also auto-requests
             // the download on the first gated motion event).
             DetectionModelRow(
                 state = modelState,
-                onDownload = { viewModel.downloadDetectionModel() },
+                onDownload = { source.downloadDetectionModel() },
             )
             // What the gate has done with the motion it saw, for the settings
             // that decide it — the same read the web dashboard gives.
@@ -581,15 +582,15 @@ private fun SoundTriggerClassChips(selected: Set<String>, onToggle: (label: Stri
 /**
  * The on-demand YAMNet model's status row — the audio twin of
  * [DetectionModelRow]: download when missing, progress while fetching, the
- * reason + retry after a failure. Pure echo of [AudioModelStore.State].
+ * reason + retry after a failure. Pure echo of [DownloadedModelStore.State].
  */
 @Composable
-private fun AudioModelRow(state: AudioModelStore.State, onDownload: () -> Unit) {
+private fun AudioModelRow(state: DownloadedModelStore.State, onDownload: () -> Unit) {
     Spacer(modifier = Modifier.height(4.dp))
     when (state) {
-        is AudioModelStore.State.NotDownloaded -> {
+        is DownloadedModelStore.State.NotDownloaded -> {
             Text(
-                text = stringResource(R.string.detection_audio_model_not_downloaded, AudioModelStore.DISPLAY_SIZE_MB),
+                text = stringResource(R.string.detection_audio_model_not_downloaded, AudioModelSpec.displaySizeMb),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -597,7 +598,7 @@ private fun AudioModelRow(state: AudioModelStore.State, onDownload: () -> Unit) 
                 Text(stringResource(R.string.detection_model_download))
             }
         }
-        is AudioModelStore.State.Downloading -> {
+        is DownloadedModelStore.State.Downloading -> {
             Text(
                 text = stringResource(R.string.detection_audio_model_downloading),
                 style = MaterialTheme.typography.bodySmall,
@@ -609,12 +610,12 @@ private fun AudioModelRow(state: AudioModelStore.State, onDownload: () -> Unit) 
                 LinearProgressIndicator()
             }
         }
-        is AudioModelStore.State.Ready -> Text(
-            text = stringResource(R.string.detection_audio_model_ready, AudioModelStore.DISPLAY_SIZE_MB),
+        is DownloadedModelStore.State.Ready -> Text(
+            text = stringResource(R.string.detection_audio_model_ready, AudioModelSpec.displaySizeMb),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        is AudioModelStore.State.Failed -> {
+        is DownloadedModelStore.State.Failed -> {
             Text(
                 text = stringResource(R.string.detection_audio_model_failed, state.reason),
                 style = MaterialTheme.typography.bodySmall,
@@ -631,15 +632,15 @@ private fun AudioModelRow(state: AudioModelStore.State, onDownload: () -> Unit) 
 /**
  * The on-demand detection model's status row: download when missing, progress
  * while fetching, the reason + retry after a failure. Pure echo of
- * [DetectionModelStore.State] — the store stays the single owner of the file.
+ * [DownloadedModelStore.State] — the store stays the single owner of the file.
  */
 @Composable
-private fun DetectionModelRow(state: DetectionModelStore.State, onDownload: () -> Unit) {
+private fun DetectionModelRow(state: DownloadedModelStore.State, onDownload: () -> Unit) {
     Spacer(modifier = Modifier.height(4.dp))
     when (state) {
-        is DetectionModelStore.State.NotDownloaded -> {
+        is DownloadedModelStore.State.NotDownloaded -> {
             Text(
-                text = stringResource(R.string.detection_ml_model_not_downloaded, DetectionModelStore.DISPLAY_SIZE_MB),
+                text = stringResource(R.string.detection_ml_model_not_downloaded, DetectionModelSpec.displaySizeMb),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -647,7 +648,7 @@ private fun DetectionModelRow(state: DetectionModelStore.State, onDownload: () -
                 Text(stringResource(R.string.detection_model_download))
             }
         }
-        is DetectionModelStore.State.Downloading -> {
+        is DownloadedModelStore.State.Downloading -> {
             Text(
                 text = stringResource(R.string.detection_ml_model_downloading),
                 style = MaterialTheme.typography.bodySmall,
@@ -659,12 +660,12 @@ private fun DetectionModelRow(state: DetectionModelStore.State, onDownload: () -
                 LinearProgressIndicator()
             }
         }
-        is DetectionModelStore.State.Ready -> Text(
-            text = stringResource(R.string.detection_ml_model_ready, DetectionModelStore.DISPLAY_SIZE_MB),
+        is DownloadedModelStore.State.Ready -> Text(
+            text = stringResource(R.string.detection_ml_model_ready, DetectionModelSpec.displaySizeMb),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        is DetectionModelStore.State.Failed -> {
+        is DownloadedModelStore.State.Failed -> {
             Text(
                 text = stringResource(R.string.detection_ml_model_failed, state.reason),
                 style = MaterialTheme.typography.bodySmall,
@@ -679,59 +680,59 @@ private fun DetectionModelRow(state: DetectionModelStore.State, onDownload: () -
 }
 
 @Composable
-fun WatchdogSettingsSection(viewModel: SettingsViewModel) {
-    val watchdogEnabled by viewModel.watchdogEnabled.collectAsState()
-    val mjpegStaleReapEnabled by viewModel.mjpegStaleReapEnabled.collectAsState()
-    val maxRetries by viewModel.watchdogMaxRetries.collectAsState()
-    val checkInterval by viewModel.watchdogCheckIntervalSeconds.collectAsState()
+fun WatchdogSettingsSection(source: SettingsSource) {
+    val watchdogEnabled by source.watchdogEnabled.collectAsState()
+    val mjpegStaleReapEnabled by source.mjpegStaleReapEnabled.collectAsState()
+    val maxRetries by source.watchdogMaxRetries.collectAsState()
+    val checkInterval by source.watchdogCheckIntervalSeconds.collectAsState()
 
     SettingsSection(title = stringResource(R.string.settings_section_watchdog)) {
         SwitchSetting(
             title = stringResource(R.string.settings_watchdog_enable),
             checked = watchdogEnabled,
-            onCheckedChange = { viewModel.updateWatchdogEnabled(it) }
+            onCheckedChange = { source.updateWatchdogEnabled(it) }
         )
         SwitchSetting(
             title = stringResource(R.string.settings_mjpeg_reap_enable),
             checked = mjpegStaleReapEnabled,
-            onCheckedChange = { viewModel.updateMjpegStaleReapEnabled(it) }
+            onCheckedChange = { source.updateMjpegStaleReapEnabled(it) }
         )
         if (watchdogEnabled) {
             SliderSetting(
                 title = stringResource(R.string.settings_watchdog_max_retries),
                 value = maxRetries.toFloat(),
                 range = StreamDefaultsRange.WATCHDOG_RETRIES,
-                onValueChange = { viewModel.updateWatchdogMaxRetries(it.toInt()) }
+                onValueChange = { source.updateWatchdogMaxRetries(it.toInt()) }
             )
             SliderSetting(
                 title = stringResource(R.string.settings_watchdog_interval),
                 value = checkInterval.toFloat(),
                 range = StreamDefaultsRange.WATCHDOG_INTERVAL,
-                onValueChange = { viewModel.updateWatchdogCheckIntervalSeconds(it.toInt()) }
+                onValueChange = { source.updateWatchdogCheckIntervalSeconds(it.toInt()) }
             )
         }
     }
 }
 
 @Composable
-fun BackupSettingsSection(viewModel: SettingsViewModel) {
-    val backupEnabled by viewModel.backupEnabled.collectAsState()
-    val wifiOnly by viewModel.backupWifiOnly.collectAsState()
-    val url by viewModel.backupWebdavUrl.collectAsState()
-    val username by viewModel.backupWebdavUsername.collectAsState()
+fun BackupSettingsSection(source: SettingsSource) {
+    val backupEnabled by source.backupEnabled.collectAsState()
+    val wifiOnly by source.backupWifiOnly.collectAsState()
+    val url by source.backupWebdavUrl.collectAsState()
+    val username by source.backupWebdavUsername.collectAsState()
 
     SettingsSection(title = stringResource(R.string.settings_section_backup)) {
         SwitchSetting(
             title = stringResource(R.string.settings_backup_auto_upload),
             checked = backupEnabled,
-            onCheckedChange = { viewModel.updateBackupEnabled(it) }
+            onCheckedChange = { source.updateBackupEnabled(it) }
         )
         if (backupEnabled) {
             // Committed-on-done text fields, mirroring the Security section's
             // password pattern; the password stays write-only.
             OutlinedTextField(
                 value = url,
-                onValueChange = { viewModel.updateBackupWebdavUrl(it) },
+                onValueChange = { source.updateBackupWebdavUrl(it) },
                 label = { Text(stringResource(R.string.settings_backup_url)) },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
@@ -739,7 +740,7 @@ fun BackupSettingsSection(viewModel: SettingsViewModel) {
             Spacer(modifier = Modifier.height(4.dp))
             OutlinedTextField(
                 value = username,
-                onValueChange = { viewModel.updateBackupWebdavUsername(it) },
+                onValueChange = { source.updateBackupWebdavUsername(it) },
                 label = { Text(stringResource(R.string.settings_username)) },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
@@ -756,7 +757,7 @@ fun BackupSettingsSection(viewModel: SettingsViewModel) {
                 keyboardActions = KeyboardActions(
                     onDone = {
                         if (passwordText.isNotEmpty()) {
-                            viewModel.updateBackupWebdavPassword(passwordText)
+                            source.updateBackupWebdavPassword(passwordText)
                             passwordText = ""
                         }
                     }
@@ -765,7 +766,7 @@ fun BackupSettingsSection(viewModel: SettingsViewModel) {
             SwitchSetting(
                 title = stringResource(R.string.settings_backup_wifi_only),
                 checked = wifiOnly,
-                onCheckedChange = { viewModel.updateBackupWifiOnly(it) }
+                onCheckedChange = { source.updateBackupWifiOnly(it) }
             )
         }
         Spacer(modifier = Modifier.height(4.dp))

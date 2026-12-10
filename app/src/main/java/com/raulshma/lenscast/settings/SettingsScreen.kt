@@ -49,7 +49,6 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.raulshma.lenscast.R
 import com.raulshma.lenscast.camera.model.CameraDashboardPolicy
 import com.raulshma.lenscast.camera.model.CameraSettings
@@ -92,47 +91,43 @@ fun CameraSettingsScreen(
     source: SettingsSource,
 ) {
     val context = LocalContext.current
-    val viewModel: SettingsViewModel = viewModel(
-        factory = SettingsViewModel.Factory(source)
-    )
-
     // Re-read on every resume: returning from the system battery-optimization
     // dialog changes the switch's truth without recomposing this screen. The
     // same ON_RESUME refresh the app-settings screen runs — both screens
     // mirror _isIgnoringBatteryOptimizations, so both refresh it the same way
-    // through SettingsViewModel.refreshBatteryOptimizationStatus().
+    // through the source's refreshBatteryOptimizationStatus().
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) viewModel.refreshBatteryOptimizationStatus()
+            if (event == Lifecycle.Event.ON_RESUME) source.refreshBatteryOptimizationStatus()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val settings by viewModel.settings.collectAsState()
-    val capabilities by viewModel.capabilities.collectAsState()
-    val zoomRange by viewModel.availableZoomRange.collectAsState()
-    val exposureRange by viewModel.availableExposureRange.collectAsState()
-    val isoRange by viewModel.availableIsoRange.collectAsState()
+    val settings by source.settings.collectAsState()
+    val capabilities by source.capabilities.collectAsState()
+    val zoomRange by source.availableZoomRange.collectAsState()
+    val exposureRange by source.availableExposureRange.collectAsState()
+    val isoRange by source.availableIsoRange.collectAsState()
     val deviceRanges = remember(isoRange, zoomRange, exposureRange) {
         QuickSettingRanges(iso = isoRange, zoom = zoomRange, exposure = exposureRange)
     }
-    val showPreview by viewModel.showPreview.collectAsState()
-    val gridStyle by viewModel.gridStyle.collectAsState()
-    val selfTimer by viewModel.selfTimer.collectAsState()
-    val spiritLevelEnabled by viewModel.spiritLevelEnabled.collectAsState()
-    val histogramEnabled by viewModel.histogramEnabled.collectAsState()
-    val zebrasEnabled by viewModel.zebrasEnabled.collectAsState()
-    val peakingEnabled by viewModel.peakingEnabled.collectAsState()
-    val photoJpegQuality by viewModel.photoJpegQuality.collectAsState()
-    val photoMaximizeQuality by viewModel.photoMaximizeQuality.collectAsState()
-    val rawCaptureEnabled by viewModel.rawCaptureEnabled.collectAsState()
-    val photoAspectRatio by viewModel.photoAspectRatio.collectAsState()
-    val photoResolution by viewModel.photoResolution.collectAsState()
-    val rawCaptureSupported by viewModel.isRawCaptureSupported.collectAsState()
-    val mediaEncryptionEnabled by viewModel.mediaEncryptionEnabled.collectAsState()
-    val geotagEnabled by viewModel.geotagEnabled.collectAsState()
+    val showPreview by source.showPreview.collectAsState()
+    val gridStyle by source.gridStyle.collectAsState()
+    val selfTimer by source.selfTimer.collectAsState()
+    val spiritLevelEnabled by source.spiritLevelEnabled.collectAsState()
+    val histogramEnabled by source.histogramEnabled.collectAsState()
+    val zebrasEnabled by source.zebrasEnabled.collectAsState()
+    val peakingEnabled by source.peakingEnabled.collectAsState()
+    val photoJpegQuality by source.photoJpegQuality.collectAsState()
+    val photoMaximizeQuality by source.photoMaximizeQuality.collectAsState()
+    val rawCaptureEnabled by source.rawCaptureEnabled.collectAsState()
+    val photoAspectRatio by source.photoAspectRatio.collectAsState()
+    val photoResolution by source.photoResolution.collectAsState()
+    val rawCaptureSupported by source.isRawCaptureSupported.collectAsState()
+    val mediaEncryptionEnabled by source.mediaEncryptionEnabled.collectAsState()
+    val geotagEnabled by source.geotagEnabled.collectAsState()
 
     // Opt-in GPS geotag: the runtime ask happens only on the setting's
     // enable transition, never at launch — the same point-of-need pattern
@@ -152,7 +147,7 @@ fun CameraSettingsScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         locationGranted = granted
-        if (granted) viewModel.updateGeotagEnabled(true)
+        if (granted) source.updateGeotagEnabled(true)
     }
 
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -176,7 +171,7 @@ fun CameraSettingsScreen(
                     // The Reset is a device-side write: viewer pairings hide
                     // it (the P4/P5 hide-write decision).
                     if (capabilities.canEdit) {
-                        TextButton(onClick = { viewModel.resetToDefaults() }) {
+                        TextButton(onClick = { source.resetToDefaults() }) {
                             Text(stringResource(R.string.settings_reset), color = MaterialTheme.colorScheme.error)
                         }
                     }
@@ -216,7 +211,7 @@ fun CameraSettingsScreen(
             item {
                 DisplaySettingsSection(
                     showPreview = showPreview,
-                    onTogglePreview = { viewModel.updateShowPreview(it) },
+                    onTogglePreview = { source.updateShowPreview(it) },
                 )
             }
 
@@ -231,14 +226,14 @@ fun CameraSettingsScreen(
                         title = stringResource(R.string.settings_exposure_compensation),
                         value = settings.exposureCompensation.toFloat(),
                         range = exposureRange.start.toFloat()..exposureRange.endInclusive.toFloat(),
-                        onValueChange = { viewModel.updateQuickSetting(QuickSettingType.EXPOSURE, it) },
+                        onValueChange = { source.updateQuickSetting(QuickSettingType.EXPOSURE, it) },
                         enabled = canEdit,
                     )
                     DropdownSetting(
                         title = stringResource(R.string.settings_iso),
                         options = chipOptions(QuickSettingType.ISO, deviceRanges),
                         selected = chipSelected(QuickSettingType.ISO, settings),
-                        onSelect = { viewModel.updateQuickSetting(QuickSettingType.ISO, it) },
+                        onSelect = { source.updateQuickSetting(QuickSettingType.ISO, it) },
                         enabled = canEdit,
                     )
                 }
@@ -251,7 +246,7 @@ fun CameraSettingsScreen(
                         title = stringResource(R.string.settings_focus_mode),
                         options = chipOptions(QuickSettingType.FOCUS, deviceRanges),
                         selected = chipSelected(QuickSettingType.FOCUS, settings),
-                        onSelect = { viewModel.updateQuickSetting(QuickSettingType.FOCUS, it) },
+                        onSelect = { source.updateQuickSetting(QuickSettingType.FOCUS, it) },
                         enabled = canEdit,
                     )
                     if (settings.focusMode == FocusMode.MANUAL) {
@@ -259,7 +254,7 @@ fun CameraSettingsScreen(
                             title = stringResource(R.string.settings_focus_distance),
                             value = settings.focusDistance ?: 0f,
                             range = QuickSettingCatalog.focusDistanceRange(),
-                            onValueChange = { viewModel.updateFocusDistance(it) },
+                            onValueChange = { source.updateFocusDistance(it) },
                             enabled = canEdit,
                         )
                     }
@@ -273,7 +268,7 @@ fun CameraSettingsScreen(
                         title = stringResource(R.string.settings_white_balance),
                         options = chipOptions(QuickSettingType.WHITE_BALANCE, deviceRanges),
                         selected = chipSelected(QuickSettingType.WHITE_BALANCE, settings),
-                        onSelect = { viewModel.updateQuickSetting(QuickSettingType.WHITE_BALANCE, it) },
+                        onSelect = { source.updateQuickSetting(QuickSettingType.WHITE_BALANCE, it) },
                         enabled = canEdit,
                     )
                     if (settings.whiteBalance == WhiteBalance.MANUAL) {
@@ -281,7 +276,7 @@ fun CameraSettingsScreen(
                             title = stringResource(R.string.settings_color_temperature),
                             value = (settings.colorTemperature ?: CameraSettings.DEFAULT_COLOR_TEMPERATURE_K).toFloat(),
                             range = QuickSettingCatalog.colorTemperatureRange(),
-                            onValueChange = { viewModel.updateColorTemperature(it.toInt()) },
+                            onValueChange = { source.updateColorTemperature(it.toInt()) },
                             enabled = canEdit,
                         )
                     }
@@ -294,7 +289,7 @@ fun CameraSettingsScreen(
                         title = stringResource(R.string.settings_zoom),
                         value = settings.zoomRatio,
                         range = zoomRange,
-                        onValueChange = { viewModel.updateQuickSetting(QuickSettingType.ZOOM, it) },
+                        onValueChange = { source.updateQuickSetting(QuickSettingType.ZOOM, it) },
                         enabled = capabilities.canEdit,
                     )
                 }
@@ -307,21 +302,21 @@ fun CameraSettingsScreen(
                         title = stringResource(R.string.settings_resolution),
                         options = chipOptions(QuickSettingType.RESOLUTION, deviceRanges),
                         selected = chipSelected(QuickSettingType.RESOLUTION, settings),
-                        onSelect = { viewModel.updateQuickSetting(QuickSettingType.RESOLUTION, it) },
+                        onSelect = { source.updateQuickSetting(QuickSettingType.RESOLUTION, it) },
                         enabled = canEdit,
                     )
                     SliderSetting(
                         title = stringResource(R.string.settings_frame_rate),
                         value = settings.frameRate.toFloat(),
                         range = QuickSettingCatalog.frameRateRange(),
-                        onValueChange = { viewModel.updateQuickSetting(QuickSettingType.FRAME_RATE, it) },
+                        onValueChange = { source.updateQuickSetting(QuickSettingType.FRAME_RATE, it) },
                         enabled = canEdit,
                     )
                     DropdownSetting(
                         title = stringResource(R.string.settings_hdr),
                         options = chipOptions(QuickSettingType.HDR, deviceRanges),
                         selected = chipSelected(QuickSettingType.HDR, settings),
-                        onSelect = { viewModel.updateQuickSetting(QuickSettingType.HDR, it) },
+                        onSelect = { source.updateQuickSetting(QuickSettingType.HDR, it) },
                         enabled = canEdit,
                     )
                 }
@@ -332,7 +327,7 @@ fun CameraSettingsScreen(
                     SwitchSetting(
                         title = stringResource(R.string.settings_image_stabilization),
                         checked = settings.stabilization,
-                        onCheckedChange = { viewModel.updateQuickSetting(QuickSettingType.STABILIZATION, it) },
+                        onCheckedChange = { source.updateQuickSetting(QuickSettingType.STABILIZATION, it) },
                         enabled = capabilities.canEdit,
                     )
                 }
@@ -344,38 +339,38 @@ fun CameraSettingsScreen(
                         title = stringResource(R.string.settings_grid_overlay),
                         options = GridStyle.entries.map { it.name },
                         selected = gridStyle.name,
-                        onSelect = { viewModel.updateGridStyle(it) }
+                        onSelect = { source.updateGridStyle(it) }
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     DropdownSetting(
                         title = stringResource(R.string.settings_self_timer),
                         options = SelfTimerMode.entries.map { it.name },
                         selected = selfTimer.name,
-                        onSelect = { viewModel.updateSelfTimer(it) }
+                        onSelect = { source.updateSelfTimer(it) }
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     SwitchSetting(
                         title = stringResource(R.string.settings_spirit_level),
                         checked = spiritLevelEnabled,
-                        onCheckedChange = { viewModel.updateSpiritLevelEnabled(it) }
+                        onCheckedChange = { source.updateSpiritLevelEnabled(it) }
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     SwitchSetting(
                         title = stringResource(R.string.settings_histogram),
                         checked = histogramEnabled,
-                        onCheckedChange = { viewModel.updateHistogramEnabled(it) }
+                        onCheckedChange = { source.updateHistogramEnabled(it) }
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     SwitchSetting(
                         title = stringResource(R.string.settings_exposure_zebras),
                         checked = zebrasEnabled,
-                        onCheckedChange = { viewModel.updateZebrasEnabled(it) }
+                        onCheckedChange = { source.updateZebrasEnabled(it) }
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     SwitchSetting(
                         title = stringResource(R.string.settings_focus_peaking),
                         checked = peakingEnabled,
-                        onCheckedChange = { viewModel.updatePeakingEnabled(it) }
+                        onCheckedChange = { source.updatePeakingEnabled(it) }
                     )
                 }
             }
@@ -388,7 +383,7 @@ fun CameraSettingsScreen(
                         value = photoJpegQuality.toFloat(),
                         range = PhotoCapturePlan.PHOTO_JPEG_QUALITY_MIN.toFloat()..
                                 PhotoCapturePlan.PHOTO_JPEG_QUALITY_MAX.toFloat(),
-                        onValueChange = { viewModel.updatePhotoJpegQuality(it.toInt()) },
+                        onValueChange = { source.updatePhotoJpegQuality(it.toInt()) },
                         enabled = canEdit,
                     )
                     Spacer(modifier = Modifier.height(8.dp))
@@ -404,7 +399,7 @@ fun CameraSettingsScreen(
                             FilterChip(
                                 label = photoResolutionChipLabel(resolution),
                                 selected = resolution == photoResolution,
-                                onClick = { viewModel.updatePhotoResolution(resolution) },
+                                onClick = { source.updatePhotoResolution(resolution) },
                                 enabled = canEdit,
                             )
                         }
@@ -422,7 +417,7 @@ fun CameraSettingsScreen(
                             FilterChip(
                                 label = photoAspectChipLabel(aspect),
                                 selected = aspect == photoAspectRatio,
-                                onClick = { viewModel.updatePhotoAspectRatio(aspect) },
+                                onClick = { source.updatePhotoAspectRatio(aspect) },
                                 enabled = canEdit,
                             )
                         }
@@ -442,14 +437,14 @@ fun CameraSettingsScreen(
                     SwitchSetting(
                         title = stringResource(R.string.settings_maximize_quality),
                         checked = photoMaximizeQuality,
-                        onCheckedChange = { viewModel.updatePhotoMaximizeQuality(it) },
+                        onCheckedChange = { source.updatePhotoMaximizeQuality(it) },
                         enabled = canEdit,
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     SwitchSetting(
                         title = stringResource(R.string.settings_raw_jpeg),
                         checked = rawCaptureEnabled,
-                        onCheckedChange = { viewModel.updateRawCaptureEnabled(it) },
+                        onCheckedChange = { source.updateRawCaptureEnabled(it) },
                         enabled = canEdit,
                     )
                     if (rawCaptureEnabled && !rawCaptureSupported) {
@@ -487,7 +482,7 @@ fun CameraSettingsScreen(
                                         Manifest.permission.ACCESS_COARSE_LOCATION
                                     )
                                 } else {
-                                    viewModel.updateGeotagEnabled(enabled)
+                                    source.updateGeotagEnabled(enabled)
                                 }
                             }
                         )
@@ -513,7 +508,7 @@ fun CameraSettingsScreen(
                         title = stringResource(R.string.settings_mode),
                         options = chipOptions(QuickSettingType.NIGHT_VISION, deviceRanges),
                         selected = chipSelected(QuickSettingType.NIGHT_VISION, settings),
-                        onSelect = { viewModel.updateQuickSetting(QuickSettingType.NIGHT_VISION, it) },
+                        onSelect = { source.updateQuickSetting(QuickSettingType.NIGHT_VISION, it) },
                         enabled = capabilities.canEdit,
                     )
                     Spacer(modifier = Modifier.height(8.dp))
@@ -534,7 +529,7 @@ fun CameraSettingsScreen(
                         title = stringResource(R.string.settings_scene_mode),
                         options = QuickSettingCatalog.sceneModeOptions,
                         selected = selectedScene,
-                        onSelect = { viewModel.updateSceneMode(it) },
+                        onSelect = { source.updateSceneMode(it) },
                         enabled = capabilities.canEdit,
                     )
                 }

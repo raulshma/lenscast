@@ -1,10 +1,20 @@
 import { Show, createSignal } from 'solid-js'
-import type { AllSettings, RtspInputFormat, RtspResolution, RtspVideoCodec } from '../../../../types'
+import type { AllSettings, RtspInputFormat, RtspVideoCodec } from '../../../../types'
 import { API_DEFAULTS } from '../../../../api/defaults'
 import { t } from '../../../../lib/i18n'
 import { streamToggle } from '../../../../lib/streamToggle'
 import { Panel, ToggleField, SliderField, FieldRow, Select, Led, TextInput } from '../../ui'
 import { SettingItem, useInspectorSection } from '../../ui/SettingItem'
+import {
+  AdaptiveBitrateField,
+  KeepAwakeField,
+  RtspEnabledField,
+  StreamAudioField,
+  StreamResolutionField,
+  WebEnabledField,
+  WebQualityField,
+  type StreamingFieldProps,
+} from './cards/fields'
 
 // The five inline streaming/audio/https/rtsp/keep-awake cards, ported onto
 // the next UI's component kit. Same exports, same props, same bindings —
@@ -53,62 +63,34 @@ function useToggles(props: StreamingCardProps) {
 }
 
 export function WebStreamCard(props: StreamingCardProps) {
-  const { s, readOnly, save, saveDebounced, adaptiveBitrate, adaptiveEncoded, mdns, onvif } = useToggles(props)
+  const { s, readOnly, save, saveDebounced, adaptiveEncoded, mdns, onvif } = useToggles(props)
   const webStreamingEnabled = () => s()?.streaming?.webStreamingEnabled ?? API_DEFAULTS.webStreamingEnabled
+  const fieldProps: StreamingFieldProps = {
+    settings: props.settings,
+    updateStreamingAndSave: save,
+    updateStreamingDebounced: saveDebounced,
+    readOnly,
+    variant: 'builtin',
+  }
 
   return (
     <Panel title={t('webstream.title')} badge={<Led tone={webStreamingEnabled() ? 'ok' : 'off'} />}>
       <SettingItem id="streaming.webEnabled">
-        <ToggleField
-          label={t('webstream.enable')}
-          hint={t('webstream.independent')}
-          checked={webStreamingEnabled()}
-          disabled={readOnly()}
-          onChange={() => save({ webStreamingEnabled: !webStreamingEnabled() })}
-        />
+        <WebEnabledField {...fieldProps} />
       </SettingItem>
 
       {/* Shared stream tier across Web (MJPEG, WHEP, HLS, WS), RTSP, WHIP,
           and RTMP — keep accessible even when RTSP or Web Stream is off. */}
       <SettingItem id="streaming.resolution">
-        <FieldRow label={t('webstream.resolution')} hint={t('webstream.resolutionHint')}>
-          <Select
-            value={s()?.streaming?.rtspResolution ?? API_DEFAULTS.rtspResolution}
-            options={[
-              { value: '480p', label: '480p (4:3)' },
-              { value: '720p', label: '720p' },
-              { value: '720p43', label: '720p (4:3)' },
-              { value: '1080p', label: '1080p' },
-              { value: '1080p43', label: '1080p (4:3)' },
-            ]}
-            disabled={readOnly()}
-            onChange={(v) => save({ rtspResolution: v as RtspResolution })}
-            ariaLabel={t('webstream.resolution')}
-          />
-        </FieldRow>
+        <StreamResolutionField {...fieldProps} />
       </SettingItem>
 
       <SettingItem id="streaming.webQuality">
-        <SliderField
-          label={t('webstream.jpegQuality')}
-          display={`${s()?.streaming?.jpegQuality ?? API_DEFAULTS.jpegQuality}%`}
-          min={API_DEFAULTS.jpegQualityMin}
-          max={API_DEFAULTS.jpegQualityMax}
-          step={5}
-          disabled={!webStreamingEnabled() || readOnly()}
-          value={s()?.streaming?.jpegQuality ?? API_DEFAULTS.jpegQuality}
-          onChange={(v) => saveDebounced({ jpegQuality: v })}
-        />
+        <WebQualityField {...fieldProps} />
       </SettingItem>
 
       <SettingItem id="streaming.adaptiveBitrate">
-        <ToggleField
-          label={t('webstream.adaptive')}
-          hint={t('webstream.adaptiveDesc')}
-          checked={adaptiveBitrate.checked()}
-          disabled={readOnly()}
-          onChange={adaptiveBitrate.onToggle}
-        />
+        <AdaptiveBitrateField {...fieldProps} />
       </SettingItem>
       <ToggleField
         label={t('webstream.adaptiveEncoded')}
@@ -151,11 +133,12 @@ export function AudioCard(props: StreamingCardProps) {
   return (
     <Panel title={t('audio.title')}>
       <SettingItem id="streaming.audioEnabled">
-        <ToggleField
-          label={t('audio.includeLive')}
-          checked={s()?.streaming?.streamAudioEnabled ?? API_DEFAULTS.streamAudioEnabled}
-          disabled={!webStreamingEnabled() || readOnly()}
-          onChange={() => save({ streamAudioEnabled: !(s()?.streaming?.streamAudioEnabled ?? API_DEFAULTS.streamAudioEnabled) })}
+        <StreamAudioField
+          settings={props.settings}
+          updateStreamingAndSave={save}
+          updateStreamingDebounced={saveDebounced}
+          readOnly={readOnly}
+          variant="builtin"
         />
       </SettingItem>
 
@@ -251,11 +234,12 @@ export function RtspCard(props: StreamingCardProps) {
   return (
     <Panel title={t('rtsp.title')} badge={<Led tone={s()?.streaming?.rtspEnabled ?? API_DEFAULTS.rtspEnabled ? 'ok' : 'off'} />}>
       <SettingItem id="streaming.rtspEnabled">
-        <ToggleField
-          label={t('rtsp.enable')}
-          checked={s()?.streaming?.rtspEnabled ?? API_DEFAULTS.rtspEnabled}
-          disabled={readOnly()}
-          onChange={() => save({ rtspEnabled: !(s()?.streaming?.rtspEnabled ?? API_DEFAULTS.rtspEnabled) })}
+        <RtspEnabledField
+          settings={props.settings}
+          updateStreamingAndSave={save}
+          updateStreamingDebounced={saveDebounced}
+          readOnly={readOnly}
+          variant="builtin"
         />
       </SettingItem>
 
@@ -344,17 +328,17 @@ export function RtspCard(props: StreamingCardProps) {
 }
 
 export function KeepAwakeCard(props: StreamingCardProps) {
-  const { readOnly, keepAwake } = useToggles(props)
+  const { readOnly, save, saveDebounced, keepAwake } = useToggles(props)
 
   return (
     <Panel title={t('keepawake.title')} badge={<Led tone={keepAwake.checked() ? 'ok' : 'off'} />}>
       <SettingItem id="streaming.keepAwake">
-        <ToggleField
-          label={t('keepawake.enable')}
-          hint={t('keepawake.desc')}
-          checked={keepAwake.checked()}
-          disabled={readOnly()}
-          onChange={keepAwake.onToggle}
+        <KeepAwakeField
+          settings={props.settings}
+          updateStreamingAndSave={save}
+          updateStreamingDebounced={saveDebounced}
+          readOnly={readOnly}
+          variant="builtin"
         />
       </SettingItem>
     </Panel>

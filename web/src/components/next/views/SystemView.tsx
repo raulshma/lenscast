@@ -173,12 +173,12 @@ export default function SystemView(props: { state: NextState }) {
               </Rack>
             </Show>
             <Rack id={sectionId('exposure')} title={t('system.section.exposure')}>
-              <ExposurePanel settings={state.settings} updateCamera={state.updateCamera} />
+              <ExposurePanel settings={state.settings} status={state.status} updateCamera={state.updateCamera} />
               <FocusPanel settings={state.settings} updateCamera={state.updateCamera} />
               <WhiteBalancePanel settings={state.settings} updateCamera={state.updateCamera} />
             </Rack>
             <Rack id={sectionId('image')} title={t('system.section.image')}>
-              <ZoomFramePanel settings={state.settings} updateCamera={state.updateCamera} />
+              <ZoomFramePanel settings={state.settings} status={state.status} updateCamera={state.updateCamera} />
               <EffectsPanel settings={state.settings} updateCamera={state.updateCamera} />
               <NightVisionPanel
                 value={state.settings()?.camera?.nightVisionMode ?? API_DEFAULTS.cameraNightVisionMode}

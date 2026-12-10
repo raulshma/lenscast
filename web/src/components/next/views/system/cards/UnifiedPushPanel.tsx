@@ -1,11 +1,7 @@
-import { createSignal, For, onMount, Show } from 'solid-js'
+import { For, Show } from 'solid-js'
 import type { AllSettings } from '../../../../../types'
 import { API_DEFAULTS } from '../../../../../api/defaults'
-import {
-  listUnifiedPushTargets,
-  removeUnifiedPushTarget,
-  type UnifiedPushTargetInfo,
-} from '../../../../../api/client'
+import { createUnifiedPushTargets } from '../../../../../hooks/useUnifiedPushTargets'
 import { t } from '../../../../../lib/i18n'
 import { Panel, FieldRow, ToggleField, Button, Empty } from '../../../ui'
 import { SettingItem, useInspectorSection } from '../../../ui/SettingItem'
@@ -31,51 +27,11 @@ export default function UnifiedPushPanel(props: Props) {
   const s = () => props.settings()
   const enabled = () => s()?.streaming.unifiedPushEnabled ?? API_DEFAULTS.unifiedPushEnabled
 
-  const [targets, setTargets] = createSignal<UnifiedPushTargetInfo[]>([])
-  // The server owns the cap (PushSubscriptionPolicy.MAX_UNIFIEDPUSH_TARGETS);
-  // null until the first successful read, so this panel never duplicates it.
-  const [maxTargets, setMaxTargets] = createSignal<number | null>(null)
-  const [vapid, setVapid] = createSignal('')
-  const [loading, setLoading] = createSignal(false)
-  const [message, setMessage] = createSignal('')
-
-  async function refresh() {
-    setLoading(true)
-    try {
-      const response = await listUnifiedPushTargets()
-      setTargets(response.targets ?? [])
-      setMaxTargets(response.maxTargets)
-      setVapid(response.vapidPublicKey ?? '')
-    } catch (e) {
-      setMessage(e instanceof Error ? e.message : t('unifiedPush.loadFailed'))
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  async function remove(endpoint: string) {
-    if (readOnly()) return
-    try {
-      await removeUnifiedPushTarget(endpoint)
-      await refresh()
-      setMessage(t('unifiedPush.removed'))
-    } catch (e) {
-      setMessage(e instanceof Error ? e.message : t('unifiedPush.removeFailed'))
-    }
-  }
-
-  async function copyVapid() {
-    try {
-      await navigator.clipboard.writeText(vapid())
-      setMessage(t('unifiedPush.copied'))
-    } catch {
-      setMessage(t('unifiedPush.copyFailed'))
-    }
-  }
-
-  onMount(() => {
-    void refresh()
-  })
+  // Thin skin over hooks/useUnifiedPushTargets (the useClientsList
+  // precedent): the factory owns the target list (with the readOnly gate
+  // on remove); this panel keeps only markup and the device gate toggle.
+  const { targets, maxTargets, vapid, loading, message, refresh, remove, copyVapid } =
+    createUnifiedPushTargets({ readOnly })
 
   return (
     <Panel title={t('unifiedPush.title')}>

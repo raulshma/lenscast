@@ -1,53 +1,47 @@
-import { Show } from 'solid-js'
-import type { AllSettings, CameraSettings, WhiteBalance } from '../../../../../types'
-import { WB_LABELS } from '../../../../../types'
-import { API_DEFAULTS } from '../../../../../api/defaults'
-import { WB_MODE_I18N_KEYS } from '../../../../../lib/cameraLabels'
+import { For } from 'solid-js'
+import { Dynamic } from 'solid-js/web'
+import type { AllSettings, CameraSettings } from '../../../../../types'
 import { t } from '../../../../../lib/i18n'
-import { Panel, FieldRow, Select, SliderField } from '../../../ui'
+import { Panel } from '../../../ui'
 import { SettingItem, useInspectorSection } from '../../../ui/SettingItem'
+import { createDeterrence } from '../../../../../hooks/createDeterrence'
+import type { ControlFieldProps } from './fields'
+import { CONTROL_FIELDS } from '../../live/controlItemCatalog'
+import { inspectorSection } from '../../live/inspectorRegistry'
 
 interface Props {
   settings: () => AllSettings | null
   updateCamera: (patch: Partial<CameraSettings>) => void
 }
 
+/** White-balance preset + temperature, as the shared fields in section order. */
 export default function WhiteBalancePanel(props: Props) {
   const inspector = useInspectorSection()
   const readOnly = () => inspector?.readOnly() === true
   const update = (patch: Partial<CameraSettings>) => {
     if (!readOnly()) props.updateCamera(patch)
   }
-  const s = () => props.settings()
+  // The registry's props carry the required deterrence bundle (one per host);
+  // this section's ids never resolve to a deterrence field, so it is inert here.
+  const deterrence = createDeterrence({ status: () => null, readOnly })
+  const fieldProps: ControlFieldProps = {
+    deterrence,
+    settings: props.settings,
+    updateCamera: update,
+    readOnly,
+    variant: 'builtin',
+  }
+  const itemIds = inspectorSection('white-balance')!.itemIds
 
   return (
     <Panel title={t('wb.title')}>
-      <SettingItem id="whiteBalance.preset">
-      <FieldRow label={t('common.mode')}>
-        <Select
-          disabled={readOnly()}
-          value={s()?.camera?.whiteBalance ?? API_DEFAULTS.cameraWhiteBalance}
-          options={Object.keys(WB_LABELS).map((k) => ({ value: k, label: t(WB_MODE_I18N_KEYS[k as WhiteBalance]) }))}
-          onChange={(v) => update({ whiteBalance: v as WhiteBalance })}
-          ariaLabel={t('common.mode')}
-        />
-      </FieldRow>
-      </SettingItem>
-
-      <SettingItem id="whiteBalance.temperature">
-      <Show when={s()?.camera?.whiteBalance === 'MANUAL'}>
-        <SliderField
-          disabled={readOnly()}
-          label={t('wb.temp')}
-          display={`${s()?.camera?.colorTemperature ?? API_DEFAULTS.cameraColorTemperature}K`}
-          min={2000}
-          max={9000}
-          step={100}
-          value={s()?.camera?.colorTemperature ?? API_DEFAULTS.cameraColorTemperature}
-          onChange={(v) => update({ colorTemperature: v })}
-        />
-      </Show>
-      </SettingItem>
+      <For each={itemIds}>
+        {(id) => (
+          <SettingItem id={id}>
+            <Dynamic component={CONTROL_FIELDS[id]} {...fieldProps} />
+          </SettingItem>
+        )}
+      </For>
     </Panel>
   )
 }

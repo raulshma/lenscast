@@ -1,23 +1,12 @@
-import { createEffect, createSignal, For, Show } from 'solid-js'
-import type { AutomationRuleDto, AutomationStateDto } from '../../../../types'
-import { getAutomation, putAutomation, restoreAutomationTest, testAutomation } from '../../../../api/client'
-import { formatDate, t } from '../../../../lib/i18n'
-import { createVisiblePoll } from '../../../../hooks/visiblePoll'
+import { For, Show } from 'solid-js'
+import { t } from '../../../../lib/i18n'
+import { createAutomationRules } from '../../../../hooks/useAutomationRules'
 import {
-  automationConditionSummaryLines,
   automationMissedRunSummaryLine,
-  automationSummaryLines,
   automationTriggerLabelKey,
-  automationTriggerSummaryLines,
   conditionDaysMask,
-  dayListLabel,
-  automationLimits,
   formatMinuteOfDay,
   isEveryDayMask,
-  joinSummaryLines,
-  lastFiredLabel,
-  newAutomationRule,
-  withRuleDuplicated,
 } from '../../../../lib/automation'
 import { AutomationBoltGlyph, AutomationClockGlyph, AutomationIcon } from '../../../../lib/automationIcons'
 import ToggleField from '../../ui/ToggleField'
@@ -46,217 +35,24 @@ interface Props {
  * the one-shot Automation Test.
  */
 export default function AutomationPanel(props: Props) {
-  const [state, setState] = createSignal<AutomationStateDto | null>(null)
-  const [loadError, setLoadError] = createSignal('')
-  const [saveError, setSaveError] = createSignal('')
-  const [saving, setSaving] = createSignal(false)
-  // The rule draft the editor dialog is open on; null = closed.
-  const [editing, setEditing] = createSignal<AutomationRuleDto | null>(null)
-  const [isNewRule, setIsNewRule] = createSignal(false)
-  const [pendingRemove, setPendingRemove] = createSignal<AutomationRuleDto | null>(null)
-  const [pendingTest, setPendingTest] = createSignal<AutomationRuleDto | null>(null)
-  const [testing, setTesting] = createSignal(false)
-
+  // Thin skin over hooks/useAutomationRules (the useGalleryPager precedent):
+  // fetch/poll, rule CRUD, the editor open/save seam, the Automation Test
+  // and the readOnly dialog-clearing effect live in the factory; this file
+  // keeps the kit markup and the ConfirmDialog presentation. The factory's
+  // whenText covers time rules too (classic shape) — this skin's WHEN row
+  // only renders it for event rules, exactly as before.
   const inspector = useInspectorSection()
-  const readOnly = () => props.readOnly?.() === true || inspector?.readOnly() === true
-  // A role/layout change must not leave a mutation dialog armed. The handler
-  // guards below remain the authoritative barrier for dispatched events.
-  createEffect(() => {
-    if (!readOnly()) return
-    setPendingRemove(null)
-    setPendingTest(null)
-    setEditing(null)
+  const rules = createAutomationRules({
+    readOnly: () => props.readOnly?.() === true || inspector?.readOnly() === true,
   })
-  // The editor contract's caps/presets: device truth once fetched
-  // (AutomationStateDto.limits), the contract-test-pinned fallback before.
-  const limits = () => automationLimits(state())
-  const atRuleCap = () => (state()?.rules.length ?? 0) >= limits().maxRules
-  /** The published icon kind of a rule's trigger, resolved from the fetched catalog. */
-  const triggerIcon = (typeId: string): string => state()?.triggers.find((entry) => entry.id === typeId)?.icon ?? ''
-
-  /** Days label over a mask: "Every day" or the localized day list. */
-  const daysText = (mask: number): string =>
-    isEveryDayMask(mask) ? t('automation.daysEveryDay') : dayListLabel(mask, t)
-
-  /** The localized and/or joiner between a rule's conditions. */
-  const conditionJoiner = (rule: AutomationRuleDto): string =>
-    rule.conditionMode === 'any' ? t('automation.joinOr') : t('automation.joinAnd')
-
-  /** The WHEN row text for event rules: the localized trigger summary. */
-  const whenText = (rule: AutomationRuleDto): string =>
-    joinSummaryLines(automationTriggerSummaryLines(rule), t)
-
-  /** One condition's summary (label-less, self-descriptive — the app's conditionText). */
-  const automationConditionText = (condition: { type: string; params: Record<string, string> }): string =>
-    joinSummaryLines(automationConditionSummaryLines(condition), t)
-
-  /** The THEN row: the merged action summaries, or the missing-actions warning. */
-  const thenText = (rule: AutomationRuleDto): string =>
-    rule.actions.length === 0
-      ? t('automation.ruleNoActions')
-      : joinSummaryLines(rule.actions.flatMap((action) => automationSummaryLines(action)), t)
-
-  /** The card's "Last ran …" line for the rule's fire status, null when it never fired. */
-  const lastFiredText = (rule: AutomationRuleDto): string | null => {
-    const label = rule.lastFiredAt != null ? lastFiredLabel(rule.lastFiredAt, Date.now()) : null
-    if (!label) return null
-    const time = formatMinuteOfDay(label.minuteOfDay)
-    switch (label.kind) {
-      case 'today':
-        return t('automation.lastFired.today', { time })
-      case 'yesterday':
-        return t('automation.lastFired.yesterday', { time })
-      case 'earlier':
-        return t('automation.lastFired.on', { date: formatDate(label.epochMillis, { dateStyle: 'medium' }), time })
-    }
-  }
-
-  // The initial fetch plus a 60s visibility-gated poll: the fire journal only
-  // changes device-side, so the last-fired lines stay live without a poll
-  // ladder. A failed background refetch keeps the stale rules on screen.
-  createVisiblePoll(
-    () => void reload(true),
-    60_000,
-  )
-
-  async function reload(silent = false) {
-    if (!silent) setLoadError('')
-    try {
-      setState(await getAutomation())
-    } catch (error) {
-      if (!silent || !state()) {
-        setLoadError(error instanceof Error && error.message ? error.message : t('automation.loadFailed'))
-      }
-    }
-  }
-
-  /** The one persist seam: PUT the whole document, adopt the sanitized response. True = the response was adopted. */
-  async function persist(enabled: boolean, rules: AutomationRuleDto[]): Promise<boolean> {
-    if (readOnly()) return false
-    setSaving(true)
-    setSaveError('')
-    try {
-      setState(await putAutomation({ enabled, rules }))
-      return true
-    } catch (error) {
-      setSaveError(error instanceof Error && error.message ? error.message : t('automation.saveFailed'))
-      return false
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  function toggleMaster() {
-    const current = state()
-    if (current && !readOnly() && !saving()) void persist(!current.enabled, current.rules)
-  }
-
-  function setRuleEnabled(rule: AutomationRuleDto, enabled: boolean) {
-    const current = state()
-    if (!current || readOnly() || saving()) return
-    void persist(current.enabled, current.rules.map((entry) => (entry.id === rule.id ? { ...entry, enabled } : entry)))
-  }
-
-  function removeRule(rule: AutomationRuleDto) {
-    const current = state()
-    if (!current || readOnly() || saving()) return
-    setPendingRemove(rule)
-  }
-
-  // The dialog confirms against the rule it was opened for; the id filter
-  // makes a stale confirm a harmless no-op if the list moved under it.
-  function confirmRemoveRule() {
-    const rule = pendingRemove()
-    const current = state()
-    if (!rule || !current || readOnly() || saving()) return
-    setPendingRemove(null)
-    void persist(current.enabled, current.rules.filter((entry) => entry.id !== rule.id))
-  }
-
-  function duplicateRule(rule: AutomationRuleDto) {
-    const current = state()
-    if (!current || readOnly() || saving() || atRuleCap()) return
-    const copyName = rule.name ? t('automation.ruleCopyOf', { name: rule.name }) : t('automation.ruleCopy')
-    void persist(current.enabled, withRuleDuplicated(current.rules, rule.id, copyName, limits().maxRules))
-  }
-
-  // The Automation Test: fire a rule once through the real executor, retain
-  // the device's pre-test snapshot, and offer Restore until it is wound back.
-  // These are the same client operations the classic card uses; the next UI
-  // only supplies the themed confirmation and per-rule controls.
-  const armedRuleId = () => state()?.testArmedRuleId ?? null
-
-  function runTest(rule: AutomationRuleDto) {
-    if (readOnly() || testing()) return
-    setPendingTest(rule)
-  }
-
-  async function confirmRunTest() {
-    const rule = pendingTest()
-    if (!rule || readOnly() || testing()) return
-    setPendingTest(null)
-    setTesting(true)
-    try {
-      await testAutomation(rule.id)
-      await reload(true)
-    } catch {
-      // The device answers errors in-band; a transport failure resurfaces
-      // on the next visibility-gated poll, matching the classic card.
-    } finally {
-      setTesting(false)
-    }
-  }
-
-  async function restoreTest() {
-    if (readOnly() || testing()) return
-    setTesting(true)
-    try {
-      await restoreAutomationTest()
-      await reload(true)
-    } catch {
-      // Same in-band contract as the arm.
-    } finally {
-      setTesting(false)
-    }
-  }
-
-  function editRule(rule: AutomationRuleDto) {
-    if (readOnly()) return
-    setIsNewRule(false)
-    setEditing({
-      ...rule,
-      actions: rule.actions.map((action) => ({ ...action, params: { ...action.params } })),
-    })
-  }
-
-  function addRule() {
-    if (readOnly() || atRuleCap()) return
-    setIsNewRule(true)
-    setEditing(newAutomationRule())
-  }
-
-  /**
-   * The editor hands back its draft; the editor stays open until the PUT
-   * succeeds (a failed save keeps the edits on screen with the error
-   * visible in the card behind). A blank id is a fresh draft (the device
-   * mints the fire-journal UUID on save); anything else updates the rule
-   * with that id. The add path is capped client-side like the app's
-   * withRuleAdded.
-   */
-  async function handleEditorSave(rule: AutomationRuleDto): Promise<boolean> {
-    const current = state()
-    if (!current || readOnly() || saving()) return false
-    let rules: AutomationRuleDto[]
-    if (rule.id !== '') {
-      rules = current.rules.map((entry) => (entry.id === rule.id ? rule : entry))
-    } else {
-      if (current.rules.length >= limits().maxRules) return false
-      rules = [...current.rules, rule]
-    }
-    const ok = await persist(current.enabled, rules)
-    if (ok) setEditing(null)
-    return ok
-  }
+  const {
+    state, loadError, saveError, saving, editing, setEditing, isNewRule,
+    pendingRemove, setPendingRemove, pendingTest, setPendingTest, testing,
+    readOnly, limits, atRuleCap, triggerIcon, daysText, conditionJoiner,
+    whenText, automationConditionText, thenText, lastFiredText, toggleMaster,
+    setRuleEnabled, removeRule, confirmRemoveRule, duplicateRule, armedRuleId,
+    runTest, confirmRunTest, restoreTest, editRule, addRule, handleEditorSave,
+  } = rules
 
   return (
     <Panel

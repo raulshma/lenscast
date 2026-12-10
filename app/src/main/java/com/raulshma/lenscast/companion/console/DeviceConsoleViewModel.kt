@@ -46,11 +46,7 @@ import com.raulshma.lenscast.companion.playback.HlsRung
 import com.raulshma.lenscast.companion.playback.HlsSession
 import com.raulshma.lenscast.companion.playback.MicTalkbackSource
 import com.raulshma.lenscast.companion.playback.MjpegPlayer
-import com.raulshma.lenscast.companion.playback.MjpegState
-import com.raulshma.lenscast.companion.playback.PlaybackRung
 import com.raulshma.lenscast.companion.playback.PlayerLadder
-import com.raulshma.lenscast.companion.playback.RetryBudget
-import com.raulshma.lenscast.companion.playback.WhepState
 import com.raulshma.lenscast.companion.playback.WhepViewer
 import com.raulshma.lenscast.companion.session.ConnectionState
 import com.raulshma.lenscast.companion.session.DeviceSession
@@ -89,7 +85,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.atomic.AtomicReference
 
 /**
  * The camera dashboard's REMOTE [CameraConsole] backend: the same screen
@@ -127,8 +122,9 @@ import java.util.concurrent.atomic.AtomicReference
  * `session.setVisible` so the session's polls freeze exactly when the
  * console's do.
  *
- * Playback owns a [PlayerLadder] (WHEP → HLS → MJPEG) with the companion
- * live view's demote/cooldown logic, exposed on the CONCRETE class for the preview stage
+ * Playback is a [ConsolePlaybackController] over a [PlayerLadder]
+ * (WHEP → HLS → MJPEG) with the companion live view's demote/cooldown
+ * logic, delegated from the CONCRETE class for the preview stage
  * ([com.raulshma.lenscast.companion.console.RemotePreviewStage]) — the
  * interface stays render-agnostic. Talkback and the live-audio listen lane
  * are likewise concrete-surface members: they are companion affordances, not
@@ -366,26 +362,53 @@ class DeviceConsoleViewModel(
     @Volatile private var lastAppliedSseFrame: DeviceStatus? = null
 
     // ── per-control single write owners (torch / zoom) ──
-    // Each control owns ONE writer coroutine: the entry points only record
-    // the latest target and stick the optimistic mirror; the writer drains
-    // it, so intermediate targets coalesce, attempts never interleave, and a
-    // stale completion or failure can neither release ownership early,
-    // reconcile the status lane, nor roll back a newer target. The pending
-    // slots and running flags are the ownership hand-off: an entry that
-    // loses the claim leaves its target for the running writer; a writer
-    // that drains empty re-checks the slot after clearing the flag (and
-    // re-claims it) so a racing entry's target is never orphaned.
-    private val pendingTorchTarget = AtomicReference<Boolean?>(null)
-    private val torchWriterRunning = AtomicBoolean(false)
+    // Each control owns ONE [CoalescingConfirmedWriter]: the entry points
+    // below keep only their lane's generation fence and boundary clamps and
+    // submit the target; the writer owns claim + anchor pin + optimistic
+    // stick + pending + the drain loop (intermediate targets coalesce,
+    // attempts never interleave, a stale completion/failure neither releases
+    // ownership early nor rolls back a newer target). The lanes differ only
+    // in their wiring below — anchor (the device-reported fact), mirror
+    // field, client call, confirm lane, in-flight flag.
+    private val zoomWriter = CoalescingConfirmedWriter<Float>(
+        scope = scope,
+        anchor = { session.status.value?.zoomRatio?.toFloat() ?: _settings.value.zoomRatio },
+        applyOptimistic = { target -> _settings.value = _settings.value.copy(zoomRatio = target) },
+        applyRollback = { anchorValue -> _settings.value = _settings.value.copy(zoomRatio = anchorValue) },
+        send = { target ->
+            val client = currentApi()
+            if (client == null) {
+                false
+            } else {
+                runControl(revert = {}) { client.setZoom(target.toDouble()) }
+            }
+        },
+        canControl = { canControlResolver() },
+        onConfirm = { scope.launch { refreshLiveStatus(ConfirmedLane.ZOOM) } },
+        onInFlight = { inFlight -> zoomInFlight.set(inFlight) },
+        clientAvailable = { currentApi() != null },
+        onPublish = { publishSettings() },
+    )
 
-    /** The rollback anchor for the torch train: the pre-train device fact. */
-    @Volatile private var torchFallback: Boolean = false
-
-    private val pendingZoomTarget = AtomicReference<Float?>(null)
-    private val zoomWriterRunning = AtomicBoolean(false)
-
-    /** The rollback anchor for the zoom train: the pre-train device ratio. */
-    @Volatile private var zoomFallback: Float = 1f
+    private val torchWriter = CoalescingConfirmedWriter<Boolean>(
+        scope = scope,
+        anchor = { session.status.value?.torchOn ?: _settings.value.torchEnabled },
+        applyOptimistic = { target -> _settings.value = _settings.value.copy(torchEnabled = target) },
+        applyRollback = { anchorValue -> _settings.value = _settings.value.copy(torchEnabled = anchorValue) },
+        send = { target ->
+            val client = currentApi()
+            if (client == null) {
+                false
+            } else {
+                runControl(revert = {}) { client.setTorch(target) }
+            }
+        },
+        canControl = { canControlResolver() },
+        onConfirm = { scope.launch { refreshLiveStatus(ConfirmedLane.TORCH) } },
+        onInFlight = { inFlight -> torchInFlight.set(inFlight) },
+        clientAvailable = { currentApi() != null },
+        onPublish = { publishSettings() },
+    )
 
     // The command-generation fences (the recording poll's stamp-and-reject
     // idiom, per control lane): every zoom/torch/stream command dispatch
@@ -610,8 +633,7 @@ class DeviceConsoleViewModel(
             // affordance renders or command guards run.
             refreshCanControl()
             if (currentApi() == null) return
-            ladder.reset(PlaybackRung.WHEP)
-            startActiveRung()
+            playbackController.start()
             startPolls()
             // The connect-time truth fetches, in case the CONNECTED edge
             // fired before this console went active (or was missed).
@@ -621,7 +643,7 @@ class DeviceConsoleViewModel(
                 pollRecording()
             }
         } else {
-            stopRungs()
+            playbackController.stopAll()
             cancelPolls()
             stopAudio()
             endTalk()
@@ -636,7 +658,7 @@ class DeviceConsoleViewModel(
 
     override fun onCleared() {
         active.set(false)
-        stopRungs()
+        playbackController.stopAll()
         cancelPolls()
         stopAudio()
         endTalk()
@@ -677,8 +699,7 @@ class DeviceConsoleViewModel(
                     // [setActive] activation.
                     refreshCanControl()
                     if (active.get()) {
-                        ladder.reset(PlaybackRung.WHEP)
-                        startActiveRung()
+                        playbackController.start()
                         // The polls ride the active console: a console
                         // activated while the link was down ([setActive]
                         // found no client and returned early) has no poll
@@ -1142,14 +1163,14 @@ class DeviceConsoleViewModel(
 
     /**
      * Pinch-zoom path: optimistic ratio, then POST /api/camera/zoom. The
-     * write goes through the control's single write owner (the zoom writer
-     * below), so a pinch's intermediate steps coalesce into the latest
+     * write goes through the control's single write owner ([zoomWriter]),
+     * so a pinch's intermediate steps coalesce into the latest
      * target and the status lane reconciles the accepted ratio only once
      * that target has completed (a device-side clamp shows up as the status
      * snap-back).
      */
     override fun updateZoom(ratio: Float) {
-        val client = currentApi() ?: return
+        currentApi() ?: return
         if (!canControlResolver()) return
         // Fence any demand confirmation already in flight: it sampled the
         // device before this command, and its answer must not publish over
@@ -1157,99 +1178,7 @@ class DeviceConsoleViewModel(
         zoomCommandGeneration.incrementAndGet()
         val bounds = zoomBounds()
         val target = ratio.coerceIn(bounds.start, bounds.endInclusive)
-        val claimed = zoomWriterRunning.compareAndSet(false, true)
-        if (claimed) {
-            // Claiming the write: pin the rollback anchor BEFORE the first
-            // optimistic stick — the anchor is the device-reported ratio.
-            zoomFallback = session.status.value?.zoomRatio?.toFloat() ?: _settings.value.zoomRatio
-        }
-        zoomInFlight.set(true)
-        _settings.value = _settings.value.copy(zoomRatio = target)
-        pendingZoomTarget.set(target)
-        if (claimed) scope.launch { runZoomWriter() }
-    }
-
-    /**
-     * The zoom control's single write owner: drains the latest pending
-     * target (a pinch's intermediate steps coalesce into the newest one),
-     * attempts one POST at a time, and releases ownership only once the
-     * latest target has completed — so a stale completion or failure can
-     * neither reconcile the status lane early nor roll back a newer target.
-     * The client resolves per dequeued target (the session rebuilds its
-     * client in place on a transport switch — commanding through the
-     * launch-time snapshot would dial a defunct transport); with no client
-     * available the dequeued target cannot be sent: ownership and the
-     * in-flight flag release so a post-reconnect edit starts a clean writer
-     * (the status lane reconciles the mirror on reconnect).
-     */
-    private suspend fun runZoomWriter() {
-        // Train outcome bookkeeping: a coalesced train can succeed some
-        // writes and fail a later one — TOTAL failure (no write landed) rolls
-        // the mirror back to the pinned pre-train anchor; ANY success leaves
-        // the device at its last accepted target, so the train ends in the
-        // demand confirmation, never a partial rollback to a ratio the
-        // device already moved past.
-        var finalAttemptFailed = false
-        var anyWriteSucceeded = false
-        while (true) {
-            val target = pendingZoomTarget.getAndSet(null)
-            if (target != null) {
-                // The entry gate read the role when this target was queued; a
-                // retained console can be re-paired to viewer while it sat —
-                // re-read at the writer, or a demoted pairing would send a
-                // write its gate no longer allows. Nothing sent, nothing
-                // accepted: an untouched train rolls back to the anchor, a
-                // partially landed one confirms the device's truth instead.
-                if (!canControlResolver()) {
-                    zoomWriterRunning.set(false)
-                    zoomInFlight.set(false)
-                    if (anyWriteSucceeded) {
-                        refreshLiveStatus(ConfirmedLane.ZOOM)
-                    } else {
-                        _settings.value = _settings.value.copy(zoomRatio = zoomFallback)
-                        publishSettings()
-                    }
-                    return
-                }
-                val client = currentApi()
-                if (client == null) {
-                    zoomWriterRunning.set(false)
-                    zoomInFlight.set(false)
-                    publishSettings()
-                    return
-                }
-                val ok = runControl(revert = {}) { client.setZoom(target.toDouble()) }
-                if (ok) anyWriteSucceeded = true
-                finalAttemptFailed = !ok && pendingZoomTarget.get() == null
-                if (finalAttemptFailed && !anyWriteSucceeded) {
-                    // Total train failure: roll the mirror back to the pinned
-                    // pre-train ratio (a newer target still pending owns the
-                    // mirror instead).
-                    _settings.value = _settings.value.copy(zoomRatio = zoomFallback)
-                }
-                continue
-            }
-            if (pendingZoomTarget.get() != null) continue
-            zoomWriterRunning.set(false)
-            // Re-claim if a target raced the exit (its caller saw the flag
-            // still set and skipped launching its own writer).
-            if (pendingZoomTarget.get() != null && zoomWriterRunning.compareAndSet(false, true)) {
-                continue
-            }
-            // Ownership released: confirm the accepted ratio with a DEMAND
-            // read — the SSE lane's newest sample may predate the write, so
-            // the fresh GET (not the next frame) reconciles the mirror. A
-            // failed read arms the zoom accepted-pending hold (one-frame
-            // grace). A TOTAL train failure skips the read: the anchor
-            // already shows the pre-train truth and the republish renders it.
-            zoomInFlight.set(false)
-            if (finalAttemptFailed && !anyWriteSucceeded) {
-                publishSettings()
-            } else {
-                refreshLiveStatus(ConfirmedLane.ZOOM)
-            }
-            return
-        }
+        zoomWriter.submit(target)
     }
 
     /**
@@ -1325,10 +1254,11 @@ class DeviceConsoleViewModel(
      * contract): a FRESH GET is the patch's base, the camera section PUTs
      * whole, and the document is re-read after the PUT answer so the
      * published snapshot carries the device's accepted values. The section
-     * is built by the 3-arg [RemoteSettingsMapper.toPatch] over the RAW wire
-     * section — every field the edit never touched keeps the device's
-     * verbatim wire value (a stored EDOF focus mode, decoded through the
-     * AUTO fallback for display, must not be re-PUT as "AUTO"). When a
+     * is built by [RemoteSettingsMapper.mergeFresh] (which composes the 3-arg
+     * [RemoteSettingsMapper.toPatch] over the RAW wire section) — every field
+     * the edit never touched keeps the device's verbatim wire value (a stored
+     * EDOF focus mode, decoded through the AUTO fallback for display, must not
+     * be re-PUT as "AUTO"). When a
      * [settingsWriteGate] is wired, the whole chain runs inside it — the
      * console's edit serializes with the settings screens' source writers
      * (both PUT whole sections; the server's key-level merge cannot save two
@@ -1348,14 +1278,14 @@ class DeviceConsoleViewModel(
                 // the 3-arg toPatch applies the edits onto it and keeps every
                 // unedited field verbatim, wire-only values included.
                 val freshWire = freshDoc.camera
-                val fresh = RemoteSettingsMapper.toCameraSettings(freshWire)
                 // The edit rides the FRESH document: fields the edit touched take
                 // next's value, every untouched wire field takes the fresh read's —
                 // an ISO-only edit must not re-PUT the stale frame rate the visible
-                // snapshot carried (the device may have moved it since). The merged
-                // section is fresh-derived, exactly what toPatch's contract wants.
-                val merged = fresh.withEditApplied(previous, next)
-                val patch = RemoteSettingsMapper.toPatch(fresh, merged, freshWire)
+                // snapshot carried (the device may have moved it since). The mapper
+                // owns that merge (merged decoded snapshot + patch in one call);
+                // `merged` doubles as the fallback publish below when the PUT
+                // lands but its confirmation read fails.
+                val (merged, patch) = RemoteSettingsMapper.mergeFresh(previous, next, freshWire)
                 if (patch == null) {
                     // Nothing the wire carries changed — no PUT at all — but the
                     // fresh read is still the document truth: publish it so the
@@ -1395,139 +1325,12 @@ class DeviceConsoleViewModel(
         if (gate != null) gate(write) else write()
     }
 
-    /**
-     * The edited section: [fresh] with the previous→next delta applied —
-     * each wire-carried field takes next's value only where the edit moved
-     * it (previous vs next), fresh's value everywhere else. Zoom is pinned
-     * to fresh unconditionally: per [RemoteSettingsMapper.PATCH_EXCLUDED_FIELDS]
-     * the ratio only ever moves through `/api/camera/zoom`, never a settings
-     * PUT (and the visible snapshot's zoom is a live-fact overlay anyway).
-     */
-    private fun CameraSettings.withEditApplied(
-        previous: CameraSettings,
-        next: CameraSettings,
-    ): CameraSettings = copy(
-        exposureCompensation =
-            if (previous.exposureCompensation != next.exposureCompensation) {
-                next.exposureCompensation
-            } else {
-                exposureCompensation
-            },
-        iso = if (previous.iso != next.iso) next.iso else iso,
-        exposureTime = if (previous.exposureTime != next.exposureTime) next.exposureTime else exposureTime,
-        focusMode = if (previous.focusMode != next.focusMode) next.focusMode else focusMode,
-        focusDistance = if (previous.focusDistance != next.focusDistance) next.focusDistance else focusDistance,
-        whiteBalance = if (previous.whiteBalance != next.whiteBalance) next.whiteBalance else whiteBalance,
-        colorTemperature =
-            if (previous.colorTemperature != next.colorTemperature) next.colorTemperature else colorTemperature,
-        zoomRatio = zoomRatio,
-        frameRate = if (previous.frameRate != next.frameRate) next.frameRate else frameRate,
-        resolution = if (previous.resolution != next.resolution) next.resolution else resolution,
-        stabilization = if (previous.stabilization != next.stabilization) next.stabilization else stabilization,
-        hdrMode = if (previous.hdrMode != next.hdrMode) next.hdrMode else hdrMode,
-        sceneMode = if (previous.sceneMode != next.sceneMode) next.sceneMode else sceneMode,
-        nightVisionMode =
-            if (previous.nightVisionMode != next.nightVisionMode) next.nightVisionMode else nightVisionMode,
-        outputRotation = if (previous.outputRotation != next.outputRotation) next.outputRotation else outputRotation,
-        orientationLocked =
-            if (previous.orientationLocked != next.orientationLocked) next.orientationLocked else orientationLocked,
-    )
-
     /** The torch flip: optimistic mirror, POST, status-lane reconciliation. */
     private fun toggleTorch(next: Boolean) {
-        val client = currentApi() ?: return
+        currentApi() ?: return
         // Fence any demand confirmation already in flight (see updateZoom).
         torchCommandGeneration.incrementAndGet()
-        val claimed = torchWriterRunning.compareAndSet(false, true)
-        if (claimed) {
-            // Claiming the write: pin the rollback anchor BEFORE the first
-            // optimistic stick — the anchor is the device-reported fact.
-            torchFallback = session.status.value?.torchOn ?: _settings.value.torchEnabled
-        }
-        torchInFlight.set(true)
-        _settings.value = _settings.value.copy(torchEnabled = next)
-        pendingTorchTarget.set(next)
-        if (claimed) scope.launch { runTorchWriter() }
-    }
-
-    /**
-     * The torch control's single write owner: drains the latest pending
-     * target (rapid flips coalesce into the newest one), attempts one POST
-     * at a time, and releases ownership only once the latest target has
-     * completed — so a stale completion or failure can neither reconcile the
-     * status lane early nor roll back a newer target. The client resolves
-     * per dequeued target (the zoom writer's rule); with no client available
-     * the dequeued target cannot be sent: ownership and the in-flight flag
-     * release so a post-reconnect flip starts a clean writer.
-     */
-    private suspend fun runTorchWriter() {
-        // Train outcome bookkeeping (the zoom writer's discipline): a
-        // coalesced train can succeed some writes and fail a later one —
-        // TOTAL failure (no write landed) rolls the mirror back to the pinned
-        // pre-train anchor; ANY success leaves the device at its last
-        // accepted fact, so the train ends in the demand confirmation, never
-        // a partial rollback to a fact the device already moved past.
-        var finalAttemptFailed = false
-        var anyWriteSucceeded = false
-        while (true) {
-            val target = pendingTorchTarget.getAndSet(null)
-            if (target != null) {
-                // The entry gate read the role when this target was queued; a
-                // retained console can be re-paired to viewer while it sat —
-                // re-read at the writer, or a demoted pairing would send a
-                // write its gate no longer allows. Nothing sent, nothing
-                // accepted: an untouched train rolls back to the anchor, a
-                // partially landed one confirms the device's truth instead.
-                if (!canControlResolver()) {
-                    torchWriterRunning.set(false)
-                    torchInFlight.set(false)
-                    if (anyWriteSucceeded) {
-                        refreshLiveStatus(ConfirmedLane.TORCH)
-                    } else {
-                        _settings.value = _settings.value.copy(torchEnabled = torchFallback)
-                        publishSettings()
-                    }
-                    return
-                }
-                val client = currentApi()
-                if (client == null) {
-                    torchWriterRunning.set(false)
-                    torchInFlight.set(false)
-                    publishSettings()
-                    return
-                }
-                val ok = runControl(revert = {}) { client.setTorch(target) }
-                if (ok) anyWriteSucceeded = true
-                finalAttemptFailed = !ok && pendingTorchTarget.get() == null
-                if (finalAttemptFailed && !anyWriteSucceeded) {
-                    // Total train failure: roll the mirror back to the pinned
-                    // pre-train fact (a newer target still pending owns the
-                    // mirror instead).
-                    _settings.value = _settings.value.copy(torchEnabled = torchFallback)
-                }
-                continue
-            }
-            if (pendingTorchTarget.get() != null) continue
-            torchWriterRunning.set(false)
-            // Re-claim if a target raced the exit (its caller saw the flag
-            // still set and skipped launching its own writer).
-            if (pendingTorchTarget.get() != null && torchWriterRunning.compareAndSet(false, true)) {
-                continue
-            }
-            // Ownership released: confirm the accepted fact with a DEMAND
-            // read — the SSE lane's newest sample may predate the write, so
-            // the fresh GET (not the next frame) reconciles the mirror. A
-            // failed read arms the torch accepted-pending hold (one-frame
-            // grace). A TOTAL train failure skips the read: the anchor
-            // already shows the pre-train truth and the republish renders it.
-            torchInFlight.set(false)
-            if (finalAttemptFailed && !anyWriteSucceeded) {
-                publishSettings()
-            } else {
-                refreshLiveStatus(ConfirmedLane.TORCH)
-            }
-            return
-        }
+        torchWriter.submit(next)
     }
 
     override fun togglePreview() {
@@ -1951,22 +1754,27 @@ class DeviceConsoleViewModel(
     override fun stopPreview() = Unit
 
     // ── playback ladder (the live tab's logic, concrete-surface) ──
+    // The choreography lives in [ConsolePlaybackController]; this
+    // ViewModel only delegates its concrete playback surface to it, so
+    // [RemotePreviewStage] keeps binding the same members. The listen /
+    // talkback lanes below stay here (the mic gate and audio scope are
+    // this ViewModel's).
 
-    private val _playback = MutableStateFlow(ConsolePlayback(rung = ladder.current))
-    val playback: StateFlow<ConsolePlayback> = _playback.asStateFlow()
+    private val playbackController = ConsolePlaybackController(
+        ladder = ladder,
+        whepFactory = whepFactory,
+        hlsFactory = hlsFactory,
+        mjpegFactory = mjpegFactory,
+        scope = scope,
+        pauseMs = pauseMs,
+        isActive = { active.get() },
+        clientResolver = { currentApi() },
+    )
+
+    val playback: StateFlow<ConsolePlayback> = playbackController.playback
 
     /** The active HLS player, for the preview stage's PlayerView host (null off the HLS rung). */
-    private val _hlsPlayer = MutableStateFlow<Player?>(null)
-    val hlsPlayer: StateFlow<Player?> = _hlsPlayer.asStateFlow()
-
-    /** Serializes demote→restart chains so error bursts cannot double-demote. */
-    private val demoteGate = AtomicBoolean(false)
-
-    private var observation: Job? = null
-    private var frameMirror: Job? = null
-    private var activeWhep: WhepViewer? = null
-    private var activeHls: HlsSession? = null
-    private var activeMjpeg: MjpegPlayer? = null
+    val hlsPlayer: StateFlow<Player?> = playbackController.hlsPlayer
 
     /**
      * The active WHEP viewer, published for the preview stage's renderer
@@ -1976,259 +1784,13 @@ class DeviceConsoleViewModel(
      * whenever a rung (re)start produces a new viewer, and detaches through
      * [detachWhepSurface] before it releases the renderer.
      */
-    private val _whepViewer = MutableStateFlow<WhepViewer?>(null)
-    val whepViewer: StateFlow<WhepViewer?> = _whepViewer.asStateFlow()
-
-    /**
-     * The playback generation: bumped by every [startActiveRung] (each call
-     * replaces the playing session). Delayed restarts — the terminal-rung
-     * auto-retry — stamp it, so a retry that fires against a playback
-     * REPLACED mid-pause (a user cycle, a reconnect re-run) stands down
-     * instead of restarting the later session.
-     */
-    private val playbackGeneration = AtomicLong(0)
+    val whepViewer: StateFlow<WhepViewer?> = playbackController.whepViewer
 
     /** The manual toggle: one rung down, wrapping MJPEG → WHEP, cooldown-blind. */
-    fun onCycleRung() {
-        if (currentApi() == null) return
-        ladder.cycle()
-        Log.i(TAG, "onCycleRung → ${ladder.current}")
-        startActiveRung()
-    }
+    fun onCycleRung() = playbackController.cycle()
 
     /** Detaches the active WHEP viewer's render sink — the preview stage's teardown seam. */
-    fun detachWhepSurface() {
-        activeWhep?.detachRenderer()
-    }
-
-    /**
-     * Starts playback on the ladder's current rung, stopping whatever ran.
-     * [preserveFailureReason] carries the failed rung's reason across the
-     * replacement so the fallback's CONNECTING beats keep showing WHY the
-     * ladder fell; an independent attempt (default) starts clean.
-     */
-    private fun startActiveRung(preserveFailureReason: Boolean = false) {
-        val client = currentApi() ?: return
-        Log.i(TAG, "startActiveRung → ${ladder.current}")
-        playbackGeneration.incrementAndGet()
-        stopRungs(preserveFailureReason)
-        when (val rung = ladder.current) {
-            PlaybackRung.WHEP -> {
-                val viewer = whepFactory(client)
-                activeWhep = viewer
-                _whepViewer.value = viewer
-                observation = scope.launch {
-                    viewer.state.collect { state ->
-                        if (activeWhep !== viewer || ladder.current != PlaybackRung.WHEP) return@collect
-                        when (state) {
-                            is WhepState.Connecting -> setRungPhase(rung, RungPhase.CONNECTING)
-                            is WhepState.Live -> setRungPhase(rung, RungPhase.LIVE)
-                            is WhepState.Failed -> {
-                                Log.w(TAG, "WHEP rung failed: ${state.reason}")
-                                setRungPhase(rung, RungPhase.FAILED, state.reason)
-                                onRungFailed()
-                            }
-                            is WhepState.Idle -> Unit
-                        }
-                    }
-                }
-                // The render surface rides the stage's binding (it attaches
-                // through the whepViewer flow for this composition's
-                // lifecycle) — the viewer starts surface-less here.
-                viewer.start()
-            }
-            PlaybackRung.HLS -> {
-                val created = runCatching { hlsFactory(client) }
-                created.onSuccess { hls ->
-                    activeHls = hls
-                    _hlsPlayer.value = hls.player
-                    hls.player.addListener(hlsPhaseListener)
-                    observation = scope.launch {
-                        hls.errors.collect { error ->
-                            if (activeHls === hls && ladder.current == PlaybackRung.HLS) {
-                                setRungPhase(rung, RungPhase.FAILED, error.message)
-                                onRungFailed()
-                            }
-                        }
-                    }
-                }.onFailure {
-                    // Player construction failed (e.g. codec/datasource) — a
-                    // rung failure like any other: demote. The exception
-                    // rides the log: a silent swallow here strands a device
-                    // on the terminal rung with no trace of why.
-                    Log.w(TAG, "HLS factory failed: $it")
-                    setRungPhase(rung, RungPhase.FAILED, it.message)
-                    onRungFailed()
-                    return
-                }
-            }
-            PlaybackRung.MJPEG -> {
-                val player = mjpegFactory(client)
-                activeMjpeg = player
-                observation = scope.launch {
-                    player.state.collect { state ->
-                        if (activeMjpeg !== player || ladder.current != PlaybackRung.MJPEG) return@collect
-                        when (state) {
-                            is MjpegState.Connecting ->
-                                setRungPhase(rung, RungPhase.CONNECTING)
-                            is MjpegState.Live ->
-                                setRungPhase(rung, RungPhase.LIVE)
-                            is MjpegState.Failed -> {
-                                setRungPhase(rung, RungPhase.FAILED, state.reason)
-                                onRungFailed()
-                            }
-                            is MjpegState.Idle -> Unit
-                        }
-                    }
-                }
-                launchFrameMirror(player)
-                player.start()
-            }
-        }
-        publishRung()
-    }
-
-    /**
-     * Mirrors the active MJPEG rung's decoded frames into the playback state
-     * — a separate job so the phase collector stays small; cancelled with
-     * the rung via [stopRungs].
-     */
-    private fun launchFrameMirror(player: MjpegPlayer) {
-        frameMirror?.cancel()
-        frameMirror = scope.launch {
-            player.frame.collect { frame ->
-                if (activeMjpeg === player && ladder.current == PlaybackRung.MJPEG) {
-                    _playback.value = _playback.value.copy(mjpegFrame = frame)
-                }
-            }
-        }
-    }
-
-    /**
-     * The HLS player's phase beats: READY+playing = LIVE, everything else
-     * connecting — except a clean STATE_ENDED, which is a dead rung and
-     * demotes like any failure ([updateHlsPhase]).
-     */
-    private val hlsPhaseListener = object : Player.Listener {
-        override fun onPlaybackStateChanged(playbackState: Int) {
-            updateHlsPhase()
-        }
-
-        override fun onIsPlayingChanged(isPlaying: Boolean) {
-            updateHlsPhase()
-        }
-    }
-
-    private fun updateHlsPhase() {
-        val hls = activeHls ?: return
-        if (ladder.current != PlaybackRung.HLS) return
-        val player = hls.player
-        if (player.playbackState == Player.STATE_ENDED) {
-            // The live window closed cleanly (the device stopped streaming):
-            // neither onPlayerError nor the BUFFERING-only stall watchdog
-            // fires on a clean end, and the session never restarts itself —
-            // mapped as CONNECTING this rung would sit on "Connecting…"
-            // forever. Route it into the same demote the error lane uses.
-            setRungPhase(PlaybackRung.HLS, RungPhase.FAILED, "HLS stream ended")
-            onRungFailed()
-            return
-        }
-        val phase = if (player.playbackState == Player.STATE_READY && player.isPlaying) {
-            RungPhase.LIVE
-        } else {
-            RungPhase.CONNECTING
-        }
-        setRungPhase(PlaybackRung.HLS, phase)
-    }
-
-    /**
-     * One rung failure: demote and restart on the next rung; at the terminal
-     * rung (demote is a no-op) schedule the web's slow auto-retry so the
-     * stream never sticks. The gate collapses an error burst into one chain.
-     */
-    private fun onRungFailed() {
-        if (!active.get()) return
-        if (!demoteGate.compareAndSet(false, true)) return
-        try {
-            val before = ladder.current
-            ladder.demote()
-            Log.w(TAG, "onRungFailed: $before → ${ladder.current}")
-            if (ladder.current == before) {
-                // Terminal rung: schedule the slow auto-retry, stamped with
-                // the playback generation. The active-rung check alone can
-                // not distinguish sessions (a user cycle or a reconnect
-                // re-run can land back on the same rung with a NEW player
-                // session) — only the session that actually failed may
-                // restart, and any playback replacement bumps the generation.
-                val generation = playbackGeneration.get()
-                scope.launch {
-                    pauseMs(RetryBudget.MAX_EXHAUSTED_RETRY_MS)
-                    if (active.get() && playbackGeneration.get() == generation) {
-                        startActiveRung(preserveFailureReason = true)
-                    }
-                }
-            } else {
-                // The restart runs with the gate OPEN: startActiveRung can hit
-                // a synchronous construction failure (HLS on a player-less
-                // device) whose handler re-enters here and must demote onward
-                // — holding the gate would swallow the nested demote and
-                // strand the chain one rung short of the terminal one.
-                demoteGate.set(false)
-                // The demoted restart carries the failure reason: the next
-                // rung's CONNECTING phase must keep showing WHY the ladder
-                // fell (only LIVE or an independent attempt clears it).
-                startActiveRung(preserveFailureReason = true)
-            }
-        } finally {
-            demoteGate.set(false)
-        }
-    }
-
-    private fun stopRungs(preserveFailureReason: Boolean = false) {
-        observation?.cancel()
-        observation = null
-        frameMirror?.cancel()
-        frameMirror = null
-        activeWhep?.stop()
-        activeWhep = null
-        _whepViewer.value = null
-        activeHls?.let { hls ->
-            runCatching { hls.player.removeListener(hlsPhaseListener) }
-            runCatching { hls.release() }
-        }
-        activeHls = null
-        _hlsPlayer.value = null
-        activeMjpeg?.stop()
-        activeMjpeg = null
-        _playback.value = ConsolePlayback(
-            rung = ladder.current,
-            failureReason = if (preserveFailureReason) _playback.value.failureReason else null,
-        )
-    }
-
-    private fun publishRung() {
-        _playback.value = _playback.value.copy(rung = ladder.current, mjpegFrame = null)
-    }
-
-    /**
-     * Writes a phase only while the reported rung is still the ladder's
-     * current one. A phase without an explicit reason keeps the previous
-     * one — the fallback's CONNECTING beats must not erase the failed
-     * rung's WHY; LIVE always clears it.
-     */
-    private fun setRungPhase(rung: PlaybackRung, phase: RungPhase, failureReason: String? = null) {
-        if (rung != ladder.current) return
-        _playback.value = _playback.value.copy(
-            rung = rung,
-            phase = phase,
-            failureReason = when {
-                phase == RungPhase.LIVE -> null
-                failureReason != null -> failureReason
-                else -> _playback.value.failureReason
-            },
-            mjpegFrame = if (rung != PlaybackRung.MJPEG) null else _playback.value.mjpegFrame,
-        )
-    }
+    fun detachWhepSurface() = playbackController.detachWhepSurface()
 
     // ── live-audio listen lane (concrete surface; RoleGatePolicy: a read) ──
 

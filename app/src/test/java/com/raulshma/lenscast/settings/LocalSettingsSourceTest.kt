@@ -2,8 +2,6 @@ package com.raulshma.lenscast.settings
 
 import com.raulshma.lenscast.camera.CameraService
 import com.raulshma.lenscast.camera.model.CameraSettings
-import com.raulshma.lenscast.capture.ml.AudioModelStore
-import com.raulshma.lenscast.capture.ml.DetectionModelStore
 import com.raulshma.lenscast.capture.motion.MotionCounters
 import com.raulshma.lenscast.data.SettingsDataStore
 import com.raulshma.lenscast.data.StreamAuthSettings

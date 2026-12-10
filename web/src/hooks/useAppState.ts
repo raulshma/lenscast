@@ -4,8 +4,9 @@ import type { SettingsPatch } from '../api/client'
 import { createRecordingTimer } from '../RecordingTimer'
 import { createLiveAudioPlayer, type LiveAudioStatus } from '../audio/LiveAudioPlayer'
 import { createPollLadder } from './pollLadder'
-import { sseLaneHealthy } from './sseHealth'
-import { hashRouter, type RouteName } from '../lib/router'
+import { createAuthSession, type AuthSession } from './createAuthSession'
+import { createStatusFeed } from './createStatusFeed'
+import { createHashRouteSync } from './createHashRouteSync'
 import { createSectionedDebouncer } from '../lib/sectionedDebounce'
 import { createPendingPatch } from '../lib/touchedPatch'
 import { recordingPhaseKind } from '../lib/recordingPhase'
@@ -18,50 +19,22 @@ import {
   type PendingAction,
 } from '../lib/recordingSettle'
 import { recordingStartRefusalDisplay } from '../lib/recordingStartRefusal'
-import { sessionPhase } from '../lib/sessionPhase'
-import { transportSwitchUrl } from '../lib/transportSwitch'
-import { closeMedia, openMedia, viewerTarget } from '../lib/viewerStore'
 import { hlsSupported, nextPlayerMode, whepSupported, type PlayerMode } from '../video/playerLadder'
 import { h264Supported } from '../video/h264Player'
 import { t } from '../lib/i18n'
 import type {
-  AllSettings, DeviceStatus, LensInfo, CameraSettings,
+  AllSettings, LensInfo, CameraSettings, StreamingSettings,
   FocusMode, WhiteBalance, Resolution, HdrMode,
   IntervalCaptureConfig, RecordingConfig,
-  FlashMode, RecordingQuality, SessionRole,
+  FlashMode, RecordingQuality,
 } from '../types'
 
-/** Consecutive status-lane failures before the dashboard shows the connection-lost banner. */
-const CONNECTION_LOST_FAILURES = 3
-// The server announces an HTTP/HTTPS switch just before it restarts the
-// listener, then rebinds within a couple hundred milliseconds. Waiting a
-// little longer before navigating keeps the reload from landing on the closed
-// port (the browser would show a connection error page with no JS to retry).
-const TRANSPORT_SWITCH_DELAY_MS = 1_500
-
 export function useAppState() {
-  // ── Auth ──
-  const [authChecked, setAuthChecked] = createSignal(false)
-  const [authRequired, setAuthRequired] = createSignal(false)
-  const [authenticated, setAuthenticated] = createSignal(false)
-  // The signed-in session's role: admin by default (auth off, pre-role
-  // servers), viewer for the read-only pair. Server-derived on every
-  // load/login — auth state itself is never persisted client-side (the
-  // httpOnly cookie is the store), so the role follows the same pattern.
-  const [sessionRole, setSessionRole] = createSignal<SessionRole>('admin')
-  const isViewer = createMemo(() => authenticated() && sessionRole() === 'viewer')
-  // The auth lifecycle as one derived verdict (lib/sessionPhase): booting →
-  // open/locked → signedIn. Demotion is a transition (signOut below), not a
-  // resting variant — see the lib module's doc.
-  const sessionPhaseMemo = createMemo(() => sessionPhase(authChecked(), authRequired(), authenticated()))
-  const [loginUser, setLoginUser] = createSignal('')
-  const [loginPass, setLoginPass] = createSignal('')
-  const [loginError, setLoginError] = createSignal('')
-  const [loginLoading, setLoginLoading] = createSignal(false)
-
   // ── Core state ──
+  // The auth and status-feed lanes (createAuthSession / createStatusFeed)
+  // are composed below, after the signals their sign-out wipe resets; the
+  // flat return shape at the bottom is unchanged.
   const [settings, setSettings] = createSignal<AllSettings | null>(null)
-  const [status, setStatus] = createSignal<DeviceStatus | null>(null)
   const [lenses, setLenses] = createSignal<LensInfo[]>([])
   // `error` is the banner's text (classic shows it until the next action
   // clears it). `errorReport` is the event of a failure being reported — a
@@ -89,15 +62,6 @@ export function useAppState() {
   const [playerMode, setPlayerMode] = createSignal<PlayerMode>(
     nextPlayerMode('mjpeg', !whepSupported(), !h264Supported(), false, hlsSupported()),
   )
-
-  // ── Connection health ──
-  // The status lane fails when fetchStatus errors; the SSE lane reports its
-  // own openness. connectionLost is only true once the poll lane has failed
-  // several times in a row AND the SSE channel is not open — a single
-  // success (or a reopened stream) clears it again.
-  const [statusFailures, setStatusFailures] = createSignal(0)
-  const [sseConnected, setSseConnected] = createSignal(false)
-  const connectionLost = createMemo(() => statusFailures() >= CONNECTION_LOST_FAILURES && !sseConnected())
 
   // ── Interval capture ──
   const [intervalConfig, setIntervalConfig] = createSignal<IntervalCaptureConfig>({
@@ -135,43 +99,47 @@ export function useAppState() {
   // 30 s poll would revert it).
   const debounceSave = createSectionedDebouncer()
 
-  function isAuthError(e: any): boolean {
-    if (e?.status === 401) return true
-    const msg = e?.message ?? ''
-    return msg.includes('401') || msg.includes('Authentication required')
-  }
-
-  // Auth turning on mid-session (enabled from another device, a revoked or
-  // expired session) lands every API call in the 401 path. Demote to the
-  // sign-in screen, not just the authenticated flag: authRequired was set
-  // false at load (auth was off then), and the login screen renders only
-  // when authRequired && !authenticated.
-  function demoteToLogin() {
-    signOut({ demoted: true })
-  }
-
-  // The one session wipe, shared by the deliberate logout and the 401
-  // demotion: same six resets either way, and `demoted` additionally arms
-  // authRequired (the demotion's whole point). The recording/interval lanes
-  // and their generation counters are deliberately NOT reset — an in-flight
-  // poll's guarded write landing after a sign-out is today's behavior.
-  function signOut(opts: { demoted: boolean }) {
-    if (opts.demoted) setAuthRequired(true)
-    setAuthenticated(false)
-    setSessionRole('admin')
-    setSettings(null)
-    // A camera edit still inside its debounce window dies with the session.
-    // The staged patch holds values THIS session's user set, and the tracker
-    // lives as long as the app — left alone, its keys would ride along with
-    // the next session's first camera PUT.
-    pendingCamera.clear()
-    setStatus(null)
-    setStatusFailures(0)
-    setSseConnected(false)
-    setRecordingPending(null)
-    setIntervalPending(null)
-    seenRecordingFailureAtMs = null
-  }
+  // ── Auth + status-feed lanes ──
+  // hooks/createAuthSession owns the auth lifecycle and login form;
+  // hooks/createStatusFeed owns the status mirror, fetchStatus and the SSE
+  // transport. They compose in a small cycle, mediated here: the feed hands
+  // a 401 to onUnauthorized (which demotes through the auth lane), and the
+  // auth lane's signOut runs this wipe — the settings mirror, both staged
+  // touched patches, the feed's status slice, the recording/interval
+  // pendings and the seen-failure seed — in the order the old inline
+  // signOut wrote them. `auth` is assigned below before either lane can
+  // fire (both callbacks run only from async handlers/fetches).
+  let auth: AuthSession
+  const statusFeed = createStatusFeed({
+    onUnauthorized: (e) => {
+      if (!auth.isAuthError(e)) return false
+      auth.demoteToLogin()
+      return true
+    },
+  })
+  auth = createAuthSession({
+    onSignOut: () => {
+      setSettings(null)
+      // A camera or streaming edit still inside its debounce window dies with
+      // the session. The staged patches hold values THIS session's user set,
+      // and the trackers live as long as the app — left alone, their keys would
+      // ride along with the next session's first PUT in that section.
+      pendingCamera.clear()
+      pendingStreaming.clear()
+      statusFeed.resetForSignOut()
+      setRecordingPending(null)
+      setIntervalPending(null)
+      seenRecordingFailureAtMs = null
+    },
+  })
+  const {
+    authChecked, authRequired, authenticated, sessionRole, isViewer,
+    sessionPhase: sessionPhaseMemo,
+    loginUser, setLoginUser, loginPass, setLoginPass,
+    loginError, loginLoading, handleLogin, handleLogout,
+    isAuthError, demoteToLogin, checkAuth,
+  } = auth
+  const { status, statusFailures, sseConnected, connectionLost, fetchStatus } = statusFeed
 
   function isPageHidden() {
     return typeof document !== 'undefined' && document.hidden
@@ -220,61 +188,6 @@ export function useAppState() {
     }
   }
 
-  // ── Auth handlers ──
-  async function checkAuth() {
-    try {
-      const authStatus = await api.getAuthStatus()
-      if (!authStatus.required) {
-        setAuthRequired(false)
-        setAuthenticated(true)
-        setSessionRole('admin')
-      } else {
-        setAuthRequired(true)
-        try {
-          const session = await api.getSessionStatus()
-          setAuthenticated(session.authenticated)
-          setSessionRole(session.role ?? 'admin')
-        } catch {
-          setAuthenticated(false)
-          setSessionRole('admin')
-        }
-      }
-    } catch {
-      // Fail-open, deliberate: a probe failure renders the admin-implied
-      // dashboard instead of bricking it. If auth is actually armed, the
-      // next authenticated fetch 401s and demoteToLogin() lands the login
-      // screen — the wrong window is one round trip and self-heals. The
-      // alternative (failing closed) would lock the owner out of the no-auth
-      // LAN dashboard on any transient probe error.
-      setAuthRequired(false)
-      setAuthenticated(true)
-      setSessionRole('admin')
-    } finally {
-      setAuthChecked(true)
-    }
-  }
-
-  async function handleLogin(e: Event) {
-    e.preventDefault()
-    if (loginLoading()) return
-    setLoginLoading(true)
-    setLoginError('')
-    try {
-      const result = await api.login(loginUser(), loginPass())
-      setAuthenticated(true)
-      setSessionRole(result.role ?? 'admin')
-    } catch (e: any) {
-      setLoginError(e.message || t('error.loginFailed'))
-    } finally {
-      setLoginLoading(false)
-    }
-  }
-
-  async function handleLogout() {
-    try { await api.logout() } catch { }
-    signOut({ demoted: false })
-  }
-
   // ── Data fetching ──
   async function fetchSettings() {
     try {
@@ -291,20 +204,6 @@ export function useAppState() {
         return
       }
       setError(e.message)
-    }
-  }
-
-  async function fetchStatus() {
-    try {
-      const s = await api.getStatus()
-      setStatus(s)
-      setStatusFailures(0)
-    } catch (e: any) {
-      if (isAuthError(e)) {
-        demoteToLogin()
-        return
-      }
-      setStatusFailures((n) => n + 1)
     }
   }
 
@@ -434,6 +333,21 @@ export function useAppState() {
     if (camera !== current.camera) setSettings({ ...current, camera })
   }
 
+  // Streaming saves ride the same staged patch as camera (issue #25's
+  // discipline, lib/touchedPatch): both entry points stage the patch the
+  // caller handed in — touched key → value at touch time — and the flush
+  // PUTs exactly that, never the mirror at flush time. The old whole-mirror
+  // PUT let a stale value sitting in this tab overwrite what an automation
+  // rule or another client had just written, and a settings GET landing
+  // inside the debounce window could put the pre-edit value back on the
+  // wire. Nested streaming values (the zone lists) are staged by reference
+  // under the same contract camera scalars already rely on: callers replace
+  // a nested value wholesale ([...current, next], .map/.filter) and never
+  // mutate it in place, so the staged reference is still the value the user
+  // set at flush time. A
+  // whole-object patch stages all of its keys, exactly as it sent before.
+  const pendingStreaming = createPendingPatch<StreamingSettings>()
+
   function updateStreaming(patch: Partial<AllSettings['streaming']>) {
     const current = settings()
     if (!current) return
@@ -443,13 +357,31 @@ export function useAppState() {
   }
 
   function updateStreamingAndSave(patch: Partial<AllSettings['streaming']>) {
-    const nextStreaming = updateStreaming(patch)
-    if (nextStreaming) saveSettings({ streaming: nextStreaming })
+    if (!updateStreaming(patch)) return
+    pendingStreaming.stage(patch)
+    void flushStreaming()
   }
 
   function updateStreamingDebounced(patch: Partial<AllSettings['streaming']>) {
-    const nextStreaming = updateStreaming(patch)
-    if (nextStreaming) debounceSave('streaming', () => saveSettings({ streaming: nextStreaming }))
+    if (!updateStreaming(patch)) return
+    pendingStreaming.stage(patch)
+    debounceSave('streaming', flushStreaming)
+  }
+
+  async function flushStreaming() {
+    // Taken before any early return, exactly as flushCamera: a flush with
+    // nothing left to save for (the session ended inside the window) must
+    // still empty the patch. signOut clears it too.
+    const flush = pendingStreaming.take()
+    if (Object.keys(flush.values).length === 0 || !settings()) return
+    if (!(await saveSettings({ streaming: flush.values }))) return
+    // The device now holds the sent values for these keys. Put them back over
+    // a stale GET that flipped the control meanwhile, unless a newer edit has
+    // claimed a key — that edit owns the screen until its own flush lands.
+    const current = settings()
+    if (!current) return
+    const streaming = flush.settle(current.streaming)
+    if (streaming !== current.streaming) setSettings({ ...current, streaming })
   }
 
   // ── Actions ──
@@ -628,59 +560,9 @@ export function useAppState() {
   createEffect(() => { checkAuth() })
 
   // ── Hash router sync (bidirectional, loop-free) ──
-  // hash → state: every hash source (deep links, back/forward, the service
-  // worker's notification click) lands here once and maps onto the existing
-  // tab/gallery signals; the viewer deep link additionally opens the shared
-  // media overlay. The previous-route bookkeeping closes that deep-linked
-  // viewer when the route leaves it — without reading the viewer store, so
-  // ordinary openMedia() calls (event feed, timeline) never bounce off this
-  // effect.
-  const router = hashRouter()
-  createEffect((prev?: { name: RouteName; mediaId?: string }) => {
-    const route = router.route()
-    // Media-viewer deep links: #/gallery/<id> (classic) and #/media/<id>
-    // (next UI) both open the shared viewer, and leaving either closes it.
-    const prevOnMedia = prev?.mediaId != null && (prev.name === 'gallery' || prev.name === 'media')
-    const stillSameMedia = route.mediaId != null && route.mediaId === prev?.mediaId &&
-      (route.name === 'gallery' || route.name === 'media')
-    if (prevOnMedia && !stillSameMedia) {
-      closeMedia()
-    }
-    if ((route.name === 'gallery' || route.name === 'media') && route.mediaId &&
-        viewerTarget()?.id !== route.mediaId) {
-      openMedia(route.mediaId)
-    }
-    if (route.name === 'gallery') {
-      if (!showGallery()) setShowGallery(true)
-    } else {
-      if (showGallery()) setShowGallery(false)
-      if (route.name === 'settings' || route.name === 'events') {
-        if (activeTab() !== 'app') setActiveTab('app')
-        if (route.name === 'events') {
-          queueMicrotask(() => {
-            document.getElementById('event-feed-anchor')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-          })
-        }
-      }
-    }
-    return { name: route.name, mediaId: route.mediaId }
-  })
-
-  // state → hash: user-driven tab/gallery changes rewrite the hash only when
-  // it contradicts the state (the '#/' default is compatible with either
-  // tab), so the pair settles in one hop instead of oscillating.
-  createEffect(() => {
-    const open = showGallery()
-    const tab = activeTab()
-    const route = router.route()
-    if (open && route.name !== 'gallery') {
-      router.navigate({ name: 'gallery' })
-    } else if (!open && route.name === 'gallery') {
-      router.navigate({ name: tab === 'app' ? 'settings' : 'dashboard' })
-    } else if (!open && tab !== 'app' && (route.name === 'settings' || route.name === 'events')) {
-      router.navigate({ name: 'dashboard' })
-    }
-  })
+  // hooks/createHashRouteSync owns the two effects (hash → state and
+  // state → hash); called here, at their original position.
+  createHashRouteSync({ showGallery, setShowGallery, activeTab, setActiveTab })
 
   createEffect(() => {
     if (!authenticated()) return
@@ -710,60 +592,15 @@ export function useAppState() {
 
     // SSE status push: when the channel is live it replaces the status poll
     // lane entirely; the ladder lane stays armed as automatic fallback for
-    // browsers or clients where the stream is capped (503).
-    let eventSource: EventSource | null = null
-    try {
-      eventSource = new EventSource('/api/events')
-      eventSource.addEventListener('status', (ev) => {
-        try {
-          const parsed = JSON.parse((ev as MessageEvent).data)
-          setStatus(parsed)
-        } catch { }
-      })
-      // Feed the connection-lost banner: the stream counts as connected from
-      // open until its next error (EventSource reconnects on its own) — and,
-      // critically, only while events actually arrive. A half-open socket
-      // (device yanked off the network without a TCP reset) keeps readyState
-      // OPEN forever; without the freshness check the push lane would stay
-      // "connected", the poll lane stay disarmed, and the dashboard sit on
-      // stale telemetry behind a stale LIVE badge. The server pushes a
-      // status event every second, so silence past SSE_STALE_MS means dead.
-      eventSource.onopen = () => { lastSseEventAt = Date.now(); setSseConnected(true) }
-      eventSource.onerror = () => setSseConnected(false)
-      eventSource.addEventListener('status', () => { lastSseEventAt = Date.now() })
-      // The TLS toggle restarts the listener under the other scheme. Follow
-      // it: the page reloads onto the same host/port/path once the new
-      // listener has had time to bind. A page already on the announced
-      // scheme (the event raced its own reload) stays put.
-      let transportSwitchTimer: number | undefined
-      eventSource.addEventListener('transport', (ev) => {
-        let scheme: unknown
-        try {
-          scheme = (JSON.parse((ev as MessageEvent).data) as { scheme?: unknown }).scheme
-        } catch {
-          return
-        }
-        const target = transportSwitchUrl(window.location.href, scheme)
-        if (!target) return
-        // A second notice supersedes the pending navigation (a rapid toggle
-        // back and forth), so the tab follows the newest scheme instead of
-        // landing on the one a stale timer captured.
-        if (transportSwitchTimer !== undefined) window.clearTimeout(transportSwitchTimer)
-        transportSwitchTimer = window.setTimeout(
-          () => window.location.replace(target),
-          TRANSPORT_SWITCH_DELAY_MS,
-        )
-      })
-      onCleanup(() => {
-        eventSource?.close()
-        if (transportSwitchTimer !== undefined) window.clearTimeout(transportSwitchTimer)
-      })
-    } catch {
-      eventSource = null
-    }
+    // browsers or clients where the stream is capped (503). The channel
+    // itself (EventSource, freshness stamps, transport-switch timer) is
+    // owned by the status-feed lane; this effect starts it and registers
+    // its cleanup at the same points the inline setup always did.
+    statusFeed.startTransport()
+    onCleanup(() => statusFeed.transportCleanup())
 
     const ladder = createPollLadder({
-      status: { everyTicks: 3, enabled: () => !sseHealthChecker() },
+      status: { everyTicks: 3, enabled: () => !statusFeed.sseHealthChecker() },
       recording: { everyTicks: 3 },
       intervalCapture: { everyTicks: 5 },
       settings: { everyTicks: 30, enabled: () => !modelDownloading() },
@@ -783,24 +620,9 @@ export function useAppState() {
       tickMs: 1000,
     })
 
-    // Track SSE liveness with a small grace: a closed stream re-arms the
-    // lane, and so does an open-but-silent one. Evaluated whenever the
-    // status lane's gate is consulted — every 3rd tick (~3 s) while the
-    // verdict is dead (the lane fires and resets its counter), every tick
-    // (~1 s) while healthy (the closed gate leaves the counter saturated,
-    // so it is consulted each tick). The onopen/onerror writes make visible
-    // transitions instant; this checker is the backstop for the half-open
-    // socket no event ever reports (corrected within SSE_STALE_MS). It
-    // publishes the verdict into sseConnected so the poll-lane gate and the
-    // connection-lost banner can never disagree.
-    let sseAliveAt = 0
-    let lastSseEventAt = 0
-    function sseHealthChecker(): boolean {
-      if (eventSource && eventSource.readyState === EventSource.OPEN) sseAliveAt = Date.now()
-      const healthy = sseLaneHealthy(Date.now(), eventSource?.readyState === EventSource.OPEN, sseAliveAt, lastSseEventAt)
-      setSseConnected(healthy)
-      return healthy
-    }
+    // The SSE freshness checker behind the status lane's gate lives in the
+    // status-feed lane (statusFeed.sseHealthChecker above) — evaluated
+    // whenever the gate is consulted, per its doc there.
 
     ladder.start()
 

@@ -3,7 +3,7 @@ import com.squareup.moshi.JsonClass
 
 import com.raulshma.lenscast.automation.schedule.AutomationRule
 import com.raulshma.lenscast.core.Secret
-import com.raulshma.lenscast.capture.ml.DetectionModelStore
+import com.raulshma.lenscast.capture.ml.DownloadedModelStore
 import com.raulshma.lenscast.camera.model.MaskingZone
 import com.raulshma.lenscast.camera.model.MotionZone
 import com.raulshma.lenscast.camera.model.OverlaySettings
@@ -401,13 +401,13 @@ data class StreamingSettingsDto(
     /**
      * Response-only: the on-demand detection model's state —
      * `not_downloaded` | `downloading` | `ready` | `failed` (the
-     * DetectionModelStore wire names). Accepted-but-ignored on PUT; the
+     * DownloadedModelStore wire names). Accepted-but-ignored on PUT; the
      * dashboard cannot write the model's lifecycle, only request its
      * download through the dedicated POST route.
      */
-    val mlModelState: String = DetectionModelStore.STATE_NOT_DOWNLOADED,
-    /** Response-only: download progress 0..1; [DetectionModelStore.PROGRESS_NONE] when none is running. */
-    val mlModelProgress: Double = DetectionModelStore.PROGRESS_NONE,
+    val mlModelState: String = DownloadedModelStore.STATE_NOT_DOWNLOADED,
+    /** Response-only: download progress 0..1; [DownloadedModelStore.PROGRESS_NONE] when none is running. */
+    val mlModelProgress: Double = DownloadedModelStore.PROGRESS_NONE,
     /** Response-only: the failure reason when [mlModelState] is `failed`. */
     val mlModelError: String = "",
     /** Continuous NVR-style loop recording (chained bounded segments). */

@@ -1,11 +1,82 @@
+import type { Component } from 'solid-js'
 import { INSPECTOR_SECTIONS, inspectorSection } from './inspectorRegistry'
+import { CONTROL_FIELDS, type ControlFieldProps } from '../system/cards/fields'
 
+export { CONTROL_FIELDS }
+
+/**
+ * One pinnable control id, complete: its section, label and search keywords,
+ * whether a custom section may pin it (`custom`), and the field component
+ * that renders it (`field`, present exactly when `custom` is). The id list
+ * lives in `inspectorRegistry` (builtin sections) plus `capture.snapshot`
+ * below; `custom`/`field` are derived from `CONTROL_FIELDS` in
+ * `cards/fields.tsx`, so adding a setting is one field + one record entry —
+ * a completeness test pins this against the registry and the exclusion list.
+ */
 export interface ControlItemDefinition {
   id: string
   sectionId: string
   labelKey: string
   keywords: readonly string[]
   custom: boolean
+  field?: Component<ControlFieldProps>
+}
+
+/**
+ * Items with NO field, each with its reason — the catalog-twin of
+ * `CameraFieldCatalog.excludedDomainFields`: an explicit declaration, not an
+ * omission. Every non-custom catalog id must appear here (and only here);
+ * the registry-completeness test fails on an undeclared omission either way.
+ * Most are genuinely panel-only: the control is a whole panel, a status
+ * banner, or a field gated on a sibling the custom surface does not carry.
+ */
+export const FIELD_EXCLUSIONS: Readonly<Record<string, string>> = {
+  'clients.list': 'panel-only: the ClientsPanel list (kick actions) is not a setting field',
+  'storage.summary': 'panel-only: StoragePanel forecast/status block',
+  'storage.retention': 'panel-only: StoragePanel retention controls with quota context',
+  'storage.quota': 'panel-only: StoragePanel quota display/control block',
+  'system.diagnostics': 'panel-only: SystemInfoPanel diagnostics block',
+  'system.reset-camera': 'panel-only: SystemInfoPanel action with confirmation flow',
+  'system.restart': 'panel-only: SystemInfoPanel action with confirmation flow',
+  'lens.select': 'panel-only: LensPanel chip row bound to the lens list + select handler, not a settings field',
+  'effects.sceneMode': 'not custom-eligible: rendered inside EffectsPanel; the custom surface pins its sibling effects fields only',
+  'overlay.timestamp': 'panel-context-gated: only meaningful while overlay.enabled is on (OverlayPanel owns the gate)',
+  'overlay.branding': 'panel-context-gated: only meaningful while overlay.enabled is on (OverlayPanel owns the gate)',
+  'overlay.status': 'panel-context-gated: only meaningful while overlay.enabled is on (OverlayPanel owns the gate)',
+  'overlay.illuminance': 'panel-context-gated: only meaningful while overlay.enabled is on (OverlayPanel owns the gate)',
+  'overlay.customText': 'panel-context-gated: only meaningful while overlay.enabled is on (OverlayPanel owns the gate)',
+  'overlay.style': 'panel-context-gated: only meaningful while overlay.enabled is on (OverlayPanel owns the gate)',
+  'masking.zones': 'panel-only: the zone list/editor lives in PrivacyMaskingPanel; custom pins masking.enabled/masking.edit',
+  'interval.status': 'panel-only: IntervalCapturePanel status banner (the custom start-stop field carries its own running hint)',
+  'interval.config': 'panel-only: interval/total/flash config sliders frozen while a run is live (IntervalCapturePanel)',
+  'recording.status': 'panel-only: RecordingPanel status/scheduled banners with timer formatting',
+  'recording.duration': 'panel-only: duration/repeat/schedule-draft sliders; the draft is the panel start choreography',
+  'watchdog.enabled': 'not custom-eligible: rendered inside WatchdogPanel with its diagnostic siblings',
+  'watchdog.fsiResume': 'not custom-eligible: rendered inside WatchdogPanel with its diagnostic siblings',
+  'watchdog.mjpegReap': 'not custom-eligible: rendered inside WatchdogPanel with its diagnostic siblings',
+  'watchdog.crashGuard': 'not custom-eligible: rendered inside WatchdogPanel with its diagnostic siblings',
+  'watchdog.heartbeat': 'not custom-eligible: rendered inside WatchdogPanel with its diagnostic siblings',
+  'streaming.httpsEnabled': 'not custom-eligible: HttpsCard toggle only; never offered as a pinned live control',
+  'timeline.recordings': 'panel-only: RecordingTimelinePanel (24h timeline)',
+  'multicam.list': 'panel-only: MultiCamPanel tile deck',
+  'share.links': 'panel-only: SharePanel link list',
+  'push.enabled': 'not custom-eligible: PushPanel toggle with subscription state beside it',
+  'push.subscription': 'panel-only: PushPanel subscription management',
+  'unifiedpush.enabled': 'not custom-eligible: UnifiedPushPanel toggle with endpoint state beside it',
+  'unifiedpush.subscription': 'panel-only: UnifiedPushPanel pairing management',
+  'mqtt.enabled': 'not custom-eligible: MqttPanel toggle with connection config beside it',
+  'mqtt.connection': 'panel-only: MqttPanel connection status/config block',
+  'events.list': 'panel-only: EventLog feed',
+  'detection.stats': 'panel-only: StatsPanel diagnostics',
+  'security.alerts': 'not custom-eligible: SecurityPanel alerts group (quiet hours + tamper siblings)',
+  'security.deterrence': 'not custom-eligible: SecurityPanel auto-deterrence group; the manual siren/torch verbs are fields',
+  'security.webhook': 'not custom-eligible: SecurityPanel webhook URL/headers block beside the toggle',
+  'automation.rules': 'panel-only: AutomationPanel rule editor',
+  'automation.test': 'panel-only: AutomationPanel test arm/restore flow',
+  'auth.config': 'panel-only: AuthPanel credential forms',
+  'backup.config': 'panel-only: BackupPanel scheduling/config block',
+  'configBackup.actions': 'panel-only: ConfigBackupPanel export/import actions',
+  'audit.list': 'panel-only: AuditPanel log list',
 }
 
 const ITEM_LABEL_KEYS: Readonly<Record<string, string>> = {
@@ -100,39 +171,25 @@ const ITEM_LABEL_KEYS: Readonly<Record<string, string>> = {
   'audit.list': 'audit.title',
 }
 
-const CUSTOM_CONTROL_IDS = new Set([
-  'exposure.compensation', 'exposure.iso', 'exposure.time',
-  'focus.mode', 'focus.distance', 'whiteBalance.preset', 'whiteBalance.temperature',
-  'zoomFrame.zoom', 'zoomFrame.frameRate', 'zoomFrame.resolution', 'zoomFrame.rotation', 'zoomFrame.orientationLocked',
-  'effects.stabilization', 'effects.hdr', 'nightVision.mode',
-  'photoCapture.resolution', 'photoCapture.aspectRatio', 'photoCapture.jpegQuality', 'photoCapture.maximizeQuality', 'photoCapture.rawEnabled',
-  'channels.status', 'streaming.webEnabled', 'streaming.webQuality', 'streaming.resolution', 'streaming.adaptiveBitrate',
-  'streaming.audioEnabled', 'streaming.rtspEnabled', 'streaming.whipEnabled', 'streaming.rtmpEnabled', 'streaming.keepAwake',
-  'recording.start-stop', 'recording.audio', 'recording.quality', 'interval.start-stop',
-  'security.siren', 'security.torch', 'security.testAlert', 'capture.snapshot',
-  'security.motion', 'security.motionSensitivity', 'security.sound', 'security.ml',
-  'overlay.enabled', 'masking.enabled', 'masking.edit',
-])
+function definitionFor(id: string, sectionId: string, keywords: readonly string[]): ControlItemDefinition {
+  const field = CONTROL_FIELDS[id]
+  return {
+    id,
+    sectionId,
+    labelKey: ITEM_LABEL_KEYS[id] ?? `next.inspector.item.${id}`,
+    keywords: [id, ...keywords],
+    custom: field != null,
+    field,
+  }
+}
 
 const BUILTIN_ITEMS: ControlItemDefinition[] = INSPECTOR_SECTIONS.flatMap((section) =>
-  section.itemIds.map((id) => ({
-    id,
-    sectionId: section.id,
-    labelKey: ITEM_LABEL_KEYS[id] ?? `next.inspector.item.${id}`,
-    keywords: [id, ...section.keywords],
-    custom: CUSTOM_CONTROL_IDS.has(id),
-  })),
+  section.itemIds.map((id) => definitionFor(id, section.id, section.keywords)),
 )
 
 export const CONTROL_ITEMS: readonly ControlItemDefinition[] = [
   ...BUILTIN_ITEMS,
-  {
-    id: 'capture.snapshot',
-    sectionId: 'capture',
-    labelKey: 'next.inspector.item.capture.snapshot',
-    keywords: ['snapshot', 'photo', 'capture'],
-    custom: true,
-  },
+  definitionFor('capture.snapshot', 'capture', ['snapshot', 'photo', 'capture']),
 ]
 
 const ITEM_BY_ID = new Map(CONTROL_ITEMS.map((item) => [item.id, item]))

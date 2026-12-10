@@ -15,14 +15,12 @@ import com.raulshma.lenscast.core.mqtt.MqttAlertPublisher
 import com.raulshma.lenscast.core.mqtt.MqttTopics
 import com.raulshma.lenscast.data.SettingsDataStore
 import com.raulshma.lenscast.data.StreamAuthSettings
+import com.raulshma.lenscast.streaming.OutputId
 import com.raulshma.lenscast.streaming.StreamingManager
 import com.raulshma.lenscast.streaming.onvif.OnvifServer
-import com.raulshma.lenscast.streaming.rtmp.RtmpStatus
 import com.raulshma.lenscast.streaming.rtsp.RtspInputFormat
 import com.raulshma.lenscast.streaming.rtsp.RtspResolution
 import com.raulshma.lenscast.streaming.rtsp.RtspVideoCodec
-import com.raulshma.lenscast.streaming.srt.SrtStatus
-import com.raulshma.lenscast.streaming.whip.WhipStatus
 import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -129,13 +127,18 @@ private val rtspTlsEnabled = MutableStateFlow(false)
     private val fsiCameraResume = MutableStateFlow(false)
     private val resumeStreamsOnBoot = MutableStateFlow(false)
 
-    // Manager-side flows the MQTT stream-state publisher reads.
-    private val isWebStreamingActive = MutableStateFlow(false)
-    private val isRtspRunning = MutableStateFlow(false)
-    private val rtmpStatus = MutableStateFlow<RtmpStatus>(RtmpStatus.Idle)
-    private val whipStatus = MutableStateFlow<WhipStatus>(WhipStatus.Idle)
-    private val srtStatus = MutableStateFlow<SrtStatus>(SrtStatus.Idle)
+    // Manager-side flow the MQTT stream-state publisher reads: the
+    // OutputSet's per-output liveness inventory. A push output is live
+    // exactly while its entry is true — a refused start (Error published
+    // after stopQuietly flips active off) never enters it, so it reads OFF.
+    private val outputActiveStates =
+        MutableStateFlow<Map<OutputId, Boolean>>(OutputId.entries.associateWith { false })
     private val clientCount = MutableStateFlow(0)
+
+    /** Flip one output in the liveness inventory the applier diffs. */
+    private fun setOutputActive(id: OutputId, on: Boolean) {
+        outputActiveStates.value = outputActiveStates.value + (id to on)
+    }
 
     private val settingsDataStore: SettingsDataStore = mockk()
     private val cameraService: CameraService = mockk(relaxed = true)
@@ -162,11 +165,7 @@ private val rtspTlsEnabled = MutableStateFlow(false)
         Dispatchers.setMain(applierThread)
         coEvery { cameraService.applySettings(any()) } returns Unit
 
-        every { streamingManager.isWebStreamingActive } returns isWebStreamingActive
-        every { streamingManager.isRtspRunning } returns isRtspRunning
-        every { streamingManager.rtmpStatus } returns rtmpStatus
-        every { streamingManager.whipStatus } returns whipStatus
-        every { streamingManager.srtStatus } returns srtStatus
+        every { streamingManager.outputActiveStates } returns outputActiveStates
         every { streamingManager.clientCount } returns clientCount
         every { streamingManager.getRtspClients() } returns emptyList()
 
@@ -871,19 +870,30 @@ private val rtspTlsEnabled = MutableStateFlow(false)
             verify(exactly = 1) { mqttAlertPublisher.notifyStreamState(MqttTopics.StreamOutput.WHIP, false) }
             verify(exactly = 1) { mqttAlertPublisher.notifyStreamState(MqttTopics.StreamOutput.SRT, false) }
         }
-        isWebStreamingActive.value = true
+        setOutputActive(OutputId.WEB, true)
         eventually {
             verify(exactly = 1) { mqttAlertPublisher.notifyStreamState(MqttTopics.StreamOutput.WEB, true) }
         }
         verify(exactly = 1) { mqttAlertPublisher.notifyStreamState(MqttTopics.StreamOutput.RTSP, false) }
-        // A push output is live from a passing start until its stop — a
-        // non-Idle (connecting) status already publishes ON.
-        rtmpStatus.value = RtmpStatus.Connecting
+        // A push output is live from a passing start until its stop — its
+        // liveness entry being true (connecting/reconnecting included)
+        // already publishes ON.
+        setOutputActive(OutputId.RTMP, true)
         eventually {
             verify(exactly = 1) { mqttAlertPublisher.notifyStreamState(MqttTopics.StreamOutput.RTMP, true) }
         }
-        srtStatus.value = SrtStatus.Error("boom")
+        // Live-and-reconnecting SRT publishes ON; the same errored output
+        // once inactive is Refused (its Error lands after stopQuietly flips
+        // active off) and must publish OFF — the old status-derived rule
+        // (`status != Idle`) published that Refused as retained ON.
+        setOutputActive(OutputId.SRT, true)
         eventually {
+            verify(exactly = 1) { mqttAlertPublisher.notifyStreamState(MqttTopics.StreamOutput.SRT, true) }
+        }
+        setOutputActive(OutputId.SRT, false)
+        eventually {
+            // Exactly one more OFF: the refused transition, never a second ON.
+            verify(exactly = 2) { mqttAlertPublisher.notifyStreamState(MqttTopics.StreamOutput.SRT, false) }
             verify(exactly = 1) { mqttAlertPublisher.notifyStreamState(MqttTopics.StreamOutput.SRT, true) }
         }
         verify(exactly = 1) { mqttAlertPublisher.notifyStreamState(MqttTopics.StreamOutput.WHIP, false) }

@@ -17,8 +17,7 @@ import com.raulshma.lenscast.core.PowerManager
 import com.raulshma.lenscast.core.SecretUpdate
 import com.raulshma.lenscast.core.StreamAuthCrypto
 import com.raulshma.lenscast.core.parseEnum
-import com.raulshma.lenscast.capture.ml.AudioModelStore
-import com.raulshma.lenscast.capture.ml.DetectionModelStore
+import com.raulshma.lenscast.capture.ml.DownloadedModelStore
 import com.raulshma.lenscast.capture.motion.MotionCounters
 import com.raulshma.lenscast.data.SettingsDataStore
 import com.raulshma.lenscast.data.StreamAuthSettings
@@ -37,8 +36,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * The settings screens' one seam — the exact surface [SettingsViewModel] (and
- * through it both [CameraSettingsScreen] and [AppSettingsScreen]) consumes,
+ * The settings screens' one seam — the exact surface both
+ * [CameraSettingsScreen] and [AppSettingsScreen] consume,
  * as typed flows + write ops. One interface, two backends (the
  * [com.raulshma.lenscast.camera.CameraConsole] /
  * [com.raulshma.lenscast.automation.AutomationSource] pattern):
@@ -191,9 +190,9 @@ interface SettingsSource {
      * The detection model's download lifecycle. Remotely mapped from the
      * document's response-only `mlModelState`/`mlModelProgress`/`mlModelError`
      * fields (the wire's read of the DEVICE's model file — the local path in
-     * a remote [DetectionModelStore.State.Ready] is never meaningful).
+     * a remote [DownloadedModelStore.State.Ready] is never meaningful).
      */
-    val detectionModelState: StateFlow<DetectionModelStore.State>
+    val detectionModelState: StateFlow<DownloadedModelStore.State>
 
     /**
      * The YAMNet audio model's download lifecycle, or null when the backend
@@ -202,7 +201,7 @@ interface SettingsSource {
      * [com.raulshma.lenscast.automation.AutomationSource.torchStrengthMaxLevel]
      * precedent. Null hides the model row; the download write still exists.
      */
-    val audioModelState: StateFlow<AudioModelStore.State?>
+    val audioModelState: StateFlow<DownloadedModelStore.State?>
 
     /**
      * The motion pipeline's counters, for the read the object-detection row
@@ -548,7 +547,7 @@ data class SettingsCapabilities(
 
 /**
  * The settings screens' LOCAL backend: [SettingsSource] over this phone's
- * graph singletons — the SettingsViewModel's old collaborators, lifted
+ * graph singletons — the settings screens' old collaborators, lifted
  * verbatim into a source. The settings store stays the single source of
  * truth (every flow reads straight through, no mirror state), the camera
  * writes funnel through the persist-only camera write pass (the editor's
@@ -564,9 +563,9 @@ class LocalSettingsSource(
     /** THIS phone's battery-optimization gate. */
     private val powerManager: PowerManager?,
     /** The on-demand ML model store; its download is the one non-setting write. */
-    private val detectionModelStore: DetectionModelStore,
+    private val detectionModelStore: DownloadedModelStore,
     /** The on-demand YAMNet model store; same one non-setting write. */
-    private val audioModelStore: AudioModelStore,
+    private val audioModelStore: DownloadedModelStore,
     /** The detection coordinator's counter read — a lambda, so the graph can resolve it lazily. */
     private val readMotionCounters: () -> MotionCounters? = { null },
     /** The counters' poll beat while a screen is subscribed. */
@@ -672,8 +671,8 @@ class LocalSettingsSource(
     override val unifiedPushEnabled: StateFlow<Boolean> = settingsDataStore.unifiedPushEnabled
     override val pushVapidSubject: StateFlow<String> = settingsDataStore.pushVapidSubject
 
-    override val detectionModelState: StateFlow<DetectionModelStore.State> = detectionModelStore.state
-    override val audioModelState: StateFlow<AudioModelStore.State?> = audioModelStore.state
+    override val detectionModelState: StateFlow<DownloadedModelStore.State> = detectionModelStore.state
+    override val audioModelState: StateFlow<DownloadedModelStore.State?> = audioModelStore.state
 
     // The one read here that is not a setting's: the motion counters are
     // atomics the detection coordinator bumps on its own threads, with no

@@ -1,13 +1,9 @@
 package com.raulshma.lenscast.streaming.web
 
 import com.raulshma.lenscast.core.AppJson
-import com.raulshma.lenscast.core.parseEnum
 import com.raulshma.lenscast.core.Secret
 import androidx.datastore.preferences.core.Preferences
-import com.raulshma.lenscast.capture.ml.AudioModelStore
-import com.raulshma.lenscast.capture.ml.DetectionModelStore
-import com.raulshma.lenscast.camera.model.CameraSettings
-import com.raulshma.lenscast.camera.model.OutputRotationPolicy
+import com.raulshma.lenscast.capture.ml.DownloadedModelStore
 import com.raulshma.lenscast.data.SettingsDataStore
 import com.raulshma.lenscast.data.apiTokenHashPref
 import com.raulshma.lenscast.data.cameraSettingsPref
@@ -33,9 +29,9 @@ import com.squareup.moshi.Types
 class SettingsWebHandler(
     private val settingsDataStore: SettingsDataStore,
     /** The on-demand model store; its state rides the settings response, its download the POST route. */
-    private val detectionModelStore: DetectionModelStore,
+    private val detectionModelStore: DownloadedModelStore,
     /** The on-demand YAMNet model store; its download rides its own POST route (audio-model). */
-    private val audioModelStore: AudioModelStore,
+    private val audioModelStore: DownloadedModelStore,
     /** The export envelope's timestamp source. */
     private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
@@ -137,7 +133,7 @@ class SettingsWebHandler(
     private suspend fun buildResponse(): SettingsResponseDto =
         settingsDataStore.readFresh { prefs ->
             SettingsResponseDto(
-                camera = toCameraDto(cameraSettingsPref.decode(prefs)),
+                camera = CameraFieldCatalog.decode(cameraSettingsPref.decode(prefs)),
                 streaming = streamingDtoFrom(prefs),
             )
         }
@@ -152,7 +148,7 @@ class SettingsWebHandler(
      */
     private fun streamingDtoFrom(prefs: Preferences): StreamingSettingsDto {
         // Response-only model facts: the store's published lifecycle.
-        val modelWire = DetectionModelStore.wireFields(detectionModelStore.state.value)
+        val modelWire = DownloadedModelStore.wireFields(detectionModelStore.state.value)
         return StreamingFieldCatalog.decode(prefs).copy(
             apiTokenConfigured = apiTokenHashPref.decode(prefs).isNotBlank(),
             mlModelState = modelWire.state,
@@ -174,12 +170,17 @@ class SettingsWebHandler(
      * ([SettingsDataStore.saveEntries], the entries built by
      * [StreamingFieldCatalog.encode]) — a crash mid-PUT cannot land a half-applied
      * section, and a concurrent disk-truth reader sees the old or the new
-     * document, never a torn one. The camera rebuild keeps the torch
-     * contract: no torch fields ride the DTO, so the stored torch pair
-     * carries over verbatim — convergence to the live LED fact is
-     * CameraService.applySettings' job (the single owner; the writer-side
+     * document, never a torn one. The camera section rebuilds through
+     * [CameraFieldCatalog] over the stored document — the same catalog
+     * that decoded the GET answer its merge base came from — and keeps the
+     * torch contract as a declared catalog exclusion: no torch fields ride
+     * the DTO, so the stored torch pair carries over verbatim (explicit
+     * entries never touch it; convergence to the live LED fact is
+     * CameraService.applySettings' job, the single owner — the writer-side
      * live-fact snapshot this rebuild once took was the protocol behind
-     * fixes 22fe040/e84b36d).
+     * fixes 22fe040/e84b36d). Numeric clamping is the Settings Store's
+     * encode (the one clamp home), with the exposure-compensation
+     * exception the catalog's KDoc records.
      */
     suspend fun put(body: String): String {
         val request = updateAdapter.fromJson(body)
@@ -188,47 +189,8 @@ class SettingsWebHandler(
 
         request.camera?.let {
             val current = settingsDataStore.settingsFromDisk()
-            val cam = mergeSection(cameraDtoAdapter, toCameraDto(current), rawSections["camera"])
-            val newSettings = CameraSettings(
-                exposureCompensation = cam.exposureCompensation.coerceIn(
-                    CameraSettings.EXPOSURE_COMPENSATION_MIN,
-                    CameraSettings.EXPOSURE_COMPENSATION_MAX,
-                ),
-                iso = cam.iso?.let { if (it > 0) it else null },
-                exposureTime = cam.exposureTime?.let { if (it > 0) it else null },
-                focusMode = parseEnum(cam.focusMode, current.focusMode),
-                focusDistance = cam.focusDistance?.coerceIn(0f, CameraSettings.FOCUS_DISTANCE_MAX),
-                whiteBalance = parseEnum(cam.whiteBalance, current.whiteBalance),
-                colorTemperature = cam.colorTemperature?.coerceIn(
-                    CameraSettings.COLOR_TEMPERATURE_MIN,
-                    CameraSettings.COLOR_TEMPERATURE_MAX,
-                ),
-                zoomRatio = cam.zoomRatio.toFloat().coerceIn(CameraSettings.ZOOM_RATIO_MIN, CameraSettings.ZOOM_RATIO_MAX),
-                frameRate = cam.frameRate.coerceIn(CameraSettings.FRAME_RATE_MIN, CameraSettings.FRAME_RATE_MAX),
-                resolution = parseEnum(cam.resolution, current.resolution),
-                stabilization = cam.stabilization,
-                hdrMode = parseEnum(cam.hdrMode, current.hdrMode),
-                sceneMode = cam.sceneMode?.let(com.raulshma.lenscast.camera.CameraSettingsEditor::parseSceneMode),
-                nightVisionMode = parseEnum(cam.nightVisionMode, current.nightVisionMode),
-                // Torch is NOT a web-camera-section setting: the camera DTO
-                // carries no torch fields (GET can't present them, PUT can't
-                // change them), so the rebuild carries the STORED pair
-                // verbatim. Converging it to the live LED fact is
-                // CameraService.applySettings' job — this save lands, the
-                // applier applies it, and the untouched torch pair converges
-                // there (carrying the stale stored value used to kill a lit
-                // LED — the scheduled-automation torch, too — on every
-                // dashboard camera-section save, issue #16, fixed writer-side
-                // by 22fe040 before the verdict moved to the applier).
-                // torchStrength stays the stored intent: a live flip drives
-                // the device-default brightness and carries no strength
-                // intent of its own.
-                torchEnabled = current.torchEnabled,
-                outputRotation = OutputRotationPolicy.coerce(cam.outputRotation),
-                orientationLocked = cam.orientationLocked,
-                torchStrength = current.torchStrength,
-            )
-            settingsDataStore.saveSettings(newSettings)
+            val cam = mergeSection(cameraDtoAdapter, CameraFieldCatalog.decode(current), rawSections["camera"])
+            settingsDataStore.saveSettings(CameraFieldCatalog.rebuild(cam, current))
         }
 
         request.streaming?.let {
@@ -295,25 +257,6 @@ class SettingsWebHandler(
         audioModelStore.requestDownload()
         return successAdapter.toJson(SuccessResponse())
     }
-
-    private fun toCameraDto(settings: CameraSettings) = CameraSettingsDto(
-        exposureCompensation = settings.exposureCompensation,
-        iso = settings.iso,
-        exposureTime = settings.exposureTime,
-        focusMode = settings.focusMode.name,
-        focusDistance = settings.focusDistance,
-        whiteBalance = settings.whiteBalance.name,
-        colorTemperature = settings.colorTemperature,
-        zoomRatio = settings.zoomRatio.toDouble(),
-        frameRate = settings.frameRate,
-        resolution = settings.resolution.name,
-        stabilization = settings.stabilization,
-        hdrMode = settings.hdrMode.name,
-        sceneMode = settings.sceneMode,
-        nightVisionMode = settings.nightVisionMode.name,
-        outputRotation = settings.outputRotation,
-        orientationLocked = settings.orientationLocked,
-    )
 }
 
 /**

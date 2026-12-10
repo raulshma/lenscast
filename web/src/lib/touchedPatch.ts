@@ -1,7 +1,8 @@
 /**
- * Touched-value tracking for the debounced camera save (issue #25): the
- * dashboard's camera edits PUT only the keys actually touched inside the
- * debounce window — each with the value the USER set, staged at touch time.
+ * Touched-value tracking for the debounced settings saves (issue #25, camera
+ * first and streaming on the same discipline): the dashboard's edits PUT
+ * only the keys actually touched inside the debounce window — each with the
+ * value the USER set, staged at touch time.
  * The server already merges per key (SettingsWebHandler.put → mergeSection);
  * this module is the client-side half: which keys go on the wire, with which
  * values. Pure and store-free so it vitest-tests without a Solid render.
@@ -51,17 +52,18 @@ export interface PatchTake<T extends object> {
   /** Exactly what the flush PUTs: the touched keys with their staged values. */
   values: Partial<T>
   /**
-   * `camera` with this take's values put back, for every key no edit has
-   * touched since the take. Called once the PUT succeeded: the sent values
-   * are the device's truth for those keys now, so a settings GET that
-   * replaced the mirror meanwhile must not leave the control showing its
-   * pre-edit state until the next poll. A key a NEWER edit claimed — still
-   * staged, or already sent by a newer flush — is left alone: the mirror
-   * already shows that edit, and an older PUT answering late must not undo
-   * it. Returns `camera` itself when it already agrees; the caller skips its
-   * write on that, so nothing re-renders for an unchanged mirror.
+   * The section (camera, streaming) with this take's values put back, for
+   * every key no edit has touched since the take. Called once the PUT
+   * succeeded: the sent values are the device's truth for those keys now, so
+   * a settings GET that replaced the mirror meanwhile must not leave the
+   * control showing its pre-edit state until the next poll. A key a NEWER
+   * edit claimed — still staged, or already sent by a newer flush — is left
+   * alone: the mirror already shows that edit, and an older PUT answering
+   * late must not undo it. Returns the section itself when it already
+   * agrees; the caller skips its write on that, so nothing re-renders for an
+   * unchanged mirror.
    */
-  settle(camera: T): T
+  settle(section: T): T
 }
 
 export function createPendingPatch<T extends object>(): PendingPatch<T> {
@@ -98,9 +100,9 @@ export function createPendingPatch<T extends object>(): PendingPatch<T> {
       for (const key of Object.keys(values)) takenAt.set(key, editedAt.get(key))
       return {
         values,
-        settle(camera) {
-          if (generation !== takenAtGeneration) return camera
-          const current = camera as Record<string, unknown>
+        settle(section) {
+          if (generation !== takenAtGeneration) return section
+          const current = section as Record<string, unknown>
           let settled: Record<string, unknown> | undefined
           for (const [key, value] of Object.entries(values)) {
             if (editedAt.get(key) !== takenAt.get(key)) continue
@@ -108,7 +110,7 @@ export function createPendingPatch<T extends object>(): PendingPatch<T> {
             settled ??= { ...current }
             settled[key] = value
           }
-          return (settled ?? camera) as T
+          return (settled ?? section) as T
         },
       }
     },

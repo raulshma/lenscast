@@ -1,9 +1,7 @@
-import { createSignal, For, onCleanup, onMount, Show } from 'solid-js'
-import { kickStreamClient, listStreamClients } from '../api/client'
+import { For, Show } from 'solid-js'
 import SettingsCard from './SettingsCard'
 import { t, tCount } from '../lib/i18n'
-import { clientLanes } from '../lib/streamClientLanes'
-import type { StreamClients } from '../types'
+import { createClientsList } from '../hooks/useClientsList'
 
 /**
  * Live viewer list with kick. The backend already exposed
@@ -14,41 +12,13 @@ import type { StreamClients } from '../types'
  * itself is a read.
  */
 export default function ClientsCard(props: { readOnly?: () => boolean } = {}) {
-  const [clients, setClients] = createSignal<StreamClients | null>(null)
-  const [error, setError] = createSignal('')
-  const [kicking, setKicking] = createSignal('')
-  const [kicked, setKicked] = createSignal('')
-  const lanes = () => clientLanes(clients()!)
-
-  async function refresh() {
-    if (typeof document !== 'undefined' && document.hidden) return
-    try {
-      setClients(await listStreamClients())
-      setError('')
-    } catch (e: any) {
-      setError(e?.message || t('clients.listFailed'))
-    }
-  }
-
-  async function handleKick(id: string) {
-    if (kicking()) return
-    setKicking(id)
-    try {
-      await kickStreamClient(id)
-      setKicked(id)
-      setTimeout(() => setKicked(''), 2500)
-      await refresh()
-    } catch (e: any) {
-      setError(e?.message || t('clients.kickFailed'))
-    } finally {
-      setKicking('')
-    }
-  }
-
-  onMount(() => {
-    void refresh()
-    const timer = setInterval(refresh, 3000)
-    onCleanup(() => clearInterval(timer))
+  // Thin skin over hooks/useClientsList (the useGalleryPager precedent):
+  // the 3s self-poll (now on the shared createVisiblePoll seam — hidden-tab
+  // ticks skip, mount/post-kick reads run) and the kick live in the
+  // factory; this file keeps the classic markup. The kick is readOnly-
+  // gated in the factory now (the next panel's shape), not only here.
+  const { clients, error, kicking, kicked, lanes, handleKick } = createClientsList({
+    readOnly: props.readOnly,
   })
 
   return (
@@ -122,9 +92,13 @@ export default function ClientsCard(props: { readOnly?: () => boolean } = {}) {
               )}
             </For>
           </ul>
-          <div class="clients-cap-row">
-            <span>{t('clients.slotsInUse', { used: clients()!.httpCount, max: clients()!.maxHttp })}</span>
-          </div>
+          {/* The slot line withholds itself when the rig sent no finite
+              counts (the next panel's guard — printing undefined was wrong). */}
+          <Show when={Number.isFinite(clients()!.httpCount) && Number.isFinite(clients()!.maxHttp)}>
+            <div class="clients-cap-row">
+              <span>{t('clients.slotsInUse', { used: clients()!.httpCount, max: clients()!.maxHttp })}</span>
+            </div>
+          </Show>
         </Show>
       </div>
     </SettingsCard>

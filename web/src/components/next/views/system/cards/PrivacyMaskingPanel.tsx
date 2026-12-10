@@ -6,6 +6,7 @@ import { hashRouter } from '../../../../../lib/router'
 import { startMaskEdit } from '../../../../../lib/maskEditStore'
 import { Panel, FieldRow, ToggleField, Select, TextInput, SliderField, Button, Badge, Empty, Led } from '../../../ui'
 import { SettingItem, useInspectorSection } from '../../../ui/SettingItem'
+import { MaskingEditField, MaskingEnabledField } from './fields'
 
 /** Wire value → i18n key for the masking-type options. */
 const MASK_KEYS: Record<MaskingType, string> = {
@@ -86,12 +87,7 @@ export default function PrivacyMaskingPanel(props: Props) {
       badge={<Led tone={s().maskingEnabled ? 'ok' : 'off'} />}
     >
       <SettingItem id="masking.enabled">
-      <ToggleField
-        disabled={readOnly()}
-        label={t('privacy.enable')}
-        checked={s().maskingEnabled}
-        onChange={(v) => update({ maskingEnabled: v })}
-      />
+        <MaskingEnabledField streaming={s} onUpdate={props.onUpdate} readOnly={readOnly} variant="builtin" />
       </SettingItem>
 
       <Show when={s().maskingEnabled}>
@@ -99,21 +95,14 @@ export default function PrivacyMaskingPanel(props: Props) {
             tooltip: a disabled button is not one a keyboard or screen
             reader user can reach to hear it. */}
         <SettingItem id="masking.edit">
-        <FieldRow
-          label={t('privacy.zones', { count: zones().length })}
-          hint={props.streamActive() ? undefined : t('privacy.streamOffHint')}
-        >
-          <Button
-            size="sm"
-            variant="primary"
-            disabled={!props.streamActive() || readOnly()}
-            tooltip={props.streamActive() ? t('privacy.editZoneTitle') : t('privacy.streamOffHint')}
-            ariaLabel={t('privacy.editZoneTitle')}
-            onClick={() => openEditor()}
-          >
-            {t('privacy.editZones')}
-          </Button>
-        </FieldRow>
+          <MaskingEditField
+            streaming={s}
+            onUpdate={props.onUpdate}
+            streamActive={props.streamActive}
+            onEditMasking={() => openEditor()}
+            readOnly={readOnly}
+            variant="builtin"
+          />
         </SettingItem>
 
         <For each={zones()}>

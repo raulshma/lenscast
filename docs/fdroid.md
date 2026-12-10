@@ -15,7 +15,7 @@ This project is set up for the official F-Droid repository (f-droid.org).
   provides Node.js/npm; dependencies come from the committed lockfile.
 - The optional ML model (EfficientDet-Lite0, Apache-2.0) is **not** bundled;
   users can download it at runtime from TensorFlow's official storage with a
-  pinned SHA-256 (`DetectionModelStore.kt`). This is declared in the
+  pinned SHA-256 (`DownloadedModelStore.kt`). This is declared in the
   submission so reviewers don't flag it as a binary artifact.
 - `versionCode` follows `major*10_000 + minor*1_000 + patch*10 + abiIndex`
   (abiIndex: armeabi-v7a=1, arm64-v8a=2, x86_64=3; 0.1.2 → 1021/1022/1023)

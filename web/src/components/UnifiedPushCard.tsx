@@ -1,13 +1,9 @@
-import { createSignal, For, onMount, Show } from 'solid-js'
+import { For, Show } from 'solid-js'
 import type { AllSettings } from '../types'
 import { API_DEFAULTS } from '../api/defaults'
 import SettingsCard from './SettingsCard'
 import ToggleRow from './ToggleRow'
-import {
-  listUnifiedPushTargets,
-  removeUnifiedPushTarget,
-  type UnifiedPushTargetInfo,
-} from '../api/client'
+import { createUnifiedPushTargets } from '../hooks/useUnifiedPushTargets'
 import { t } from '../lib/i18n'
 
 interface Props {
@@ -28,50 +24,11 @@ export default function UnifiedPushCard(props: Props) {
   const s = () => props.settings()
   const enabled = () => s()?.streaming.unifiedPushEnabled ?? API_DEFAULTS.unifiedPushEnabled
 
-  const [targets, setTargets] = createSignal<UnifiedPushTargetInfo[]>([])
-  // The server owns the cap (PushSubscriptionPolicy.MAX_UNIFIEDPUSH_TARGETS);
-  // null until the first successful read, so this card never duplicates it.
-  const [maxTargets, setMaxTargets] = createSignal<number | null>(null)
-  const [vapid, setVapid] = createSignal('')
-  const [loading, setLoading] = createSignal(false)
-  const [message, setMessage] = createSignal('')
-
-  async function refresh() {
-    setLoading(true)
-    try {
-      const response = await listUnifiedPushTargets()
-      setTargets(response.targets ?? [])
-      setMaxTargets(response.maxTargets)
-      setVapid(response.vapidPublicKey ?? '')
-    } catch (e) {
-      setMessage(e instanceof Error ? e.message : t('unifiedPush.loadFailed'))
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  async function remove(endpoint: string) {
-    try {
-      await removeUnifiedPushTarget(endpoint)
-      await refresh()
-      setMessage(t('unifiedPush.removed'))
-    } catch (e) {
-      setMessage(e instanceof Error ? e.message : t('unifiedPush.removeFailed'))
-    }
-  }
-
-  async function copyVapid() {
-    try {
-      await navigator.clipboard.writeText(vapid())
-      setMessage(t('unifiedPush.copied'))
-    } catch {
-      setMessage(t('unifiedPush.copyFailed'))
-    }
-  }
-
-  onMount(() => {
-    void refresh()
-  })
+  // Thin skin over hooks/useUnifiedPushTargets (the useClientsList
+  // precedent): the factory owns the target list; this card keeps only
+  // markup and the device gate toggle.
+  const { targets, maxTargets, vapid, loading, message, refresh, remove, copyVapid } =
+    createUnifiedPushTargets()
 
   return (
     <SettingsCard

@@ -1,17 +1,10 @@
 import { Show, createSignal } from 'solid-js'
-import type { RecordingConfig, RecordingQuality } from '../../../../../types'
+import type { RecordingConfig } from '../../../../../types'
 import { pendingVerbState, type PendingAction } from '../../../../../lib/recordingSettle'
-import { RECORDING_QUALITY_LABELS } from '../../../../../types'
 import { formatTime, t } from '../../../../../lib/i18n'
-import { Panel, ToggleField, SliderField, FieldRow, Field, Select, TextInput, Button, Badge, Led, type SelectOption } from '../../../ui'
+import { Panel, SliderField, Field, TextInput, Badge, Led } from '../../../ui'
 import { SettingItem, useInspectorSection } from '../../../ui/SettingItem'
-
-/** Wire value → i18n key for the recording-quality options. */
-const QUALITY_KEYS: Record<RecordingQuality, string> = {
-  HIGH: 'option.quality.high',
-  MEDIUM: 'option.quality.medium',
-  LOW: 'option.quality.low',
-}
+import { RecordingAudioField, RecordingQualityField, RecordingStartStopField } from './fields'
 
 interface Props {
   recordingConfig: () => RecordingConfig
@@ -51,10 +44,6 @@ export default function RecordingPanel(props: Props) {
     },
   )
   const isPending = () => verb().isPending
-  const verbLabel = () => t(verb().labelKey)
-
-  const qualityOptions = (): SelectOption[] =>
-    Object.keys(RECORDING_QUALITY_LABELS).map((k) => ({ value: k, label: t(QUALITY_KEYS[k as RecordingQuality]) }))
 
   const handleStartAction = () => {
     if (readOnly()) return
@@ -114,24 +103,25 @@ export default function RecordingPanel(props: Props) {
       </SettingItem>
 
       <SettingItem id="recording.audio">
-      <ToggleField
-        label={t('recording.audio')}
-        checked={cfg().includeAudio}
-        disabled={props.isRecording() || isPending() || readOnly()}
-        onChange={() => setConfig({ ...cfg(), includeAudio: !cfg().includeAudio })}
-      />
+        <RecordingAudioField
+          recordingConfig={props.recordingConfig}
+          setRecordingConfig={setConfig}
+          isRecording={props.isRecording}
+          recordingPending={props.recordingPending}
+          readOnly={readOnly}
+          variant="builtin"
+        />
       </SettingItem>
 
       <SettingItem id="recording.quality">
-      <FieldRow label={t('recording.quality')}>
-        <Select
-          value={cfg().quality}
-          options={qualityOptions()}
-          disabled={props.isRecording() || isPending() || readOnly()}
-          onChange={(v) => setConfig({ ...cfg(), quality: v as RecordingQuality })}
-          ariaLabel={t('recording.quality')}
+        <RecordingQualityField
+          recordingConfig={props.recordingConfig}
+          setRecordingConfig={setConfig}
+          isRecording={props.isRecording}
+          recordingPending={props.recordingPending}
+          readOnly={readOnly}
+          variant="builtin"
         />
-      </FieldRow>
       </SettingItem>
 
       <SettingItem id="recording.duration">
@@ -174,23 +164,19 @@ export default function RecordingPanel(props: Props) {
       <SettingItem id="recording.start-stop">
       {/* Start/Stop — the start verb rides a quiet outline key: the
           Scheduled rack pairs it with interval capture, and a rack with
-          two competing verbs has no one primary (the labels say it). */}
-      <Button
-        variant={verb().isStop ? 'danger' : 'secondary'}
-        size="sm"
-        disabled={readOnly() || isPending()}
-        onClick={() => {
-          if (readOnly() || isPending()) return
-          if (props.isRecording() || props.isScheduled()) {
-            props.handleStopRecording()
-          } else {
-            handleStartAction()
-          }
-        }}
-        ariaLabel={verbLabel()}
-      >
-        {verbLabel()}
-      </Button>
+          two competing verbs has no one primary (the labels say it). The
+          schedule draft above stays this panel's: the field's start label
+          and start choreography are handed in from here. */}
+      <RecordingStartStopField
+        recordingPending={props.recordingPending}
+        isRecording={props.isRecording}
+        isScheduled={props.isScheduled}
+        recordingStartLabelKey={() => (scheduleTimeStr() ? 'recording.schedule' : 'recording.start')}
+        onStartRecording={handleStartAction}
+        onStopRecording={props.handleStopRecording}
+        readOnly={readOnly}
+        variant="builtin"
+      />
       </SettingItem>
     </Panel>
   )

@@ -31,7 +31,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * events are annotate-only and fail open exactly like the ML object gate.
  *
  * The model file is *not* bundled; it is resolved per init attempt through
- * [modelFileProvider] (production: [AudioModelStore.resolveModelFile]), so a
+ * [modelFileProvider] (production: [DownloadedModelStore.resolveModelFile]), so a
  * download that lands at any moment is picked up by the next window. Only a
  * real init failure latches the engine off for the process lifetime
  * ([DetectorInitGate] — shared with the object detector, same semantics); a
@@ -49,7 +49,7 @@ class SoundClassificationEngine(
     private val context: Context,
     /**
      * Resolves the downloaded YAMNet file, or null while it is missing
-     * (production: [AudioModelStore.resolveModelFile]).
+     * (production: [DownloadedModelStore.resolveModelFile]).
      */
     private val modelFileProvider: () -> File?,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
@@ -217,7 +217,7 @@ class SoundClassificationEngine(
         }
         val modelFile = modelFileProvider() ?: run {
             // No latch: the download can land at any moment via
-            // AudioModelStore.requestDownload, and the next window retries.
+            // DownloadedModelStore.requestDownload, and the next window retries.
             warnOncePerMinute("Audio model not downloaded yet; sound events pass through unlabeled (fail-open)")
             initStarted.set(false)
             return null

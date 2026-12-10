@@ -5,7 +5,7 @@ import { useAppState } from './useAppState'
 import { t } from '../lib/i18n'
 import ExposureCard from '../components/ExposureCard'
 import type { SettingsPatch } from '../api/client'
-import type { AllSettings, CameraSettings } from '../types'
+import type { AllSettings, CameraSettings, MaskingZone } from '../types'
 
 // The REAL useAppState is mounted — no module is mocked; only fetch is
 // stubbed, behind a scriptable fake server below. The poll lanes are the
@@ -42,6 +42,18 @@ function doc(camera: Record<string, unknown>, mlModelState = 'not_downloaded'): 
 
 const BASE = () => doc(wireCamera())
 const WITH_NULL_ISO = () => doc(wireCamera({ iso: null }))
+
+/** A device document whose streaming section carries the keys the streaming scenarios toggle. */
+function streamingDoc(extra: Record<string, unknown> = {}): AllSettings {
+  return {
+    camera: wireCamera(),
+    streaming: {
+      mlModelState: 'not_downloaded', recordingAudioEnabled: true,
+      webhookEnabled: false, watchdogEnabled: false, maskingZones: [],
+      ...extra,
+    },
+  } as unknown as AllSettings
+}
 
 /** The camera document handleResetDefaults writes — whole, explicit nulls included. */
 const RESET_CAMERA: CameraSettings = {
@@ -226,6 +238,7 @@ async function mount(serverDoc: AllSettings = BASE()): Promise<App> {
 const settingsGets = () => calls.filter((c) => c.method === 'GET' && c.url === '/api/settings').length
 const putBodies = () => puts.map((p) => p.body)
 const serverCamera = () => server.camera as unknown as Record<string, unknown>
+const serverStreaming = () => server.streaming as unknown as Record<string, unknown>
 
 /**
  * What the user is entitled to: the edit reaches the device AND the mirror
@@ -521,6 +534,150 @@ describe('useAppState camera save — what the staged patch must and must not ca
     await settle()
     expect(putBodies()).toEqual([{ camera: RESET_CAMERA }])
     expect(app.settings()?.camera?.iso).toBeNull()
+    expect(unexpected, 'unexpected fetch').toEqual([])
+  })
+})
+
+// ── streaming save: the same touched-key discipline as camera ──
+// updateStreamingAndSave / updateStreamingDebounced used to PUT the whole
+// streaming mirror; they now stage the caller's patch (lib/touchedPatch)
+// and PUT exactly it, with the same settle/sign-out rules camera has. The
+// exact-body assertions below are the point: the old code would have sent
+// the fixture's untouched mlModelState/recordingAudioEnabled along too.
+describe('useAppState streaming save — touched keys only', () => {
+  it('T1: a toggle while an immediate PUT is in flight is not reverted when the older PUT answers last', async () => {
+    const app = await mount(streamingDoc())
+    holdSettingsPuts = true
+    app.updateStreamingAndSave({ webhookEnabled: true })
+    await settle()
+    expect(putBodies()).toEqual([{ streaming: { webhookEnabled: true } }])
+    expect(heldPuts, 'the first PUT is still in flight').toHaveLength(1)
+
+    // The same key again (immediate), plus a debounced key, while it hangs.
+    app.updateStreamingAndSave({ webhookEnabled: false })
+    app.updateStreamingDebounced({ watchdogEnabled: true })
+    await settle()
+    expect(putBodies()).toEqual([
+      { streaming: { webhookEnabled: true } },
+      { streaming: { webhookEnabled: false } },
+    ])
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS)
+    await settle()
+    expect(putBodies()).toEqual([
+      { streaming: { webhookEnabled: true } },
+      { streaming: { webhookEnabled: false } },
+      { streaming: { watchdogEnabled: true } },
+    ])
+    expect(heldPuts).toHaveLength(3)
+
+    // Newest answers first, the oldest last: its settle must not pull the
+    // mirror back off the newer edits.
+    heldPuts[2].release()
+    await settle()
+    expect(app.settings()?.streaming?.webhookEnabled).toBe(false)
+    expect(app.settings()?.streaming?.watchdogEnabled).toBe(true)
+    heldPuts[1].release()
+    await settle()
+    expect(app.settings()?.streaming?.webhookEnabled).toBe(false)
+    heldPuts[0].release()
+    await settle()
+    expect(app.settings()?.streaming?.webhookEnabled).toBe(false)
+    expect(app.settings()?.streaming?.watchdogEnabled).toBe(true)
+    expect(serverStreaming()).toMatchObject({ webhookEnabled: false, watchdogEnabled: true })
+    expect(unexpected, 'unexpected fetch').toEqual([])
+  })
+
+  it('T2: a settings GET landing inside the debounce window does not overwrite the staged patch — scalars and a nested zone list alike', async () => {
+    const zone: MaskingZone = {
+      id: 'z1', label: 'Gate', enabled: true, type: 'BLACKOUT',
+      x: 0.1, y: 0.1, width: 0.2, height: 0.2, pixelateSize: 10, blurRadius: 10,
+    }
+    const app = await mount(streamingDoc())
+    const zones = [zone]
+    app.updateStreamingDebounced({ webhookEnabled: true, maskingZones: zones })
+    expect(app.settings()?.streaming?.maskingZones).toBe(zones)
+
+    // The visibility refresh's GET starts now (its snapshot predates the PUT)
+    // and is held until it lands inside the window, replacing the mirror.
+    holdSettingsGets = true
+    document.dispatchEvent(new Event('visibilitychange'))
+    await settle()
+    expect(heldGets, 'the lane really started a settings GET').toHaveLength(1)
+    heldGets[0].release()
+    holdSettingsGets = false
+    await settle()
+    // Premise: the stale GET really did put the pre-edit values back, and
+    // nothing has flushed yet.
+    expect(app.settings()?.streaming?.webhookEnabled).toBe(false)
+    expect(app.settings()?.streaming?.maskingZones).toEqual([])
+    expect(puts).toEqual([])
+
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS)
+    await settle()
+    expect(putBodies()).toEqual([{ streaming: { webhookEnabled: true, maskingZones: [zone] } }])
+    expect(serverStreaming()).toMatchObject({ webhookEnabled: true })
+    expect(serverStreaming().maskingZones).toEqual([zone])
+    // Settle put the sent values back over the stale GET.
+    expect(app.settings()?.streaming?.webhookEnabled).toBe(true)
+    expect(app.settings()?.streaming?.maskingZones).toEqual([zone])
+    expect(unexpected, 'unexpected fetch').toEqual([])
+  })
+
+  it('S1: a debounced flush that finds the session gone sends nothing — its keys never reach the next session', async () => {
+    const app = await mount(streamingDoc())
+    app.updateStreamingDebounced({ webhookEnabled: true })
+    expect(app.settings()?.streaming?.webhookEnabled).toBe(true)
+    await app.handleLogout()
+    await settle()
+    expect(app.authenticated()).toBe(false)
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS)
+    await settle()
+    expect(puts, 'the abandoned flush sent nothing').toEqual([])
+
+    await signInAgain(app)
+    app.updateStreamingDebounced({ watchdogEnabled: true })
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS)
+    await settle()
+    expect(putBodies()).toEqual([{ streaming: { watchdogEnabled: true } }])
+    expect(unexpected, 'unexpected fetch').toEqual([])
+  })
+
+  it('S2: the staged streaming patch dies with the session even when the next session edits before the abandoned window closes', async () => {
+    const app = await mount(streamingDoc())
+    app.updateStreamingDebounced({ webhookEnabled: true })
+    await app.handleLogout()
+    await settle()
+    expect(app.authenticated()).toBe(false)
+    // No timer has run: the abandoned window is still open, and the next
+    // session's edit re-arms that very timer instead of opening a new one.
+    await signInAgain(app)
+    app.updateStreamingDebounced({ watchdogEnabled: true })
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS)
+    await settle()
+    expect(putBodies()).toEqual([{ streaming: { watchdogEnabled: true } }])
+    expect(unexpected, 'unexpected fetch').toEqual([])
+  })
+
+  it('E1: an empty patch sends nothing — immediate and debounced alike', async () => {
+    const app = await mount(streamingDoc())
+    app.updateStreamingAndSave({})
+    app.updateStreamingDebounced({})
+    await settle()
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS * 2)
+    await settle()
+    expect(puts).toEqual([])
+    expect(app.settings()?.streaming?.webhookEnabled).toBe(false)
+    expect(unexpected, 'unexpected fetch').toEqual([])
+  })
+
+  it('W1: a whole-object patch still sends every key it carries — touched keys are the patch\'s keys', async () => {
+    const app = await mount(streamingDoc())
+    const whole = { ...app.settings()!.streaming, watchdogEnabled: true }
+    app.updateStreamingDebounced(whole)
+    await vi.advanceTimersByTimeAsync(DEBOUNCE_MS)
+    await settle()
+    expect(putBodies()).toEqual([{ streaming: whole }])
+    expect(serverStreaming().watchdogEnabled).toBe(true)
     expect(unexpected, 'unexpected fetch').toEqual([])
   })
 })

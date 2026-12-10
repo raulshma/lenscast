@@ -9,14 +9,12 @@ import com.raulshma.lenscast.core.mqtt.MqttAlertPublisher
 import com.raulshma.lenscast.core.mqtt.MqttTopics
 import com.raulshma.lenscast.camera.model.CameraSettings
 import com.raulshma.lenscast.data.SettingsDataStore
+import com.raulshma.lenscast.streaming.OutputId
 import com.raulshma.lenscast.streaming.StreamingManager
 import com.raulshma.lenscast.streaming.onvif.OnvifServer
-import com.raulshma.lenscast.streaming.rtmp.RtmpStatus
 import com.raulshma.lenscast.streaming.rtsp.RtspInputFormat
 import com.raulshma.lenscast.streaming.rtsp.RtspResolution
 import com.raulshma.lenscast.streaming.rtsp.RtspVideoCodec
-import com.raulshma.lenscast.streaming.srt.SrtStatus
-import com.raulshma.lenscast.streaming.whip.WhipStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -519,30 +517,25 @@ class SettingsApplier(
             }
         }
 
-        // MQTT stream states: every push output's live flag lands as a
-        // retained ON/OFF on the broker. The first emission replays the
-        // current truth (so a just-connected broker learns the state at
-        // once), later emissions publish only the outputs that moved.
+        // MQTT stream states: every output's live flag lands as a retained
+        // ON/OFF on the broker. The first emission replays the current truth
+        // (so a just-connected broker learns the state at once), later
+        // emissions publish only the outputs that moved. Liveness is the
+        // OutputSet's one inventory ([StreamingManager.outputActiveStates],
+        // the outputs' isActive mirrors) — never a transport status: a push
+        // `Error` while inactive is a refused start (the push phase's
+        // Refused, published after the output stopped), which reads OFF
+        // here, while the same `Error` while active is reconnecting, ON.
         scope.launch {
             var lastStates: Map<MqttTopics.StreamOutput, Boolean> = emptyMap()
-            combine(
-                streamingManager.isWebStreamingActive,
-                streamingManager.isRtspRunning,
-                streamingManager.rtmpStatus,
-                streamingManager.whipStatus,
-                streamingManager.srtStatus,
-            ) { web, rtsp, rtmp, whip, srt ->
-                mapOf(
-                    MqttTopics.StreamOutput.WEB to web,
-                    MqttTopics.StreamOutput.RTSP to rtsp,
-                    // A push output is "live" from a passing start until its
-                    // stop — the connecting/reconnecting/error statuses
-                    // included, exactly like the output's own isActive.
-                    MqttTopics.StreamOutput.RTMP to (rtmp != RtmpStatus.Idle),
-                    MqttTopics.StreamOutput.WHIP to (whip != WhipStatus.Idle),
-                    MqttTopics.StreamOutput.SRT to (srt != SrtStatus.Idle),
+            streamingManager.outputActiveStates.collect { active ->
+                val states = mapOf(
+                    MqttTopics.StreamOutput.WEB to (active[OutputId.WEB] ?: false),
+                    MqttTopics.StreamOutput.RTSP to (active[OutputId.RTSP] ?: false),
+                    MqttTopics.StreamOutput.RTMP to (active[OutputId.RTMP] ?: false),
+                    MqttTopics.StreamOutput.WHIP to (active[OutputId.WHIP] ?: false),
+                    MqttTopics.StreamOutput.SRT to (active[OutputId.SRT] ?: false),
                 )
-            }.collect { states ->
                 for ((output, on) in states) {
                     if (lastStates[output] != on) {
                         mqttAlertPublisher.notifyStreamState(output, on)

@@ -5,6 +5,7 @@ import { t } from '../../../../../lib/i18n'
 import { illuminanceLuxValue, illuminanceUnavailable } from '../../../../../lib/illuminance'
 import { Panel, FieldRow, ToggleField, Select, TextInput, SliderField, Led } from '../../../ui'
 import { SettingItem, useInspectorSection } from '../../../ui/SettingItem'
+import { OverlayEnabledField } from './fields'
 
 /** Wire value → i18n key for the overlay-position options. */
 const POS_KEYS: Record<OverlayPosition, string> = {
@@ -36,12 +37,7 @@ export default function OverlayPanel(props: Props) {
       badge={<Led tone={s().overlayEnabled ? 'ok' : 'off'} />}
     >
       <SettingItem id="overlay.enabled">
-      <ToggleField
-        disabled={readOnly()}
-        label={t('overlay.enable')}
-        checked={s().overlayEnabled}
-        onChange={(v) => update({ overlayEnabled: v })}
-      />
+        <OverlayEnabledField streaming={s} onUpdate={props.onUpdate} readOnly={readOnly} variant="builtin" />
       </SettingItem>
 
       <Show when={s().overlayEnabled}>

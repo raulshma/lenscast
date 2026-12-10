@@ -1,11 +1,10 @@
-import { Show, createSignal, createMemo, createEffect, onCleanup } from 'solid-js'
+import { Show, createSignal, createEffect, onCleanup } from 'solid-js'
 import type { JSX } from 'solid-js'
 import type { DeviceStatus } from '../types'
 import type { LiveAudioStatus } from '../audio/LiveAudioPlayer'
-import { MAX_PREVIEW_ERRORS, NO_HLS_RETRY_MS, previewRetryDelayMs, shouldDemoteToHls } from '../hooks/previewRetryPolicy'
 import { useZoomable } from '../hooks/useZoomable'
 import { useFullscreen } from '../hooks/useFullscreen'
-import { pttBusy, pttTransition, type PttPhase } from '../lib/pttPhase'
+import { createPushToTalk } from '../hooks/usePushToTalk'
 import { flashLater } from '../lib/flashLater'
 import ConnectionQualityIndicator from './ConnectionQualityIndicator'
 import { pickPreviewLane } from '../lib/streamStats'
@@ -17,22 +16,18 @@ import {
   type StreamStatsGate,
   type StreamStatsOverlayMode,
 } from '../lib/streamStatsOverlay'
-import { tapToFocus as apiTapToFocus, pushTalkback } from '../api/client'
+import { tapToFocus as apiTapToFocus } from '../api/client'
 import { API_DEFAULTS } from '../api/defaults'
-import { createH264Player, h264Supported, wsUrl } from '../video/h264Player'
-import { cyclePlayerMode, hlsPlaybackKind, hlsSupported, nextPlayerMode, type PlayerMode } from '../video/playerLadder'
-import { createWhepPlayer } from '../lib/whepClient'
-import { mjpegFetchSupported } from '../lib/mjpegReader'
-import { createMjpegFeed } from '../lib/mjpegFeed'
+import { h264Supported } from '../video/h264Player'
+import { cyclePlayerMode, hlsSupported, nextPlayerMode, type PlayerMode } from '../video/playerLadder'
+import { usePreviewRungs, type PreviewMedia } from '../hooks/usePreviewRungs'
 import { canShareFiles, shareSnapshotImage, snapshotFileName } from '../lib/share'
-import { PttFallbackUplink, floatChunkToPcm16 } from '../lib/pttFallback'
 import { previewActionsModeStore } from '../lib/previewActionsMode'
 import { motionOverlayHeld, motionOverlayRequested, motionOverlayShown, setMotionOverlay } from '../lib/motionOverlayStore'
 import { t } from '../lib/i18n'
-import type Hls from 'hls.js'
 
-/** A rung's own media element — the box a picture overlay maps onto. */
-export type PreviewMedia = HTMLImageElement | HTMLVideoElement | HTMLCanvasElement
+/** A rung's own media element — the box a picture overlay maps onto. Defined with the rungs in hooks/usePreviewRungs; re-exported here for the overlays that import it from this component. */
+export type { PreviewMedia } from '../hooks/usePreviewRungs'
 
 interface Props {
   status: () => DeviceStatus | null
@@ -91,49 +86,6 @@ interface Props {
   compactActions?: boolean
 }
 
-// The talkback mic tap. AudioWorklet (the modern replacement for the
-// deprecated ScriptProcessorNode) is served from a blob so the dashboard
-// needs no extra asset; browsers without worklet support take the legacy
-// processor. Either way the graph dead-ends in a zero-gain node — the mic
-// must never be monitored out loud.
-const PCM_TAP_WORKLET = `
-class PcmTap extends AudioWorkletProcessor {
-  process(inputs) {
-    const input = inputs[0]
-    if (input && input[0]) this.port.postMessage(input[0].slice(0))
-    return true
-  }
-}
-registerProcessor('pcm-tap', PcmTap)
-`
-
-async function tapPcm16(
-  ctx: AudioContext,
-  source: MediaStreamAudioSourceNode,
-  onChunk: (chunk: Float32Array) => void,
-): Promise<void> {
-  const sink = ctx.createGain()
-  sink.gain.value = 0
-  sink.connect(ctx.destination)
-  if (ctx.audioWorklet) {
-    const blobUrl = URL.createObjectURL(new Blob([PCM_TAP_WORKLET], { type: 'application/javascript' }))
-    try {
-      await ctx.audioWorklet.addModule(blobUrl)
-    } finally {
-      URL.revokeObjectURL(blobUrl)
-    }
-    const node = new AudioWorkletNode(ctx, 'pcm-tap')
-    node.port.onmessage = (ev) => onChunk(ev.data as Float32Array)
-    source.connect(node)
-    node.connect(sink)
-    return
-  }
-  const proc = ctx.createScriptProcessor(2048, 1, 1)
-  proc.onaudioprocess = (ev) => onChunk(ev.inputBuffer.getChannelData(0))
-  source.connect(proc)
-  proc.connect(sink)
-}
-
 /**
  * One stream URL row's copy affordance: a one-tap clipboard button that
  * flips to a checkmark for a moment (the caller owns the `copied` state, so
@@ -170,15 +122,6 @@ function UrlCopyButton(props: {
       </Show>
     </button>
   )
-}
-
-/**
- * Why a talk hold cannot start: the browser context is insecure (no mic API)
- * or the mic permission was denied. The button handler turns it into the
- * visible status line instead of the old silent no-op.
- */
-class TalkUnavailableError extends Error {
-  constructor(public readonly reason: 'insecure' | 'mic') { super(reason) }
 }
 
 const STATS_STATE_KEYS: Record<StreamStatsOverlayMode, string> = {
@@ -253,273 +196,46 @@ export default function StreamPreview(props: Props) {
     visible: false,
   })
 
-  const [previewErrorCount, setPreviewErrorCount] = createSignal(0)
-  // The MJPEG retry ladder owns exactly one pending auto-retry timer: a
-  // newer error supersedes an older wait (clear-then-arm in onError), and
-  // unmount cancels it — stale timers must not fire setPreviewVisible after
-  // the component is gone, and the no-HLS branch must not stack one
-  // NO_HLS_RETRY_MS timer per error. The budget, the backoff, and the
-  // demotion verdict live in hooks/previewRetryPolicy.
-  let previewRetryTimer: ReturnType<typeof setTimeout> | null = null
-  onCleanup(() => { if (previewRetryTimer) clearTimeout(previewRetryTimer) })
   // The player rung is owned by useAppState (so the P shortcut and this
   // component's ladder fall-down drive the same signal); these two one-line
-  // adapters keep the whole ladder logic below untouched.
+  // adapters adapt the props to the accessor/setter shape the rung hook takes.
   const playerMode = () => props.playerMode()
   const setPlayerMode = (mode: PlayerMode) => props.setPlayerMode(mode)
-  const [h264Canvas, setH264Canvas] = createSignal<HTMLCanvasElement | null>(null)
 
-  // ── WHEP rung: WebRTC over the same-origin POST /whep, top of the ladder. ──
-  // One <video> element fed by the negotiated track; a fatal error (refused
-  // offer, dead ICE) demotes to the h264 rung exactly like the h264 rung's
-  // own demotion below. stop() fires on rung change and on dispose, DELETEing
-  // the device-side session resource.
-  const [whepVideo, setWhepVideo] = createSignal<HTMLVideoElement | null>(null)
-  const whep = createWhepPlayer({
-    onStatus: (s) => {
-      if (s === 'error' && playerMode() === 'whep') {
-        setPlayerMode(nextPlayerMode('whep', true, !h264Supported(), false, hlsSupported()))
-      }
-    },
-  })
-  // The rung verdict must be a memo, not an inline read: webActive() tracks
-  // the whole status signal, which the SSE push replaces every second — an
-  // ungated effect would re-run start() on each tick, and start()'s
-  // leading stop() would tear down the handshake before it can ever play.
-  // The memo absorbs the per-tick re-evaluation and only propagates flips.
-  // blockedByLock gates too: a camera denied under lock produces no frames,
-  // so the WHEP/H264 transports must not negotiate (and churn reconnects)
-  // behind the padlock placeholder.
-  const modeWanted = (mode: PlayerMode) =>
-    createMemo(() => playerMode() === mode && props.previewVisible() && webActive() && !blockedByLock())
-  const whepWanted = modeWanted('whep')
-  createEffect(() => {
-    const el = whepVideo()
-    if (whepWanted() && el) {
-      void whep.start(el)
-    } else {
-      whep.stop()
-    }
-  })
-  onCleanup(() => whep.stop())
-
-  const h264 = createH264Player({
-    onStatus: (s) => {
-      // Fall down the ladder when the WebSocket or decoder gives up:
-      // MJPEG next, HLS beyond it if MJPEG is also out of play.
-      if (s === 'error' && playerMode() === 'h264') {
-        setPlayerMode(nextPlayerMode('h264', true, true, false, hlsSupported()))
-      }
-    },
-  })
-  // The same memo gate: an ungated effect opened a fresh WebSocket per
-  // status tick (the old one kept feeding the canvas, so it only leaked
-  // sockets instead of killing the rung — still wrong).
-  const h264Wanted = modeWanted('h264')
-  createEffect(() => {
-    const target = h264Canvas()
-    if (h264Wanted() && target) {
-      h264.start(target)
-    } else {
-      h264.stop()
-    }
-  })
-  onCleanup(() => h264.stop())
-
-  // ── HLS rung: native `<video>` on Safari/iOS, hls.js everywhere else. ──
-  const [hlsVideo, setHlsVideo] = createSignal<HTMLVideoElement | null>(null)
-  let hlsPlayer: Hls | null = null
-  function teardownHls() {
-    if (hlsPlayer) {
-      hlsPlayer.destroy()
-      hlsPlayer = null
-    }
-  }
-  // The same memo gate as the WHEP/H264 rungs above: an inline read of
-  // blockedByLock() tracks the whole status signal the SSE push replaces
-  // every second, so the ungated effect re-ran per tick — each pass rode
-  // the import to a fresh Hls instance that orphaned the one before it.
-  // blockedByLock in the gate (not just the render): a lock-blocked camera
-  // has no frames for HLS to pull, so the rung tears down with the rest.
-  const hlsWanted = modeWanted('hls')
-  createEffect(() => {
-    const el = hlsVideo()
-    if (!hlsWanted() || !el) {
-      teardownHls()
-      // Native-HLS teardown must also drop the source: a detached <video>
-      // keeps polling its playlist in Chromium (the MJPEG zombie class,
-      // issue #38) — clearing src is what aborts the load.
-      const stale = el ?? hlsVideo()
-      if (stale?.getAttribute('src')) {
-        stale.removeAttribute('src')
-        stale.load()
-      }
-      return
-    }
-    // Chromium answers canPlayType() with "maybe" but cannot demux MPEG-TS,
-    // so native-first strands the preview at 0:00. hls.js wins whenever MSE
-    // exists; native only for MSE-less Safari/iOS where it actually decodes.
-    const kind = hlsPlaybackKind(
-      'MediaSource' in window,
-      !!el.canPlayType('application/vnd.apple.mpegurl'),
-    )
-    if (kind === 'native') {
-      el.src = '/hls/playlist.m3u8'
-      void el.play().catch(() => { })
-      return
-    }
-    if (kind === 'none') return
-    void import('hls.js').then(({ default: Hls }) => {
-      // The import raced the gate: re-check before starting transport — the
-      // lock can flip while the module was in flight.
-      if (hlsVideo() !== el || !hlsWanted()) return
-      // A second import resolving over a live player must not orphan the
-      // first Hls instance: destroy before the replacement takes the field.
-      teardownHls()
-      hlsPlayer = new Hls({
-        lowLatencyMode: true,
-        enableWorker: true,
-        backBufferLength: 10,
-        // The server playlist is a 5x2s sliding window (~10s behind live,
-        // no LL-HLS parts): join 2 segments from the live edge and cap
-        // forward buffering instead of piling up the full window.
-        liveSyncDurationCount: 2,
-        maxBufferLength: 6,
-      })
-      hlsPlayer.on(Hls.Events.ERROR, (_event, data) => {
-        if (!data.fatal) return
-        teardownHls()
-        // Fatal: destroy and wrap to the top of the ladder (h264), which
-        // may well have recovered since it was skipped.
-        if (playerMode() === 'hls') setPlayerMode(cyclePlayerMode('hls'))
-      })
-      hlsPlayer.attachMedia(el)
-      hlsPlayer.loadSource('/hls/playlist.m3u8')
-    })
-  })
-  onCleanup(() => teardownHls())
-
-  // ── The element on stage ──────────────────────────────────────────
-  // The MJPEG rung's <img> is the fourth media element; its ref exists for
-  // the memo below, the same way the other three rungs' refs exist for
-  // their players.
-  //
-  // Transport (issue #38): where fetch streaming exists, the rung reads the
-  // multipart body itself (lib/mjpegReader) and feeds the <img> per-frame
-  // object URLs — the body ending is then an event the error ladder below
-  // retries on, which a plain <img> never surfaces (Chromium fires no
-  // error on stream termination, clean or abrupt). The <img>'s own error
-  // event is ignored in this mode: swapping its src between frame URLs
-  // fires one per superseded load, and the reader is the health signal.
-  // The legacy direct-src
-  // <img> remains the fallback for engines without fetch streams, with the
-  // src-clear teardown that aborts its load (removing the element alone
-  // does not — verified against the device).
-  //
-  // The per-frame swap also needs decoding="sync" (issue #38's 0.2.6-beta.1
-  // flicker): under async a swapped-in frame is not painted until its
-  // off-thread decode lands, so every swap blanks the picture — a strobe at
-  // 30 fps (91% of composited frames empty at 1080p on Chromium 156; none
-  // with sync, the attribute's atomic-presentation mode, which has the
-  // frame decoded before the swap). The legacy multipart <img> keeps async
-  // as in 0.2.5.
-  const useMjpegFetch = mjpegFetchSupported()
-  const [mjpegImg, setMjpegImg] = createSignal<HTMLImageElement | null>(null)
-
-  // The MJPEG error ladder, shared by the <img> error event (legacy path)
-  // and the fetch reader's termination event: hide the stage, back off,
-  // remount — and after the budget, demote down the ladder to HLS.
-  const handleMjpegError = () => {
-    // A stale img's error must not hide the stage another rung now owns
-    // (stopMjpeg clearing src on rung switch can surface one).
-    if (playerMode() !== 'mjpeg') return
-    // A newer error supersedes an older wait: at most one retry
-    // timer may be pending, so the previous one dies here.
-    if (previewRetryTimer) clearTimeout(previewRetryTimer)
-    const count = previewErrorCount() + 1
-    setPreviewErrorCount(count)
-    if (count >= MAX_PREVIEW_ERRORS) {
-      // MJPEG used up its retries: drop down the ladder to HLS
-      // (muxed A/V). With no HLS rung available, keep the slow
-      // MJPEG auto-retry so the stream isn't permanently stuck.
-      setPreviewErrorCount(0)
-      if (shouldDemoteToHls(count, hlsSupported())) {
-        if (playerMode() === 'mjpeg') {
-          setPlayerMode('hls')
-          if (isActive()) {
-            props.setPreviewVisible(true)
-          }
-        }
-      } else {
-        previewRetryTimer = setTimeout(() => {
-          if (isActive()) {
-            props.setPreviewVisible(true)
-          }
-        }, NO_HLS_RETRY_MS)
-      }
-      return
-    }
-    props.setPreviewVisible(false)
-    previewRetryTimer = setTimeout(() => {
-      if (isActive()) {
-        props.setPreviewVisible(true)
-      }
-    }, previewRetryDelayMs(count))
-  }
-
-  const mjpegFeed = createMjpegFeed(handleMjpegError)
-
-  const stopMjpeg = () => {
-    mjpegFeed.stop()
-    if (!useMjpegFetch) {
-      // The ref signal keeps the last element after unmount, so this runs
-      // against the detached node whenever the rung leaves the stage.
-      const img = mjpegImg()
-      if (img?.getAttribute('src')) img.removeAttribute('src')
-    }
-  }
-
-  const mjpegWanted = modeWanted('mjpeg')
-  createEffect(() => {
-    const nonce = props.streamNonce()
-    if (!mjpegWanted()) stopMjpeg()
-    else if (useMjpegFetch) mjpegFeed.start(nonce)
-  })
-  onCleanup(stopMjpeg)
-  // The mounted media element of the rung on stage — what a picture overlay
-  // maps its zones onto. undefined while the stage shows the boot
-  // placeholder. The refs are plain setters that Solid does not clear on
-  // unmount, so the stage's own verdict — the condition the elements are
-  // rendered under — decides, never the ref alone. One limit: a rung that
-  // re-mounts reports its previous element for the instant before the new
-  // one's ref lands; that element has no box, and the overlay treats a
-  // boxless element as no picture.
-  const activeMedia = createMemo<PreviewMedia | undefined>(() => {
-    if (!stageLive()) return undefined
-    switch (playerMode()) {
-      case 'whep': return whepVideo() ?? undefined
-      case 'h264': return h264Canvas() ?? undefined
-      case 'mjpeg': return mjpegImg() ?? undefined
-      case 'hls': return hlsVideo() ?? undefined
-    }
+  // ── Preview rungs (hooks/usePreviewRungs — the WHEP/H264/HLS/MJPEG
+  // players, their memo gates and teardowns, and the MJPEG error ladder,
+  // extracted verbatim from this component). Called here, in the component
+  // body at the rungs' original position, so Solid ownership and effect
+  // creation order are unchanged — the gates move with the effects.
+  const {
+    whepVideo, setWhepVideo, h264Canvas, setH264Canvas,
+    hlsVideo, setHlsVideo, mjpegImg, setMjpegImg,
+    useMjpegFetch, mjpegFrameUrl, handleMjpegError,
+    activeMedia, setPreviewErrorCount,
+  } = usePreviewRungs({
+    playerMode,
+    setPlayerMode,
+    previewVisible: props.previewVisible,
+    webActive,
+    blockedByLock,
+    streamNonce: props.streamNonce,
+    setPreviewVisible: props.setPreviewVisible,
+    isActive,
   })
 
-  // The push-to-talk hold lifecycle (lib/pttPhase: idle → arming → holding
-  // → draining; pttHold below stays the async-liveness guard for in-flight
-  // continuations — the phase is the UI/latch verdict). The derived memo
-  // keeps every reader site untouched: busy = {arming, holding, draining},
-  // exactly the old boolean latch's true-set. Known wart, deliberately
+  // The push-to-talk hold (hooks/usePushToTalk — the engine extracted from
+  // this component: the mic tap, the WS/fallback chunk routing, the hold
+  // phase machine from lib/pttPhase, and the transient status line). The
+  // component keeps only the button and the stage-loss effect below;
+  // unmount teardown is the engine's dispose(). Known wart, deliberately
   // kept: the phantom "Talking…" label while the mic-permission dialog is
-  // up (Arming is busy) — the label doubles as press feedback, and the
+  // up (arming is busy) — the label doubles as press feedback, and the
   // honest fix is a third locale key across the i18n files, deferred to a
   // UX wave.
-  const [pttPhase, setPttPhase] = createSignal<PttPhase>('idle')
-  const talking = createMemo(() => pttBusy(pttPhase()))
-
-  // Transient talkback status line — every silent failure mode this feature
-  // used to have (no mic API, denied permission, dead WS link) surfaces here.
-  const [talkMsg, setTalkMsg] = createSignal('')
-  const flashTalkMsg = flashLater(setTalkMsg, 4000)
+  const ptt = createPushToTalk()
+  const talking = ptt.talking
+  const talkMsg = ptt.message
+  onCleanup(() => ptt.dispose())
 
   // ── URL copy: the bars exist to hand the stream link to another device,
   // so a one-tap clipboard affordance with a brief "copied" state. ──
@@ -605,138 +321,6 @@ export default function StreamPreview(props: Props) {
     onHint: (key) => flashFullscreenMsg(t(key)),
   })
 
-  // ── Continuous push-to-talk: mic → PCM16 chunks → WS /ws/talkback. ──
-  // getUserMedia is secure-context-only, so on a plain-HTTP LAN origin the
-  // mic API does not exist at all — that failure (and mic-permission denial)
-  // throws a typed error the button handler turns into a visible status line
-  // instead of the old silent no-op. With the mic up but the WebSocket
-  // unreachable, chunks detour to the HTTP one-shot uplink in serialized
-  // ~600 ms batches (see lib/pttFallback), so talkback keeps working through
-  // a dead socket.
-  let pttCtx: AudioContext | null = null
-  let pttSocket: WebSocket | null = null
-  let pttStream: MediaStream | null = null
-  // Chunks captured while the WS handshake is still in flight (the socket
-  // is created before getUserMedia, so a slow WS answer races the
-  // first audio): held for the WS, flushed in order on open, spilled to
-  // the fallback when the link dies instead.
-  let pttPending: ArrayBuffer[] = []
-  const pttFallback = new PttFallbackUplink((batch) => pushTalkback(batch))
-  // Hold generation: released mid-prompt (permission dialogs can outlive the
-  // hold), a stale startPtt must not resurrect the graph or touch the next
-  // hold's state — it bails at every await boundary.
-  let pttHold = 0
-
-  async function startPtt() {
-    const hold = ++pttHold
-    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
-      throw new TalkUnavailableError('insecure')
-    }
-    pttSocket = new WebSocket(wsUrl('talkback'))
-    pttSocket.binaryType = 'arraybuffer'
-    pttSocket.onopen = () => {
-      // The handshake landed after audio started: the CONNECTING-window
-      // chunks go out on the WS they were held for, before any live chunk.
-      for (const bytes of pttPending.splice(0)) {
-        try {
-          pttSocket?.send(bytes)
-        } catch {
-          pttFallback.send(bytes)
-        }
-      }
-    }
-    pttSocket.onclose = () => {
-      // Sidecar refused or dropped the link mid-hold: chunks now detour to
-      // the HTTP uplink via sendPcm's readyState check — say so once.
-      for (const bytes of pttPending.splice(0)) pttFallback.send(bytes)
-      if (talking()) flashTalkMsg(t('preview.talkWsLost'))
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: { sampleRate: 16000, channelCount: 1 } })
-      if (hold !== pttHold) {
-        stream.getTracks().forEach((t) => t.stop())
-        return
-      }
-      pttStream = stream
-    } catch (err) {
-      if (hold !== pttHold) return
-      throw new TalkUnavailableError('mic')
-    }
-    if (hold !== pttHold) return
-    pttCtx = new AudioContext({ sampleRate: 16000 })
-    const source = pttCtx.createMediaStreamSource(pttStream)
-    try {
-      await tapPcm16(pttCtx, source, sendPcm)
-    } catch (err) {
-      if (hold !== pttHold) return
-      throw err
-    }
-    // Audio graph is up: arming → holding. The hold guard is mandatory — a
-    // hold bumped during the awaits reaches here too, and an unguarded
-    // write would stomp a newer hold's (or a drain's) phase.
-    if (hold === pttHold) setPttPhase(pttTransition(pttPhase(), 'audioUp'))
-  }
-
-  function sendPcm(chunk: Float32Array) {
-    const bytes = floatChunkToPcm16(chunk)
-    if (pttSocket?.readyState === WebSocket.OPEN) {
-      pttSocket.send(bytes)
-      return
-    }
-    if (pttSocket?.readyState === WebSocket.CONNECTING) {
-      // Handshake still in flight: the fallback is for a socket that's
-      // down, not one that's still answering — hold the chunk for the WS.
-      pttPending.push(bytes)
-      return
-    }
-    // WS dead (socket down, handshake refused): batch onto the one-shot
-    // HTTP uplink — POSTs serialize inside the uplink.
-    pttFallback.send(bytes)
-  }
-
-  async function stopPtt() {
-    pttHold++
-    try {
-      pttSocket?.send('stop')
-    } catch { }
-    setPttPhase(pttTransition(pttPhase(), 'release'))
-    await stopPttCleanup()
-    // The idle write stays AFTER the drain, same statement position as the
-    // old latch-clear: the busy phase must hold through the whole cleanup
-    // so a second press cannot re-enter mid-drain (the drain serialization
-    // in stopPttCleanup is load-bearing).
-    setPttPhase(pttTransition(pttPhase(), 'drained'))
-  }
-
-  async function stopPttCleanup() {
-    pttStream?.getTracks().forEach((t) => t.stop())
-    pttStream = null
-    if (pttCtx && pttCtx.state !== 'closed') await pttCtx.close().catch(() => {})
-    pttCtx = null
-    if (pttSocket) {
-      pttSocket.onclose = null
-      try { pttSocket.close() } catch { }
-    }
-    pttSocket = null
-    // A hold released mid-handshake strands its CONNECTING-window chunks in
-    // the pending buffer (onclose is gone) — spill them so they drain with
-    // the rest, then let the last POST land before the next hold reuses
-    // the uplink.
-    for (const bytes of pttPending.splice(0)) pttFallback.send(bytes)
-    await pttFallback.drain()
-  }
-
-  // Unmount mid-hold (session demoted or logged out while the button is
-  // held): the audio graph must not outlive the UI — bump the hold
-  // generation so a stale startPtt bails at its next await, tear the
-  // graph down, and land the phase on idle (teardown reaches it from
-  // anywhere; the button is going away with us).
-  onCleanup(() => {
-    pttHold++
-    setPttPhase('idle')
-    void stopPttCleanup()
-  })
-
   // Stage loss mid-hold while this component stays mounted (the persistent
   // next-shell host re-parents the player and an error retry hid the stage,
   // the camera went blocked-by-lock, or the host parked the preview in its
@@ -751,7 +335,7 @@ export default function StreamPreview(props: Props) {
       (!props.previewVisible() || blockedByLock() || props.interactionVisible?.() === false) &&
       talking()
     ) {
-      void stopPtt()
+      void ptt.stop()
     }
   })
 
@@ -814,7 +398,7 @@ export default function StreamPreview(props: Props) {
           <img
             ref={setMjpegImg}
             class="preview-img zoomable-content"
-            src={useMjpegFetch ? mjpegFeed.frameUrl() : `/stream?t=${props.streamNonce()}`}
+            src={useMjpegFetch ? mjpegFrameUrl() : `/stream?t=${props.streamNonce()}`}
             alt={t('preview.liveAlt')}
             draggable={false}
             loading="eager"
@@ -1257,19 +841,15 @@ export default function StreamPreview(props: Props) {
               // Capture the pointer so a slight finger drift mid-hold can't
               // cancel the talk (release anywhere still fires pointerup).
               try { e.currentTarget.setPointerCapture(e.pointerId) } catch { }
-              setPttPhase(pttTransition(pttPhase(), 'press'))
-              startPtt().catch((err) => {
+              // start() presses the hold and flashes its own failure line;
+              // the catch only logs and stops, as the button always did.
+              ptt.start().catch((err) => {
                 console.error('Talkback failed:', err)
-                void stopPtt()
-                flashTalkMsg(
-                  err instanceof TalkUnavailableError
-                    ? err.reason === 'insecure' ? t('preview.talkNeedsHttps') : t('preview.talkMicDenied')
-                    : t('preview.talkFailed'),
-                )
+                void ptt.stop()
               })
             }}
-            onPointerUp={() => { void stopPtt() }}
-            onPointerCancel={() => { void stopPtt() }}
+            onPointerUp={() => { void ptt.stop() }}
+            onPointerCancel={() => { void ptt.stop() }}
             onKeyDown={(e) => {
               // Keyboard parity for the push-to-talk hold: Space or Enter
               // holds the talk open until the matching keyup, the same
@@ -1278,27 +858,21 @@ export default function StreamPreview(props: Props) {
               if (e.key !== ' ' && e.key !== 'Enter') return
               e.preventDefault()
               if (e.repeat || talking()) return
-              setPttPhase(pttTransition(pttPhase(), 'press'))
-              startPtt().catch((err) => {
+              ptt.start().catch((err) => {
                 console.error('Talkback failed:', err)
-                void stopPtt()
-                flashTalkMsg(
-                  err instanceof TalkUnavailableError
-                    ? err.reason === 'insecure' ? t('preview.talkNeedsHttps') : t('preview.talkMicDenied')
-                    : t('preview.talkFailed'),
-                )
+                void ptt.stop()
               })
             }}
             onKeyUp={(e) => {
               if (e.key !== ' ' && e.key !== 'Enter') return
               e.preventDefault()
-              void stopPtt()
+              void ptt.stop()
             }}
             onBlur={() => {
               // A keyboard hold whose focus was taken mid-hold (a click
               // elsewhere) never sees its keyup — the orphaned uplink would
               // hold the mic open until teardown.
-              void stopPtt()
+              void ptt.stop()
             }}
             onContextMenu={(e) => e.preventDefault()}
             data-tooltip={tipAttr(t('preview.talkTitle'))}

@@ -5,8 +5,9 @@ import { whipStatusView, whipStunField, WHIP_STATUS_LABELS_EN, WHIP_STUN_HINTS_E
 import { statusTone } from '../../../../../lib/statusVariant'
 import { t } from '../../../../../lib/i18n'
 import { VARIANT_BANNER, VARIANT_LED } from './statusMaps'
-import { Panel, ToggleField, Field, TextInput, Button, Badge, Led, type BadgeTone } from '../../../ui'
+import { Panel, Field, TextInput, Button, Badge, Led, type BadgeTone } from '../../../ui'
 import { SettingItem, useInspectorSection } from '../../../ui/SettingItem'
+import { WhipEnabledField } from './fields'
 
 interface Props {
   settings: () => AllSettings | null
@@ -85,11 +86,12 @@ export default function WhipPanel(props: Props) {
         </Show>
       }
     >
-      <ToggleField
-        disabled={readOnly()}
-        label={t('whip.enable')}
-        checked={whipOn()}
-        onChange={() => save({ whipEnabled: !whipOn() })}
+      <WhipEnabledField
+        settings={props.settings}
+        updateStreamingAndSave={save}
+        updateStreamingDebounced={saveDebounced}
+        readOnly={readOnly}
+        variant="builtin"
       />
       <div class="nx-banner nx-banner-neutral" role="note" aria-live="polite">
         {t('whip.desc')}

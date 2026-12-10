@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
+import { createEffect, createSignal, For, onCleanup, Show } from 'solid-js'
 import type {
   AutomationCatalogActionDto,
   AutomationCatalogConditionDto,
@@ -8,40 +8,28 @@ import type {
   AutomationRuleDto,
 } from '../types'
 import { API_DEFAULTS } from '../api/defaults'
-import { getStatus } from '../api/client'
 import { t } from '../lib/i18n'
-import { illuminanceLuxValue, illuminanceUnavailable } from '../lib/illuminance'
 import {
   automationActionLabelKey,
   automationConditionLabelKey,
-  automationConditionSummaryLines,
   automationDayLabelKey,
   automationDescKey,
   automationMissedRunSummaryLine,
   automationParamLabelKey,
   automationTriggerLabelKey,
-  automationTriggerSummaryLines,
-  automationSummaryLines,
   canonicalParamValue,
   catalogPickerGroups,
-  conditionDaysMask,
-  dayListLabel,
-  defaultActionParams,
-  defaultConditionParams,
-  defaultTriggerParams,
   formatMinuteOfDay,
   humanizeDuration,
   isAutoSentinelParam,
-  isEveryDayMask,
   isWideNumericSpan,
-  joinSummaryLines,
-  moveSpec,
   paramSliderBounds,
   parseMinuteOfDay,
-  withSpecParam,
 } from '../lib/automation'
 import { AutomationClockGlyph, AutomationIcon } from '../lib/automationIcons'
 import { isDayArmed, toggleArmDayMask } from '../armDays'
+import { createAutomationRuleDraft } from '../hooks/useAutomationRuleDraft'
+import { createLuxReadout } from '../hooks/useLuxReadout'
 
 interface Props {
   /** The draft being edited; the editor works on a local copy and only onSave hands it back. */
@@ -62,27 +50,11 @@ interface Props {
   onSave: (rule: AutomationRuleDto) => Promise<boolean>
 }
 
-/** One editor-local action/condition. `key` is a stable per-dialog instance id (DOM id uniqueness); stripped on save. */
-interface DraftSpec {
-  type: string
-  params: Record<string, string>
-  key: number
-}
-
 /** Which catalog the open picker dialog browses; null = closed. */
 type PickerTarget = 'trigger' | 'condition' | 'action'
 
 /** The re-fire cooldown slider's display ceiling (the persisted bound allows a day; no useful cooldown needs a slider that wide). */
 const COOLDOWN_SLIDER_MAX = 3_600
-
-/**
- * How often the editor's live lux readout refetches /api/status while an
- * illuminance trigger/condition is on the draft. Faster than the device's
- * poll-demand pulse TTL (LightSensorPolicy.STATUS_PULSE_TTL_MS), so the very
- * act of configuring the threshold keeps the sensor sampled — the readout the
- * issue asked for: pick the threshold against the measured lux.
- */
-const LUX_READOUT_POLL_MS = 5_000
 
 /**
  * One live-lux row (issue #27): the measured reading rendered beside the
@@ -129,169 +101,40 @@ function LuxReadout(props: { value: () => number | null; unavailable: () => bool
  * sliders over the catalog bounds).
  */
 export default function AutomationRuleEditor(props: Props) {
-  let nextKey = 0
-  const [name, setName] = createSignal(props.draft.name)
-  const [triggerType, setTriggerType] = createSignal(props.draft.triggerType)
-  const [minuteOfDay, setMinuteOfDay] = createSignal(props.draft.minuteOfDay)
-  const [daysMask, setDaysMask] = createSignal(props.draft.daysMask)
-  const [enabled, setEnabled] = createSignal(props.draft.enabled)
-  // The trigger's params ride a reactive signal + the shared mutation
-  // counter (see specsVersion): swapping or updating trigger params passes a
-  // fresh record through the reactive `params={triggerParams()}` getter so
-  // AutomationParamEditor's badge, slider, and typed input never read a stale
-  // initial object reference.
-  const [triggerParams, setTriggerParams] = createSignal<Record<string, string>>({ ...props.draft.triggerParams })
-  // Action/condition drafts keep a stable object identity across param edits:
-  // the editors mutate `params` in place and bump the version, so the value
-  // displays stay reactive WITHOUT the param-editor DOM (an open range
-  // slider!) being torn down mid-drag.
-  const [actions, setActions] = createSignal<DraftSpec[]>(
-    props.draft.actions.map((action) => ({ type: action.type, params: { ...action.params }, key: nextKey++ })),
-  )
-  const [conditions, setConditions] = createSignal<DraftSpec[]>(
-    props.draft.conditions.map((condition) => ({ type: condition.type, params: { ...condition.params }, key: nextKey++ })),
-  )
-  const [specsVersion, setSpecsVersion] = createSignal(0)
-  const [conditionMode, setConditionMode] = createSignal(props.draft.conditionMode)
-  const [cooldownSeconds, setCooldownSeconds] = createSignal(props.draft.cooldownSeconds)
-  // The live ambient-light readout (issue #27): while the draft configures an
-  // illuminance trigger or condition, poll /api/status so the threshold is
-  // picked against the measured lux — the same readout the overlay card
-  // shows, at the place the number is typed. Self-fetching (the editor is
-  // mounted from self-fetching surfaces in both shells, neither of which
-  // owns a status signal), and only while the dialog is open.
-  const usesIlluminance = createMemo(
-    () => triggerType() === 'illuminance' || conditions().some((condition) => condition.type === 'illuminance'),
-  )
-  const [liveLux, setLiveLux] = createSignal<number | null>(null)
-  const [luxAvailable, setLuxAvailable] = createSignal<boolean | null>(null)
-  createEffect(() => {
-    if (!usesIlluminance()) return
-    let alive = true
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const poll = async () => {
-      try {
-        const status = await getStatus()
-        if (!alive) return
-        // The raw pair rides into the shared verdict — its sanitization is
-        // the one place that decides "invalid" or "unknown" (folding an
-        // older device's absent verdict field into a claimed "no sensor"
-        // here was the readout's one lie; the verdict waits instead).
-        setLiveLux(status.illuminanceLux)
-        setLuxAvailable(status.lightSensorAvailable)
-      } catch {
-        if (!alive) return
-        setLiveLux(null)
-        setLuxAvailable(null)
-      }
-      if (alive) timer = setTimeout(poll, LUX_READOUT_POLL_MS)
-    }
-    void poll()
-    onCleanup(() => {
-      alive = false
-      if (timer !== undefined) clearTimeout(timer)
-      setLiveLux(null)
-      setLuxAvailable(null)
-    })
+  const {
+    name, setName, enabled, setEnabled, triggerType, triggerParams, actions, conditions,
+    conditionMode, setConditionMode, cooldownSeconds, setCooldownSeconds,
+    missedRunPolicy, setMissedRunPolicy, missedWindowMinutes, setMissedWindowMinutes,
+    daysMask, setDaysMask, minuteOfDay, setMinuteOfDay, specsVersion,
+    setTriggerParam, setSpecParam, changeTrigger, addAction, removeAction, moveAction,
+    addCondition, removeCondition, moveCondition, atActionCap, atConditionCap,
+    dirty, buildRule, previewWhen, previewOnly, previewThen, lastManualByParam,
+    catalogFor, triggerFor, conditionFor, isTimeTrigger, usesIlluminance,
+  } = createAutomationRuleDraft(props.draft, {
+    catalog: props.catalog,
+    triggers: props.triggers,
+    conditions: props.conditions,
+    limits: props.limits,
   })
-  const luxValue = () => illuminanceLuxValue({ illuminanceLux: liveLux(), lightSensorAvailable: luxAvailable() })
-  const luxUnavailable = () =>
-    illuminanceUnavailable({ illuminanceLux: liveLux(), lightSensorAvailable: luxAvailable() })
-  // The missed-run policy rides along even for event triggers (the editor
-  // only renders it for time rules) — the device folds it on save, so a
-  // stale value can never wedge anything.
-  const [missedRunPolicy, setMissedRunPolicy] = createSignal(props.draft.missedRunPolicy)
-  const [missedWindowMinutes, setMissedWindowMinutes] = createSignal(props.draft.missedWindowMinutes)
+  // The live ambient-light readout (issue #27): while the draft configures an
+  // illuminance trigger or condition, the mini-hook polls /api/status (with
+  // the visible-poll hidden-tab gate) so the threshold is picked against the
+  // measured lux — self-fetching, as the editor's own poll always was.
+  const lux = createLuxReadout(usesIlluminance)
   // The open catalog picker (null = closed); the inline save gate; the
-  // unsaved-edits guard; and the in-flight save flag (Save stays disabled
-  // until the PUT resolves).
+  // in-flight save flag (Save stays disabled until the PUT resolves).
   const [picker, setPicker] = createSignal<PickerTarget | null>(null)
   const [needAction, setNeedAction] = createSignal(false)
   const [submitting, setSubmitting] = createSignal(false)
   // The raw <input type="time"> text, so partial keystrokes survive (the
   // minuteOfDay signal only moves on a valid full "HH:mm").
   const [timeText, setTimeText] = createSignal(formatMinuteOfDay(props.draft.minuteOfDay))
-  // Last manual value per auto-sentinel param name, so toggling Auto off
-  // restores it (the app's AutoManualParamEditor `lastManual`). Lives at the
-  // editor root because spec rows are keyed by stable identity, not per
-  // param change.
-  const lastManualByParam = new Map<string, number>()
-
-  // Dirty is DERIVED, not tracked: the editor's whole state lives in the
-  // signals above, so "unsaved edits" is one structural compare of the
-  // rule the pieces build right now against the one the editor opened
-  // with. Fifteen hand-placed setDirty(true) sites used to carry this —
-  // the next mutator could forget one and let a close path discard real
-  // edits with no confirm (exactly the loss the guard exists to prevent).
-  // Editing IS dirtying; a new mutator needs no dirty bookkeeping at all.
-  // specsVersion is read because the param records mutate in place (a
-  // plain non-reactive `let` + counter): without it, param-only edits
-  // would never re-evaluate the compare.
-  const openedRuleJson = JSON.stringify(buildRule())
-  const dirty = createMemo(() => {
-    specsVersion()
-    return JSON.stringify(buildRule()) !== openedRuleJson
-  })
-
-  const catalogFor = (typeId: string): AutomationCatalogActionDto | undefined =>
-    props.catalog.find((entry) => entry.id === typeId)
-  const triggerFor = (typeId: string): AutomationCatalogTriggerDto | undefined =>
-    props.triggers.find((entry) => entry.id === typeId)
-  const conditionFor = (typeId: string): AutomationCatalogConditionDto | undefined =>
-    props.conditions.find((entry) => entry.id === typeId)
-
-  const isTimeTrigger = () => triggerType() === 'time_of_day'
-  const atActionCap = () => actions().length >= props.limits.maxActionsPerRule
-  const atConditionCap = () => conditions().length >= props.limits.maxConditionsPerRule
   const saveDisabled = () => props.saving || submitting() || actions().length === 0
 
   // Adding an action clears the inline save gate live.
   createEffect(() => {
     if (actions().length > 0) setNeedAction(false)
   })
-
-  function setTriggerParam(paramName: string, value: string | null) {
-    setTriggerParams((prev) => withSpecParam(prev, paramName, value))
-    setSpecsVersion((v) => v + 1)
-  }
-
-  function setSpecParam(spec: DraftSpec, paramName: string, value: string | null) {
-    if (value == null || value === '') delete spec.params[paramName]
-    else spec.params[paramName] = value
-    setSpecsVersion((v) => v + 1)
-  }
-
-  function changeTrigger(typeId: string) {
-    setTriggerType(typeId)
-    setTriggerParams(defaultTriggerParams(triggerFor(typeId)))
-    setSpecsVersion((v) => v + 1)
-  }
-
-  function removeAction(index: number) {
-    setActions((prev) => prev.filter((_, i) => i !== index))
-  }
-
-  function addAction(typeId: string) {
-    if (!typeId || atActionCap()) return
-    setActions((prev) => [...prev, { type: typeId, params: defaultActionParams(catalogFor(typeId)), key: nextKey++ }])
-  }
-
-  function moveAction(index: number, delta: number) {
-    setActions((prev) => moveSpec(prev, index, delta))
-  }
-
-  function removeCondition(index: number) {
-    setConditions((prev) => prev.filter((_, i) => i !== index))
-  }
-
-  function addCondition(typeId: string) {
-    if (!typeId || atConditionCap()) return
-    setConditions((prev) => [...prev, { type: typeId, params: defaultConditionParams(conditionFor(typeId)), key: nextKey++ }])
-  }
-
-  function moveCondition(index: number, delta: number) {
-    setConditions((prev) => moveSpec(prev, index, delta))
-  }
 
   /**
    * The picker dialog's option model for one target: groups derived from the
@@ -326,69 +169,12 @@ export default function AutomationRuleEditor(props: Props) {
     setPicker(null)
   }
 
-  // ── live preview ──
-
-  const previewWhenText = () => {
-    if (isTimeTrigger()) {
-      const dayText = isEveryDayMask(daysMask())
-        ? t('automation.daysEveryDay')
-        : dayListLabel(daysMask(), t)
-      return `${formatMinuteOfDay(minuteOfDay())} · ${dayText}`
-    }
-    specsVersion()
-    return joinSummaryLines(automationTriggerSummaryLines({ triggerType: triggerType(), triggerParams: triggerParams() }), t)
-  }
-
-  const previewOnlyText = () => {
-    const list = conditions()
-    if (list.length === 0) return t('automation.previewAlways')
-    const joiner = conditionMode() === 'any' ? t('automation.joinOr') : t('automation.joinAnd')
-    specsVersion()
-    // The same per-condition shape the card's ONLY WHEN row renders — the
-    // time window's localized day suffix included, or the preview would
-    // diverge from what saving actually shows.
-    return list
-      .map((condition) => {
-        const summary = joinSummaryLines(automationConditionSummaryLines(condition), t)
-        if (condition.type === 'time_window' && !isEveryDayMask(conditionDaysMask(condition))) {
-          return `${summary} · ${dayListLabel(conditionDaysMask(condition), t)}`
-        }
-        return summary
-      })
-      .join(` ${joiner} `)
-  }
-
-  const previewThenText = () => {
-    const list = actions()
-    if (list.length === 0) return t('automation.editor.needAction')
-    specsVersion()
-    return joinSummaryLines(list.flatMap((action) => automationSummaryLines(action)), t)
-  }
-
   // ── close / save guards ──
 
   /** Every close path (X, Escape, backdrop) funnels here: unsaved edits confirm first. */
   function attemptClose() {
     if (dirty() && !window.confirm(t('automation.editor.discardBody'))) return
     props.onClose()
-  }
-
-  function buildRule(): AutomationRuleDto {
-    return {
-      id: props.draft.id,
-      name: name(),
-      enabled: enabled(),
-      triggerType: triggerType(),
-      minuteOfDay: minuteOfDay(),
-      daysMask: daysMask(),
-      triggerParams: { ...triggerParams() },
-      conditions: conditions().map((condition) => ({ type: condition.type, params: { ...condition.params } })),
-      conditionMode: conditionMode(),
-      cooldownSeconds: cooldownSeconds(),
-      missedRunPolicy: missedRunPolicy(),
-      missedWindowMinutes: missedWindowMinutes(),
-      actions: actions().map((action) => ({ type: action.type, params: { ...action.params } })),
-    }
   }
 
   async function save() {
@@ -492,7 +278,7 @@ export default function AutomationRuleEditor(props: Props) {
                     )}
                   </For>
                   <Show when={triggerType() === 'illuminance'}>
-                    <LuxReadout value={luxValue} unavailable={luxUnavailable} />
+                    <LuxReadout value={lux.value} unavailable={lux.unavailable} />
                   </Show>
                   <div class="field-group">
                     <div class="field-row">
@@ -688,7 +474,7 @@ export default function AutomationRuleEditor(props: Props) {
             </For>
 
             <Show when={conditions().some((condition) => condition.type === 'illuminance')}>
-              <LuxReadout value={luxValue} unavailable={luxUnavailable} />
+              <LuxReadout value={lux.value} unavailable={lux.unavailable} />
             </Show>
 
             <button class="card-btn automation-add-spec-btn" onClick={() => setPicker('condition')} disabled={atConditionCap()}>
@@ -747,15 +533,15 @@ export default function AutomationRuleEditor(props: Props) {
             <div class="automation-preview-title">{t('automation.editor.previewTitle')}</div>
             <div class="automation-when-row automation-when">
               <span class="automation-when-label">{t('automation.when')}</span>
-              <span class="automation-when-text">{previewWhenText()}</span>
+              <span class="automation-when-text">{previewWhen()}</span>
             </div>
             <div class="automation-when-row automation-onlywhen">
               <span class="automation-when-label">{t('automation.onlyWhen')}</span>
-              <span class="automation-when-text">{previewOnlyText()}</span>
+              <span class="automation-when-text">{previewOnly()}</span>
             </div>
             <div class="automation-when-row automation-then">
               <span class="automation-when-label">{t('automation.then')}</span>
-              <span class="automation-when-text">{previewThenText()}</span>
+              <span class="automation-when-text">{previewThen()}</span>
             </div>
             <Show when={automationMissedRunSummaryLine({
               triggerType: triggerType(),

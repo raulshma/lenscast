@@ -367,7 +367,7 @@ export interface StreamingSettings {
   rawCaptureEnabled: boolean
 }
 
-/** The DetectionModelStore wire names the settings DTO carries for mlModelState. */
+/** The DownloadedModelStore wire names the settings DTO carries for mlModelState. */
 export type MlModelState = 'not_downloaded' | 'downloading' | 'ready' | 'failed'
 
 export interface AllSettings {

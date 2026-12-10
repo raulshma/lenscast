@@ -3,7 +3,7 @@ package com.raulshma.lenscast.capture.ml
 /**
  * The YAMNet class map: the 521 AudioSet display names in output-index order
  * (index 0 = "Speech" … index 520 = "Field recording"). The classification
- * tflite ([AudioModelStore.MODEL_URL]) carries the 521-way scores but no
+ * tflite ([AudioModelSpec.url]) carries the 521-way scores but no
  * class-name metadata, so the name of a scored index lives here and nowhere
  * else — the engine maps a model output index through [labelFor] exactly like
  * the official class map this list was generated from.

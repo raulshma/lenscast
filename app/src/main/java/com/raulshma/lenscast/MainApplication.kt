@@ -34,8 +34,9 @@ import com.raulshma.lenscast.capture.SuppressedEpisodeStore
 import com.raulshma.lenscast.capture.TamperMonitor
 import com.raulshma.lenscast.capture.TamperResponsePolicy
 import com.raulshma.lenscast.capture.TimelapseComposer
-import com.raulshma.lenscast.capture.ml.AudioModelStore
-import com.raulshma.lenscast.capture.ml.DetectionModelStore
+import com.raulshma.lenscast.capture.ml.AudioModelSpec
+import com.raulshma.lenscast.capture.ml.DetectionModelSpec
+import com.raulshma.lenscast.capture.ml.DownloadedModelStore
 import com.raulshma.lenscast.companion.di.CompanionGraph
 import com.raulshma.lenscast.core.AppJson
 import com.raulshma.lenscast.core.AppRelaunch
@@ -50,8 +51,6 @@ import com.raulshma.lenscast.core.KeystoreMediaKeyProvider
 import com.raulshma.lenscast.core.LockBypassController
 import com.raulshma.lenscast.core.GraceWindowedArming
 import com.raulshma.lenscast.core.LoopbackServerProbe
-import com.raulshma.lenscast.core.SoftRestartLadder
-import com.raulshma.lenscast.core.WatchdogPolicy
 import com.raulshma.lenscast.core.MediaCrypto
 import com.raulshma.lenscast.core.PowerManager
 import com.raulshma.lenscast.core.ReliabilityRelay
@@ -218,7 +217,7 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
         )
     }
     // The settings screens' LOCAL backend: the settings store's passthrough
-    // plus the camera/power/model/auth collaborators — the SettingsViewModel's
+    // plus the camera/power/model/auth collaborators — the settings screens'
     // old graph members, lifted into a source (P6's settings wave).
     override val localSettingsSource: com.raulshma.lenscast.settings.SettingsSource by lazy {
         com.raulshma.lenscast.settings.LocalSettingsSource(
@@ -420,28 +419,30 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
                 )
             },
             recover = { tier -> streamingSession.recover(tier) },
-            // Same choreography lock the dashboard's soft restart holds —
-            // this tier is the ladder's second entry point, and an unlocked
-            // run here could interleave with a recovery or a dashboard
-            // ladder exactly like the dashboard race could (see
-            // launchSoftRestart).
-            softRestart = { streamingSession.runChoreographed { softRestart.run() } },
+            // The session owns the ladder's choreography lock and rebind
+            // step internally — this tier is the ladder's second entry
+            // point and supplies only the steps (see softRestartSteps),
+            // exactly like the dashboard's launchSoftRestart.
+            softRestart = { streamingSession.softRestart(softRestartSteps) },
             relaunch = { restartApplication() },
             userStopped = { streamStateJournal.peekUserStopped() },
         )
     }
-    // The in-process soft-restart ladder (blueprint P1 item 9): the quit
-    // ladder minus exitProcess, over the seams that already exist — the
-    // camera rebind rides the session's SOFT recovery mechanics (Main-
-    // dispatched, bounded, carrying the blocked-by-lock bookkeeping). ONE
-    // instance serves both entry points: the dashboard's `?mode=soft` route
-    // (via the Web API stack) and the heartbeat's SOFT_RESTART tier (above).
-    // The re-arm step is startServerWithOutputs, not the bare startServer:
-    // restarting only the server shell + session left the persisted-enabled
-    // outputs (web + RTSP) down after the ladder — the re-arm must restore
-    // them, exactly as a fresh start's enabled outputs would serve.
-    override val softRestart: SoftRestartLadder by lazy {
-        SoftRestartLadder(
+    // The in-process soft-restart ladder's composition-root steps
+    // (blueprint P1 item 9): the quit ladder minus exitProcess, over the
+    // seams that already exist. The session assembles and runs the ladder
+    // itself (StreamingSession.softRestart) — the camera rebind is NOT a
+    // step here, because it must run as the session's SOFT recovery
+    // mechanics inside the ladder's choreography-lock hold. ONE steps
+    // instance serves both entry points: the dashboard's `?mode=soft`
+    // route (via launchSoftRestart) and the heartbeat's SOFT_RESTART tier
+    // (above). The re-arm step is startServerWithOutputs, not the bare
+    // startServer: restarting only the server shell + session left the
+    // persisted-enabled outputs (web + RTSP) down after the ladder — the
+    // re-arm must restore them, exactly as a fresh start's enabled outputs
+    // would serve.
+    override val softRestartSteps: StreamingSession.SoftRestartSteps by lazy {
+        StreamingSession.SoftRestartSteps(
             stopRecording = { recordingController.stop() },
             // Stop outputs and bounce the transport without ending
             // StreamingSession mid-ladder: calling streamToggle.stopServer()
@@ -449,12 +450,6 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
             // makes startServer() fail with ForegroundServiceStartNotAllowedException
             // when the camera device is backgrounded (issue #26 item 7).
             stopServer = { streamingManager.stopStreaming() },
-            // recoverLocked, not recover: the ladder's whole run holds the
-            // choreography lock (launchSoftRestart wraps it in
-            // runChoreographed), and the rebind step's SOFT mechanics are
-            // that lock's non-locking half — the locking recover would
-            // deadlock on the ladder's own hold.
-            rebindCamera = { streamingSession.recoverLocked(WatchdogPolicy.RecoveryTier.SOFT) },
             startServer = {
                 val outcome = streamToggle.startServerWithOutputs()
                 if (!outcome.isStartFailure && !streamingManager.isLiveStreaming()) {
@@ -593,14 +588,14 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
     // The ML detection model lives in app-private storage, not the APK; one
     // store owns the download + integrity so the coordinator's gate and the
     // settings screen share one state.
-    override val detectionModelStore: DetectionModelStore by lazy {
-        DetectionModelStore(java.io.File(filesDir, DetectionModelStore.DEFAULT_DIR_NAME))
+    override val detectionModelStore: DownloadedModelStore by lazy {
+        DownloadedModelStore(java.io.File(filesDir, DownloadedModelStore.DEFAULT_DIR_NAME), DetectionModelSpec)
     }
     // The YAMNet audio-classification model: the same on-demand contract, one
     // store per model — the coordinator's classifier and the settings row
     // share this state.
-    override val audioModelStore: AudioModelStore by lazy {
-        AudioModelStore(java.io.File(filesDir, AudioModelStore.DEFAULT_DIR_NAME))
+    override val audioModelStore: DownloadedModelStore by lazy {
+        DownloadedModelStore(java.io.File(filesDir, DownloadedModelStore.DEFAULT_DIR_NAME), AudioModelSpec)
     }
     override val detectionCoordinator: DetectionCoordinator by lazy {
         DetectionCoordinator(
@@ -851,19 +846,20 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
     override fun launchSoftRestart() {
         appScope.launch {
             delay(AppRelaunch.RESTART_RESPONSE_FLUSH_MS)
-            // The WHOLE ladder holds the session's choreography lock: a
-            // watchdog/heartbeat recovery in flight finishes (or waits)
-            // around the run instead of interleaving its stop/start legs
-            // with the ladder's — the interleave restarted the server
-            // behind the ladder's back and the ladder's startServer then
-            // failed on the held port, leaving the server dead on every
-            // port with later starts killed by the stale stop leg (the
-            // 0.2.3-beta.1 on-device repro). A cancelled watchdog loop's
-            // in-flight recovery still dies at its next suspension point
+            // The WHOLE ladder holds the session's choreography lock
+            // (inside StreamingSession.softRestart): a watchdog/heartbeat
+            // recovery in flight finishes (or waits) around the run
+            // instead of interleaving its stop/start legs with the
+            // ladder's — the interleave restarted the server behind the
+            // ladder's back and the ladder's startServer then failed on
+            // the held port, leaving the server dead on every port with
+            // later starts killed by the stale stop leg (the 0.2.3-beta.1
+            // on-device repro). A cancelled watchdog loop's in-flight
+            // recovery still dies at its next suspension point
             // mid-lock-hold, releasing the lock exactly when the ladder
             // needs it; its partial legs are undone by the ladder's own
             // stop/start steps.
-            val result = streamingSession.runChoreographed { softRestart.run() }
+            val result = streamingSession.softRestart(softRestartSteps)
             Log.d(TAG, "Soft restart verdict: $result")
         }
     }
@@ -1197,21 +1193,16 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
     /**
      * Widget state honesty beyond its own taps: a stream toggled from the
      * Quick Settings tile or the Web API must not leave the home-screen
-     * widget's label stale, so the manager's live output flows re-render the
-     * widget on every transition. The refresh is idempotent and cheap, and
-     * the collector covers all five live outputs (web, RTSP, and the
-     * RTMP/WHIP/SRT push statuses) — a push-only stream must not leave the
-     * widget reading "Idle" while [StreamingManager.isLiveStreaming] is true.
+     * widget's label stale, so the manager's per-output liveness inventory
+     * re-renders the widget on every transition. The refresh is idempotent
+     * and cheap, and the inventory covers all five live outputs — a
+     * push-only stream must not leave the widget reading "Idle" while
+     * [StreamingManager.isLiveStreaming] is true. The values are ignored
+     * here: any liveness change is only the trigger.
      */
     private fun initializeWidgetRefresh() {
         appScope.launch {
-            combine(
-                streamingManager.isWebStreamingActive,
-                streamingManager.isRtspRunning,
-                streamingManager.rtmpStatus,
-                streamingManager.whipStatus,
-                streamingManager.srtStatus,
-            ) { _, _, _, _, _ -> }
+            streamingManager.outputActiveStates
                 .collect {
                     // A widget re-render must never take the process down
                     // (an appWidgetHost in a dead state must not crash a live

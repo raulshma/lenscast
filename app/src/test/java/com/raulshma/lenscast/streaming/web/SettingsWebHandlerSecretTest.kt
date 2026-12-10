@@ -1,8 +1,7 @@
 package com.raulshma.lenscast.streaming.web
 
 import android.app.Application
-import com.raulshma.lenscast.capture.ml.AudioModelStore
-import com.raulshma.lenscast.capture.ml.DetectionModelStore
+import com.raulshma.lenscast.capture.ml.DownloadedModelStore
 import com.raulshma.lenscast.core.AppJson
 import com.raulshma.lenscast.core.StreamAuthCrypto
 import com.raulshma.lenscast.data.SettingsDataStore
@@ -101,13 +100,13 @@ class SettingsWebHandlerSecretTest {
     @Before
     fun setUp() {
         val application = RuntimeEnvironment.getApplication()
-        val detectionModelStore = mockk<DetectionModelStore>(relaxed = true)
-        every { detectionModelStore.state } returns MutableStateFlow(DetectionModelStore.State.NotDownloaded)
+        val detectionModelStore = mockk<DownloadedModelStore>(relaxed = true)
+        every { detectionModelStore.state } returns MutableStateFlow(DownloadedModelStore.State.NotDownloaded)
         store = SettingsDataStore(application)
         handler = SettingsWebHandler(
             settingsDataStore = store,
             detectionModelStore = detectionModelStore,
-            audioModelStore = mockk<AudioModelStore>(relaxed = true),
+            audioModelStore = mockk<DownloadedModelStore>(relaxed = true),
         )
         // The production DataStore is a process-wide singleton (the
         // top-level `preferencesDataStore` delegate binds to the first

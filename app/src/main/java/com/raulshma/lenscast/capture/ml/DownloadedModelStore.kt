@@ -12,51 +12,65 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.io.File
 import java.net.HttpURLConnection
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * The on-demand home of the ML object-detection model: the EfficientDet-Lite0
- * int8 tflite is *not* bundled in the APK — this store downloads it once, on
- * request, into app-private storage and hands the resolved file to the
- * [ObjectDetectionEngine]. One owner of the model file's whole lifecycle:
- * resolve, download, integrity-verify, and the published [state].
- *
- * Model provenance (the bundled-era `assets/models/README.md` facts, kept
- * here now that the asset is gone):
- * - File: `lite-model_efficientdet_lite0_detection_metadata_1.tflite`
- *   (~4.4 MB), EfficientDet-Lite0 **int8** with COCO-2017 metadata for the
- *   LiteRT task-vision `ObjectDetector`; 320x320 RGB input; Apache-2.0.
- * - Source: https://storage.googleapis.com/download.tensorflow.org/models/tflite/task_library/object_detection/android/lite-model_efficientdet_lite0_detection_metadata_1.tflite
- *   (TensorFlow Hub "lite-model" collection, published by the TensorFlow team).
+ * The on-demand home of a downloaded ML model: the tflite is *not* bundled in
+ * the APK — this store downloads it once, on request, into app-private storage
+ * and hands the resolved file to its engine. One owner of the model file's
+ * whole lifecycle: resolve, download, integrity-verify, and the published
+ * [state]. The two models ([DetectionModelSpec] for the object detector,
+ * [AudioModelSpec] for the YAMNet sound classifier) run this exact lifecycle;
+ * the composition root holds one store instance per model so each keeps its
+ * own independent [state] — the only per-model variation is the [Spec].
  *
  * Integrity is fail-closed: the download lands in a `.part` file, is hashed
  * streaming (SHA-256 through the update stack's [UpdateIntegrity]) and must
- * match both the pinned [EXPECTED_SHA256] digest and the exact
- * [EXPECTED_BYTES] length before an atomic same-directory rename installs it.
- * The digest is pinned at build time because the model — unlike a release
- * APK — has no upstream manifest to read it from; the URL is versionless and
- * the bytes are stable, so any mismatch means a corrupted or substituted
- * response and the partial file is discarded. The same gate re-runs at
- * [resolveModelFile] time: an installed file that no longer matches is
- * quarantined and the state demoted, so a model corrupted at rest
- * re-downloads instead of wedging on Ready with an engine that cannot load it.
+ * match both the pinned digest and the exact byte length in the [Spec] before
+ * an atomic same-directory rename installs it. The digest is pinned at build
+ * time because the model — unlike a release APK — has no upstream manifest to
+ * read it from; the URL is versionless and the bytes are stable, so any
+ * mismatch means a corrupted or substituted response and the partial file is
+ * discarded. The same gate re-runs at [resolveModelFile] time: an installed
+ * file that no longer matches is quarantined and the state demoted, so a model
+ * corrupted at rest re-downloads instead of wedging on Ready with an engine
+ * that cannot load it.
  *
  * [requestDownload] is the one entry point and it is idempotent: a Ready or
  * in-flight model is never re-downloaded, a Failed one always may be. The
  * state machine is deliberately simple — [State.Failed] keeps the reason for
  * the settings surface and resets on the next request.
  */
-class DetectionModelStore(
+class DownloadedModelStore(
     /** App-private directory holding the model file (created on demand). */
     private val modelsDir: File,
-    /** Overridable so the install ladder is JVM-testable with tiny fakes. */
-    private val expectedSha256Hex: String = EXPECTED_SHA256,
-    private val expectedBytes: Long = EXPECTED_BYTES,
+    /** The model's identity: file name, source URL, pinned integrity, log tag. */
+    private val spec: Spec,
     private val connectionFactory: (String) -> HttpURLConnection = {
         UpdateHttp.openConnection(it, CONNECT_TIMEOUT_MS, READ_TIMEOUT_MS)
     },
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) {
+
+    /**
+     * One downloadable model's pinned identity. [displaySizeMb] defaults to
+     * the [expectedBytes] length rendered in MiB so a spec built for tests
+     * (tiny fake expectations) needs no display copy; the production specs
+     * pin the exact user-facing strings.
+     */
+    data class Spec(
+        val fileName: String,
+        val url: String,
+        val expectedSha256Hex: String,
+        val expectedBytes: Long,
+        val logTag: String,
+        val displaySizeMb: String = String.format(
+            Locale.US,
+            "%.1f MB",
+            expectedBytes.toDouble() / (1024.0 * 1024.0),
+        ),
+    )
 
     /** The model file's lifecycle, published for the settings surface. */
     sealed interface State {
@@ -92,8 +106,7 @@ class DetectionModelStore(
         // A model installed by a previous run starts the lifecycle at Ready;
         // a corrupt-at-rest one is quarantined by the resolve below, which
         // leaves the NotDownloaded default standing. Off the calling thread:
-        // the first touch is often the settings screen's ViewModel factory on
-        // Main, and the resolve's integrity re-check hashes the full model.
+        // the resolve's integrity re-check hashes the full model.
         scope.launch {
             resolveModelFile()?.let { ready -> _state.value = State.Ready(ready) }
         }
@@ -108,7 +121,8 @@ class DetectionModelStore(
      * write) from wedging the lifecycle: any mismatch is quarantined and the
      * state demoted off Ready, so the next [requestDownload] re-fetches
      * instead of early-returning forever. Called only on init attempts and
-     * download starts, never per frame — the digest read is fine at that rate.
+     * download starts, never per frame / per window — the digest read is fine
+     * at that rate.
      */
     fun resolveModelFile(): File? {
         val file = installedFile()
@@ -117,7 +131,7 @@ class DetectionModelStore(
         // a download completing in mid-hash must not leave the verdict staring
         // at (and deleting) the replacement instead of the file it hashed.
         synchronized(gateLock) {
-            if (file.length() != expectedBytes) {
+            if (file.length() != spec.expectedBytes) {
                 quarantineLocked(file, "wrong size (${file.length()} bytes)")
                 return null
             }
@@ -140,7 +154,7 @@ class DetectionModelStore(
      */
     private fun quarantineLocked(file: File, why: String) {
         if (downloadInFlight.get()) return
-        Log.w(TAG, "Installed detection model $why; quarantining")
+        Log.w(spec.logTag, "Installed model $why; quarantining")
         file.delete()
         if (_state.value is State.Ready) {
             _state.value = State.Failed(QUARANTINE_REASON)
@@ -160,7 +174,7 @@ class DetectionModelStore(
             try {
                 downloadNow()
             } catch (e: Exception) {
-                Log.w(TAG, "Detection model download failed: ${e.message}")
+                Log.w(spec.logTag, "Model download failed: ${e.message}")
                 _state.value = State.Failed(e.message ?: "download failed")
             } finally {
                 downloadInFlight.set(false)
@@ -177,11 +191,11 @@ class DetectionModelStore(
             return
         }
         modelsDir.mkdirs()
-        val partFile = File(modelsDir, PART_SUFFIXED_NAME)
+        val partFile = File(modelsDir, "${spec.fileName}.part")
         partFile.delete()
         _state.value = State.Downloading(PROGRESS_UNKNOWN)
 
-        val connection = connectionFactory(MODEL_URL)
+        val connection = connectionFactory(spec.url)
         try {
             connection.inputStream.buffered().use { input ->
                 partFile.outputStream().buffered().use { output ->
@@ -203,7 +217,7 @@ class DetectionModelStore(
             }
             when (val installed = verifyAndInstall(partFile)) {
                 is State.Ready -> {
-                    Log.i(TAG, "Detection model installed (${installed.file.length()} bytes)")
+                    Log.i(spec.logTag, "Model installed (${installed.file.length()} bytes)")
                     _state.value = installed
                 }
                 is State.Failed -> _state.value = installed
@@ -225,12 +239,12 @@ class DetectionModelStore(
      * exact size, then streaming SHA-256 against the pinned digest, then the
      * atomic same-directory rename. Any failure deletes the `.part` file and
      * comes back as [State.Failed] — a partial model is never installed.
-     * Internal + injected expectations so the ladder is JVM-testable.
+     * Internal + the spec's injected expectations so the ladder is JVM-testable.
      */
     internal fun verifyAndInstall(partFile: File): State {
-        if (!partFile.isFile || partFile.length() != expectedBytes) {
+        if (!partFile.isFile || partFile.length() != spec.expectedBytes) {
             partFile.delete()
-            return State.Failed("downloaded size ${partFile.length()} bytes, expected $expectedBytes")
+            return State.Failed("downloaded size ${partFile.length()} bytes, expected ${spec.expectedBytes}")
         }
         val verdict = UpdateIntegrity.verdictFor(
             UpdateIntegrity.sha256Hex(partFile.inputStream()),
@@ -258,10 +272,10 @@ class DetectionModelStore(
         }
     }
 
-    private fun installedFile(): File = File(modelsDir, MODEL_FILE_NAME)
+    private fun installedFile(): File = File(modelsDir, spec.fileName)
 
     /** The pinned expectation, composed in the update stack's `[scheme]+hex` digest format. */
-    private fun expectedDigest(): String = UpdateIntegrity.DIGEST_SCHEME + expectedSha256Hex
+    private fun expectedDigest(): String = UpdateIntegrity.DIGEST_SCHEME + spec.expectedSha256Hex
 
     /** The response-only wire fields the settings DTO carries for [State]. */
     data class ModelWireFields(
@@ -274,8 +288,6 @@ class DetectionModelStore(
     )
 
     companion object {
-        private const val TAG = "DetectionModelStore"
-
         // The wire names the settings DTO serializes for [State] — the
         // dashboard's model-status row reads exactly these.
         const val STATE_NOT_DOWNLOADED = "not_downloaded"
@@ -287,7 +299,8 @@ class DetectionModelStore(
          * The settings DTO's response-only wire fields for [state]: the
          * [ModelWireFields.state] name, download progress 0..1 with
          * [PROGRESS_NONE] for none, and the failure reason. One mapping so
-         * the DTO, the fixture, and the web client cannot drift apart.
+         * the DTO, the fixture, and the web client cannot drift apart; both
+         * models share it (their lifecycles are the same [State] machine).
          */
         fun wireFields(state: State): ModelWireFields = when (state) {
             State.NotDownloaded -> ModelWireFields(STATE_NOT_DOWNLOADED, PROGRESS_NONE, "")
@@ -305,30 +318,60 @@ class DetectionModelStore(
         /** [State.Failed] reason after a corrupt install was quarantined by [resolveModelFile]. */
         internal const val QUARANTINE_REASON = "installed model failed verification; download again"
 
-        const val MODEL_FILE_NAME = "lite-model_efficientdet_lite0_detection_metadata_1.tflite"
-        private const val PART_SUFFIXED_NAME = "$MODEL_FILE_NAME.part"
-
-        /** The app-private directory name under filesDir the model installs into. */
+        /** The app-private directory name under filesDir the models install into. */
         const val DEFAULT_DIR_NAME = "models"
-
-        /** The versionless TensorFlow Hub download for the model (see class KDoc). */
-        const val MODEL_URL =
-            "https://storage.googleapis.com/download.tensorflow.org/models/tflite/task_library/object_detection/android/$MODEL_FILE_NAME"
-
-        /**
-         * SHA-256 of the exact bytes at [MODEL_URL] — the bundled APK asset's
-         * digest, pinned here when the model stopped shipping in the APK.
-         */
-        const val EXPECTED_SHA256 = "2e04c53bfeac0ac2a30c057c7e2a777594ce39baaac35a92f74fb1e8c4fc4e0b"
-
-        /** Exact size of the model at [MODEL_URL]; a size mismatch fails before hashing. */
-        const val EXPECTED_BYTES = 4_563_519L
 
         private const val CONNECT_TIMEOUT_MS = 30_000
         private const val READ_TIMEOUT_MS = 60_000
         private const val DOWNLOAD_BUFFER_BYTES = 8 * 1024
-
-        /** Human-facing size for the settings copy; kept next to [EXPECTED_BYTES]. */
-        const val DISPLAY_SIZE_MB = "4.4 MB"
     }
 }
+
+/**
+ * The ML object-detection model's pinned identity (the bundled-era
+ * `assets/models/README.md` facts, kept here now that the asset is gone):
+ * - File: `lite-model_efficientdet_lite0_detection_metadata_1.tflite`
+ *   (~4.4 MB), EfficientDet-Lite0 **int8** with COCO-2017 metadata for the
+ *   LiteRT task-vision `ObjectDetector`; 320x320 RGB input; Apache-2.0.
+ * - Source: https://storage.googleapis.com/download.tensorflow.org/models/tflite/task_library/object_detection/android/lite-model_efficientdet_lite0_detection_metadata_1.tflite
+ *   (TensorFlow Hub "lite-model" collection, published by the TensorFlow team).
+ *
+ * The SHA-256 is the digest of the exact bytes at the source URL — the
+ * bundled APK asset's digest, pinned here when the model stopped shipping in
+ * the APK; the byte count is the exact size at the URL, and a size mismatch
+ * fails before hashing.
+ */
+val DetectionModelSpec: DownloadedModelStore.Spec = DownloadedModelStore.Spec(
+    fileName = "lite-model_efficientdet_lite0_detection_metadata_1.tflite",
+    url = "https://storage.googleapis.com/download.tensorflow.org/models/tflite/task_library/object_detection/android/lite-model_efficientdet_lite0_detection_metadata_1.tflite",
+    expectedSha256Hex = "2e04c53bfeac0ac2a30c057c7e2a777594ce39baaac35a92f74fb1e8c4fc4e0b",
+    expectedBytes = 4_563_519L,
+    logTag = "DetectionModelStore",
+    displaySizeMb = "4.4 MB",
+)
+
+/**
+ * The YAMNet sound-classification model's pinned identity:
+ * - File: `lite-model_yamnet_classification_tflite_1.tflite` (~3.9 MB), the
+ *   TF Hub `lite-model/yamnet/classification/tflite/1` int8-float YAMNet
+ *   classifier (MobileNetV1 embedding, 521 AudioSet classes, 16 kHz mono
+ *   waveform input, 0.96 s windows); Apache-2.0. The class names are *not* in
+ *   the tflite — [YamnetLabels] is the single index→name mapping.
+ * - Source: https://storage.googleapis.com/download.tensorflow.org/models/tflite/task_library/audio_classification/android/lite-model_yamnet_classification_tflite_1.tflite
+ *   (the TensorFlow team's task-library mirror of the TF Hub artifact — the
+ *   same download host the object-detection model pins).
+ *
+ * The SHA-256 is the digest of the exact bytes at the source URL — the TF Hub
+ * `lite-model/yamnet/classification/tflite/1` artifact, pinned so a corrupted
+ * or substituted response can never install; the byte count is the exact size
+ * at the URL, and a size mismatch fails before hashing. The two models share
+ * the `models` directory by design; the file names never collide.
+ */
+val AudioModelSpec: DownloadedModelStore.Spec = DownloadedModelStore.Spec(
+    fileName = "lite-model_yamnet_classification_tflite_1.tflite",
+    url = "https://storage.googleapis.com/download.tensorflow.org/models/tflite/task_library/audio_classification/android/lite-model_yamnet_classification_tflite_1.tflite",
+    expectedSha256Hex = "10c95ea3eb9a7bb4cb8bddf6feb023250381008177ac162ce169694d05c317de",
+    expectedBytes = 4_126_810L,
+    logTag = "AudioModelStore",
+    displaySizeMb = "3.9 MB",
+)

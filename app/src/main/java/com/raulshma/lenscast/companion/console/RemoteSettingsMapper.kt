@@ -21,6 +21,11 @@ import com.raulshma.lenscast.companion.client.dto.SettingsUpdate
  *   dashboard-side edit, built to the payload shape
  *   the settings source's save sends (a fresh GET merged with the
  *   edited values, PUT as one whole section — see the wholesale rule below).
+ * - **fresh merge** ([mergeFresh]): the save-time composition of the two —
+ *   the previous→next delta applied onto a freshly fetched wire section,
+ *   yielding the merged decoded snapshot (the fallback publish when the PUT
+ *   lands but its confirmation read fails) and the [toPatch] body, both
+ *   computed from the one [CARRIED_FIELDS] table.
  *
  * The device-side vs viewer-side split, for the record:
  *
@@ -200,78 +205,175 @@ object RemoteSettingsMapper {
         return SettingsUpdate(camera = section)
     }
 
+    /** [mergeFresh]'s outcome: the merged decoded snapshot and its PUT body. */
+    data class FreshMerge(
+        /** Fresh wire decoded, with the previous→next delta applied. */
+        val merged: CameraSettings,
+        /** [toPatch] over (fresh, [merged], freshWire) — null when nothing wire-carried changed. */
+        val patch: SettingsUpdate?,
+    )
+
+    /**
+     * The save-time fresh merge, in this one place: the previous→next delta
+     * (over [CARRIED_FIELDS] only — torch/zoom never ride a settings PUT)
+     * applied onto the decoded [freshWire], plus the [toPatch] body for that
+     * merged snapshot against the same fresh wire section. Every field the
+     * edit never touched rides the fresh read's value — decoded and wire
+     * alike — so an ISO-only edit cannot re-PUT the stale frame rate the
+     * visible snapshot carried, and `zoomRatio` always keeps the device's
+     * fresh value (it is not a carried row). The delta is computed from
+     * [CARRIED_FIELDS] once here; [toPatch] then diffs fresh vs merged, so a
+     * delta the device meanwhile moved to the same value refuses to PUT,
+     * exactly as the composed calls did before.
+     */
+    fun mergeFresh(
+        previous: CameraSettings,
+        next: CameraSettings,
+        freshWire: RemoteCameraSettings,
+    ): FreshMerge {
+        val fresh = toCameraSettings(freshWire)
+        val changed = CARRIED_FIELDS.filter { it.get(previous) != it.get(next) }
+        val merged = changed.fold(fresh) { acc, row -> row.withFieldFrom(acc, next) }
+        return FreshMerge(merged = merged, patch = toPatch(fresh, merged, freshWire))
+    }
+
     /**
      * The fresh wire section with ONLY the user's edits ([changed] — the
      * wire names whose previous→next extracts differ) applied onto it: an
      * edited field takes [next]'s value, every other field keeps the wire's
      * verbatim value (unrecognized enum names included — the decode fallback
      * is a DISPLAY concern, never a write-back), and the excluded
-     * `zoomRatio` keeps the device's value unconditionally. One row per
-     * carried field, mirroring [CARRIED_FIELDS].
+     * `zoomRatio` keeps the device's value unconditionally (it has no
+     * [CARRIED_FIELDS] row, so the fold never touches it). Driven by the
+     * [CARRIED_FIELDS] rows themselves — one table owns the diff, the decoded
+     * merge, and this wire merge.
      */
     private fun RemoteCameraSettings.withEditsApplied(
         changed: Set<String>,
         next: CameraSettings,
-    ): RemoteCameraSettings = copy(
-        exposureCompensation =
-            if ("exposureCompensation" in changed) next.exposureCompensation else exposureCompensation,
-        iso = if ("iso" in changed) next.iso else iso,
-        exposureTime = if ("exposureTime" in changed) next.exposureTime else exposureTime,
-        focusMode = if ("focusMode" in changed) next.focusMode.name else focusMode,
-        focusDistance =
-            if ("focusDistance" in changed) next.focusDistance?.toDouble() else focusDistance,
-        whiteBalance = if ("whiteBalance" in changed) next.whiteBalance.name else whiteBalance,
-        colorTemperature =
-            if ("colorTemperature" in changed) next.colorTemperature else colorTemperature,
-        // zoomRatio: PATCH_EXCLUDED_FIELDS — never moved by a settings PUT.
-        frameRate = if ("frameRate" in changed) next.frameRate else frameRate,
-        resolution = if ("resolution" in changed) next.resolution.name else resolution,
-        stabilization = if ("stabilization" in changed) next.stabilization else stabilization,
-        hdrMode = if ("hdrMode" in changed) next.hdrMode.name else hdrMode,
-        sceneMode = if ("sceneMode" in changed) next.sceneMode else sceneMode,
-        nightVisionMode =
-            if ("nightVisionMode" in changed) next.nightVisionMode.name else nightVisionMode,
-        outputRotation = if ("outputRotation" in changed) next.outputRotation else outputRotation,
-        orientationLocked =
-            if ("orientationLocked" in changed) next.orientationLocked else orientationLocked,
-    )
+    ): RemoteCameraSettings =
+        CARRIED_FIELDS
+            .filter { it.wireName in changed }
+            .fold(this) { acc, row -> row.withWireFieldFrom(acc, next) }
 
     /**
      * The diff table: every [CameraSettings] field the settings wire carries,
-     * as an extractor pair — a field is "changed" when its extracts differ.
-     * 16 wire fields minus [PATCH_EXCLUDED_FIELDS]' zoomRatio = these 15;
-     * the torch pair never appears (no wire counterpart). Table-driven so a
-     * new wire field is one row here and one mapping line in each direction —
-     * a missing row fails the derived partition test, and a row extracting
-     * the wrong field fails the per-field patch check (one edit per row must
-     * surface exactly that row and ride the PUT; the round-trip no-op cannot
-     * see either).
+     * as an extractor plus the two setters — a field is "changed" when its
+     * extracts differ, [mergeFresh] applies the delta with [FieldDiff.withFieldFrom],
+     * and the wire-side merge applies it with [FieldDiff.withWireFieldFrom], so
+     * the three cannot drift apart. 16 wire fields minus
+     * [PATCH_EXCLUDED_FIELDS]' zoomRatio = these 15; the torch pair never
+     * appears (no wire counterpart). Table-driven so a new wire field is one
+     * row here — a missing row fails the derived partition test, and a row
+     * extracting or setting the wrong field fails the per-field patch and
+     * fresh-merge checks (one edit per row must surface exactly that row and
+     * ride the PUT; the round-trip no-op cannot see either).
      */
     internal val CARRIED_FIELDS: List<FieldDiff> = listOf(
-        FieldDiff("exposureCompensation") { it.exposureCompensation },
-        FieldDiff("iso") { it.iso },
-        FieldDiff("exposureTime") { it.exposureTime },
-        FieldDiff("focusMode") { it.focusMode },
-        FieldDiff("focusDistance") { it.focusDistance },
-        FieldDiff("whiteBalance") { it.whiteBalance },
-        FieldDiff("colorTemperature") { it.colorTemperature },
-        FieldDiff("frameRate") { it.frameRate },
-        FieldDiff("resolution") { it.resolution },
-        FieldDiff("stabilization") { it.stabilization },
-        FieldDiff("hdrMode") { it.hdrMode },
-        FieldDiff("sceneMode") { it.sceneMode },
-        FieldDiff("nightVisionMode") { it.nightVisionMode },
-        FieldDiff("outputRotation") { it.outputRotation },
-        FieldDiff("orientationLocked") { it.orientationLocked },
+        FieldDiff(
+            "exposureCompensation",
+            get = { it.exposureCompensation },
+            withFieldFrom = { base, source -> base.copy(exposureCompensation = source.exposureCompensation) },
+            withWireFieldFrom = { base, source -> base.copy(exposureCompensation = source.exposureCompensation) },
+        ),
+        FieldDiff(
+            "iso",
+            get = { it.iso },
+            withFieldFrom = { base, source -> base.copy(iso = source.iso) },
+            withWireFieldFrom = { base, source -> base.copy(iso = source.iso) },
+        ),
+        FieldDiff(
+            "exposureTime",
+            get = { it.exposureTime },
+            withFieldFrom = { base, source -> base.copy(exposureTime = source.exposureTime) },
+            withWireFieldFrom = { base, source -> base.copy(exposureTime = source.exposureTime) },
+        ),
+        FieldDiff(
+            "focusMode",
+            get = { it.focusMode },
+            withFieldFrom = { base, source -> base.copy(focusMode = source.focusMode) },
+            withWireFieldFrom = { base, source -> base.copy(focusMode = source.focusMode.name) },
+        ),
+        FieldDiff(
+            "focusDistance",
+            get = { it.focusDistance },
+            withFieldFrom = { base, source -> base.copy(focusDistance = source.focusDistance) },
+            withWireFieldFrom = { base, source -> base.copy(focusDistance = source.focusDistance?.toDouble()) },
+        ),
+        FieldDiff(
+            "whiteBalance",
+            get = { it.whiteBalance },
+            withFieldFrom = { base, source -> base.copy(whiteBalance = source.whiteBalance) },
+            withWireFieldFrom = { base, source -> base.copy(whiteBalance = source.whiteBalance.name) },
+        ),
+        FieldDiff(
+            "colorTemperature",
+            get = { it.colorTemperature },
+            withFieldFrom = { base, source -> base.copy(colorTemperature = source.colorTemperature) },
+            withWireFieldFrom = { base, source -> base.copy(colorTemperature = source.colorTemperature) },
+        ),
+        FieldDiff(
+            "frameRate",
+            get = { it.frameRate },
+            withFieldFrom = { base, source -> base.copy(frameRate = source.frameRate) },
+            withWireFieldFrom = { base, source -> base.copy(frameRate = source.frameRate) },
+        ),
+        FieldDiff(
+            "resolution",
+            get = { it.resolution },
+            withFieldFrom = { base, source -> base.copy(resolution = source.resolution) },
+            withWireFieldFrom = { base, source -> base.copy(resolution = source.resolution.name) },
+        ),
+        FieldDiff(
+            "stabilization",
+            get = { it.stabilization },
+            withFieldFrom = { base, source -> base.copy(stabilization = source.stabilization) },
+            withWireFieldFrom = { base, source -> base.copy(stabilization = source.stabilization) },
+        ),
+        FieldDiff(
+            "hdrMode",
+            get = { it.hdrMode },
+            withFieldFrom = { base, source -> base.copy(hdrMode = source.hdrMode) },
+            withWireFieldFrom = { base, source -> base.copy(hdrMode = source.hdrMode.name) },
+        ),
+        FieldDiff(
+            "sceneMode",
+            get = { it.sceneMode },
+            withFieldFrom = { base, source -> base.copy(sceneMode = source.sceneMode) },
+            withWireFieldFrom = { base, source -> base.copy(sceneMode = source.sceneMode) },
+        ),
+        FieldDiff(
+            "nightVisionMode",
+            get = { it.nightVisionMode },
+            withFieldFrom = { base, source -> base.copy(nightVisionMode = source.nightVisionMode) },
+            withWireFieldFrom = { base, source -> base.copy(nightVisionMode = source.nightVisionMode.name) },
+        ),
+        FieldDiff(
+            "outputRotation",
+            get = { it.outputRotation },
+            withFieldFrom = { base, source -> base.copy(outputRotation = source.outputRotation) },
+            withWireFieldFrom = { base, source -> base.copy(outputRotation = source.outputRotation) },
+        ),
+        FieldDiff(
+            "orientationLocked",
+            get = { it.orientationLocked },
+            withFieldFrom = { base, source -> base.copy(orientationLocked = source.orientationLocked) },
+            withWireFieldFrom = { base, source -> base.copy(orientationLocked = source.orientationLocked) },
+        ),
     )
 
     /**
      * One diff-table row: the wire field name (read by the tests to pin the
-     * table's contents) and its settings-side view.
+     * table's contents), its settings-side extract, and the two setters that
+     * copy this field from a source snapshot onto a base — decoded
+     * ([withFieldFrom], for [mergeFresh]'s merged snapshot) and wire
+     * ([withWireFieldFrom], for the fresh-wire patch base).
      */
     internal class FieldDiff(
         val wireName: String,
         val get: (CameraSettings) -> Any?,
+        val withFieldFrom: (base: CameraSettings, source: CameraSettings) -> CameraSettings,
+        val withWireFieldFrom: (base: RemoteCameraSettings, source: CameraSettings) -> RemoteCameraSettings,
     )
 
     /** Enum-by-name decode with the app default as the fallback (see [toCameraSettings]). */

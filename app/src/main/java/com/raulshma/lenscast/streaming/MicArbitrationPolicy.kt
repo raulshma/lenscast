@@ -3,7 +3,8 @@ package com.raulshma.lenscast.streaming
 /**
  * Pure mic-arbitration verdicts: who holds the shared capture and when a
  * dedicated capture (WHIP push) may coexist or must go video-only.
- * JVM-tested; [StreamingManager] keeps the capture handle and the flows.
+ * JVM-tested; [MicArbiter] owns the application protocol (flags, capture
+ * handle, flows) that consumes these verdicts.
  */
 object MicArbitrationPolicy {
 

@@ -8,7 +8,7 @@ import com.raulshma.lenscast.camera.model.OverlaySettings
 import com.raulshma.lenscast.camera.model.PhotoAspectRatio
 import com.raulshma.lenscast.camera.model.PhotoCapturePlan
 import com.raulshma.lenscast.camera.model.PhotoResolution
-import com.raulshma.lenscast.capture.ml.DetectionModelStore
+import com.raulshma.lenscast.capture.ml.DownloadedModelStore
 import com.raulshma.lenscast.core.AppJson
 import com.raulshma.lenscast.core.BackupTarget
 import com.raulshma.lenscast.core.StreamDefaults
@@ -238,10 +238,10 @@ internal object OpenApiDtoSchemaMapper {
         "photoResolution" to PhotoResolution.entries.map { it.name },
         "photoAspectRatio" to PhotoAspectRatio.entries.map { it.name },
         "mlModelState" to listOf(
-            DetectionModelStore.STATE_NOT_DOWNLOADED,
-            DetectionModelStore.STATE_DOWNLOADING,
-            DetectionModelStore.STATE_READY,
-            DetectionModelStore.STATE_FAILED,
+            DownloadedModelStore.STATE_NOT_DOWNLOADED,
+            DownloadedModelStore.STATE_DOWNLOADING,
+            DownloadedModelStore.STATE_READY,
+            DownloadedModelStore.STATE_FAILED,
         ),
         "type" to MaskingType.entries.map { it.name },
     )

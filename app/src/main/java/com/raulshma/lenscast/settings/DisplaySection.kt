@@ -8,9 +8,9 @@ import com.raulshma.lenscast.R
 /**
  * The Display section shared by the camera settings screen and the app
  * settings screen — the preview-visibility toggle both rendered as verbatim
- * copies. One home for the section; the two screens keep their own
- * [SettingsViewModel] instances (a scoping change is deliberately out of
- * scope), so the toggle callback stays a plain parameter. The dynamic-color
+ * copies. One home for the section; both screens read the one
+ * graph-scoped [SettingsSource] directly, so the toggle callback stays a plain
+ * parameter. The dynamic-color
  * row is null-gated: it is an app-appearance setting, so only the app screen
  * passes it, and it is Android 12+-gated to match the theme (below S the
  * dynamic scheme never applies, so the switch would be dead).

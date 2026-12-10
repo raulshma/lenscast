@@ -7,9 +7,11 @@ import android.util.Log
 import com.raulshma.lenscast.camera.CameraService
 import com.raulshma.lenscast.camera.model.CameraErrorPolicy
 import com.raulshma.lenscast.camera.model.CameraState
+import com.raulshma.lenscast.camera.model.StreamStartOutcome
 import com.raulshma.lenscast.core.KeyguardMonitor
 import com.raulshma.lenscast.core.LockBypassController
 import com.raulshma.lenscast.core.PowerManager
+import com.raulshma.lenscast.core.SoftRestartLadder
 import com.raulshma.lenscast.core.StreamWatchdog
 import com.raulshma.lenscast.core.ThermalMonitor
 import com.raulshma.lenscast.core.WatchdogPolicy
@@ -49,7 +51,9 @@ import java.util.concurrent.atomic.AtomicBoolean
  * begin/end/recovery are serialized on a mutex: a begin racing an end can
  * never leave a new stream attached to a session that is being torn down.
  * [recover] owns all three watchdog recovery tiers' mechanics — the watchdog
- * keeps only the tier decision, backoff, and verification.
+ * keeps only the tier decision, backoff, and verification — and [softRestart]
+ * owns the soft-restart ladder's assembly around the same lock: callers
+ * supply only the recording/server steps, never the choreography itself.
  *
  * The watchdog is resolved lazily because the watchdog itself receives this
  * session for recovery; neither side may touch the other at construction time.
@@ -89,7 +93,8 @@ class StreamingSession(
     // The choreography lock: one owner at a time for the two whole-session
     // orchestrations that stop and start the server — a recovery tier
     // ([recover]) and the soft-restart ladder (held across its entire run
-    // through [runChoreographed], via [MainApplication.launchSoftRestart]).
+    // through [softRestart], via [MainApplication.launchSoftRestart] and
+    // the heartbeat's SOFT_RESTART tier).
     // Without it the two flows interleave their stop/start legs over the
     // manager's lock-free fan-outs: a recovery's ensureServerRunning can
     // restart the server behind a ladder's back between its stopServer and
@@ -445,12 +450,13 @@ class StreamingSession(
 
     /**
      * The choreography lock's non-locking half, for a caller that ALREADY
-     * holds it — the soft-restart ladder's rebind step, whose whole run
-     * holds the lock through [runChoreographed]. Mutexes are not reentrant:
-     * calling the locking [recover] from inside a ladder run would deadlock
-     * on the ladder's own lock. Not for any other caller.
+     * holds it — [recover] itself, and [softRestart]'s SOFT rebind step,
+     * whose whole run holds the lock. Mutexes are not reentrant: calling
+     * the locking [recover] from inside a ladder run would deadlock on the
+     * ladder's own lock. Private: the protocol is assembled only inside
+     * this session, never by a caller.
      */
-    suspend fun recoverLocked(tier: WatchdogPolicy.RecoveryTier): Boolean {
+    private suspend fun recoverLocked(tier: WatchdogPolicy.RecoveryTier): Boolean {
         return when (tier) {
             WatchdogPolicy.RecoveryTier.SOFT -> {
                 Log.d(TAG, "Soft recovery: rebinding CameraX use cases")
@@ -507,23 +513,48 @@ class StreamingSession(
     }
 
     /**
-     * Runs a whole session choreography — the soft-restart ladder's stop →
-     * stop → rebind → start run — under the choreography lock, so no
-     * recovery tier can interleave its legs with the ladder's (the race
-     * that left the server dead on every port, issue-class of the
-     * 0.2.3-beta.1 on-device repro; see [choreographyMutex]). The in-flight
-     * recovery a restart meets either finished before the ladder's first
-     * step or runs after the ladder released the lock — never beside it.
-     * Anything inside must not itself take the choreography lock (use
-     * [recoverLocked] for the ladder's rebind), and must not suspend
+     * The steps only the composition root supplies to [softRestart]: the
+     * recording stop, the server stop, and the whole-server re-arm. The
+     * ladder's camera-rebind step is deliberately NOT among them — it is
+     * this session's own SOFT recovery mechanics ([recoverLocked]), which
+     * must run as the choreography lock's non-locking half from inside the
+     * ladder's lock hold; the locking [recover] would deadlock on it.
+     */
+    data class SoftRestartSteps(
+        /** Stop a live recording; best-effort (the quit ladder's shape). */
+        val stopRecording: suspend () -> Unit,
+        /** Stop the whole server without ending this session mid-ladder. */
+        val stopServer: suspend () -> Unit,
+        /** The whole-server start ladder; any start failure is decisive. */
+        val startServer: suspend () -> StreamStartOutcome,
+    )
+
+    /**
+     * Runs the soft-restart ladder — stop recording → stop server → camera
+     * rebind (this session's SOFT mechanics) → re-arm — under the
+     * choreography lock, so no recovery tier can interleave its legs with
+     * the ladder's (the race that left the server dead on every port,
+     * issue-class of the 0.2.3-beta.1 on-device repro; see
+     * [choreographyMutex]). The in-flight recovery a restart meets either
+     * finished before the ladder's first step or runs after the ladder
+     * released the lock — never beside it. [softRestartInProgress] stands
+     * for the whole run, so an idle server transition cannot drop the
+     * foreground service out from under the ladder. The steps must not
+     * take the choreography lock themselves (a step calling [recover]
+     * would deadlock on the ladder's own hold) and must not suspend
      * indefinitely — the watchdog's recovery waits on this lock with its
      * backoff.
      */
-    suspend fun <T> runChoreographed(block: suspend () -> T): T =
+    suspend fun softRestart(steps: SoftRestartSteps): SoftRestartLadder.Result =
         choreographyMutex.withLock {
             softRestartInProgress = true
             try {
-                block()
+                SoftRestartLadder(
+                    stopRecording = steps.stopRecording,
+                    stopServer = steps.stopServer,
+                    rebindCamera = { recoverLocked(WatchdogPolicy.RecoveryTier.SOFT) },
+                    startServer = steps.startServer,
+                ).run()
             } finally {
                 softRestartInProgress = false
             }

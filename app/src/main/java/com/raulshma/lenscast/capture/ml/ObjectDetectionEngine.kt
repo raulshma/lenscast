@@ -23,10 +23,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 /**
  * The MediaPipe Tasks object detector behind the ML motion gate:
  * EfficientDet-Lite0 int8 with COCO metadata, loaded lazily from the on-demand
- * downloaded model file ([DetectionModelStore], resolved through
+ * downloaded model file ([DownloadedModelStore], resolved through
  * [modelFileProvider]) on first use ([classify]). The model ships outside the
  * APK; a missing file is a *retryable* unavailability, not a failure — the
- * next classify after [DetectionModelStore.requestDownload] lands finds and
+ * next classify after [DownloadedModelStore.requestDownload] lands finds and
  * loads it.
  *
  * Input is the camera's NV21 frame: it takes the cheap YuvImage→JPEG
@@ -56,7 +56,7 @@ class ObjectDetectionEngine(
     private val context: Context,
     /**
      * Resolves the downloaded model file, or null while it is missing
-     * (production: [DetectionModelStore.resolveModelFile]).
+     * (production: [DownloadedModelStore.resolveModelFile]).
      */
     private val modelFileProvider: () -> File?,
     private val clockMs: () -> Long = { System.currentTimeMillis() },
@@ -167,7 +167,7 @@ class ObjectDetectionEngine(
         }
         val modelFile = modelFileProvider() ?: run {
             // No latch: the model may land at any moment via
-            // DetectionModelStore.requestDownload, and the next classify must
+            // DownloadedModelStore.requestDownload, and the next classify must
             // find it. The gate stays open; this is a warn, not a failure —
             // only onInitFailure latches, and a missing file is not one.
             warnOncePerMinute("Detection model not downloaded yet; ML gate passes events through (fail-open)")

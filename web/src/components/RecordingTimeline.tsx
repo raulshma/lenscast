@@ -1,57 +1,17 @@
-import { createEffect, createMemo, createSignal, For, onMount, Show } from 'solid-js'
-import type { JSX } from 'solid-js'
-import type { DetectionEvent, RecordingSession, RecordingTrigger } from '../types'
-import { getDetectionEvents, getRecordingSessions } from '../api/client'
+import { For, Show } from 'solid-js'
 import { dayLabel } from '../gallery/groupByDay'
-import { openMedia } from '../lib/viewerStore'
+import { todayKey } from '../lib/timeline'
 import {
-  dayStartMs,
-  eventMarkers,
-  laneCount,
-  layoutTimeline,
-  parseSessions,
-  shiftDayClamped,
-  todayKey,
-  type TimelineSegment,
-} from '../lib/timeline'
+  createRecordingTimeline,
+  HOUR_TICKS,
+  markerTitle,
+  openSegment,
+  segmentStyle,
+  segmentTitle,
+  TRIGGER_LEGEND,
+} from '../hooks/useRecordingTimeline'
 import SettingsCard from './SettingsCard'
-import { dayGroupLabel, formatTime, t, tCount } from '../lib/i18n'
-
-const HOUR_TICKS = [0, 3, 6, 9, 12, 15, 18, 21, 24]
-
-/** The day-scoped marker fetch budget — a full day of events, not one page. */
-const EVENT_MARKERS_LIMIT = 200
-
-const TRIGGER_LEGEND: { trigger: RecordingTrigger; label: () => string }[] = [
-  { trigger: 'manual', label: () => t('timeline.legend.manual') },
-  { trigger: 'motion', label: () => t('timeline.legend.motion') },
-  { trigger: 'sound', label: () => t('timeline.legend.sound') },
-  { trigger: 'continuous', label: () => t('timeline.legend.continuous') },
-  { trigger: 'scheduled', label: () => t('timeline.legend.scheduled') },
-  { trigger: 'interval', label: () => t('timeline.legend.interval') },
-]
-
-function timeLabelMs(ms: number): string {
-  return formatTime(ms, { hour: '2-digit', minute: '2-digit' })
-}
-
-function segmentTitle(seg: TimelineSegment): string {
-  const span = `${timeLabelMs(seg.startMs)}–${timeLabelMs(seg.endMs)}`
-  const clip = seg.mediaId != null ? t('timeline.segment.openClip') : t('timeline.segment.noClip')
-  return `${seg.trigger} · ${span}${clip}`
-}
-
-function segmentStyle(seg: TimelineSegment): JSX.CSSProperties {
-  return {
-    left: `${seg.startPct}%`,
-    width: `${Math.max(seg.widthPct, 0.15)}%`,
-    '--timeline-lane': `${seg.lane}`,
-  }
-}
-
-function openSegment(seg: TimelineSegment) {
-  if (seg.mediaId != null) openMedia(seg.mediaId, { type: 'VIDEO' })
-}
+import { dayGroupLabel, t, tCount } from '../lib/i18n'
 
 /**
  * NVR day view: one horizontal 24h track of recording sessions (GET
@@ -68,70 +28,13 @@ function openSegment(seg: TimelineSegment) {
  * feed's clip buttons.
  */
 export default function RecordingTimeline() {
-  const [day, setDay] = createSignal(todayKey())
-  const [sessions, setSessions] = createSignal<RecordingSession[] | null>(null)
-  const [noSessionData, setNoSessionData] = createSignal(false)
-  const [loading, setLoading] = createSignal(true)
-  const [events, setEvents] = createSignal<DetectionEvent[]>([])
-
-  async function loadSessions(forDay: string) {
-    setLoading(true)
-    try {
-      const res = await getRecordingSessions(forDay)
-      // A day flip during the fetch must not paint the stale day's sessions.
-      if (day() !== forDay) return
-      setSessions(parseSessions(res))
-      setNoSessionData(false)
-    } catch {
-      if (day() !== forDay) return
-      setSessions([])
-      setNoSessionData(true)
-    } finally {
-      if (day() === forDay) setLoading(false)
-    }
-  }
-
-  // Markers for the selected day: send ?day= so day-scoped servers return
-  // the right window; anything else (older builds erroring on the param,
-  // ignored params) degrades to the default page where the pure
-  // client-side day filter still picks the visible markers.
-  async function loadEvents(forDay: string) {
-    try {
-      const res = await getDetectionEvents(EVENT_MARKERS_LIMIT, undefined, forDay)
-      if (day() !== forDay) return
-      setEvents(res.events ?? [])
-    } catch {
-      try {
-        const res = await getDetectionEvents(EVENT_MARKERS_LIMIT)
-        if (day() !== forDay) return
-        setEvents(res.events ?? [])
-      } catch {
-        if (day() === forDay) setEvents([])
-      }
-    }
-  }
-
-  onMount(() => {
-    void loadSessions(day())
-  })
-
-  // The day signal drives both fetches, so ‹ › steps refresh everything.
-  createEffect(() => {
-    const current = day()
-    void loadEvents(current)
-  })
-
-  function changeDay(deltaDays: number) {
-    const next = shiftDayClamped(day(), deltaDays, todayKey())
-    if (next === day()) return
-    setDay(next)
-    void loadSessions(next)
-  }
-
-  const trackStart = createMemo(() => dayStartMs(day()) ?? 0)
-  const segments = createMemo(() => (sessions() ? layoutTimeline(sessions()!, trackStart()) : []))
-  const markers = createMemo(() => eventMarkers(events(), day()))
-  const lanes = createMemo(() => laneCount(segments()))
+  // Thin skin over hooks/useRecordingTimeline (the useGalleryPager
+  // precedent): day stepping, the day-guarded session/marker fetches and
+  // the derived track layout live in the factory; this file keeps the
+  // classic markup. No now-line clock here — that stays the next panel's
+  // additive `withNowLine` option.
+  const { day, sessions, noSessionData, loading, segments, markers, lanes, changeDay } =
+    createRecordingTimeline()
 
   return (
     <SettingsCard
@@ -219,7 +122,7 @@ export default function RecordingTimeline() {
               <span
                 class={`timeline-marker timeline-marker-${marker.type}`}
                 style={{ left: `${marker.pct}%` }}
-                title={`${marker.type} · ${timeLabelMs(marker.timestampMs)}`}
+                title={markerTitle(marker)}
               />
             )}
           </For>

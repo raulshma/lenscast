@@ -51,10 +51,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -79,6 +76,32 @@ class StreamingManager(
 ) : StreamFacts {
 
     private val audioStreamingManager = AudioStreamingManager(context)
+
+    // The mic application protocol as one deep module: the arbiter owns the
+    // stream-audio/recording flags, the shared capture (behind its seam), and
+    // the audio flows; this manager supplies the facts it still owns — eco
+    // state, the sound detector, the pre-roll arm verdict, and the
+    // output-active providers — as provider lambdas evaluated live. The
+    // output-active facts read through the [OutputSet] inventory (declared
+    // below, after the active mirrors it combines; these lambdas only run
+    // post-construction, like the encodedHub/whipOutput captures they sit
+    // beside). The setters below are one-line `update {}` delegations onto it.
+    private val micArbiter = MicArbiter(
+        capture = AudioStreamingManagerSharedMicCapture(audioStreamingManager, ::audioConfig),
+        audioConfig = ::audioConfig,
+        buildAudioUrl = ::buildAudioUrl,
+        hubRefresh = { encodedHub.refresh() },
+        whipRearm = { whipOutput.onMicVerdictChanged() },
+        webStreamingActive = { outputSet.isActive(OutputId.WEB) },
+        webStreamingEnabled = { outputSet.isEnabled(OutputId.WEB) },
+        ecoIdleActive = { ecoIdleActive },
+        soundDetectionEnabled = { soundDetector.enabled },
+        preRollBaseWanted = { preRecAudioEnabled && (isPreRecordingArmedNow() || preRollRecordingActive) },
+        sharedMicCapturing = { isSharedMicCapturing() },
+        rtspAudioActive = ::isRtspAudioActive,
+        rtmpAudioActive = ::isRtmpAudioActive,
+        whipAudioActive = ::isWhipAudioActive,
+    )
 
     // The store-backed auth settings the RTSP spec provider reads live: the
     // Settings Applier saves there and applies through [updateAuthSettings],
@@ -126,13 +149,6 @@ class StreamingManager(
         )
     }
 
-    private fun streamAudioWantedNow(): Boolean =
-        streamAudioEnabled.get() && !recordingAudioCaptureActive && !ecoIdleActive
-
-    private fun preRollAudioWantedNow(): Boolean =
-        preRecAudioEnabled && !recordingAudioCaptureActive &&
-            (isPreRecordingArmedNow() || preRollRecordingActive)
-
     // the RTSP output currently holds, so the output stays a sink consumer —
     // never the only encode trigger.
     private val encodedHub: EncodedStreamHub = EncodedStreamHub(
@@ -140,11 +156,12 @@ class StreamingManager(
         audio = audioStreamingManager,
         audioConfig = ::audioConfig,
         // Encodes AAC when either viewer-facing streams or armed pre-recording
-        // needs it; live stream sinks stay gated by [streamAudioWantedNow] so
-        // pre-roll audio never leaks onto RTSP/HLS/RTMP/SRT when stream audio is off.
-        audioWanted = { streamAudioWantedNow() || preRollAudioWantedNow() },
-        streamAudioWanted = ::streamAudioWantedNow,
-        preRollAudioWanted = ::preRollAudioWantedNow,
+        // needs it; live stream sinks stay gated by the arbiter's
+        // streamAudioWantedNow so pre-roll audio never leaks onto
+        // RTSP/HLS/RTMP/SRT when stream audio is off.
+        audioWanted = { micArbiter.streamAudioWantedNow() || micArbiter.preRollAudioWantedNow() },
+        streamAudioWanted = micArbiter::streamAudioWantedNow,
+        preRollAudioWanted = micArbiter::preRollAudioWantedNow,
         audioBitrateKbps = { streamAudioBitrateKbps.get() },
         rtspSink = object : EncodedSink {
             override fun feedVideo(nalUnits: List<EncodedNalUnit>) {
@@ -182,14 +199,19 @@ class StreamingManager(
         overlayCompositor = EncodedOverlayCompositor(illuminanceProvider = illuminance),
     )
 
-    /** The sink-activity snapshot the hub's policy verdicts read. */
+    /**
+     * The sink-activity snapshot the hub's policy verdicts read. The
+     * output-active terms read through the [OutputSet] inventory; the
+     * non-output terms (HLS demand, WS clients, pre-recording) stay local
+     * reads — they are hub inputs, not outputs.
+     */
     private fun encodedStreamInputs(): EncodedStreamPolicy.Inputs = EncodedStreamPolicy.Inputs(
-        webActive = webStreamingActive.get(),
-        rtspActive = rtspOutput.isActive(),
+        webActive = outputSet.isActive(OutputId.WEB),
+        rtspActive = outputSet.isActive(OutputId.RTSP),
         hlsRequested = HlsManager.isHot(),
         wsVideoClients = webTransport.videoClientCount(),
-        rtmpActive = rtmpOutput.isActive(),
-        srtActive = srtOutput.isActive(),
+        rtmpActive = outputSet.isActive(OutputId.RTMP),
+        srtActive = outputSet.isActive(OutputId.SRT),
         preRecordingArmed = isPreRecordingArmedNow() || preRollRecordingActive,
     )
 
@@ -197,20 +219,7 @@ class StreamingManager(
 
     internal fun setPreRollRecordingActive(active: Boolean) {
         if (preRollRecordingActive == active) return
-        val wasMicWanted = MicArbitrationPolicy.detectionWantsMic(micArbitrationInputs())
-        preRollRecordingActive = active
-        val nowMicWanted = MicArbitrationPolicy.detectionWantsMic(micArbitrationInputs())
-        if (nowMicWanted != wasMicWanted) {
-            if (nowMicWanted) {
-                refreshAudioStreamingState()
-                encodedHub.refresh()
-            } else {
-                encodedHub.refresh()
-                refreshAudioStreamingState()
-            }
-        } else {
-            encodedHub.refresh()
-        }
+        micArbiter.update { preRollRecordingActive = active }
         evaluateEcoIdle(System.currentTimeMillis())
     }
 
@@ -317,7 +326,7 @@ class StreamingManager(
     // exactly what the WHIP scaffolding ran before the collapse.
     private val whipOverlayCompositor = EncodedOverlayCompositor(illuminanceProvider = illuminance)
     private val whipOutput: WhipOutput = WhipOutput(
-        audioAllowed = ::whipAudioAllowed,
+        audioAllowed = micArbiter::whipAudioAllowed,
         onStatusChanged = { status -> _whipStatus.value = status },
         onActiveChanged = { active -> _whipActive.value = active },
         publisherFactory = { url, token, stunServer, audioAllowed, onStatus ->
@@ -341,7 +350,7 @@ class StreamingManager(
         WhepServer(
             context = context,
             stunServer = { whipStunSetting },
-            audioAllowed = ::whipAudioAllowed,
+            audioAllowed = micArbiter::whipAudioAllowed,
             illuminance = illuminance,
         )
 
@@ -478,9 +487,9 @@ class StreamingManager(
     )
 
     private val webStreamingActive = AtomicBoolean(false)
-    private val webSuspendedByDisable = AtomicBoolean(false)
-    private val rtspSuspendedByDisable = AtomicBoolean(false)
-    private val rtmpSuspendedByDisable = AtomicBoolean(false)
+    // The disable-suspend ledger the web/RTSP/RTMP setters used to carry as
+    // three AtomicBooleans now lives in the OutputSet (below, with the gate
+    // matrix that reads it).
 
     /**
      * The user's persisted JPEG quality — the frame path's base. The battery
@@ -494,12 +503,12 @@ class StreamingManager(
     /** The battery ladder's ceiling; [StreamDefaults.JPEG_QUALITY_MAX] means no reduction. */
     @Volatile
     private var batteryJpegCeiling = StreamDefaults.JPEG_QUALITY_MAX
-    private val streamAudioEnabled = AtomicBoolean(true)
+    // The stream-audio/recording flags themselves live in the mic arbiter
+    // (streamAudioEnabled / recordingAudioCaptureActive there); the config
+    // atomics below stay here and ride into the capture through audioConfig().
     private val streamAudioBitrateKbps = AtomicInteger(StreamDefaults.AUDIO_BITRATE_KBPS)
     private val streamAudioChannels = AtomicInteger(StreamDefaults.AUDIO_CHANNELS)
     private val streamAudioEchoCancellation = AtomicBoolean(true)
-    @Volatile
-    private var recordingAudioCaptureActive = false
 
     // The TLS identity's fingerprint as of the last successful resolution
     // ([webTlsFactory]) — the settings/camera-screen read seam. A failed
@@ -620,23 +629,18 @@ class StreamingManager(
                 EcoIdlePolicy.Verdict.Drop -> {
                     applyEffectiveFrameRate()
                     // No stream consumers by definition: the viewer-facing
-                    // audio state drops, but an armed sound detector keeps
-                    // the raw capture up — surveillance survives eco idle
-                    // exactly like motion does. The hub's audioWanted
-                    // verdict still stops the AAC encoder.
-                    if (audioStreamingManager.isRunning()) {
-                        if (!MicArbitrationPolicy.detectionWantsMic(micArbitrationInputs())) {
-                            audioStreamingManager.stop()
-                        }
-                        clearWebAudioState()
-                    }
+                    // audio state drops (the arbiter's eco-drop half), but an
+                    // armed sound detector keeps the raw capture up —
+                    // surveillance survives eco idle exactly like motion does.
+                    // The hub's audioWanted verdict still stops the AAC encoder.
+                    micArbiter.dropWebAudioForEcoIdle()
                     encodedHub.refresh()
                     Log.d(TAG, "Eco idle: dropped to ${EcoIdlePolicy.floorFps(userFrameRate)} fps (audio paused)")
                 }
                 EcoIdlePolicy.Verdict.Restore -> {
                     if (wasEcoActive) {
                         applyEffectiveFrameRate()
-                        refreshAudioStreamingState()
+                        micArbiter.refresh()
                         encodedHub.refresh()
                         Log.d(TAG, "Eco idle: restored ${userFrameRate} fps")
                     }
@@ -719,20 +723,14 @@ class StreamingManager(
     private val _isServerRunning = MutableStateFlow(false)
     override val isServerRunning: StateFlow<Boolean> = _isServerRunning
 
-    private val _audioStreamUrl = MutableStateFlow("")
-    val audioStreamUrl: StateFlow<String> = _audioStreamUrl
+    // The audio flows are the mic arbiter's; these delegates keep the public
+    // surface (and every internal read below) on the same StateFlow instances.
+    val audioStreamUrl: StateFlow<String> = micArbiter.audioStreamUrl
 
-    private val _isAudioStreaming = MutableStateFlow(false)
-    val isAudioStreaming: StateFlow<Boolean> = _isAudioStreaming
+    val isAudioStreaming: StateFlow<Boolean> = micArbiter.isAudioStreaming
 
-    /**
-     * True while the shared mic capture runs purely for sound detection — no
-     * viewer-facing audio behind it. The app runtime watches this to re-assert
-     * the foreground service's MICROPHONE type, without which the OS silences
-     * a headless detection capture.
-     */
-    private val _isDetectionMicActive = MutableStateFlow(false)
-    val isDetectionMicActive: StateFlow<Boolean> = _isDetectionMicActive
+    /** True while the shared mic capture runs purely for sound detection (see [MicArbiter.isDetectionMicActive]). */
+    val isDetectionMicActive: StateFlow<Boolean> = micArbiter.isDetectionMicActive
 
     /**
      * True while the motion detector is armed. The app runtime watches it to
@@ -832,28 +830,198 @@ class StreamingManager(
      */
     private val _srtActive = MutableStateFlow(false)
 
-    /**
-     * The derived any-output-live state: the exact predicate
-     * [isLiveStreaming] computes synchronously (web active, RTSP active,
-     * RTMP/WHIP/SRT active), as a flow. Every input is a mirror written by
-     * its owner at the transition itself — the web mirror below,
-     * [RtspOutput.onActiveChanged] / [PushOutput.onActiveChanged] for the
-     * outputs — so the flow emits at (a dispatch after) every transition the
-     * old hand-written mirror was called at, with no second writer able to
-     * drift from the synchronous truth. Deliberately [SharingStarted.Eagerly]:
-     * the boot-resume journal writer and the app-runtime collectors subscribe
-     * late or never, and the transitions must still flow.
-     */
-    private val _isStreaming: StateFlow<Boolean> = combine(
-        _isWebStreamingActive,
-        _isRtspActive,
-        _rtmpActive,
-        _whipActive,
-        _srtActive,
-    ) { web, rtsp, rtmp, whip, srt -> web || rtsp || rtmp || whip || srt }
-        .stateIn(monitorScope, SharingStarted.Eagerly, false)
+    // ── The output set: the five outputs as one inventory ──
+    // Thin LiveOutput adapters over the existing lifecycle methods — the web
+    // adapter over start/stopWebStreaming (server coupling inside), the RTSP
+    // adapter over start/stopRtspStreaming (its hub.refresh ordering inside),
+    // and one generic push adapter collapsing the three push start/stop
+    // mappings over their deep outputs. Declared here, after every active
+    // mirror the set combines, so the eager any-live flow reads initialized
+    // flows; the adapters themselves only run post-construction.
 
-    val isStreaming: StateFlow<Boolean> = _isStreaming
+    /** The web output: the enabled atomic + transport forward, the active atomic, and the server-backed start/stop. */
+    private inner class WebLiveOutput : LiveOutput {
+        override val id: OutputId = OutputId.WEB
+        override val activeState: StateFlow<Boolean> = _isWebStreamingActive
+
+        override fun isEnabled(): Boolean = webStreamingEnabled.get()
+
+        override fun setEnabled(on: Boolean): Boolean {
+            val changed = webStreamingEnabled.getAndSet(on) != on
+            if (!changed) return false
+            _isWebEnabled.value = on
+            webTransport.setWebStreamingEnabled(on)
+            return true
+        }
+
+        override fun isActive(): Boolean = webStreamingActive.get()
+
+        override fun start(): Boolean = startWebStreaming()
+
+        override fun stop() = stopWebStreaming()
+
+        override fun connectedCount(): Int = try {
+            // The serving instance owns the clients: the started one when
+            // live, else the intended one (the module's serving pair).
+            webTransport.liveClientCount()
+        } catch (_: Exception) {
+            _clientCount.value
+        }
+    }
+
+    /** The RTSP output: the deep module's flags, the manager's hub-refreshing start/stop around it. */
+    private inner class RtspLiveOutput : LiveOutput {
+        override val id: OutputId = OutputId.RTSP
+        override val activeState: StateFlow<Boolean> = _isRtspActive
+
+        override fun isEnabled(): Boolean = rtspOutput.isEnabled()
+
+        override fun setEnabled(on: Boolean): Boolean {
+            val changed = rtspOutput.setEnabled(on)
+            if (changed) _isRtspEnabled.value = on
+            return changed
+        }
+
+        override fun isActive(): Boolean = rtspOutput.isActive()
+
+        override fun start(): Boolean = startRtspStreaming()
+
+        override fun stop() = stopRtspStreaming()
+
+        override fun connectedCount(): Int = getRtspClientCount()
+    }
+
+    /**
+     * The generic push adapter — the RTMP/SRT/WHIP start/stop mappings
+     * collapsed into one: the enabled guard with its readable refusal line,
+     * the already-live no-op true, the deep module's validation-ladder
+     * verdict mapped to the manager's Boolean contract, and the stopped log.
+     * The deep [PushOutput] start still settles its transition epilogue (the
+     * hub refresh for RTMP/SRT) inside the call, exactly as the three
+     * hand-rolled wrappers relied on. The enabled mirror lands here too, on
+     * an actual flag change only, as the manager's setters wrote it.
+     */
+    private inner class PushLiveAdapter(
+        override val id: OutputId,
+        private val label: String,
+        private val isEnabledRaw: () -> Boolean,
+        private val setEnabledRaw: (Boolean) -> Boolean,
+        private val isActiveRaw: () -> Boolean,
+        private val startRaw: () -> PushOutput.StartResult,
+        private val stopRaw: () -> Unit,
+        private val phaseRaw: () -> PushPhase,
+        override val activeState: StateFlow<Boolean>,
+        private val onEnabledChanged: (Boolean) -> Unit,
+    ) : LiveOutput {
+        override fun isEnabled(): Boolean = isEnabledRaw()
+
+        override fun setEnabled(on: Boolean): Boolean {
+            val changed = setEnabledRaw(on)
+            if (changed) onEnabledChanged(on)
+            return changed
+        }
+
+        override fun isActive(): Boolean = isActiveRaw()
+
+        override fun start(): Boolean {
+            if (!isEnabledRaw()) {
+                Log.w(TAG, "Cannot start $label push: $label is disabled")
+                return false
+            }
+            if (isActiveRaw()) return true
+            return when (startRaw()) {
+                is PushOutput.StartResult.Started -> {
+                    Log.d(TAG, "$label push started")
+                    true
+                }
+                is PushOutput.StartResult.Rejected -> false
+            }
+        }
+
+        override fun stop() {
+            if (!isActiveRaw()) return
+            stopRaw()
+            Log.d(TAG, "$label push stopped")
+        }
+
+        /** The roster's push lane: the single session counts only while connected. */
+        override fun connectedCount(): Int = phaseRaw().connectedCount()
+    }
+
+    private val webLiveOutput = WebLiveOutput()
+    private val rtspLiveOutput = RtspLiveOutput()
+    private val rtmpLiveOutput = PushLiveAdapter(
+        id = OutputId.RTMP,
+        label = "RTMP",
+        isEnabledRaw = rtmpOutput::isEnabled,
+        setEnabledRaw = rtmpOutput::setEnabled,
+        isActiveRaw = rtmpOutput::isActive,
+        startRaw = rtmpOutput::start,
+        stopRaw = rtmpOutput::stop,
+        phaseRaw = rtmpOutput::phase,
+        activeState = _rtmpActive,
+        onEnabledChanged = { on -> _isRtmpEnabled.value = on },
+    )
+    private val whipLiveOutput = PushLiveAdapter(
+        id = OutputId.WHIP,
+        label = "WHIP",
+        isEnabledRaw = whipOutput::isEnabled,
+        setEnabledRaw = whipOutput::setEnabled,
+        isActiveRaw = whipOutput::isActive,
+        startRaw = whipOutput::start,
+        stopRaw = whipOutput::stop,
+        phaseRaw = whipOutput::phase,
+        activeState = _whipActive,
+        onEnabledChanged = { on -> _isWhipEnabled.value = on },
+    )
+    private val srtLiveOutput = PushLiveAdapter(
+        id = OutputId.SRT,
+        label = "SRT",
+        isEnabledRaw = srtOutput::isEnabled,
+        setEnabledRaw = srtOutput::setEnabled,
+        isActiveRaw = srtOutput::isActive,
+        startRaw = srtOutput::start,
+        stopRaw = srtOutput::stop,
+        phaseRaw = srtOutput::phase,
+        activeState = _srtActive,
+        onEnabledChanged = { on -> _isSrtEnabled.value = on },
+    )
+
+    /**
+     * The five-output inventory and its lifecycle fan-outs — see [OutputSet]
+     * for the gate matrix. Registration: WEB is decisive (its failure has
+     * always answered a fresh start `false` before any other output ran);
+     * WEB/RTSP/RTMP resume on enable, SRT/WHIP deliberately do not (their
+     * setters only ever stopped — preserved asymmetry, see CONTEXT.md);
+     * RTMP's any-live resume additionally requires its configured URL,
+     * supplied as a provider lambda since the set does not own the retained
+     * push config. List order is the historical start/stop order (WHIP
+     * before SRT, as the hand-rolled fan-outs ran them).
+     */
+    private val outputSet: OutputSet = OutputSet(
+        outputs = listOf(webLiveOutput, rtspLiveOutput, rtmpLiveOutput, whipLiveOutput, srtLiveOutput),
+        decisive = setOf(OutputId.WEB),
+        resumeOnEnable = setOf(OutputId.WEB, OutputId.RTSP, OutputId.RTMP),
+        resumeGateExtra = mapOf(OutputId.RTMP to { rtmpOutput.configuredUrl().isNotBlank() }),
+        scope = monitorScope,
+    )
+
+    /**
+     * The derived any-output-live state — the exact predicate
+     * [isLiveStreaming] computes synchronously, as a flow, combined by the
+     * [OutputSet] from the same active mirrors this class exposes. See
+     * [OutputSet.anyLive].
+     */
+    val isStreaming: StateFlow<Boolean> = outputSet.anyLive
+
+    /**
+     * The OutputSet's per-output liveness inventory (see
+     * [OutputSet.activeStates]) — the one flow callers read for *which*
+     * outputs are live. A push output's transport status alone cannot name
+     * this (see [PushOutput.phase]): refused starts publish `Error` while
+     * inactive, reconnecting ones while active.
+     */
+    val outputActiveStates: StateFlow<Map<OutputId, Boolean>> = outputSet.activeStates
 
     init {
         // The deferred-port landing is owned by this observation, not by stop-path
@@ -882,7 +1050,7 @@ class StreamingManager(
      * [isAudioStreaming]; either one capturing means the service must carry
      * the MICROPHONE type.
      */
-    fun isRtspAudioActive(): Boolean = rtspOutput.isActive() && rtspOutput.isAudioWanted()
+    fun isRtspAudioActive(): Boolean = outputSet.isActive(OutputId.RTSP) && rtspOutput.isAudioWanted()
 
     /** RTSP health for the watchdog — playing clients + encoder counters. */
     override fun getRtspHealth(): RtspHealth = rtspOutput.healthSnapshot()
@@ -894,9 +1062,12 @@ class StreamingManager(
     /** Connect bundle for the native sheet + Web API: every URL a viewer can type or scan. */
     fun getConnectInfo(): ConnectInfo {
         val httpIp = NetworkUtils.getLocalIpAddress()
+        // The five output lanes' roster counts assemble once, here, from the
+        // OutputSet; the WHEP/WS/HLS adjuncts are not outputs and stay local.
+        val roster = outputSet.rosterCounts()
         return ConnectInfo(
             httpUrl = buildVideoUrl(),
-            audioUrl = _audioStreamUrl.value.ifBlank { buildAudioUrl() },
+            audioUrl = micArbiter.audioStreamUrl.value.ifBlank { buildAudioUrl() },
             hlsUrl = NetworkUtils.getHlsPlaylistUrl(webTransport.port(), ssl = webTransport.tlsEnabled())
                 ?: "${webTransport.scheme()}://localhost:${webTransport.port()}/hls/playlist.m3u8",
             rtspUrl = rtspOutput.url().ifBlank {
@@ -907,21 +1078,14 @@ class StreamingManager(
                 val scheme = if (rtspTlsActive && rtspTlsFactory() != null) "rtsps" else "rtsp"
                 "$scheme://$host:${rtspOutput.port()}/${RtspUriPolicy.DEFAULT_STREAM_PATH}"
             },
-            httpClients = try {
-                // The serving instance owns the clients: the started one when
-                // live, else the intended one (the module's serving pair —
-                // the intended instance may be an unbound replacement).
-                webTransport.liveClientCount()
-            } catch (_: Exception) {
-                _clientCount.value
-            },
-            rtspClients = getRtspClientCount(),
+            httpClients = roster.getValue(OutputId.WEB),
+            rtspClients = roster.getValue(OutputId.RTSP),
             whepClients = whepClientCount(),
             wsVideoClients = wsVideoClientCount(),
             hlsClients = hlsClientCount(),
-            rtmpClients = rtmpConnectedClientCount(),
-            whipClients = whipConnectedClientCount(),
-            srtClients = srtConnectedClientCount(),
+            rtmpClients = roster.getValue(OutputId.RTMP),
+            whipClients = roster.getValue(OutputId.WHIP),
+            srtClients = roster.getValue(OutputId.SRT),
         )
     }
 
@@ -1008,30 +1172,19 @@ class StreamingManager(
         armEndMinute: Int,
         armDaysMask: Int,
     ) {
-        val wasMicWanted = MicArbitrationPolicy.detectionWantsMic(micArbitrationInputs())
-        preRecMotionEnabled = motionEnabled
-        preRecMotionRecordingEnabled = motionRecordingEnabled
-        preRecSeconds = preRollSeconds.coerceIn(
-            StreamDefaults.MOTION_PRE_ROLL_MIN_SECONDS,
-            StreamDefaults.MOTION_PRE_ROLL_MAX_SECONDS,
-        )
-        preRecAudioEnabled = recordingAudioEnabled
-        preRecScheduleEnabled = armScheduleEnabled
-        preRecStartMinute = armStartMinute
-        preRecEndMinute = armEndMinute
-        preRecDaysMask = armDaysMask
-        encodedHub.preRollBuffer.configure(preRecSeconds, isPreRecordingArmedNow())
-        val nowMicWanted = MicArbitrationPolicy.detectionWantsMic(micArbitrationInputs())
-        if (nowMicWanted != wasMicWanted) {
-            if (nowMicWanted) {
-                refreshAudioStreamingState()
-                encodedHub.refresh()
-            } else {
-                encodedHub.refresh()
-                refreshAudioStreamingState()
-            }
-        } else {
-            encodedHub.refresh()
+        micArbiter.update {
+            preRecMotionEnabled = motionEnabled
+            preRecMotionRecordingEnabled = motionRecordingEnabled
+            preRecSeconds = preRollSeconds.coerceIn(
+                StreamDefaults.MOTION_PRE_ROLL_MIN_SECONDS,
+                StreamDefaults.MOTION_PRE_ROLL_MAX_SECONDS,
+            )
+            preRecAudioEnabled = recordingAudioEnabled
+            preRecScheduleEnabled = armScheduleEnabled
+            preRecStartMinute = armStartMinute
+            preRecEndMinute = armEndMinute
+            preRecDaysMask = armDaysMask
+            encodedHub.preRollBuffer.configure(preRecSeconds, isPreRecordingArmedNow())
         }
     }
 
@@ -1070,12 +1223,17 @@ class StreamingManager(
         thresholdPercent: Int,
         adaptiveNoiseFloor: Boolean = soundDetector.adaptiveNoiseFloor,
     ) {
-        soundDetector.enabled = enabled
-        soundDetector.thresholdPercent = thresholdPercent
-        soundDetector.adaptiveNoiseFloor = adaptiveNoiseFloor
-        // An armed detector is itself a mic consumer: flipping the toggle
-        // starts (or stops) the headless capture it needs.
-        refreshAudioStreamingState()
+        // An armed detector is itself a mic consumer: the arbiter's
+        // before/after direction protocol starts (or stops) the headless
+        // capture it needs — the rise refreshes the capture before the hub,
+        // the fall refreshes the hub before the capture stops. Forced: this
+        // site refreshed unconditionally pre-extraction, so even a
+        // threshold-only write restarts a wedged capture.
+        micArbiter.update(forceRefresh = true) {
+            soundDetector.enabled = enabled
+            soundDetector.thresholdPercent = thresholdPercent
+            soundDetector.adaptiveNoiseFloor = adaptiveNoiseFloor
+        }
     }
 
     /** The persisted sound-event cooldown, in seconds (the store clamps). */
@@ -1163,11 +1321,9 @@ class StreamingManager(
     /** Per-client measured throughput/fps read seam for Web API handlers. */
     fun getFramesPerSecond(clientId: String): Double = networkQualityMonitor.getFramesPerSecond(clientId)
 
-    override fun isLiveStreaming(): Boolean =
-        webStreamingActive.get() || rtspOutput.isActive() || rtmpOutput.isActive() ||
-            whipOutput.isActive() || srtOutput.isActive()
+    override fun isLiveStreaming(): Boolean = outputSet.isAnyLive()
 
-    fun isWebStreamActive(): Boolean = webStreamingActive.get()
+    fun isWebStreamActive(): Boolean = outputSet.isActive(OutputId.WEB)
 
     /**
      * The one writer of the web-active mirror: folds [webStreamingActive] —
@@ -1178,7 +1334,7 @@ class StreamingManager(
      * hand-written mirror (RTSP and push transitions) never changed the web
      * value, so the StateFlow's conflation made their writes no-ops and they
      * are simply gone. The any-output-live flow needs no hand write at all —
-     * [_isStreaming] derives from the mirrors.
+     * [isStreaming] derives from the mirrors in the [OutputSet].
      */
     private fun publishWebActiveMirror() {
         _isWebStreamingActive.value = webStreamingActive.get()
@@ -1188,7 +1344,7 @@ class StreamingManager(
      * The persisted web port. Refused while any output is live-streaming —
      * the request then defers into [deferredPort] and lands through
      * [applyPort] the moment the last output goes dark: the aggregate-live
-     * observation beside [_isStreaming] owns the landing
+     * observation beside [isStreaming] owns the landing
      * ([maybeApplyDeferredPort]), not the stop-path call sites, so a port
      * typed mid-stream no longer dies with the refusal while the disk
      * already holds it (issue #20's sharp edge).
@@ -1215,9 +1371,7 @@ class StreamingManager(
         val outcome = webTransport.update(port = port, resolveTls = ::webTlsFactory)
         if (outcome == ReplaceOutcome.UNCHANGED) return
         _streamUrl.value = buildVideoUrl()
-        if (_isAudioStreaming.value) {
-            _audioStreamUrl.value = buildAudioUrl()
-        }
+        micArbiter.refreshAudioStreamUrl()
         if (outcome == ReplaceOutcome.START_FAILED) {
             Log.e(TAG, "Failed to restart streaming server on new port $port")
         }
@@ -1364,83 +1518,45 @@ class StreamingManager(
         runCatching { NetworkUtils.getAllLocalIpAddresses() }
             .getOrDefault(listOfNotNull(NetworkUtils.getLocalIpAddress()))
 
+    /**
+     * Starts every enabled output through the [OutputSet] ladder — web first
+     * and decisive: a web failure answers `false` before any other output
+     * starts, while every other output's failure is absorbed exactly as the
+     * hand-rolled ladder absorbed it.
+     */
     fun startStreaming(): Boolean {
-        if (!webStreamingEnabled.get() && !rtspOutput.isEnabled() && !rtmpOutput.isEnabled() &&
-            !whipOutput.isEnabled() && !srtOutput.isEnabled()
-        ) {
+        if (!outputSet.anyEnabled()) {
             Log.w(TAG, "Cannot start streaming: every output is disabled")
             return false
         }
-
-        if (webStreamingEnabled.get()) {
-            if (!startWebStreaming()) return false
+        val started = outputSet.startAllEnabled()
+        if (started) {
+            Log.d(TAG, "Streaming started at ${_streamUrl.value}")
         }
-        if (rtspOutput.isEnabled()) {
-            startRtspStreaming()
-        }
-        if (rtmpOutput.isEnabled()) {
-            startRtmpStreaming()
-        }
-        if (whipOutput.isEnabled()) {
-            startWhipStreaming()
-        }
-        if (srtOutput.isEnabled()) {
-            startSrtStreaming()
-        }
-
-        Log.d(TAG, "Streaming started at ${_streamUrl.value}")
-        return true
+        return started
     }
 
+    /** Stops every output, then the transport itself (and its mDNS advert) — the pause/stop distinction lives here. */
     fun stopStreaming() {
-        webSuspendedByDisable.set(false)
-        rtspSuspendedByDisable.set(false)
-        rtmpSuspendedByDisable.set(false)
-        stopWebStreaming()
-        stopRtspStreaming()
-        stopRtmpStreaming()
-        stopWhipStreaming()
-        stopSrtStreaming()
+        outputSet.stopAll()
         webTransport.stop()
         unregisterMdnsService()
         Log.d(TAG, "Streaming stopped")
     }
 
+    /** Stops every output but keeps the server running (recovery's pause leg). */
     fun pauseStreaming() {
-        webSuspendedByDisable.set(false)
-        rtspSuspendedByDisable.set(false)
-        rtmpSuspendedByDisable.set(false)
-        stopWebStreaming()
-        stopRtspStreaming()
-        stopRtmpStreaming()
-        stopWhipStreaming()
-        stopSrtStreaming()
+        outputSet.pauseAll()
         Log.d(TAG, "Live streaming paused (server still running)")
     }
 
-    /** The five live-output bits a recovery snapshot carries. */
-    data class LiveOutputs(
-        val web: Boolean,
-        val rtsp: Boolean,
-        val rtmp: Boolean,
-        val srt: Boolean,
-        val whip: Boolean,
-    )
-
     /**
-     * The recovery snapshot: the exact five live bits [isLiveStreaming]
-     * probes (isActive, never the serving-socket mirror or stored intent),
-     * taken before a recovery tier stops the outputs. The inventory lives
-     * here beside the start/stop fan-outs so the session's recover stays
-     * output-agnostic — symmetric with what pause/stopStreaming stop.
+     * The recovery snapshot: the exact live bits [isLiveStreaming] probes
+     * (isActive, never the serving-socket mirror or stored intent), taken
+     * before a recovery tier stops the outputs. Opaque to the session —
+     * symmetric with what pause/stopStreaming stop.
      */
-    fun snapshotLiveOutputs(): LiveOutputs = LiveOutputs(
-        web = webStreamingActive.get(),
-        rtsp = rtspOutput.isActive(),
-        rtmp = rtmpOutput.isActive(),
-        srt = srtOutput.isActive(),
-        whip = whipOutput.isActive(),
-    )
+    fun snapshotLiveOutputs(): LiveOutputSnapshot = outputSet.snapshot()
 
     /**
      * Restart exactly the outputs [snapshotLiveOutputs] saw live that are
@@ -1449,20 +1565,16 @@ class StreamingManager(
      * gates on enabled) and one already back up is a no-op, so this composes
      * with HARD's startStreaming without double-starts.
      */
-    fun restoreLiveOutputs(snapshot: LiveOutputs) {
-        if (snapshot.web && !webStreamingActive.get()) startWebStreaming()
-        if (snapshot.rtsp && !rtspOutput.isActive()) startRtspStreaming()
-        if (snapshot.rtmp && !rtmpOutput.isActive()) startRtmpStreaming()
-        if (snapshot.srt && !srtOutput.isActive()) startSrtStreaming()
-        if (snapshot.whip && !whipOutput.isActive()) startWhipStreaming()
-    }
+    fun restoreLiveOutputs(snapshot: LiveOutputSnapshot) = outputSet.restore(snapshot)
 
     fun startWebStreaming(): Boolean {
         if (!webStreamingEnabled.get()) {
             Log.w(TAG, "Cannot start web streaming: web streaming is disabled")
             return false
         }
-        webSuspendedByDisable.set(false)
+        // The suspend ledger is the OutputSet's now: a suspended output is a
+        // disabled one, so this gated start (enabled already checked above)
+        // never has an entry to retire — the enable that let us in consumed it.
         if (webStreamingActive.getAndSet(true)) return true
 
         if (!ensureServerRunning()) {
@@ -1473,7 +1585,7 @@ class StreamingManager(
 
         HlsManager.setEnabled(true)
 
-        refreshAudioStreamingState()
+        micArbiter.refresh()
         // The capture settle lands first, then the hub taps it for the AAC
         // track — the hub's start runs the policy verdict immediately, so
         // HLS/WS video have an encoded source before the first client asks.
@@ -1490,7 +1602,7 @@ class StreamingManager(
         encodedHub.refresh()
         // Sound detection keeps the capture up after the stream stops; the
         // refresh drops it only when nothing needs the mic any more.
-        refreshAudioStreamingState()
+        micArbiter.refresh()
         _streamUrl.value = ""
         _clientCount.value = 0
         lastReportedClientCount = -1
@@ -1508,7 +1620,7 @@ class StreamingManager(
             Log.w(TAG, "Cannot start RTSP streaming: RTSP is disabled")
             return false
         }
-        rtspSuspendedByDisable.set(false)
+        // The OutputSet owns the suspend ledger (see startWebStreaming).
         if (rtspOutput.isActive()) return true
         val started = rtspOutput.start()
         encodedHub.refresh()
@@ -1539,46 +1651,17 @@ class StreamingManager(
      * ([encodedHub.refresh]) inside the output's own start — the ordering the
      * pre-collapse scaffolding ran by hand.
      */
-    fun startRtmpStreaming(): Boolean {
-        if (!rtmpOutput.isEnabled()) {
-            Log.w(TAG, "Cannot start RTMP push: RTMP is disabled")
-            return false
-        }
-        if (rtmpOutput.isActive()) return true
-        return when (rtmpOutput.start()) {
-            is PushOutput.StartResult.Started -> {
-                Log.d(TAG, "RTMP push started")
-                true
-            }
-            is PushOutput.StartResult.Rejected -> false
-        }
-    }
+    fun startRtmpStreaming(): Boolean = rtmpLiveOutput.start()
 
-    fun stopRtmpStreaming() {
-        if (!rtmpOutput.isActive()) return
-        rtmpOutput.stop()
-        Log.d(TAG, "RTMP push stopped")
-    }
+    fun stopRtmpStreaming() = rtmpLiveOutput.stop()
 
     /** True while the RTMP output is live with the stream-audio toggle on — the mic verdict's RTMP half. */
     fun isRtmpAudioActive(): Boolean =
-        rtmpOutput.isActive() && streamAudioEnabled.get() && !recordingAudioCaptureActive
+        outputSet.isActive(OutputId.RTMP) && micArbiter.streamAudioEnabled &&
+            !micArbiter.recordingAudioCaptureActive
 
-    fun setRtmpEnabled(enabled: Boolean) {
-        val wasActive = rtmpOutput.isActive()
-        if (!rtmpOutput.setEnabled(enabled)) return
-        _isRtmpEnabled.value = enabled
-        if (!enabled) {
-            if (wasActive) {
-                rtmpSuspendedByDisable.set(true)
-            }
-            stopRtmpStreaming()
-        } else if (rtmpSuspendedByDisable.getAndSet(false) ||
-            (isLiveStreaming() && rtmpOutput.configuredUrl().isNotBlank())
-        ) {
-            startRtmpStreaming()
-        }
-    }
+    /** The RTMP enable gate — the [OutputSet] matrix (suspend-resume, plus the any-live + configured-URL branch). */
+    fun setRtmpEnabled(enabled: Boolean) = outputSet.setEnabled(OutputId.RTMP, enabled)
 
     /**
      * The push URL from settings: lands in the output's retained value (so
@@ -1594,7 +1677,7 @@ class StreamingManager(
      * stop, including connecting/reconnecting gaps (the [rtmpStatus] carries
      * which of the two is happening). The status snapshot's RTMP activity bit.
      */
-    fun isRtmpActive(): Boolean = rtmpOutput.isActive()
+    fun isRtmpActive(): Boolean = outputSet.isActive(OutputId.RTMP)
 
     /**
      * The RTMP push output's derived [PushPhase] — the status × active pair
@@ -1616,34 +1699,16 @@ class StreamingManager(
      * ([encodedHub.refresh]) inside the output's own start — the ordering the
      * pre-collapse scaffolding ran by hand.
      */
-    fun startSrtStreaming(): Boolean {
-        if (!srtOutput.isEnabled()) {
-            Log.w(TAG, "Cannot start SRT push: SRT is disabled")
-            return false
-        }
-        if (srtOutput.isActive()) return true
-        return when (srtOutput.start()) {
-            is PushOutput.StartResult.Started -> {
-                Log.d(TAG, "SRT push started")
-                true
-            }
-            is PushOutput.StartResult.Rejected -> false
-        }
-    }
+    fun startSrtStreaming(): Boolean = srtLiveOutput.start()
 
-    fun stopSrtStreaming() {
-        if (!srtOutput.isActive()) return
-        srtOutput.stop()
-        Log.d(TAG, "SRT push stopped")
-    }
+    fun stopSrtStreaming() = srtLiveOutput.stop()
 
-    fun setSrtEnabled(enabled: Boolean) {
-        if (!srtOutput.setEnabled(enabled)) return
-        _isSrtEnabled.value = enabled
-        if (!enabled) {
-            stopSrtStreaming()
-        }
-    }
+    /**
+     * The SRT enable gate — the [OutputSet] matrix. SRT is registered outside
+     * resume-on-enable: disabling stops it, enabling never resumes it (the
+     * preserved asymmetry).
+     */
+    fun setSrtEnabled(enabled: Boolean) = outputSet.setEnabled(OutputId.SRT, enabled)
 
     /**
      * The push URL from settings: lands in the output's retained value (so
@@ -1659,7 +1724,7 @@ class StreamingManager(
      * stop, including connecting/reconnecting gaps (the [srtStatus] carries
      * which of the two is happening). The status snapshot's SRT activity bit.
      */
-    fun isSrtActive(): Boolean = srtOutput.isActive()
+    fun isSrtActive(): Boolean = outputSet.isActive(OutputId.SRT)
 
     /** The SRT push output's derived [PushPhase] — the [rtmpPhase] twin. */
     fun srtPhase(): PushPhase = srtOutput.phase()
@@ -1680,47 +1745,28 @@ class StreamingManager(
      * own start (no hub refresh — WHIP does not consume the encoded hub),
      * the ordering the pre-collapse scaffolding ran by hand.
      */
-    fun startWhipStreaming(): Boolean {
-        if (!whipOutput.isEnabled()) {
-            Log.w(TAG, "Cannot start WHIP push: WHIP is disabled")
-            return false
-        }
-        if (whipOutput.isActive()) return true
-        return when (whipOutput.start()) {
-            is PushOutput.StartResult.Started -> {
-                Log.d(TAG, "WHIP push started")
-                true
-            }
-            is PushOutput.StartResult.Rejected -> false
-        }
-    }
+    fun startWhipStreaming(): Boolean = whipLiveOutput.start()
 
-    fun stopWhipStreaming() {
-        if (!whipOutput.isActive()) return
-        whipOutput.stop()
-        Log.d(TAG, "WHIP push stopped")
-    }
+    fun stopWhipStreaming() = whipLiveOutput.stop()
 
     /**
      * True while the WHIP push output is live — from a passing start until
      * stop, including connecting/reconnecting gaps (the [whipStatus] carries
      * which of the two is happening). The status snapshot's WHIP activity bit.
      */
-    fun isWhipActive(): Boolean = whipOutput.isActive()
+    fun isWhipActive(): Boolean = outputSet.isActive(OutputId.WHIP)
 
     /** The WHIP push output's derived [PushPhase] — the [rtmpPhase] twin. */
     fun whipPhase(): PushPhase = whipOutput.phase()
 
     /** True while the WHIP output is live with the stream-audio toggle on — the mic verdict's WHIP half. */
-    fun isWhipAudioActive(): Boolean = whipOutput.isActive() && whipAudioAllowed()
+    fun isWhipAudioActive(): Boolean = outputSet.isActive(OutputId.WHIP) && micArbiter.whipAudioAllowed()
 
-    fun setWhipEnabled(enabled: Boolean) {
-        if (!whipOutput.setEnabled(enabled)) return
-        _isWhipEnabled.value = enabled
-        if (!enabled) {
-            stopWhipStreaming()
-        }
-    }
+    /**
+     * The WHIP enable gate — the [OutputSet] matrix. WHIP, like SRT, is
+     * registered outside resume-on-enable (preserved asymmetry).
+     */
+    fun setWhipEnabled(enabled: Boolean) = outputSet.setEnabled(OutputId.WHIP, enabled)
 
     /**
      * The endpoint/token/STUN from settings: land in the output's retained
@@ -1783,73 +1829,11 @@ class StreamingManager(
     }
 
     /**
-     * The arbitration inputs, snapshotted from the live state — the single
-     * snapshot the mic verdicts below read so they can never disagree.
+     * The one MICROPHONE foreground-type verdict — the mic arbiter's, over
+     * the output-active providers wired at its construction (the SRT-indirect
+     * chain and the hosted-recording claim are documented at that one site).
      */
-    private fun micArbitrationInputs() = MicArbitrationPolicy.Inputs(
-        webStreamingActive = webStreamingActive.get(),
-        webStreamingEnabled = webStreamingEnabled.get(),
-        streamAudioEnabled = streamAudioEnabled.get(),
-        recordingAudioCaptureActive = recordingAudioCaptureActive,
-        ecoIdleActive = ecoIdleActive,
-        soundDetectionEnabled = soundDetector.enabled,
-        preRecordingWantsAudio = preRollAudioWantedNow(),
-    )
-
-    /**
-     * The one MICROPHONE foreground-type verdict: true while any live output
-     * captures the mic. The RTMP push taps the same AAC path and the WHIP
-     * push owns its dedicated AudioRecord, so both count alongside RTSP; the
-     * shared capture also covers the sound-detection hold, which keeps the
-     * mic up with no stream consumers at all. SRT has no read of its own: it
-     * is covered indirectly because [EncodedStreamHub] starts the shared
-     * capture whenever audio is wanted while an encoded sink (incl. SRT) is
-     * active — so [isSharedMicCapturing] already answers for it. Keep that
-     * chain intact; a change to the hub's capture-start behavior changes this
-     * verdict.
-     *
-     * A recording that owns the mic counts too ([recordingAudioCaptureActive]):
-     * a recording running inside the runtime host's own promotion — the
-     * [com.raulshma.lenscast.capture.HostedRecordingBackend] path, taken
-     * because a newly started service cannot take a while-in-use promotion
-     * from the background — captures through that same foreground service, so
-     * the service must carry the MICROPHONE type while it does. Without this
-     * the hosted take would open the mic with no while-in-use microphone
-     * standing and fail.
-     */
-    fun microphoneTypeNeeded(): Boolean =
-        isSharedMicCapturing() || isRtspAudioActive() || isRtmpAudioActive() ||
-            isWhipAudioActive() || recordingAudioCaptureActive
-
-    /**
-     * The mic-arbitration verdict the WHIP publisher is built with: audio on
-     * unless recording owns the mic or the shared live capture is running for
-     * viewer-facing web audio — the WHIP publisher owns a dedicated
-     * AudioRecord, so a web-audio-busy capture means it runs video-only. A
-     * capture held up only by sound detection does not block the push: WHIP's
-     * own record and the detection capture coexist in-process, and disarming
-     * detection while a push runs would leave the surveillance use case deaf.
-     * Evaluated at publisher-construction time; the output re-arbitrates on
-     * every (re)start.
-     */
-    private fun whipAudioAllowed(): Boolean =
-        MicArbitrationPolicy.whipAudioAllowed(
-            micArbitrationInputs(),
-            sharedCaptureRunning = audioStreamingManager.isRunning(),
-        )
-
-    /**
-     * Re-evaluates the WHIP audio verdict after one of its inputs moved: a
-     * live output whose verdict flipped restarts so the next session drops or
-     * picks the audio track up. Called from the mutation sites
-     * ([setStreamAudioEnabled], [setAudioConfig],
-     * [setRecordingAudioCaptureActive]) with the verdict read beforehand.
-     */
-    private fun rearmWhipAudioArbitration(verdictBefore: Boolean) {
-        if (whipAudioAllowed() != verdictBefore) {
-            whipOutput.onMicVerdictChanged()
-        }
-    }
+    fun microphoneTypeNeeded(): Boolean = micArbiter.microphoneTypeNeeded()
 
     /**
      * One camera frame fans out to every consumer — the M-JPEG web pipeline,
@@ -2004,8 +1988,9 @@ class StreamingManager(
      * Last audio config applied through [setAudioConfig] — the change
      * detector that keeps a persisted-settings re-emission from churning the
      * capture and restarting the RTSP output when nothing actually moved.
-     * Mirrors the [streamAudioEnabled]/bitrate/channels/echoCancellation
-     * atomics above, which stay the live source for [audioConfig].
+     * Mirrors the arbiter's stream-audio flag and the
+     * bitrate/channels/echoCancellation atomics above, which stay the live
+     * source for [audioConfig].
      */
     private data class AppliedAudioConfig(
         val enabled: Boolean,
@@ -2031,71 +2016,52 @@ class StreamingManager(
      * capture mid-storm (RTSP audio wedged silent with no error logged).
      */
     fun setAudioConfig(enabled: Boolean, bitrateKbps: Int, channels: Int, echoCancellation: Boolean) {
-        val whipVerdictBefore = whipAudioAllowed()
-        streamAudioEnabled.set(enabled)
+        // The dedupe stays here, wrapped by the arbiter's update: the bare
+        // return inside the mutate block leaves this setter at once and skips
+        // the arbiter's post-pass (capture refresh, hub settle, WHIP re-arm)
+        // and the RTSP routing below exactly as the inline early return did —
+        // a re-emission that moved nothing must not churn the capture, the
+        // RTSP output, or the hub.
         val coercedBitrate = bitrateKbps.coerceIn(StreamDefaults.AUDIO_BITRATE_MIN_KBPS, StreamDefaults.AUDIO_BITRATE_MAX_KBPS)
-        streamAudioBitrateKbps.set(coercedBitrate)
-        val coercedChannels = channels.coerceIn(StreamDefaults.AUDIO_CHANNELS_MIN, StreamDefaults.AUDIO_CHANNELS_MAX)
-        streamAudioChannels.set(coercedChannels)
-        streamAudioEchoCancellation.set(echoCancellation)
-        val next = AppliedAudioConfig(enabled, coercedBitrate, coercedChannels, echoCancellation)
-        val prev = appliedAudioConfig
-        appliedAudioConfig = next
-        if (next == prev) return
-        onWebAudioChanged()
-        // One routing decision for the whole change (see
-        // [RtspOutput.setAudioConfig]): a wanted flip restarts whenever live,
-        // otherwise the audio restart ladder decides.
+        micArbiter.update {
+            micArbiter.streamAudioEnabled = enabled
+            streamAudioBitrateKbps.set(coercedBitrate)
+            val coercedChannels = channels.coerceIn(StreamDefaults.AUDIO_CHANNELS_MIN, StreamDefaults.AUDIO_CHANNELS_MAX)
+            streamAudioChannels.set(coercedChannels)
+            streamAudioEchoCancellation.set(echoCancellation)
+            val next = AppliedAudioConfig(enabled, coercedBitrate, coercedChannels, echoCancellation)
+            val prev = appliedAudioConfig
+            appliedAudioConfig = next
+            if (next == prev) return
+        }
+        // The RTSP routing rides AFTER the arbiter's capture refresh, as it
+        // did inline (a wanted flip restarts whenever live, otherwise the
+        // audio restart ladder decides — see [RtspOutput.setAudioConfig]);
+        // the WHIP re-arm the arbiter ran in its post-pass is independent of
+        // this output's restart.
         rtspOutput.setAudioConfig(enabled, coercedBitrate)
-        // The enable bit is the only part of this config the WHIP audio
-        // verdict reads — re-arbitrate a live push around it.
-        rearmWhipAudioArbitration(whipVerdictBefore)
     }
 
     fun setStreamAudioEnabled(enabled: Boolean) {
-        val whipVerdictBefore = whipAudioAllowed()
-        streamAudioEnabled.set(enabled)
-        appliedAudioConfig = appliedAudioConfig.copy(enabled = enabled)
-        onWebAudioChanged()
-        // The one audio change that restarts even when turning the track
-        // off: a toggle changes the RTSP audio track either way. Kept
-        // forceful (no change detection): the mic-permission-grant path calls
-        // this with an already-true value to pick the microphone back up.
-        rtspOutput.setAudioWanted(enabled)
-        rearmWhipAudioArbitration(whipVerdictBefore)
-    }
-
-    fun setWebStreamingEnabled(enabled: Boolean) {
-        val changed = webStreamingEnabled.getAndSet(enabled) != enabled
-        if (!changed) return
-
-        _isWebEnabled.value = enabled
-        webTransport.setWebStreamingEnabled(enabled)
-
-        if (!enabled) {
-            if (webStreamingActive.get()) {
-                webSuspendedByDisable.set(true)
-                stopWebStreaming()
-            }
-        } else if (webSuspendedByDisable.getAndSet(false) || isLiveStreaming()) {
-            startWebStreaming()
+        // Forced: this site refreshed unconditionally pre-extraction — a
+        // same-value write (the mic-permission-grant pickup) must still
+        // restart the capture, wedged-but-running included.
+        micArbiter.update(forceRefresh = true) {
+            micArbiter.streamAudioEnabled = enabled
+            appliedAudioConfig = appliedAudioConfig.copy(enabled = enabled)
         }
+        // After the arbiter's refresh settles the capture, as inline: the one
+        // audio change that restarts even when turning the track off (a toggle
+        // changes the RTSP audio track either way). Kept forceful (no change
+        // detection): the mic-permission-grant path calls this with an
+        // already-true value to pick the microphone back up.
+        rtspOutput.setAudioWanted(enabled)
     }
+
+    /** The web enable gate — the [OutputSet] matrix (the adapter owns the flag, mirror, and transport forward). */
+    fun setWebStreamingEnabled(enabled: Boolean) = outputSet.setEnabled(OutputId.WEB, enabled)
 
     // ── Stream-audio change policy: one decision point for every audio setting ──
-
-    private fun onWebAudioChanged() {
-        // One decision point for every audio setting: the refresh stops,
-        // restarts, or keeps the capture per the current verdicts — web
-        // audio, sound detection, recording, eco idle — instead of the old
-        // web-only split that could leave a stale capture behind.
-        refreshAudioStreamingState()
-    }
-
-    private fun clearWebAudioState() {
-        _isAudioStreaming.value = false
-        _audioStreamUrl.value = ""
-    }
 
     private fun audioConfig(): AudioStreamingManager.Config {
         return AudioStreamingManager.Config(
@@ -2106,32 +2072,24 @@ class StreamingManager(
     }
 
     fun setRecordingAudioCaptureActive(active: Boolean) {
-        val wasActive = recordingAudioCaptureActive
-        val whipVerdictBefore = whipAudioAllowed()
-        recordingAudioCaptureActive = active
-        // The RTSP output's mic-arbitration input: while recording captures,
-        // its next start opens no audio track.
-        rtspOutput.setRecordingCaptureActive(active)
-        // The WHIP twin: a live push whose verdict flipped restarts video-only
-        // (or with audio back) from its next session.
-        rearmWhipAudioArbitration(whipVerdictBefore)
-
-        when {
-            active && !wasActive -> {
-                // Recording wins the mic outright — a capture held up only by
-                // sound detection pauses too, and comes back on the release
-                // branch below.
-                if (audioStreamingManager.isRunning()) {
-                    audioStreamingManager.stop()
-                    _isAudioStreaming.value = false
-                    _audioStreamUrl.value = ""
-                    Log.d(TAG, "Paused live audio streaming so recording can capture the microphone")
-                }
+        val wasActive = micArbiter.recordingAudioCaptureActive
+        // The claim lands synchronously inside the mutate — before any caller
+        // asks [microphoneTypeNeeded] (the hosted backend's claim precedes
+        // its ask) — and the arbiter's post-pass settles the capture: a claim
+        // refreshes the now-unwanted capture down (recording wins the mic
+        // outright, a detection-only hold pauses too), a release refreshes
+        // it back up. The RTSP twin rides the mutate, as it did inline.
+        micArbiter.update {
+            micArbiter.recordingAudioCaptureActive = active
+            // The RTSP output's mic-arbitration input: while recording captures,
+            // its next start opens no audio track.
+            rtspOutput.setRecordingCaptureActive(active)
+            if (active && !wasActive && audioStreamingManager.isRunning()) {
+                Log.d(TAG, "Paused live audio streaming so recording can capture the microphone")
             }
-            !active && wasActive -> {
-                refreshAudioStreamingState()
-                Log.d(TAG, "Recording microphone capture finished; refreshed live audio streaming state")
-            }
+        }
+        if (!active && wasActive) {
+            Log.d(TAG, "Recording microphone capture finished; refreshed live audio streaming state")
         }
     }
 
@@ -2172,18 +2130,8 @@ class StreamingManager(
         Log.d(TAG, "Overlay settings updated: enabled=${settings.enabled}, position=${settings.position}")
     }
 
-    fun setRtspEnabled(enabled: Boolean) {
-        if (!rtspOutput.setEnabled(enabled)) return
-        _isRtspEnabled.value = enabled
-        if (!enabled) {
-            if (rtspOutput.isActive()) {
-                rtspSuspendedByDisable.set(true)
-            }
-            stopRtspStreaming()
-        } else if (rtspSuspendedByDisable.getAndSet(false) || isLiveStreaming()) {
-            startRtspStreaming()
-        }
-    }
+    /** The RTSP enable gate — the [OutputSet] matrix. */
+    fun setRtspEnabled(enabled: Boolean) = outputSet.setEnabled(OutputId.RTSP, enabled)
 
     fun setRtspPort(port: Int) {
         rtspOutput.setPort(port)
@@ -2361,9 +2309,7 @@ class StreamingManager(
             if (_streamUrl.value.isNotBlank()) {
                 _streamUrl.value = buildVideoUrl()
             }
-            if (_isAudioStreaming.value) {
-                _audioStreamUrl.value = buildAudioUrl()
-            }
+            micArbiter.refreshAudioStreamUrl()
             Log.d(TAG, "TLS ${if (webTransport.tlsEnabled()) "enabled" else "disabled"}; restart=${outcome.restartLabel()}")
         }
     }
@@ -2465,34 +2411,6 @@ class StreamingManager(
         encodedAdaptiveMonitorJob?.cancel()
         monitorScope.cancel()
     }
-    private fun refreshAudioStreamingState() {
-        audioStreamingManager.stop()
-
-        // Two independent reasons the capture may run — the pure verdicts
-        // live in [MicArbitrationPolicy]; this keeps the capture handle and
-        // the flows.
-        val inputs = micArbitrationInputs()
-        val webAudioWanted = MicArbitrationPolicy.webAudioWanted(inputs)
-        val detectionWantsMic = MicArbitrationPolicy.detectionWantsMic(inputs)
-
-        if (!webAudioWanted && !detectionWantsMic) {
-            clearWebAudioState()
-            _isDetectionMicActive.value = false
-            return
-        }
-
-        val audioStarted = audioStreamingManager.start(audioConfig())
-        // The viewer-facing state tracks the web verdict only: a capture kept
-        // up purely for detection publishes no audio URL — there is no
-        // consumer for it while the stream is down.
-        _isAudioStreaming.value = webAudioWanted && audioStarted
-        _audioStreamUrl.value = if (webAudioWanted && audioStarted) buildAudioUrl() else ""
-        // The detection-only hold is what the app runtime watches to re-assert
-        // the foreground service's MICROPHONE type: without it the OS silences
-        // a capture that started after the service was already up.
-        _isDetectionMicActive.value = detectionWantsMic && audioStarted
-    }
-
     // The advertised URLs read the transport's retained scheme/port — one
     // derivation, so a TLS fallback-to-plain (which clears the module's
     // retained flag) can never leave an https URL behind.
@@ -2525,7 +2443,7 @@ class StreamingManager(
         if (!webStreamingActive.get()) {
             // The refresh keeps the capture up when sound detection still
             // wants it, drops it otherwise.
-            refreshAudioStreamingState()
+            micArbiter.refresh()
         }
     }
 

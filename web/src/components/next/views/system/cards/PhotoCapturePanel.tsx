@@ -1,9 +1,13 @@
-import type { AllSettings, DeviceStatus, PhotoAspectRatio, PhotoResolution } from '../../../../../types'
-import { API_DEFAULTS } from '../../../../../api/defaults'
-import { fullSensorCropHint, rawCaptureHint } from '../../../../../lib/photoCapture'
+import { For } from 'solid-js'
+import { Dynamic } from 'solid-js/web'
+import type { AllSettings, DeviceStatus } from '../../../../../types'
 import { t } from '../../../../../lib/i18n'
-import { Panel, FieldRow, Select, SliderField, ToggleField } from '../../../ui'
+import { Panel } from '../../../ui'
 import { SettingItem, useInspectorSection } from '../../../ui/SettingItem'
+import { createDeterrence } from '../../../../../hooks/createDeterrence'
+import type { ControlFieldProps } from './fields'
+import { CONTROL_FIELDS } from '../../live/controlItemCatalog'
+import { inspectorSection } from '../../live/inspectorRegistry'
 
 interface Props {
   settings: () => AllSettings | null
@@ -12,6 +16,7 @@ interface Props {
   updateStreamingDebounced: (patch: Partial<AllSettings['streaming']>) => void
 }
 
+/** Photo capture settings, as the shared fields in the photo-capture section's order. */
 export default function PhotoCapturePanel(props: Props) {
   const inspector = useInspectorSection()
   const readOnly = () => inspector?.readOnly() === true
@@ -21,77 +26,27 @@ export default function PhotoCapturePanel(props: Props) {
   const saveDebounced = (patch: Partial<AllSettings['streaming']>) => {
     if (!readOnly()) props.updateStreamingDebounced(patch)
   }
-
-  const st = () => props.settings()?.streaming
-  const jpegQuality = () => st()?.photoJpegQuality ?? API_DEFAULTS.photoJpegQuality
-  const resolution = () => st()?.photoResolution ?? API_DEFAULTS.photoResolution
-  const aspectRatio = () => st()?.photoAspectRatio ?? API_DEFAULTS.photoAspectRatio
-  const maximizeQuality = () => st()?.photoMaximizeQuality ?? API_DEFAULTS.photoMaximizeQuality
-  const rawEnabled = () => st()?.rawCaptureEnabled ?? API_DEFAULTS.rawCaptureEnabled
+  // One required deterrence bundle per host (registry props); this section's ids never resolve to a deterrence field.
+  const fieldProps: ControlFieldProps = {
+    settings: props.settings,
+    status: props.status,
+    deterrence: createDeterrence({ status: props.status, readOnly }),
+    updateStreamingAndSave: save,
+    updateStreamingDebounced: saveDebounced,
+    readOnly,
+    variant: 'builtin',
+  }
+  const itemIds = inspectorSection('photo-capture')!.itemIds
 
   return (
     <Panel title={t('photoCapture.title')}>
-      <SettingItem id="photoCapture.resolution">
-        <FieldRow label={t('photoCapture.resolution')}>
-          <Select
-            disabled={readOnly()}
-            value={resolution()}
-            options={[
-              { value: 'MAX', label: t('photoCapture.resolutionMax') },
-              { value: 'MATCH_STREAM', label: t('photoCapture.resolutionMatchStream') },
-            ]}
-            onChange={(v) => save({ photoResolution: v as PhotoResolution })}
-            ariaLabel={t('photoCapture.resolution')}
-          />
-        </FieldRow>
-      </SettingItem>
-
-      <SettingItem id="photoCapture.aspectRatio">
-        <FieldRow label={t('photoCapture.aspectRatio')} hint={fullSensorCropHint(st())}>
-          <Select
-            disabled={readOnly()}
-            value={aspectRatio()}
-            options={[
-              { value: 'R16_9', label: t('photoCapture.aspect16_9') },
-              { value: 'R4_3', label: t('photoCapture.aspect4_3') },
-            ]}
-            onChange={(v) => save({ photoAspectRatio: v as PhotoAspectRatio })}
-            ariaLabel={t('photoCapture.aspectRatio')}
-          />
-        </FieldRow>
-      </SettingItem>
-
-      <SettingItem id="photoCapture.jpegQuality">
-        <SliderField
-          disabled={readOnly()}
-          label={t('photoCapture.jpegQuality')}
-          display={`${jpegQuality()}%`}
-          min={API_DEFAULTS.photoJpegQualityMin}
-          max={API_DEFAULTS.photoJpegQualityMax}
-          step={1}
-          value={jpegQuality()}
-          onChange={(v) => saveDebounced({ photoJpegQuality: v })}
-        />
-      </SettingItem>
-
-      <SettingItem id="photoCapture.maximizeQuality">
-        <ToggleField
-          disabled={readOnly()}
-          label={t('photoCapture.maximizeQuality')}
-          checked={maximizeQuality()}
-          onChange={(v) => save({ photoMaximizeQuality: v })}
-        />
-      </SettingItem>
-
-      <SettingItem id="photoCapture.rawEnabled">
-        <ToggleField
-          disabled={readOnly()}
-          label={t('photoCapture.rawEnabled')}
-          checked={rawEnabled()}
-          hint={rawCaptureHint(st(), props.status())}
-          onChange={(v) => save({ rawCaptureEnabled: v })}
-        />
-      </SettingItem>
+      <For each={itemIds}>
+        {(id) => (
+          <SettingItem id={id}>
+            <Dynamic component={CONTROL_FIELDS[id]} {...fieldProps} />
+          </SettingItem>
+        )}
+      </For>
     </Panel>
   )
 }

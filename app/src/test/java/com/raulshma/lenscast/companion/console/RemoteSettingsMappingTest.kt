@@ -1,6 +1,6 @@
 package com.raulshma.lenscast.companion.console
 
-import com.raulshma.lenscast.capture.ml.DetectionModelStore
+import com.raulshma.lenscast.capture.ml.DownloadedModelStore
 import com.raulshma.lenscast.capture.motion.MotionCounters
 import com.raulshma.lenscast.companion.client.dto.AuthConfigInfo
 import com.raulshma.lenscast.companion.client.dto.MotionCounters as MotionCountersDto
@@ -17,7 +17,7 @@ import org.junit.Test
  * no client, no scope, no server:
  *
  * - the document's response-only model-lifecycle fields decode onto the
- *   screen's [DetectionModelStore.State] echo (all four wire verdicts);
+ *   screen's [DownloadedModelStore.State] echo (all four wire verdicts);
  * - the redacted auth-config read maps onto [StreamAuthSettings] with the
  *   password NEVER crossing (empty hash, empty RTSP HA1 — the honest
  *   unknown), while the enabled state and username render;
@@ -35,25 +35,25 @@ class RemoteSettingsMappingTest {
     @Test
     fun `the wire's model states decode onto the screen's state echo`() {
         assertEquals(
-            DetectionModelStore.State.NotDownloaded,
+            DownloadedModelStore.State.NotDownloaded,
             RemoteSettingsMap.toDetectionModelState("not_downloaded", -1.0, ""),
         )
         val downloading = RemoteSettingsMap.toDetectionModelState("downloading", 0.42, "")
-        assertTrue(downloading is DetectionModelStore.State.Downloading)
-        assertEquals(0.42f, (downloading as DetectionModelStore.State.Downloading).progress)
+        assertTrue(downloading is DownloadedModelStore.State.Downloading)
+        assertEquals(0.42f, (downloading as DownloadedModelStore.State.Downloading).progress)
         // An in-flight download without progress rides the indeterminate -1.
         assertEquals(
             -1f,
-            (RemoteSettingsMap.toDetectionModelState("downloading", -1.0, "") as DetectionModelStore.State.Downloading).progress,
+            (RemoteSettingsMap.toDetectionModelState("downloading", -1.0, "") as DownloadedModelStore.State.Downloading).progress,
         )
         val ready = RemoteSettingsMap.toDetectionModelState("ready", -1.0, "")
-        assertTrue(ready is DetectionModelStore.State.Ready)
+        assertTrue(ready is DownloadedModelStore.State.Ready)
         val failed = RemoteSettingsMap.toDetectionModelState("failed", -1.0, "network down")
-        assertEquals("network down", (failed as DetectionModelStore.State.Failed).reason)
+        assertEquals("network down", (failed as DownloadedModelStore.State.Failed).reason)
         // An unknown future verdict decodes to the safe baseline, like every
         // other enum-by-name decode at this seam.
         assertEquals(
-            DetectionModelStore.State.NotDownloaded,
+            DownloadedModelStore.State.NotDownloaded,
             RemoteSettingsMap.toDetectionModelState("archived_on_the_moon", -1.0, ""),
         )
     }

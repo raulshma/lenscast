@@ -1,6 +1,6 @@
 package com.raulshma.lenscast.capture.ml
 
-import com.raulshma.lenscast.capture.ml.AudioModelStore.State
+import com.raulshma.lenscast.capture.ml.DownloadedModelStore.State
 import com.raulshma.lenscast.update.UpdateIntegrity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -11,6 +11,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.junit.runners.Parameterized
 import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -19,32 +21,42 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * The YAMNet model store under JVM tests — the audio twin of
- * [DetectionModelStoreTest]: the install ladder (`verifyAndInstall` — size,
- * pinned SHA-256, atomic rename, part-file hygiene on every failure), the
- * disk resolution the classifier reads, and the idempotent single-flight
- * download over a fake connection (tiny fake expectations keep the whole
- * ladder hermetic — the production digest and size are constructor-injected;
+ * The on-demand model store under JVM tests, parameterized over both
+ * production specs ([DetectionModelSpec] and [AudioModelSpec]): the install
+ * ladder (`verifyAndInstall` — size, pinned SHA-256, atomic rename, part-file
+ * hygiene on every failure), the disk resolution the engines read, and the
+ * idempotent single-flight download over a fake connection (tiny fake
+ * expectations keep the whole ladder hermetic — the production digest and
+ * size ride along as [DownloadedModelStore.Spec] copies with fake values;
  * the Unconfined scope makes the launched download run to completion inside
  * `requestDownload`).
  */
-class AudioModelStoreTest {
+@RunWith(Parameterized::class)
+class DownloadedModelStoreTest(
+    private val spec: DownloadedModelStore.Spec,
+) {
+
+    companion object {
+        @JvmStatic
+        @Parameterized.Parameters(name = "{index}")
+        fun specs(): List<DownloadedModelStore.Spec> = listOf(DetectionModelSpec, AudioModelSpec)
+    }
 
     @get:Rule
     val tmp = TemporaryFolder()
 
     // The fake model's pinned identity: tiny, but the same ladder the
-    // production 3.9 MB download walks.
-    private val fakeModelBytes = "fake-yamnet-bytes".toByteArray()
+    // production download walks.
+    private val fakeModelBytes = "fake-model-bytes".toByteArray()
     private val fakeModelSha256 = UpdateIntegrity.sha256Hex(ByteArrayInputStream(fakeModelBytes))
 
     /** Serves fixed bytes (or fails on connect / mid-stream); counts connects for the idempotence pins. */
-    private class FakeConnection(
+    private inner class FakeConnection(
         private val payload: ByteArray,
         private val fail: Boolean = false,
         /** When set, the stream serves this many bytes then dies — the connection-drop case. */
         private val failAfter: Int = -1,
-    ) : HttpURLConnection(URL(AudioModelStore.MODEL_URL)) {
+    ) : HttpURLConnection(URL(spec.url)) {
 
         var connectCount = 0
             private set
@@ -81,16 +93,15 @@ class AudioModelStoreTest {
         connection: FakeConnection? = null,
         expectedBytes: Long = fakeModelBytes.size.toLong(),
         expectedSha256: String = fakeModelSha256,
-    ): AudioModelStore =
-        AudioModelStore(
+    ): DownloadedModelStore =
+        DownloadedModelStore(
             modelsDir = dir,
-            expectedSha256Hex = expectedSha256,
-            expectedBytes = expectedBytes,
+            spec = spec.copy(expectedBytes = expectedBytes, expectedSha256Hex = expectedSha256),
             connectionFactory = { connection ?: FakeConnection(ByteArray(0)) },
             scope = CoroutineScope(Dispatchers.Unconfined),
         )
 
-    private fun partFile(dir: File): File = File(dir, "${AudioModelStore.MODEL_FILE_NAME}.part")
+    private fun partFile(dir: File): File = File(dir, "${spec.fileName}.part")
 
     // verifyAndInstall — the integrity gate
 
@@ -144,7 +155,7 @@ class AudioModelStoreTest {
         assertEquals(0, dir.listFiles()?.size)
     }
 
-    // resolveModelFile — what the classifier reads
+    // resolveModelFile — what the engine reads
 
     @Test
     fun `resolve returns null while nothing is installed`() {
@@ -154,7 +165,7 @@ class AudioModelStoreTest {
     @Test
     fun `resolve quarantines an installed file with the wrong size`() {
         val dir = tmp.newFolder()
-        val wrong = File(dir, AudioModelStore.MODEL_FILE_NAME).apply { writeBytes("too-short".toByteArray()) }
+        val wrong = File(dir, spec.fileName).apply { writeBytes("too-short".toByteArray()) }
 
         assertNull(store(dir).resolveModelFile())
         assertFalse(wrong.exists())
@@ -214,7 +225,7 @@ class AudioModelStoreTest {
     @Test
     fun `a fresh store over a corrupt installed file starts NotDownloaded and quarantines it`() {
         val dir = tmp.newFolder()
-        val corrupt = File(dir, AudioModelStore.MODEL_FILE_NAME)
+        val corrupt = File(dir, spec.fileName)
         corrupt.writeBytes(ByteArray(fakeModelBytes.size))
 
         val fresh = store(dir)
@@ -282,10 +293,12 @@ class AudioModelStoreTest {
     fun `a Failed model may be retried on the same store`() {
         val dir = tmp.newFolder()
         var fail = true
-        val store = AudioModelStore(
+        val store = DownloadedModelStore(
             modelsDir = dir,
-            expectedSha256Hex = fakeModelSha256,
-            expectedBytes = fakeModelBytes.size.toLong(),
+            spec = spec.copy(
+                expectedSha256Hex = fakeModelSha256,
+                expectedBytes = fakeModelBytes.size.toLong(),
+            ),
             connectionFactory = { FakeConnection(fakeModelBytes, fail = fail) },
             scope = CoroutineScope(Dispatchers.Unconfined),
         )
@@ -319,20 +332,52 @@ class AudioModelStoreTest {
 
     @Test
     fun `the production digest is a full lowercase sha256 hex string`() {
-        assertTrue(AudioModelStore.EXPECTED_SHA256.matches(Regex("[0-9a-f]{64}")))
+        assertTrue(spec.expectedSha256Hex.matches(Regex("[0-9a-f]{64}")))
     }
 
     @Test
     fun `the production size is positive and the url points at the pinned model over https`() {
-        assertTrue(AudioModelStore.EXPECTED_BYTES > 0)
-        assertTrue(AudioModelStore.MODEL_URL.endsWith(AudioModelStore.MODEL_FILE_NAME))
-        assertTrue(AudioModelStore.MODEL_URL.startsWith("https://"))
+        assertTrue(spec.expectedBytes > 0)
+        assertTrue(spec.url.endsWith(spec.fileName))
+        assertTrue(spec.url.startsWith("https://"))
+    }
+
+    @Test
+    fun `the production specs pin their human-facing sizes`() {
+        assertEquals("4.4 MB", DetectionModelSpec.displaySizeMb)
+        assertEquals("3.9 MB", AudioModelSpec.displaySizeMb)
     }
 
     @Test
     fun `the audio and detection models never collide on one file`() {
         // The two stores share the models directory by design; the file names
         // must stay distinct or one download would quarantine the other's model.
-        assertFalse(AudioModelStore.MODEL_FILE_NAME == DetectionModelStore.MODEL_FILE_NAME)
+        assertFalse(AudioModelSpec.fileName == DetectionModelSpec.fileName)
+    }
+
+    // wireFields — the settings DTO's response-only mapping
+
+    @Test
+    fun `every state maps to its wire fields`() {
+        assertEquals(
+            DownloadedModelStore.ModelWireFields(
+                DownloadedModelStore.STATE_NOT_DOWNLOADED,
+                DownloadedModelStore.PROGRESS_NONE,
+                "",
+            ),
+            DownloadedModelStore.wireFields(State.NotDownloaded),
+        )
+        assertEquals(
+            DownloadedModelStore.ModelWireFields(DownloadedModelStore.STATE_DOWNLOADING, 0.5, ""),
+            DownloadedModelStore.wireFields(State.Downloading(0.5f)),
+        )
+        assertEquals(
+            DownloadedModelStore.ModelWireFields(DownloadedModelStore.STATE_READY, DownloadedModelStore.PROGRESS_NONE, ""),
+            DownloadedModelStore.wireFields(State.Ready(File("model.tflite"))),
+        )
+        assertEquals(
+            DownloadedModelStore.ModelWireFields(DownloadedModelStore.STATE_FAILED, DownloadedModelStore.PROGRESS_NONE, "boom"),
+            DownloadedModelStore.wireFields(State.Failed("boom")),
+        )
     }
 }

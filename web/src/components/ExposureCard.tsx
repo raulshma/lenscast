@@ -1,6 +1,7 @@
 import SettingsCard from './SettingsCard'
 import type { AllSettings, CameraSettings } from '../types'
 import { API_DEFAULTS } from '../api/defaults'
+import { DEFAULT_EV_RANGE } from '../lib/cameraControlsPolicy'
 import { t } from '../lib/i18n'
 
 interface Props {
@@ -32,8 +33,8 @@ export default function ExposureCard(props: Props) {
           id="exposure-comp-slider"
           type="range"
           class="custom-range"
-          min={-12}
-          max={12}
+          min={DEFAULT_EV_RANGE.min}
+          max={DEFAULT_EV_RANGE.max}
           value={s()?.camera?.exposureCompensation ?? API_DEFAULTS.cameraExposureCompensation}
           onInput={(e) => props.updateCamera({ exposureCompensation: parseFloat(e.currentTarget.value) })}
         />
@@ -66,8 +67,8 @@ export default function ExposureCard(props: Props) {
               type="number"
               class="field-input field-input-sm"
               value={s()?.camera?.iso ?? ''}
-              min={100}
-              max={32000}
+              min={API_DEFAULTS.cameraIsoMin}
+              max={API_DEFAULTS.cameraIsoMax}
               onChange={(e) => props.updateCamera({ iso: parseInt(e.currentTarget.value) || null })}
             />
           )}
@@ -101,8 +102,8 @@ export default function ExposureCard(props: Props) {
               type="number"
               class="field-input field-input-sm"
               value={s()?.camera?.exposureTime ?? ''}
-              min={100000}
-              max={500000000}
+              min={API_DEFAULTS.cameraExposureTimeMinMs * 1_000_000}
+              max={API_DEFAULTS.cameraExposureTimeMaxMs * 1_000_000}
               step={1000000}
               placeholder="ns"
               onChange={(e) => props.updateCamera({ exposureTime: parseInt(e.currentTarget.value) || null })}

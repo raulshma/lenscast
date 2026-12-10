@@ -10,8 +10,7 @@ import com.raulshma.lenscast.capture.DetectionEventStore
 import com.raulshma.lenscast.capture.PhotoCaptureManager
 import com.raulshma.lenscast.capture.RecordingController
 import com.raulshma.lenscast.capture.TimelapseComposer
-import com.raulshma.lenscast.capture.ml.AudioModelStore
-import com.raulshma.lenscast.capture.ml.DetectionModelStore
+import com.raulshma.lenscast.capture.ml.DownloadedModelStore
 import com.raulshma.lenscast.core.ConnectivityMonitor
 import com.raulshma.lenscast.core.MediaCrypto
 import com.raulshma.lenscast.core.PowerManager
@@ -110,8 +109,8 @@ interface AppGraph {
     val tlsCertManager: TlsCertManager
     val pushSubscriptionStore: PushSubscriptionStore
     val vapidKeys: VapidKeys
-    val detectionModelStore: DetectionModelStore
-    val audioModelStore: AudioModelStore
+    val detectionModelStore: DownloadedModelStore
+    val audioModelStore: DownloadedModelStore
     val detectionCoordinator: DetectionCoordinator
     val detectionEventStore: DetectionEventStore
     /**
@@ -141,7 +140,7 @@ interface AppGraph {
      * The settings screens' LOCAL backend —
      * [com.raulshma.lenscast.settings.SettingsSource] over
      * [settingsDataStore] + the camera/power/model collaborators (the
-     * SettingsViewModel's old graph members, lifted into a source). The
+     * settings screens' old graph members, lifted into a source). The
      * remote counterpart is
      * [com.raulshma.lenscast.companion.di.CompanionGraph.settingsSource].
      */
@@ -166,13 +165,16 @@ interface AppGraph {
      */
     val heartbeatController: com.raulshma.lenscast.core.HeartbeatController
     /**
-     * The in-process soft-restart ladder (blueprint P1 item 9) — the quit
-     * ladder minus process death. ONE implementation with TWO entry points:
-     * the dashboard's `POST /api/system/restart?mode=soft` and the
-     * heartbeat's SOFT_RESTART tier both run this instance, so the wire and
-     * the alarm can never drift into two different recovery behaviors.
+     * The in-process soft-restart ladder's composition-root steps
+     * (blueprint P1 item 9) — the quit ladder minus process death. ONE
+     * steps instance with TWO entry points: the dashboard's
+     * `POST /api/system/restart?mode=soft` and the heartbeat's
+     * SOFT_RESTART tier both hand it to `StreamingSession.softRestart`,
+     * which owns the ladder's assembly (choreography lock, camera rebind,
+     * in-progress flag), so the wire and the alarm can never drift into
+     * two different recovery behaviors.
      */
-    val softRestart: com.raulshma.lenscast.core.SoftRestartLadder
+    val softRestartSteps: StreamingSession.SoftRestartSteps
     val updateChecker: UpdateChecker
     val updateDownloader: UpdateDownloader
     val updateInstaller: UpdateInstaller

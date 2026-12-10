@@ -13,7 +13,17 @@ the stream started; idempotent), `end()` (tears down only when no stream is
 live), and `recover(tier)` (watchdog recovery for every tier — SOFT rebinds,
 MEDIUM re-rolls the attach choreography, HARD does the full refresh — all
 through the session's bounded Main seams; the watchdog keeps only the tier
-decision, backoff, verification, and state publishing). `begin()` also carries
+decision, backoff, verification, and state publishing). `softRestart(steps)`
+owns the soft-restart ladder's assembly the same way: the caller supplies
+only the recording-stop/server-stop/re-arm steps (`SoftRestartSteps`), and
+the session itself holds the choreography lock across the whole run, sets
+the in-progress flag that keeps an idle server transition from dropping the
+foreground service mid-ladder, and runs the camera rebind as its own SOFT
+mechanics inside that hold (the locking `recover` from inside the ladder
+would deadlock, so the lock's non-locking half and the lock itself are
+private — no caller assembles the protocol by hand anymore; the heartbeat's
+SOFT_RESTART tier and the dashboard route are one-call clients supplying
+the same steps). `begin()` also carries
 the foreground-service microphone verdict — `StreamingManager.microphoneTypeNeeded()`,
 the one MICROPHONE-type fact (the shared mic capture, which covers SRT
 indirectly through the encoded hub, *or* RTSP/RTMP/WHIP audio live — a capture
@@ -121,7 +131,19 @@ boolean reads) and every numeric clamp through `StreamDefaults` live in the
 descriptor mechanism, JVM-tested for round-trip and bounds; saver clamping is
 the one home (watchdog setters no longer re-clamp). One descriptor per key:
 the composite `cameraSettingsPref` owns frame rate and night-vision mode, and
-no second descriptor or dead pref trio survives over the same keys.
+no second descriptor or dead pref trio survives over the same keys. The
+camera composite's encode clamps the same way — focus distance, color
+temperature, zoom ratio, and frame rate coerce into their `CameraSettings`
+persistence bounds and a non-positive manual ISO/exposure time persists as
+auto, whatever the writer (in-app editor, automation merge, or the web
+rebuild through `streaming/web/CameraFieldCatalog`, the camera twin of
+`StreamingFieldCatalog`) — with exposure compensation the one deliberate
+exception: the store persists it verbatim because the in-app slider spans
+the device's live AE range (the Camera Control Plan clamps to that range at
+apply), while the web catalog keeps the ±12 clamp at its boundary. The
+catalog also declares the torch pair its one exclusion: no torch fields
+ride the camera DTO, so a web rebuild carries the stored pair verbatim and
+convergence stays the applier-side verdict.
 Overlay/masking saves go
 through the pure
 `OverlaySettings.normalized` / `MaskingZone.normalized` — "persist a valid
@@ -138,14 +160,39 @@ serialize through App Json (a Moshi codec with the legacy org.json field
 names kept decode-compatible), not a second JSON stack. Enum strings parse
 through the one `core/EnumParsing.parseEnum(name, fallback)` with each
 site's fallback an explicit argument. Each setting is share-in'd exactly
-once, inside the store, and exposed as a `StateFlow` — ViewModels and Web
-API handlers read those flows directly, no re-wrapping and no re-typed
-defaults. Settings screens consume them via SettingsViewModel — no mirror
-state. Auth settings are a plain value type; hashing/verification lives in
+once, inside the store, and exposed as a `StateFlow` — the settings
+screens' `SettingsSource`, and Web API handlers, read those flows directly,
+no re-wrapping and no re-typed defaults. The screens hold no mirror state
+(and no pass-through ViewModel): the source is a graph-scoped singleton
+passthrough, so it needs no lifecycle. Auth settings are a plain value type; hashing/verification lives in
 Stream Auth Crypto. RTSP TLS is its own `rtsp_tls` flag, not a derived read:
 at first store construction a pure one-time migration seeds it from the HTTPS
 flag's stored value (existing installs keep their scheme; new installs start
 plaintext), and from then on the two toggles are independent (issue #18).
+
+### Camera Field Catalog
+**`streaming/web/CameraFieldCatalog.kt`** — the camera settings section's
+wire↔domain mapping, the camera twin of `StreamingFieldCatalog`: each of
+the camera DTO's sixteen fields is one `Convention` entry (wire key,
+domain field, DTO accessor, per-field convention), folded generically by
+`decode` (stored document → DTO through the production adapter) and
+`rebuild` (merged DTO over the stored document, so omitted or unparseable
+fields keep their stored values and only sent fields move). The
+conventions mirror the hand ladder they replaced: tolerant enums fall
+back to the stored value, the nullable manual axes (iso / exposureTime)
+copy raw with the store encode folding non-positive to auto, and the
+other bounded numerics copy raw to the store encode clamp on save (see
+Settings Store). The torch pair (`torchEnabled` / `torchStrength`) is the
+one declared exclusion (`excludedDomainFields`): the DTO carries no torch
+fields, so a rebuild carries the stored pair verbatim and convergence
+stays `CameraService.applySettings`' job. Exposure compensation is the
+one clamp exception: its ±12 clamp stays at this web boundary because the
+store persists verbatim for the in-app slider's device-range span (see the
+EV entry's KDoc; the web slider in turn offers the device∩±12 intersection
+until the bound widens — see Custom Section Fields). Completeness is
+gated by `CameraFieldCatalogTest`, which derives both key sets (the DTO
+adapter's wire keys and `CameraSettings`' fields) and fails on a field
+added on either side without an entry or a declared exclusion.
 
 ### Recording Controller
 **`capture/RecordingController.kt`** — the single owner of recording state and
@@ -701,12 +748,20 @@ untouched; the dashboard's "send test alert" deliberately bypasses the
 list (it posts even inside a quiet window and never logs).
 
 ### Detection Model Store
-**`capture/ml/DetectionModelStore.kt`** — the on-demand home of the ML
-detection model: the EfficientDet-Lite0 int8 tflite is *not* bundled in the
-APK; this store downloads it once on request into app-private `filesDir/models/`,
+**`capture/ml/DownloadedModelStore.kt`** — the on-demand home of the
+downloaded ML models (one class, two instances — see Sound Classification):
+the EfficientDet-Lite0 int8 tflite is *not* bundled in the APK; this store
+downloads it once on request into app-private `filesDir/models/`,
 hands the resolved file to the Object Detection Engine, and publishes the
 lifecycle (`NotDownloaded` / `Downloading(progress)` / `Ready(file)` /
 `Failed(reason)`) as a StateFlow for the settings screen's status row. One
+`DownloadedModelStore` class serves both models — all variation is the pinned
+`Spec` (file name, source URL, SHA-256, byte length, log tag, display size;
+`DetectionModelSpec` / `AudioModelSpec`) — and the composition root holds two
+instances, `DownloadedModelStore(modelsDir, DetectionModelSpec)` and
+`DownloadedModelStore(modelsDir, AudioModelSpec)`, because separate instances
+keep independent StateFlows (each engine, settings row, and download route
+reads its own model's state). One
 entry point, `requestDownload()`, is idempotent — Ready and in-flight models
 are never re-fetched, Failed always retries — and the integrity gate is
 fail-closed: the download lands in a `.part` file and must match both the
@@ -716,8 +771,8 @@ compare) before an atomic same-directory rename installs it; anything else
 discards the partial file. The same gate re-runs at resolve time: an
 installed file that no longer matches is quarantined and the state demoted
 off Ready, so a model corrupted at rest re-downloads instead of wedging with
-an engine that cannot load it. The model's provenance (TensorFlow Hub source URL,
-Apache-2.0, 320x320 input) lives in the store's KDoc now that the bundled
+an engine that cannot load it. Each model's provenance (TensorFlow Hub source URL,
+Apache-2.0, 320x320 input) lives in its spec's KDoc now that the bundled
 asset README is gone. Consumers: the coordinator's gate auto-requests the
 download on every gated motion event (idempotent in the store, so the first
 request after launch or failure is the one that fetches), the App Settings
@@ -738,12 +793,13 @@ slow lane backs off — while the wire state is `downloading`, so the progress
 row moves even mid-stream.
 
 ### Sound Classification
-**`capture/ml/AudioModelStore.kt` + the sound-classification engine** —
-YAMNet, the audio twin of the object gate: the store runs the exact
-DetectionModelStore lifecycle for the ~3.9 MB tflite (on-demand download
+**`capture/ml/DownloadedModelStore.kt` (`AudioModelSpec`) + the sound-classification engine** —
+YAMNet, the audio twin of the object gate: its store instance runs the exact
+`DownloadedModelStore` lifecycle for the ~3.9 MB tflite (on-demand download
 with a digest gate and quarantine-at-resolve, idempotent requestDownload —
-one class per model so each engine, settings row, and download route reads
-its own state), and the engine annotates each RMS sound event with class
+one instance per model, `DownloadedModelStore(modelsDir, AudioModelSpec)`, so
+each engine, settings row, and download route reads its own state flow), and
+the engine annotates each RMS sound event with class
 labels (521 AudioSet classes, 16 kHz mono input, 0.96 s windows;
 `YamnetLabels` is the single index→name mapping). Annotate-only by design:
 classification never suppresses or delays the RMS event — a missing model,
@@ -751,7 +807,11 @@ an API-24- device, or a failed window ships the event unlabeled — with a
 confidence threshold, a user-narrowable allow-list of security-relevant
 classes, and label-stability/cooldown logic; the labels ride the
 webhook/MQTT payloads, the event log, and the dashboard feed like the ML
-object labels.
+object labels. Remotely the audio model's state still has no settings-wire
+carrier (only the detection model's `mlModel*` fields ride the DTO), so the
+remote backend pins `audioModelState` null and the in-app row hides there —
+the shared store's `wireFields` covers either instance's state if a carrier
+is ever added.
 
 ### Motion Gate Tracker
 **`capture/model/MotionGateTracker.kt`** — the ML motion gate's decisions,
@@ -1312,7 +1372,100 @@ directly, so server recreation re-applies nothing. Its
 promotion carries MICROPHONE, and it counts a *hosted* recording that owns the
 mic alongside the stream's own audio paths — a take running inside the host's
 promotion (see Hosted Recording Backend) can only capture audio if that
-promotion already carries the type.
+promotion already carries the type. The five outputs' lifecycle fan-outs
+(start/stop/pause, snapshot/restore, the enable gates, roster counts, the
+any-live flow) delegate to the Output Set (below); the manager keeps the
+public surface and the transport couplings behind its thin adapters.
+
+### Mic Arbiter
+**`streaming/MicArbiter.kt`** — the deep module behind the manager's mic
+application protocol: the pure `MicArbitrationPolicy` verdicts were always
+one place, but applying them (before/after snapshots around a flag write, the
+direction-dependent refresh/hub ordering, the WHIP re-arm, the capture
+handle and flows) was repeated at every setter. The arbiter now owns the
+mutable flags (`streamAudioEnabled`, `recordingAudioCaptureActive`), the
+shared capture behind the narrow `SharedMicCapture` seam over
+`AudioStreamingManager`, and the `_isAudioStreaming` / `_audioStreamUrl` /
+`_isDetectionMicActive` flows (the manager's public vals delegate to the same
+instances). Its one protocol, `update {}`: snapshot the verdicts + WHIP
+verdict + audio config, run the mutate, then settle rise-first (refresh the
+capture, then the hub — the hub taps a running recorder), fall-first (hub,
+then capture), or config-change-first, and re-arm a live WHIP push last on a
+verdict flip. The setters are one-line delegations over it — pre-roll active
+and config (whose `preRollBuffer.configure` rides the mutate), sound
+detection, the recording claim/release (the claim still lands synchronously
+inside the mutate, before any `microphoneTypeNeeded` ask), and the two
+audio-config setters, whose RTSP restart routes after `update` returns so it
+rides the settled capture as it did inline, wrapped around the manager-kept
+`AppliedAudioConfig` dedupe (a bare `return` in the mutate skips the whole
+post-pass). Two deviations the unification fixed, pinned by `MicArbiterTest`:
+`setSoundDetection` previously refreshed with no before/after at all (and no
+hub settle or WHIP re-arm) — it now rides the direction protocol like every
+other setter, so a threshold-only write no longer restarts the capture; and
+the recording claim previously stopped the capture by hand, leaving
+`_isDetectionMicActive` stale-true — the claim now settles through
+`refresh()`, which clears it (the MICROPHONE type stays asserted through the
+recording term of `microphoneTypeNeeded`). The eco-idle Drop's stop-or-keep
+audio half is the arbiter's `dropWebAudioForEcoIdle()`; the hub refresh after
+it stays the manager's, under the eco lock as always. `microphoneTypeNeeded`
+reads five output-active provider lambdas plus the recording flag — the
+output terms now read through the OutputSet's `isActive` (see Output Set),
+each conjoined with its lane's audio condition, which stays manager-side —
+with the SRT-indirect chain documented at that one site. Threading is
+unchanged: flags stay atomic/volatile for the per-frame hub reads, and
+`update` holds no lock across the hub refresh.
+
+### Output Set
+**`streaming/OutputSet.kt`** — the five-output inventory behind the manager:
+`OutputId` (WEB/RTSP/RTMP/SRT/WHIP), the narrow `LiveOutput` seam (enabled
+flip answering whether it changed, the live bit and its mirror flow, the
+gated start/stop, the roster count), and `OutputSet` owning the fan-outs
+that used to be re-assembled by hand at every site — start-all, stop-all,
+pause-all, the recovery snapshot/restore pair, the enable-gate
+suspend/resume matrix, the roster counts (`getConnectInfo` and the clients
+roster now read its one map; WHEP/WS/HLS are hub adjuncts, not outputs, and
+stay assembled locally), the `activeStates` flow
+(`StateFlow<Map<OutputId, Boolean>>` — the single per-output liveness
+inventory, combined from the same mirrors), and the derived any-live flow
+(`StreamingManager.isStreaming` is its `anyLive`, derived from
+`activeStates` so the two cannot disagree, and `isLiveStreaming()` its
+synchronous twin). The manager forwards the inventory as
+`outputActiveStates`; liveness consumers read that one flow and never
+re-derive liveness from a transport status — a push `Error` is
+reconnecting-live while active and refused while inactive
+(`PushOutput.phase()`), so status alone cannot name it. The Settings
+Applier maps `OutputId`s onto `MqttTopics.StreamOutput` and diffs retained
+ON/OFF off it, and the home-screen widget refresh merely collects it as a
+trigger. That fixed a live misreport: a refused push (its `Error` lands
+after `stopQuietly()` flips active off) now publishes retained OFF, where
+the applier's old `status != Idle` derivation published it ON. The raw
+status/active flows stay exposed — the settings screen, status snapshot,
+watchdog facts and camera screen still consume them — but no liveness
+consumer re-assembles them by hand anymore. The manager's adapters are thin
+wrappers over the existing lifecycle methods — web over
+`startWebStreaming`/`stopWebStreaming`
+(the server bring-up coupling inside), RTSP over its hub-refreshing pair,
+and one generic push adapter collapsing the RTMP/SRT/WHIP start/stop
+mappings over their deep PushOutput modules — so no transport coupling
+moved. Registration pins the historical matrix verbatim: WEB is decisive
+(a failed web start short-circuits start-all before any other output runs,
+as the old ladder did; every other output's failure is absorbed, the
+verdict stays true, and restore was never decisive); WEB/RTSP/RTMP resume
+on enable — from a while-live disable-suspend (consumed on enable, cleared
+wholesale by stop/pause), or when any other output is live at enable time,
+with RTMP's branch additionally requiring its configured URL, supplied as a
+gate-input provider lambda. **SRT and WHIP never resume on enable** —
+disabling stops them, enabling starts nothing. That asymmetry is preserved
+deliberately (possibly drift from when the push setters were written;
+flagged here rather than silently unified — see OutputSetTest's two
+asymmetry pins). `LiveOutputSnapshot` is opaque: StreamingSession holds it
+across a recovery tier and hands it back without naming outputs, and
+restore replays only snapshot-live + enabled + currently-dark outputs
+through the same gated starts. Iteration order is the historical start/stop
+order (WHIP before SRT). Pinned by `OutputSetTest` over fake outputs
+(including per-output `activeStates` flips with `anyLive` as their OR), and
+the Refused→OFF retained publish by `SettingsApplierTest`'s MQTT
+stream-state sequence.
 
 ### Web Transport
 **`streaming/WebTransport.kt`** — the web transport: the phone's HTTP/HTTPS
@@ -1376,7 +1529,7 @@ response and still never emit a credential. The update half is
 `SecretUpdate`: `resolve(incoming, stored)` is the keep-or-overwrite rule
 (empty/absent keeps, a presented value overwrites, whitespace is content),
 `overwrites` is the write-side guard, and the settings PUT loop, the import
-path that reuses it, and the in-app SettingsViewModel all decide through it
+path that reuses it, and the in-app settings screens' source all decide through it
 instead of hand-rolled `isNotEmpty` guards. Serialization through a Moshi
 instance that did not register the adapter fails closed (adapter-not-found),
 never leaks. Two shapes were evaluated and rejected: a Moshi
@@ -1571,6 +1724,98 @@ exit-ghost, and height transitions for added/removed items and async data.
 Degrades to the plain keyed list without WAAPI, under `prefers-reduced-motion`,
 or in jsdom.
 
+### Custom Section Fields
+**`web/src/components/next/views/system/cards/fields.tsx`** +
+**`web/src/components/next/views/live/controlItemCatalog.ts`** — the one home
+of every custom-pinnable control's rendering and write: a field component per
+control id (`ExposureIsoField`, `WebEnabledField`, `RecordingStartStopField`,
+`SirenField`, …) over the grouped prop bundles its panel already receives
+(`CameraFieldProps` = settings/status/updateCamera/readOnly,
+`StreamingFieldProps` = settings (+ the overlay/privacy panels' real
+streaming-section accessor + `onUpdate`), `ActionFieldProps` = the
+recording/interval/snapshot accessors and handlers). `CONTROL_FIELDS` binds
+id → field once; `ControlItemDefinition` carries
+`{id, sectionId, labelKey, keywords, custom, field}` with `custom`/`field`
+derived from that record, and `CustomSectionPanel` is a thin registry
+renderer (`For` over the pinned ids → `Dynamic` field) — the old
+45-case `renderControl` switch is gone. Builtin panels compose the same
+fields (Exposure/Focus/WhiteBalance/ZoomFrame/PhotoCapture `For` over their
+section's `itemIds`; Effects/StreamingCards/Security/Recording/Interval/
+Overlay/Privacy/MaskingQuick/Whip/Rtmp compose them explicitly where panel
+order or interleaved extras — scene mode, adaptive-encoded/mDNS toggles,
+zone lists, schedules, diagnostics — make registry order unclean, and
+`ChannelMatrix` injects its start/stop verb into the shared `ChannelRow`).
+`variant` (`'builtin' | 'custom'`) is presentation only — row vs stacked
+layout, panel-only hint lines, focus/WB sliders hidden vs
+disabled-visible, night-vision segmented vs select; numeric verdicts never
+vary by variant. Catalog ids with no field are declared in
+`FIELD_EXCLUSIONS` with reasons (the `CameraFieldCatalog` exclusion
+pattern): whole panels, status banners, and sibling-gated fields
+(`overlay.*` beyond the master switch, `recording.duration`,
+`interval.config`, watchdog/support blocks). `controlItemCatalog.test.ts`
+is the completeness gate: every inspector item resolves, `CONTROL_FIELDS`
+keys are exactly the custom ids, and every catalog id has a field xor a
+declared exclusion. Adding a setting is one field + one record entry.
+
+Divergences resolved here (device/catalog truth wins; each pinned by
+`cards/fields.test.tsx` against the builtin panels, and by the unchanged
+`CustomSectionPanel.test.tsx` verdicts in custom context) — old custom
+verdict → new single verdict, with the builtin panel's previous behavior
+noted:
+
+- EV: panel hardcoded −12..12 and wrote the raw slider value → slider span
+  and writes clamp to the device's `exposureCompensationRange` from
+  /api/status (fallback ±12, the old span). The server's web PUT boundary
+  still clamps ±12 in `CameraFieldCatalog` (Kotlin untouched), so the
+  offered span is the half-applied intersection the reviewer pinned: the
+  device range intersected with ±12 (fallback ±12 when the device
+  publishes none) — every value the slider offers persists, until the
+  server bound is widened to meet the device range.
+- ISO: panel's 100..32000 input wrote `parseInt(...) || null` unclamped and
+  showed the raw stored value → display and writes clamp to the device's
+  `isoRange` (fallback 100..32000); empty still means auto. Manual-select
+  now writes the clamped value instead of the raw stored one.
+- Exposure time: panel accepted any `> 0` (999 ms persisted;
+  0/invalid reset the input without writing) → writes clamp to the
+  0.1–500 ms both panels always declared (999 → 500 ms, 0 → 0.1 ms). The
+  store itself requires only `> 0` and the Camera Control Plan clamps to
+  the sensor range at apply; the web sliders' declared bounds are the
+  write verdict. Both bounds live in `API_DEFAULTS` (`cameraIsoMin` /
+  `cameraIsoMax`, `cameraExposureTimeMinMs` / `cameraExposureTimeMaxMs` in
+  `web/src/api/defaults.ts` — the single home; `fields.tsx`'s
+  `ISO_FALLBACK_RANGE` / `EXPOSURE_TIME_MIN_MS` / `_MAX_MS` re-exports read
+  from there, no literal re-typed beside the fields).
+- Zoom: panel hardcoded slider max 10 and wrote raw → ceiling is the
+  device's `zoomRange.max` clamped ratio (fallback 10,
+  `CameraSettings.ZOOM_RATIO_MAX`).
+- Hydration stand-down: builtin camera/streaming fields now render
+  disabled while settings are absent (the custom surface's verdict;
+  ungated mounts previously showed enabled defaults pre-hydration). Hosts
+  that `Show`-gate on settings see no change.
+- Settled equivalences (no observable change): toggle writes are
+  value-based everywhere (panels flipped the stored flag ignoring the
+  toggle's value, the custom surface flipped via `streamToggle` — same
+  verdict through `ToggleField`); the builtin siren button gains the
+  custom surface's `aria-pressed`.
+- Deterrence dedup (no observable change): `SirenField` / `TorchField` /
+  `TestAlertField` no longer each own signals, a status-mirror effect, a
+  busy guard and the test-alert strings. `ActionFieldProps.deterrence` is
+  REQUIRED and carries the host's one bundle from
+  `web/src/hooks/createDeterrence.ts`
+  (`createDeterrence({status, readOnly, setSiren/setTorch/sendTestAlert})`
+  — one mirror effect settling both siren/torch per snapshot, null leaving
+  them, busy latch and readOnly gate and the exact result strings); the
+  fields are purely presentational over the supplied bundle and run no
+  mirror of their own — there is no per-field fallback bundle (the former
+  standalone-mount fallback broke the one-mirror contract). Every host
+  wires one bundle: `CustomSectionPanel` creates it once per host and
+  passes it down (never one effect per field), `SecurityPanel` passes
+  `form.deterrence` (see Security below), and the section panels that
+  render through `CONTROL_FIELDS` carry one inert bundle of their own
+  (their ids never resolve to a deterrence field). Action fields that
+  never render deterrence take `NonDeterrenceActionFieldProps` and supply
+  none.
+
 ### Web Client Core
 **`web/src/hooks/useAppState.ts`** — the one state hook over the Web API,
 composition only: signals, settings/save handlers, and the action pipeline
@@ -1578,10 +1823,52 @@ composition only: signals, settings/save handlers, and the action pipeline
 choreography behind all ten stream/interval/recording handlers, the RTSP
 pair's differences explicit options rather than omissions). The deep modules
 behind it: `web/src/hooks/pollLadder.ts` (the multi-rate, visibility-gated
-fetch scheduler as tested tick math) and `web/src/audio/LiveAudioPlayer.ts`
+fetch scheduler as tested tick math), `web/src/audio/LiveAudioPlayer.ts`
 (the PCM live-audio engine: int16 framing, jitter scheduling, 3-attempt
 reconnect — browser primitives injected, the pure parts
-vitest-tested). `web/src/api/defaults.ts` (`API_DEFAULTS`) is the single TS
+vitest-tested), and `web/src/hooks/usePushToTalk.ts` (the push-to-talk
+engine: mic tap → PCM16 chunks → WS /ws/talkback with the HTTP fallback
+uplink — same injected-primitives shape, vitest-tested against fakes; see
+Push-to-Talk Engine). Inside the hook, three internal lanes are now
+factories composed by `useAppState`, with the flat 67-field return (and
+`NextState = ReturnType<typeof useAppState>` for its ~20 consumers)
+unchanged: `web/src/hooks/createAuthSession.ts` owns the auth signals,
+login form and `checkAuth`, and the sign-out wipe's auth half — its
+`onSignOut` callback performs the settings-mirror, staged touched-patch
+(`pendingCamera`/`pendingStreaming`, the streaming writer stays in this
+core lane), status-feed and recording/interval-pending resets in the
+original order; `web/src/hooks/createStatusFeed.ts` owns the status
+mirror, `fetchStatus` (a 401 is handed to the composition root's
+`onUnauthorized`, which demotes through the auth lane), the `/api/events`
+EventSource, the transport-switch reload timer and the `sseLaneHealthy`
+checker the poll lane's gate consults — the authenticated effect still
+calls `startTransport()`/`transportCleanup()` at its original points;
+`web/src/hooks/createHashRouteSync.ts` owns the two hash-router effects
+(subscription discipline: hash→state tracks only the route and reads the
+state side untracked, so the pair settles deterministically instead of by
+effect-observer order; `createHashRouteSync.test.tsx` pins tab→gallery,
+gallery→tab restore, deep links, the media-viewer prev-tracking and the
+no-loop settle against an injected router).
+Panels still consume the flat `NextState`; the earlier staged narrow slice
+types exported from `useAppState.ts` (`AppState`, `SettingsWriter`,
+`RecordingControls`, `PreviewState`) had zero consumers (grep-verified) and
+were deleted rather than staged. Deliberately left in the core: the
+poll-ladder wiring (inseparable from the authenticated effect's
+refresh/visibility choreography — the scheduler itself is already
+`pollLadder.ts`), the audio-autostart effect (a thin effect over the
+already-extracted `LiveAudioPlayer`), and the recording/interval pending
+lanes (they share the action pipeline's error reporting, generation
+counters and the `fetchSettings`→`recordingConfig` write). Lane tests:
+`createAuthSession.test.ts` (demotion/logout wipe) and
+`createStatusFeed.test.ts` (failure counting, 401 handoff, SSE-stale
+checker). `StreamPreview`'s rungs likewise moved verbatim to
+`web/src/hooks/usePreviewRungs.ts` (`usePreviewRungs(deps)` — the
+WHEP/H264/HLS/MJPEG players, their per-tick memo gates and teardowns, and
+the MJPEG error ladder), called from the component body at the rungs'
+original position so Solid ownership, effect order and gate timing are
+unchanged; the component keeps the JSX, zoom, stats overlay, the PTT
+button/stage-loss effect and snapshot share. `PreviewMedia` originates in
+the hook and is re-exported by `StreamPreview`. `web/src/api/defaults.ts` (`API_DEFAULTS`) is the single TS
 home for the Kotlin-default fallbacks every component used to re-type (a
 shipped `?? 80` vs the real JPEG default 70 was the drift class this
 deletes); the dead `StreamingCard.tsx` is deleted. The detection feed rides
@@ -1624,7 +1911,7 @@ fires no load/error event when the server ends the stream (clean chunked
 EOF or abrupt alike — verified on device), and removing the element
 without clearing `src` doesn't even cancel the load. Where fetch
 streaming exists (`mjpegFetchSupported`, a window-realm feature check),
-`StreamPreview` reads the same `/stream` body through fetch instead: the
+the MJPEG rung (`hooks/usePreviewRungs.ts`, called by `StreamPreview`) reads the same `/stream` body through fetch instead: the
 pure `extractJpegFrames` parser splits parts by `Content-Length` off the
 buffered tail, each read batch emits only its newest frame as a `Blob`,
 and the `<img>` is fed per-frame object URLs (its own error event is
@@ -1717,15 +2004,21 @@ default console's `SecurityPanel` speak it identically, so each test file
 supplies only its JSX wiring and owns the jsdom docblock and the afterEach that cleans
 up and unstubs the global.
 
-### Touched-Key Camera Save
+### Touched-Key Settings Save
 **`web/src/lib/touchedPatch.ts`** — the client half of issue #25's
-touched-fields camera save: `createPendingPatch` is the staged patch behind
-`useAppState.updateCamera`. Every patch the hook receives across the 400 ms
+touched-fields save: `createPendingPatch` is the staged patch behind
+`useAppState.updateCamera` (`pendingCamera`) and, on the same discipline,
+behind `updateStreamingAndSave` / `updateStreamingDebounced`
+(`pendingStreaming`). Every patch the hook receives across the 400 ms
 sectioned-debounce window is `stage`d as *touched key → the value the user
 set at touch time* (a later write to the same key wins; an explicit `null`
 is a value — the ISO / exposure-time reset), and `take` hands that patch to
-the flush and resets it. The flush PUTs exactly `{ camera: values }`; no
-other source is ever read for the wire body. The local mirror still updates
+the flush and resets it. The flush PUTs exactly `{ camera: values }` (resp.
+`{ streaming: values }`); no other source is ever read for the wire body.
+Streaming's immediate entry point flushes without the debounce but draws on
+the same staged patch, so keys staged by either entry point leave together
+at the next flush and an empty patch stages (and sends) nothing. The local
+mirror still updates
 wholesale and optimistically, exactly as before; only the wire body narrows,
 because the old whole-mirror PUT let a stale iso/exposure sitting in one tab
 overwrite what an automation rule or another client had just written on the
@@ -1738,7 +2031,7 @@ AFTER the edit — put the pre-edit value back on the wire, or an empty body
 where the server omits null keys (per the issue's reproduction: about 1 in
 75 camera gestures, 1 in 8 during a model download).
 
-A take also carries `settle(camera)`. Once the PUT succeeds the sent values
+A take also carries `settle(section)`. Once the PUT succeeds the sent values
 are the device's truth for those keys, so the hook writes them back over a
 stale GET that flipped the control meanwhile — but only for keys no newer
 edit has claimed since the take. Every staged key takes a tick of an edit
@@ -1749,31 +2042,44 @@ mirror back off a newer edit. `settle` returns the same object when the
 mirror already agrees, and the hook skips its write on that. PUT failure is
 unchanged (keys dropped, `setError`, no retry).
 
-The staged patch never outlives what it was staged for. The flush takes
-BEFORE any early return, so a flush that finds the session gone drains the
-patch instead of leaving its keys for a later one (the tracker lives as
-long as the app — `App`'s single `useAppState`), and `signOut` clears it
-outright, so a next session's first edit re-arming the still-pending timer
-inherits nothing. `handleResetDefaults` clears it too: the reset is a
-whole-document write and supersedes an edit still inside its window, or
-the flush would re-assert the just-reset keys a moment later.
+The staged patches never outlive what they were staged for. The flush
+takes BEFORE any early return, so a flush that finds the session gone
+drains the patch instead of leaving its keys for a later one (the trackers
+live as long as the app — `App`'s single `useAppState`), and `signOut`
+clears both outright, so a next session's first edit re-arming the
+still-pending timer inherits nothing. `handleResetDefaults` clears the
+camera patch too: the reset is a whole-document camera write and
+supersedes a camera edit still inside its window, or the flush would
+re-assert the just-reset keys a moment later.
+
+Nested streaming values stage by reference under the same contract the
+camera scalars rely on: the overlay settings are flat scalars (there is no
+nested overlay object), and the zone/class lists are always handed in
+wholesale — callers build a fresh array (`[...current, next]`, `.map` /
+`.filter`, `final.slice()`) and never mutate a staged list in place — so
+the staged reference still carries the value the user set at flush time.
+Touched keys are simply the patch's own keys: a caller handing in a whole
+streaming object stages (and sends) all of it, exactly as it did when the
+hook PUT the whole mirror, so no caller shape changes.
 
 The server already merges each present section per raw key
-(`SettingsWebHandler.put` → `mergeSection`), and the TS `CameraSettings`
-keys are exactly the `CameraSettingsDto` property names the merge consumes —
-one key space, no translation. Whole-document camera writes keep their
-whole-document shape by contract: the reset-defaults handler and the import
-envelope never pass through `updateCamera`. Pure and store-free (the uiMode
-shape), so the stage/take/clear/settle rules vitest-pin without a Solid
-render; `web/src/hooks/useAppState.test.tsx` mounts the real hook against a
-scripted fake server to pin the wire bodies themselves.
+(`SettingsWebHandler.put` → `mergeSection` — the TS `SettingsPatch` in
+`api/client.ts` is `Partial` per section for exactly this), and the TS
+`CameraSettings` keys are exactly the `CameraSettingsDto` property names
+the merge consumes — one key space, no translation. Whole-document camera
+writes keep their whole-document shape by contract: the reset-defaults
+handler and the import envelope never pass through `updateCamera`. Pure
+and store-free (the uiMode shape), so the stage/take/clear/settle rules
+vitest-pin without a Solid render; `web/src/hooks/useAppState.test.tsx`
+mounts the real hook against a scripted fake server to pin the wire
+bodies themselves, for both sections.
 
 Known and deliberately not closed here (the wire body is right in both, so
 neither is this path's to fix): a settings GET whose request predates the
 PUT but whose response lands after it still replaces the mirror until the
 next poll, and the stale flip inside the window stays on screen until the
 flush — both need `fetchSettings` to defer to pending or just-sent keys,
-and it still writes the mirror unconditionally. Camera PUTs are not
+and it still writes the mirror unconditionally. Settings PUTs are not
 serialized either: a key touched while one is in flight leaves with the
 next flush without waiting for it.
 
@@ -1794,6 +2100,233 @@ shared label maps in `web/src/lib/cameraLabels.ts` (formerly duplicated in
 LensSelector, LensPanel, FocusCard, WhiteBalanceCard). Every write is
 admin-only on the device (RoleGatePolicy), so the viewer pair gets a disabled
 strip with a hint instead of silent 403s.
+
+### Twin-Surface Dedup Pilot (MultiCam + Gallery + Security + Auth + Automation/Clients/Timeline + Push/UnifiedPush/System)
+**`web/src/hooks/useMultiCam.ts`** (`createCameraTile` / `createMultiCamDeck`),
+**`web/src/hooks/useGalleryPager.ts`** (`createGalleryPager`),
+**`web/src/hooks/useSecurityForm.ts`** (`createSecurityForm`),
+**`web/src/hooks/useAuthForm.ts`** (`createAuthForm`),
+**`web/src/hooks/useAutomationRules.ts`** (`createAutomationRules`),
+**`web/src/hooks/useClientsList.ts`** (`createClientsList`),
+**`web/src/hooks/useRecordingTimeline.ts`** (`createRecordingTimeline`),
+**`web/src/hooks/usePushSubscription.ts`** (`createPushSubscription`),
+**`web/src/hooks/useUnifiedPushTargets.ts`** (`createUnifiedPushTargets`) and
+**`web/src/hooks/useSystemActions.ts`** (`createSystemActions`) — the
+Camera Controls Strip precedent extended to the classic/next twin pairs
+that had duplicated behavior and diverged: `MultiCamCard` /
+`MultiCamPanel`, `Gallery` / `MediaView`, `SecurityCard` /
+`SecurityPanel`, `AuthCard` / `AuthPanel`, `AutomationCard` /
+`AutomationPanel`, `ClientsCard` / `ClientsPanel` and
+`RecordingTimeline` / `RecordingTimelinePanel`, `PushCard` / `PushPanel`,
+`UnifiedPushCard` / `UnifiedPushPanel` and the restart/reset actions of
+`SystemPanel` / `SystemInfoPanel` are now thin skins (markup only) over
+these factories.
+Where the twins conflicted, the classic (fixed) behavior
+wins, with two recorded exceptions:
+
+- MultiCam (known divergence, fixed): the classic tile cleared its
+  `<img>` `src` on unmount (issue #38 zombie multipart load); the next
+  panel had dropped `tileImg` entirely, so the shipped default shell
+  carried the bug. Both skins now wire `tile.tileImgRef`, and
+  `dispose()`/unmount clears `src` and revokes any held auth frame.
+  Beyond that the twins were behaviorally identical: readOnly gating
+  (next-only, now a factory option classic simply doesn't pass), the
+  next tile's `multicam-tile-live` faceplate class and `data-tooltip`
+  (skin markup), and kit-vs-classic chrome all stay in the skins.
+- Gallery (two known divergences, fixed): the fetch-generation guard
+  (a superseded fetch drops its result instead of writing the grid —
+  MediaView raced on filter/search flips) and the per-item batch-delete
+  fallback (the batch endpoint's failure retries each id through
+  `deleteMedia`, reporting `gallery.batchPartial`) now exist once, with
+  classic semantics. Divergences found beyond those two, and how the
+  factory settles them: a fetch clears `error` up front (classic; the
+  next skin cleared only on success); `loading` stays the page-0 signal
+  and `loadingMore` the append signal (each skin's markup keys off the
+  one it always used); the mount fetch is the filter effect alone (the
+  query effect skips its first run — MediaView used to fire twice on
+  mount); a batch delete snapshots its ids up front (MediaView's success
+  path re-read the live selection), clears the selection, and stays in
+  select mode (classic; MediaView exited it) — including the classic
+  quirk that a fully-recovered fallback still shows `gallery.batchFailed`.
+  The one place the next skin's semantics win: a successful delete
+  decrements `total` by the number actually deleted (classic left
+  `totalItems` stale, inflating its load-more remaining count; the next
+  header count is the server total, so both skins now count alike).
+  The delete dialogs stay skin presentation over one confirm pair:
+  classic gates on native `confirm()` then arms `confirmDeleteOne`,
+  MediaView arms the same verb from its `ConfirmDialog` snapshot;
+  classic's local viewer closes via the pager's `onItemDeleted`. The
+  classic-only extras (day jump, select-all, batch download) live in
+  the factory too; MediaView simply never reads them.
+  `useMultiCam.test.tsx` pins tile dispose/src-clear, rung/badge and
+  deck hydrate/persist/capture; `useGalleryPager.test.tsx` pins the
+  generation guard (out-of-order and stale-failure drops), the batch
+  fallback and the delete total; `MultiCamPanel.test.tsx` /
+  `MediaView.test.tsx` are the skin smokes.
+- Security (one known divergence, unified on the next approach): zone
+  creation. Classic hand-built the added zone (`rectPolygonOf` +
+  `nextZoneColor` + `newId`); the next panel called
+  `motionZoneEditKind.createZone`. Verified equivalent field for field —
+  same canned stepped rect, `Zone {n}` label one past the list, enabled,
+  rectangle mirror, one rect-corner polygon, `nextZoneColor(list)` —
+  except the polygon sub-id: classic derived `${zoneId}#0`, createZone
+  mints a fresh id. The sub-id is opaque (the server's
+  `normalizedPolygons` only makes ids unique within a zone, the editor
+  addresses rings by whatever id they carry, no consumer parses the
+  suffix), so both skins now add zones through `createZone` in
+  `createSecurityForm.addZone`. Everything else was verbatim-identical
+  logic modulo the next panel's readOnly gate (now a factory option
+  classic doesn't pass: guarded save/saveDebounced, zone mutators,
+  arm-day toggle, test alert, model download, siren/torch verbs) — the
+  status-mirror effect, busy-guarded deterrence verbs, test-alert bundle
+  and `mlModelView` discriminate live once in the factory. That bundle
+  since moved verbatim to `web/src/hooks/createDeterrence.ts`
+  (`createDeterrence`): `createSecurityForm` delegates to it and re-exposes
+  the same signals/verbs flattened (classic `SecurityCard` and its tests
+  unchanged) plus nested as `form.deterrence`, which `SecurityPanel` now
+  passes to its siren/torch/test-alert fields — previously the panel
+  created the form (a dead deterrence set there) and the fields each ran a
+  second live mirror/busy/result set in the same panel; now there is one
+  bundle per host (`CustomSectionPanel` likewise creates one and passes it
+  down; see Custom Section Fields). Next-only
+  presentation stays in the skin: the Live-editor entry (`openEditor`,
+  stream-availability hint/tooltip), the arm-schedule prose sentence, and
+  the slider hints classic never had; the factory carries the next-only
+  `mlGate` read the diagnostics consume. `useSecurityForm.test.tsx` pins
+  the mirror, toggles (busy/rejection/readOnly), zone mutators (shape,
+  stepping, the issue-#28 insecure-origin mint), the test-alert verdicts
+  and the model view; `SecurityCard.test.tsx` /
+  `SecurityPanel.test.tsx` (the shared `testing/addZone` contract) are
+  the skin smokes.
+- Auth (no behavioral divergence beyond readOnly): the twins were
+  verbatim-identical logic — the refresh mirror with per-group dirty
+  bits, both saves' payloads (the admin save re-logins after a rotation;
+  the viewer save always rides the admin section with an empty admin
+  password and never re-logins), session revoke, and the token surface
+  (`saveStreamingPatch` partial saves preserved exactly: generate PUTs
+  `{apiToken, apiTokenEnabled: true}` and shows the token once, the
+  pairing JSON only in a secure context after a best-effort VAPID read;
+  the toggle PUTs `{apiTokenEnabled}`). `createAuthForm` owns all of it,
+  including the 10 s visible poll and the dirty-marking field mutators
+  (a skin can no longer forget the dirty bit and let the poll revert a
+  mid-keystroke edit); the next panel's readOnly gate is a factory
+  option gating every write verb and mutator — `refresh` and the copy
+  verbs were ungated in both twins and stay ungated. The next skin's
+  animated, prefix-keyed session list stays skin presentation.
+  `useAuthForm.test.tsx` pins the dirty mirror, both save payloads, the
+  token/pairing/copy verbs and the readOnly freeze; neither skin had a
+  test file, so the factory tests are the first coverage of the pair.
+- Automation (editor already shared; divergences unified on the next
+  panel's guards): `AutomationRuleEditor` + `useAutomationRuleDraft` were
+  already one component — `createAutomationRules` is the list/rule
+  management around it (60 s visible poll, whole-document PUTs adopting
+  the sanitized response, editor open/save seam, Automation Test). Three
+  divergences, all settled for the next panel's fixed shape: readOnly is
+  enforced inside the factory — `persist`, `handleEditorSave` and
+  `restoreTest` refuse while read-only, and a flip to viewer clears the
+  armed dialogs and closes the editor (classic checked only its buttons,
+  and neither its editor-save nor its restore path at all; its restore
+  button now disables on readOnly too). Delete/test-run are arm + confirm
+  pairs (`removeRule`/`runTest` snapshot, `confirmRemoveRule`/
+  `confirmRunTest` act) with the classic skin's native `confirm()` as
+  presentation in front of them (the GalleryPager pattern; the next skin
+  arms from its `ConfirmDialog`). The summary derivations live in the
+  factory in both shapes the skins' markup keys off: classic `whenText`
+  (time rules "HH:mm · days") and its one-string `onlyWhenText`, beside
+  next's `daysText`/`conditionJoiner` fragments. `useAutomationRules.test.tsx`
+  pins poll gating (hidden ticks skip), the whole-document CRUD wiring,
+  failed-save-keeps-editor, the arm/confirm verbs and the readOnly
+  barrier + flip-clear; `AutomationCard.test.tsx` is green unchanged and
+  the draft tests are untouched.
+- Clients (poll seam unified): both skins hand-rolled the identical 3 s
+  poll with the hidden check inside `refresh`; `createClientsList` now
+  rides the shared `createVisiblePoll` — the intended change (flagged):
+  classic gains the poll's tick gate through the one seam (same cadence),
+  while the mount fetch and the post-kick refresh now run unconditionally
+  instead of being swallowed whole when the tab is hidden. The kick is
+  readOnly-gated in the handler (next; classic relied on `disabled`
+  alone), the slot line withholds itself on non-finite counts (next;
+  classic printed the fields verbatim), and the kicked-flash timer is
+  superseded on a re-kick and cleared on unmount (both skins leaked it
+  and could clear a newer flash early). `previewTotal` (the next header
+  badge) is a factory read classic simply never renders.
+  `useClientsList.test.tsx` pins the gating, kick/readOnly and the flash
+  supersede; `ClientsCard.test.tsx` is green unchanged.
+- RecordingTimeline (no behavioral divergence): the day-guarded
+  session/marker fetches, day stepping and derived layout were verbatim
+  identical in both copies; `createRecordingTimeline` owns them (the
+  failed-sessions degrade and the day-scoped → unscoped marker fallback
+  preserved exactly) plus the shared legend/ticks/`segmentStyle`/
+  `openSegment` helpers. The one drift was presentation: the segment and
+  marker titles now use the classic " · " separator in both skins (next
+  had " — "). The next panel's now-line stays additive — its
+  `withNowLine` option starts the 30 s clock behind `nowMs`/`nowPct`/
+  `isToday`; classic never passes it and is unchanged. The day-picker
+  glyphs and tooltips stay skin markup. `useRecordingTimeline.test.tsx`
+  pins the stale-day drop, the degrade/fallback ladders, the today clamp
+  and the now-line percent.
+- Push (no behavioral divergence beyond readOnly): `refreshSubscription`
+  (the mount tri-state + permission re-read), `enable`/`disable` behind
+  `runGuarded`, the support verdict and `SUPPORT_HINTS`/`localizedPermissionLabel`
+  were verbatim-identical in both copies; `createPushSubscription` owns
+  them once, with the next panel's readOnly gate in `runGuarded` as a
+  factory option classic simply doesn't pass. Key sourcing is unchanged:
+  enable still subscribes under the server's VAPID public key from
+  `getVapidPublicKey()` (/api/push/vapid-public) — never a status- or
+  settings-derived key. `usePushSubscription.test.tsx` pins the mount
+  refresh, the enable busy/message ladder (granted/denied/rejected, the
+  subscribe options carrying that server key), disable's best-effort
+  server delete, and the readOnly refusal.
+- UnifiedPush (no behavioral divergence beyond readOnly):
+  `refresh`/`remove` (remove→refresh→message)/`copyVapid`/the mount read
+  were verbatim-identical; `createUnifiedPushTargets` owns them once,
+  with the next panel's readOnly gate at the top of `remove` as a factory
+  option classic simply doesn't pass — `refresh` and `copyVapid` were
+  ungated in both twins and stay ungated. Presentation drift stays in
+  the skins: the distributor separator (classic ` · `, next ` — `), the
+  empty-state markup, and next's remove-button `disabled` (loading or
+  readOnly; classic's button was never disabled). `useUnifiedPushTargets.test.tsx`
+  pins the mount load, remove→refresh order, copy success/failure and
+  the readOnly-gates-remove-only shape.
+- System actions (restart/reset only — the diagnostics rows and their
+  `formatUptime`/`batteryTempLabel` helpers stay per-skin display):
+  `onRestart`/`onResetCamera` were verbatim-identical in their typed-
+  refusal handling, the dead-connection-is-happy-path restart semantics
+  (`restarting` stands on success or a dropped connection; only a typed
+  refusal replaces it with the localized failure) and the
+  reset→status-refetch choreography. `createSystemActions` owns them
+  once, sans confirm: classic wraps `restart(mode)` in its native
+  `window.confirm` (with its `restarting()` pre-guard), next keeps its
+  `ConfirmDialog` and closes it before calling `restart` — exactly where
+  its old handler closed it. Two divergences beyond the confirm settled
+  here, both unreachable-change: the factory adopts classic's
+  `restarting()` re-entry guard (next's handler had none; its dialog
+  busy state and the restarting-note swap already prevented re-entry),
+  and next's readOnly gates at both handlers' heads are now a factory
+  option classic simply doesn't pass. `useSystemActions.test.tsx` pins
+  the refusal/dead-connection happy paths, the re-entry guard, the
+  reset refetch and the readOnly refusal.
+
+### Push-to-Talk Engine
+**`web/src/hooks/usePushToTalk.ts`** — the preview's continuous talk hold,
+extracted from `StreamPreview.tsx` (the LiveAudioPlayer precedent: browser
+primitives injected — secure-context verdict, getUserMedia, AudioContext
+factory, socket factory, fallback uplink — so the lifecycle is
+vitest-tested against fakes without mounting the preview). The engine owns
+the mic tap (AudioWorklet blob, ScriptProcessor fallback, dead-ending in a
+zero-gain node), the socket created before getUserMedia (CONNECTING-window
+chunks held pending and flushed in order on open, spilled to the fallback
+when the link dies), the per-chunk `readyState` verdict between WS and the
+serialized HTTP uplink (`lib/pttFallback`), and the hold generation that
+bails stale continuations at every await. `start()` flashes the localized
+unavailable line (insecure / mic-denied / generic, plus the mid-hold
+link-lost line) and still throws `TalkUnavailableError`; `stop()` holds the
+busy phase through the drain so no press re-enters mid-cleanup; `dispose()`
+is the unmount teardown. `StreamPreview` keeps only the button (pointer +
+keyboard press-and-hold, logging + stopping a failed start), the
+stage-loss effect calling `stop()`, and the `onCleanup(() => ptt.dispose())`
+registration. The phase machine itself stays `lib/pttPhase.ts` (see the
+`PttPhase` row below).
 
 ### Fullscreen Policy
 **`web/src/lib/fullscreenPolicy.ts`** — the full-screen preview's decisions,
@@ -2499,6 +3032,35 @@ AUTO) or OFF (manual exposure) — and `sessionAeMode` is the part of it the
 session-wide bundle may carry: everything but plain ON, which is null (the
 rule and its reason are under Capture Options Submit).
 
+### Camera Apply Plan Policy
+**`camera/model/CameraApplyPlanPolicy.kt`** — the pure three-axis rebind
+matrix behind `CameraService.applySettings`' tail (the torch half of the same
+apply rides Torch Convergence Policy): rotation (the output-rotation pair
+moved), frame rate (the fps axis moved AND the resolved range moved — with no
+bound range on record only a raw `frameRate` move counts, the legacy fallback
+a night-vision-only flip rides; with one, the range `CameraControlPlan.from`
+resolves for the effective settings decides, so a settings move the fold
+already landed on the bound range skips the rebind), and resolution (the
+effective size differs from the service's `currentResolution` field). The
+verdict is an ordered step list — rotation, fps, resolution — executed
+sequentially with a FRESH `CameraSessionArbiter` consult per step (demand
+freshness survives each step's Main hop; no up-front verdict), so a combined
+apply still pays up to three rebinds in the historical order. The resolution
+step's quirks are plan flags, not executor improvisation:
+`updateCurrentResolution` assigns the field BEFORE its consult (a denied
+consult still leaves the field on the new size and parks the change), and
+`resolutionRebindAppliesControlsAndReturns` applies controls and returns from
+the apply on a binding verdict instead of falling through to the trailing
+apply. `applyPendingResolution`'s flush is the same policy's one-step
+`pendingResolutionPlan`, executed by the same per-step consult core — the
+only difference is the binding performance, which stays caller-threaded (the
+apply loop hops to Main behind the exclusive-session recheck; the flush runs
+on its resume thread straight through `executeBinding`, consult-then-clear
+included). Pinned by `CameraApplyPlanPolicyTest` on the plain JVM (sizes
+ride the plan as `ResSize` width/height, converted at the service boundary,
+so no stubbed `android.util.Size` equality is ever read) and
+by `CameraServiceLifecycleTest` end to end.
+
 ### Focus Apply Policy
 **`camera/model/FocusApplyPolicy.kt`** — the pure verdict on whether a
 settings apply must re-fire the center AF/AE metering: only a first apply, a
@@ -2665,7 +3227,7 @@ shape (Toggle | Chips | Slider as functions of `CameraSettings` plus the
 device's `QuickSettingRanges`), and the write transform — a typed
 `QuickSettingEditorValue` in, updated `CameraSettings` out — so the catalog
 owns both the reads and the writes of every setting it describes — for both
-screens: SettingsViewModel's camera-settings half has no per-field writers,
+screens: the settings screens' source camera-settings half has no per-field writers,
 it routes one `updateQuickSetting(type, value)` through the same
 `editorValueFor` + `descriptor.write` table, and SettingsScreen derives its
 dropdown options and labels from the descriptors (`chipLabel` is the one
@@ -3732,13 +4294,59 @@ self-timer mode, preview toggle, flash chip) stay in this phone's
 keep the optimistic discipline (mirror flips first, POST follows, ANY
 failure reverts, per-field in-flight flags guard against status stomps) and
 failures publish one-shot notices on `consoleEvents` (the dashboard renders
-them as toasts). Playback owns a `PlayerLadder` (WHEP → HLS → MJPEG)
-exposed on the CONCRETE class; `RemotePreviewStage` renders it inside the
-dashboard's preview box (one AndroidView per rung, overlays as
-corner chips that never block the preview's gestures). The console does
-NOT own the session: it starts it once if IDLE, mirrors its flows, and
-`dispose` follows the device shell's freeze-then-stop contract; composition
-visibility rides `setActive`.
+them as toasts). Playback is the `ConsolePlaybackController` over a
+`PlayerLadder` (WHEP → HLS → MJPEG), delegated from the CONCRETE class;
+`RemotePreviewStage` renders it inside the dashboard's preview box (one
+AndroidView per rung, overlays as corner chips that never block the
+preview's gestures). The console does NOT own the session: it starts it
+once if IDLE, mirrors its flows, and `dispose` follows the device shell's
+freeze-then-stop contract; composition visibility rides `setActive`.
+
+### Coalescing Confirmed Writer
+**`companion/console/CoalescingConfirmedWriter.kt`** — one control's
+single coalescing optimistic-write train, generic over the target type:
+`submit` owns the claim (the rollback anchor is pinned at claim, before
+the first optimistic stick), the optimistic mirror stick, and the pending
+slot; the drain loop attempts one POST at a time so intermediate targets
+coalesce, releases ownership only once the latest target completes (with
+the re-claim check at the exit so a racing entry is never orphaned), and
+splits the train's ending three ways — TOTAL failure rolls the mirror
+back to the pinned pre-train anchor and republishes with no demand read,
+ANY success (or a role demote re-read per dequeue landing mid-train)
+ends in the owner's demand confirmation
+(`DeviceConsoleViewModel.refreshLiveStatus` on its `ConfirmedLane`),
+never a partial rollback past a value the device already accepted, and a
+null client at dequeue releases ownership + the in-flight flag with a
+republish so a post-reconnect edit starts a clean writer. The zoom and
+torch lanes are two wirings of this one module (anchor = the
+device-reported ratio/fact, mirror field, `setZoom`/`setTorch`, confirm
+lane, in-flight flag); the ViewModel keeps only each lane's
+command-generation fence, and `CoalescingConfirmedWriterTest` pins the
+train against a gated send on real threads.
+
+### Console Playback Controller
+**`companion/console/ConsolePlaybackController.kt`** — the remote
+console's playback choreography extracted from the ViewModel: it owns
+the `PlayerLadder`, the three rung sessions (WHEP/HLS/MJPEG factories
+ctor-injected with their production signatures), the demote gate, the
+playback generation, and the published `ConsolePlayback` / `hlsPlayer` /
+`whepViewer` flows `RemotePreviewStage` binds. `start()` is the session
+(re)start — `ladder.reset(WHEP)` then the active rung — called from
+`setActive(true)` and the CONNECTED edge; `stopAll()` is the verbatim
+`stopRungs` release (observation/frame jobs, WHEP stop, HLS
+listener-remove + release, MJPEG stop) called from `setActive(false)` /
+`onCleared` at exactly the old points, so the ordering against dispose
+is unchanged; `cycle()` is the manual cooldown-blind toggle. The
+generation/demote interleavings moved verbatim: a demote restart carries
+the failed rung's reason across the replacement (only LIVE or an
+independent attempt clears it), the restart runs with the demote gate
+open so a synchronous HLS factory failure demotes onward, a clean HLS
+`STATE_ENDED` demotes like any failure, and the terminal rung's slow
+auto-retry is stamped with the playback generation so a retry firing
+after a mid-pause cycle/reconnect stands down. The listen/talkback
+lanes stay on the ViewModel (mic gate + audio scope are its own);
+`ConsolePlaybackControllerTest` drives the chains against fake rung
+sessions.
 
 ### Remote Source Family
 **`companion/console/Remote*Source.kt`** — the per-screen seams' REMOTE
@@ -4269,7 +4877,17 @@ hour, a wider persisted value renders pinned at the ceiling) live here as
 named constants instead of inline literals — the web client pins the same
 preset lists, and each list's default rides the StreamDefaults constant
 rather than a second literal. `moved` is the one spec-list reorder step
-the editor's ↑/↓ buttons use.
+the editor's ↑/↓ buttons use. The web twin's half of this state lives in
+`web/src/hooks/useAutomationRuleDraft.ts` (`createAutomationRuleDraft`):
+the draft signals, catalog lookups, capped mutators with catalog defaults
+on trigger switch / spec add, the dirty-by-structural-compare memo, the
+WHEN/ONLY WHEN/THEN preview sentences, and `buildRule()` (the projection
+that strips the per-dialog spec `key`) — extracted from
+`AutomationRuleEditor.tsx`, which keeps the picker/Escape/save wiring, the
+JSX, and the sub-renderers. The editor's live lux readout is
+`web/src/hooks/useLuxReadout.ts` (`createLuxReadout(active)` over
+`createVisiblePoll`: hidden-tab ticks skip, activation reads at once,
+deactivation resets to the waiting verdict).
 
 ### Torch Strength Policy
 **`camera/model/TorchStrengthPolicy.kt`** — the pure decisions for the API
@@ -4714,8 +5332,7 @@ contracts.
 | `RecordingController.lastFailure` | `RecordingController` (`onServiceFailed` + refused schedule/repeat launch) | `capture/RecordingController.kt` | `null` / `RecordingFailure(reason, detail, atMs)` | monotonically increasing `atMs`, never cleared across later recordings; clients detect new failures by comparing `atMs` |
 | `TimelapseState` | `CaptureViewModel` (only writer) | `capture/model/TimelapseState.kt` | Idle / Running / Done(TimelapseComposer.Result) | Running is re-asserted per run, so a previous run's Done never leaks |
 | `IntervalCaptureState` | `CaptureViewModel` (only writer) | `capture/model/IntervalCaptureState.kt` | Unknown / Running(snapshot) / Stopped | Unknown = the WorkManager snapshot not yet observed; the Start button renders disabled-with-progress until observed |
-| `DetectionModelStore.State` | `DetectionModelStore` (`requestDownload`, idempotent) | `capture/ml/DetectionModelStore.kt` | NotDownloaded / Downloading(progress) / Ready(file) / Failed(reason) | a Ready that fails its size-then-digest re-check is demoted, never wedged |
-| `AudioModelStore.State` | `AudioModelStore` (`requestDownload`, idempotent) | `capture/ml/AudioModelStore.kt` | NotDownloaded / Downloading(progress) / Ready(file) / Failed(reason) | same shape as `DetectionModelStore.State` |
+| `DownloadedModelStore.State` | `DownloadedModelStore` (`requestDownload`, idempotent; one instance per model — `DetectionModelSpec` / `AudioModelSpec` — held by `MainApplication`, so each model's flow is independent) | `capture/ml/DownloadedModelStore.kt` | NotDownloaded / Downloading(progress) / Ready(file) / Failed(reason) | a Ready that fails its size-then-digest re-check is demoted, never wedged; both instances share the `models` directory under distinct file names, and the shared `wireFields` maps either instance's state |
 | Continuous-loop rearm discipline | `ContinuousRecordingController.decideIdle`/`tryArm` | `capture/ContinuousRecordingController.kt` | a live suppression always keeps exactly one wake-up scheduled | a second chain break inside a suppression window retargets the pending job (`scheduleRearm` cancels+replaces) — the old `rearmJob == null ? ScheduleRearm : Noop` left the stale job aimed at the old deadline; its fire failed `canArm` and the loop sat Idle with no flow emission ever coming, silently dead |
 | Photo capture completion invariant | `PhotoCaptureManager.takePictureCallback` wrappers | `capture/PhotoCaptureManager.kt` | — | history is best-effort; the use-case release and the caller's completion signal are unconditional — a history throw used to leak the photo use-case slot and hold AutomationReceiver's goAsync window until the OS timeout |
 | Photo session rebuild invariant | `PhotoCaptureSessionPolicy` (consulted by `CameraService.acquirePhotoCapture` / `releasePhotoCapture`) | `camera/model/PhotoCaptureSessionPolicy.kt` | — | a photo rebuilds the camera session only while no photo, stream or recording holds it — the first acquire of a keep-alive span and the release that ends it; a photo joining a held, live session rides it (CameraX queues overlapping captures itself) — every photo rebuilding twice is how a background auto-photo used to fail the user's in-flight shutter press |
@@ -4813,13 +5430,13 @@ contracts.
 | --- | --- | --- | --- | --- |
 | AuthCard config mirror | `AuthCard` (`adminDirty`/`viewerDirty`) | `web/src/components/AuthCard.tsx` | Synced-with-server / Locally-dirty, per group | the 10 s poll overwrites a group only while synced — Save clears the bit and re-bases from server truth; the password fields are write-only drafts the poll never touches |
 | Gallery fetch generation | `Gallery.tsx` `fetchGallery` (generation counter) | `web/src/Gallery.tsx` | one fetch owner at a time | a superseded fetch drops its result — the filter/query/page trigger effects cannot race the grid into showing the abandoned request's items (RecordingTimeline's day-guard, generalized) |
-| Rule-editor dirty | `AutomationRuleEditor` derived memo | `web/src/components/AutomationRuleEditor.tsx` | clean / dirty = structural compare against the rule the editor opened with | dirty is derived, never tracked — a new mutator needs no bookkeeping; the memo reads `specsVersion` because the param records mutate in place |
+| Rule-editor dirty | `createAutomationRuleDraft` derived memo (the editor component is the thin shell over it) | `web/src/hooks/useAutomationRuleDraft.ts` | clean / dirty = structural compare against the rule the editor opened with | dirty is derived, never tracked — a new mutator needs no bookkeeping; the memo reads `specsVersion` because the param records mutate in place |
 | Recording/interval status generations & pending settlement | `useAppState` per-lane counters + `recordingPending` / `intervalPending` (`lib/recordingSettle.ts`) | `web/src/hooks/useAppState.ts` | idle-settled / pending `'start'` / pending `'stop'` | accepted starts/stops set pending instead of writing flags optimistically, poll every 500 ms with a 15 s timeout, hold non-confirming reads, and settle on device confirmation or a newer `lastFailure.atMs` (first read seeds `seenRecordingFailureAtMs`); generation counters still discard stale in-flight GETs |
 | `sseLaneHealthy` | `web/src/hooks/sseHealth.ts` (pure); `sseHealthChecker` publishes it | `web/src/hooks/sseHealth.ts` | Fresh / alive-grace / Dead | open AND alive < 5 s AND events < SSE_STALE_MS — a closed socket is dead immediately (the old inline checker could overwrite onerror's false with its grace-window true for up to 5 s); its real cadence is two-sided (a closed poll-ladder gate leaves the counter saturated): ~1 s while healthy (consulted every tick), ~3 s while dead (the lane fires and resets) — the wave-6 note claimed ~3 s flat; the onopen/onerror writes make visible transitions instant and the checker is the half-open-socket backstop, so it was deliberately NOT made the only `sseConnected` writer (see Deliberately implicit) |
 | MJPEG retry ladder | `StreamPreview.previewRetryTimer` + `previewErrorCount` | `web/src/components/StreamPreview.tsx` | at most one pending retry timer; error budget resets on load | unmount cancels the timer and a successful load clears the budget — five lifetime transient errors used to permanently demote MJPEG to the ~10 s-latency HLS rung (or pin the 8 s backoff forever without HLS) |
-| PTT unmount teardown | `StreamPreview` onCleanup (hold generation + `stopPttCleanup`) | `web/src/components/StreamPreview.tsx` | — | an unmount mid-hold (session demoted or logged out) tears the mic/context/WS down — the hold used to leave a hot mic and an open socket behind the login screen |
+| PTT unmount teardown | `createPushToTalk.dispose` (hold generation + cleanup; registered by `StreamPreview`'s onCleanup) | `web/src/hooks/usePushToTalk.ts` | — | an unmount mid-hold (session demoted or logged out) tears the mic/context/WS down — the hold used to leave a hot mic and an open socket behind the login screen |
 | Multicam tile fetch generation | `CameraTile` `requestTick` guard + `captureResetTimer` | `web/src/components/MultiCamCard.tsx` | one fetch owner per tick; one pending volley reset | a superseded or disposed response revokes its own blob URL and walks away (it used to revoke the newer tick's URL, or store one nothing would ever revoke); a newer volley cancels the previous one's pending badge wipe |
-| `PttPhase` | `StreamPreview` (`pttPhase` signal; `talking` is the derived `pttBusy` memo — every reader site untouched) | `web/src/lib/pttPhase.ts` | idle / arming / holding / draining (+ `teardown` → idle from anywhere) | the hold lifecycle as a closed transition table; Ws/Fallback were refuted as phases — `sendPcm` re-decides the transport per chunk from `readyState` and `onclose` flips it mid-hold, so transport stays the per-chunk verdict it always was; busy = {arming, holding, draining} is exactly the old boolean latch's true-set including the drain (the idle write stays after `await stopPttCleanup`); `pttHold` stays beside the phase as the async-liveness guard; the audioUp write is hold-guarded so a stale continuation cannot stomp a newer hold |
+| `PttPhase` | `createPushToTalk` (phase signal in `web/src/hooks/usePushToTalk.ts`; `talking` is `pttBusy` over it — every reader site untouched) | `web/src/lib/pttPhase.ts` | idle / arming / holding / draining (+ `teardown` → idle from anywhere) | the hold lifecycle as a closed transition table; Ws/Fallback were refuted as phases — `sendPcm` re-decides the transport per chunk from `readyState` and `onclose` flips it mid-hold, so transport stays the per-chunk verdict it always was; busy = {arming, holding, draining} is exactly the old boolean latch's true-set including the drain (the idle write stays after the cleanup drain); `pttHold` stays beside the phase as the async-liveness guard; the audioUp write is hold-guarded so a stale continuation cannot stomp a newer hold |
 | `SessionPhase` | `useAppState` (derived memo over the untouched auth signals) | `web/src/lib/sessionPhase.ts` | booting / open / locked / signedIn | Demoted was refuted as a resting variant — its resting field state is field-identical to an auth-on-no-session load and no consumer distinguishes them; demotion is the transition (`signOut({ demoted: true })`); one `signOut` reset merges the two hand-maintained ladders (both were six resets; the flagged list's "handleLogout four" was stale) with `demoted` additionally arming authRequired; `checkAuth`'s fail-open catch is documented, not changed; App's render gates still read the raw signals |
 | `RecordingPhaseKind` | `useAppState` (derived memo over `isRecording`/`isScheduled`) | `web/src/lib/recordingPhase.ts` | idle / scheduled / recording | recording wins (the same priority the stop-button label encodes); payloads stay in their own signals (`recordingElapsed`, `scheduledStartTimeMs`) and the three generation-guarded write sites are untouched — a signal-of-object refactor was evaluated and rejected: it would rewrite the wave-6 guards for zero render win and silently "fix" the stop branch's deliberate stale-elapsed quirk |
 | `errorReport` | `useAppState` (every non-empty `setError` publishes a new `{ message }`) | `web/src/hooks/useAppState.ts` | null / { message } | the banner text `error` is unchanged (classic shows it until the next action clears it); the console's toast keys on the report object, so the same failure twice is two toasts — a retried start the device refuses again after the hint said "try again" is never silent (issue #31) |
@@ -4830,7 +5447,7 @@ contracts.
 | Camera-strip mirrors (zoom/torch/EV) | `createCameraControls` (one instance per skin renderer; only one shell is mounted) | `web/src/hooks/useCameraControls.ts` | device truth authoritative; optimistic flips bridge the round-trip | torch/zoom resync from every status push — the focused slider holds the zoom mirror via the `remote-zoom-slider` activeElement guard (the old preview-bar contract carried over) and a recent stepper press holds it for `ZOOM_MIRROR_HOLD_MS = 600` (its echo can land before the device applied), EV resyncs from the settings mirror once `evPressGuard`'s 800 ms post-press window closes; a failed POST reverts the optimistic flip and flashes the strip's message slot, and the next snapshot settles the truth anyway — the failure self-corrects through the same channel |
 | Zoom send throttle | `useCameraControls.setZoom` over the pure verdicts | `web/src/lib/cameraControlsPolicy.ts` | leading send + one trailing flush per `ZOOM_SEND_THROTTLE_MS = 150` | a slider drag lands as a handful of POSTs instead of one per input event (the old bar fired one per input); the flush carries the newest optimistic ratio and re-arms `lastZoomSentAt`; cleanup cancels a pending flush so an unmounted strip never POSTs |
 | Strip collapse | `useCameraControls` `collapsed` signal over `parseStripCollapsed` (pure) | `web/src/lib/cameraControlsPolicy.ts` | open / collapsed | persisted under `lenscast.camStrip`; anything but `'collapsed'` is open — an unknown value can never wedge the strip shut (uiMode's parse rule); the collapsed handle is also the HLS rung's escape hatch, since the expanded strip overlaps that rung's native seek bar |
-| Camera staged patch (touched-key save) | `useAppState` `pendingCamera` over `createPendingPatch` (pure) | `web/src/lib/touchedPatch.ts` | empty / accumulating / taken (a take may be in flight while the next accumulates) | touched key → the value set at touch time, across the 400 ms camera debounce; the flush takes it first (an abandoned flush drains it), PUTs exactly it, and on success `settle`s its keys back over the mirror unless a newer edit claimed one; `signOut` and reset-defaults clear it — a whole-mirror PUT let a stale iso overwrite an automation rule's just-written value, and a keys-only PUT re-read from the mirror re-sent the pre-edit value when a settings GET landed in the window (issue #25, see Touched-Key Camera Save) |
+| Settings staged patches (touched-key save) | `useAppState` `pendingCamera` / `pendingStreaming` over `createPendingPatch` (pure) | `web/src/lib/touchedPatch.ts` | empty / accumulating / taken (a take may be in flight while the next accumulates) | touched key → the value set at touch time, across the 400 ms section debounce (streaming's immediate entry point flushes at once from the same patch); the flush takes it first (an abandoned flush drains it), PUTs exactly it, and on success `settle`s its keys back over the mirror unless a newer edit claimed one; `signOut` clears both patches and reset-defaults the camera one — a whole-mirror PUT let a stale iso overwrite an automation rule's just-written value, and a keys-only PUT re-read from the mirror re-sent the pre-edit value when a settings GET landed in the window (issue #25, see Touched-Key Settings Save) |
 | Inspector layout synchronization | `useInspectorLayout` (revision + epoch + dirty/reset queue) | `web/src/hooks/useInspectorLayout.ts` | cache-painted / hydrating / clean / dirty-saving / local-only | canonical device document, browser cache only for instant paint and fallback; 350ms serialized PUTs plus trailing save, DELETE reset serialized after PUT, 30s/visibility refresh only while clean; viewers read but never mutate (see Inspector Layout Store) |
 
 ### Deliberately implicit
@@ -4856,7 +5473,7 @@ Machines that stay implicit on purpose — do not re-flag them:
 - The wear first-run door (`wear/MainActivity.kt` `firstRunDoorOpened` × `WearRemoteController` `UiState.configured`): a once-per-activity-instance bounce memory held in two classes on purpose — the door belongs to the instance (a resume without a save stays on the remote screen); the wave-6 hunt refuted the suspected bug.
 - AutomationReceiver's goAsync completion ladder (`automation/AutomationReceiver.kt`): finish-once via `finished` + `completionOwnedByCallbacks`; every non-capture path finishes in finally and the capture path's feeder (PhotoCaptureManager) now guarantees the completion signal unconditionally — the ladder is correct as written.
 - The SSE health backstop's redundant writers (`web/src/hooks/useAppState.ts`): `onopen`/`onerror` write `sseConnected` AND the checker republishes the same verdict — deliberate layering, not drift. The event writes make visible transitions instant; removing them to make the checker the only writer was evaluated and rejected (1–2 extra post-reconnect status fetches and up to ~3 s of connection-lost-banner linger — slower truth in exactly the windows the banner exists for). The checker earns its keep for the half-open socket no event ever reports.
-- The PTT phantom label (`web/src/components/StreamPreview.tsx`): during `arming` (the mic-permission dialog window) the button reads "Talking…" with no audio captured — deliberately kept: the busy label doubles as press feedback (a reverting button invites re-presses the latch silently drops), and the honest fix is a third locale key across the seven i18n files — UX work for a future wave, now a one-line change now that `PttPhase` exists.
+- The PTT phantom label (`web/src/components/StreamPreview.tsx` button; the phase itself is owned by `web/src/hooks/usePushToTalk.ts`): during `arming` (the mic-permission dialog window) the button reads "Talking…" with no audio captured — deliberately kept: the busy label doubles as press feedback (a reverting button invites re-presses the latch silently drops), and the honest fix is a third locale key across the seven i18n files — UX work for a future wave, now a one-line change now that `PttPhase` exists.
 - Native fullscreen's Escape (`web/src/hooks/useFullscreen.ts`): in native mode the browser exits fullscreen on Escape itself, so `escapeVerdict` returns noop and the hook neither preventDefaults nor exits — only the CSS overlay owns Escape (and defers to a higher overlay that owns it first). Handling Escape in native mode too would double-exit and fight the browser.
 - RtspServer's write-failure INIT without a socket close (`streaming/rtsp/RtspServer.kt` `writeLoop`): a failed AU write drops the session to INIT (the old inline `isPlaying = false` verdict) and exits the writer, but leaves the socket to the session read loop's timeout/EOF — exactly the old failure shape; `ensureWriter`'s `isAlive` check replaces the dead writer on the next PLAY.
 - The RTSP send queue's lock-free `size` read at the offer (`RtspServer.ClientSession.enqueueAu`): the 8-AU bound is soft by one AU under a drain/writer race — the policy's room-making (`size + 1 - capacity`) absorbs it; a lock to make the bound hard would re-couple the drain thread to the writer, the exact stall the decoupling removes. The cooldown stamps (`lastKeyframeRequestMs`/`lastSubKeyframeRequestMs`) are drain-thread-only writes, so they stay plain fields.

@@ -10,8 +10,7 @@ import com.raulshma.lenscast.camera.model.PhotoResolution
 import com.raulshma.lenscast.camera.model.QuickSettingCatalog
 import com.raulshma.lenscast.camera.model.QuickSettingType
 import com.raulshma.lenscast.camera.model.SelfTimerMode
-import com.raulshma.lenscast.capture.ml.AudioModelStore
-import com.raulshma.lenscast.capture.ml.DetectionModelStore
+import com.raulshma.lenscast.capture.ml.DownloadedModelStore
 import com.raulshma.lenscast.capture.motion.MotionCounters
 import com.raulshma.lenscast.companion.client.LenscastApiClient
 import com.raulshma.lenscast.companion.client.dto.AllSettings
@@ -456,17 +455,17 @@ class RemoteSettingsSource(
     private val _pushVapidSubject = MutableStateFlow("")
     override val pushVapidSubject: StateFlow<String> = _pushVapidSubject
 
-    override val detectionModelState: StateFlow<DetectionModelStore.State> =
+    override val detectionModelState: StateFlow<DownloadedModelStore.State> =
         streaming.map {
             RemoteSettingsMap.toDetectionModelState(
                 state = it.mlModelState,
                 progress = it.mlModelProgress,
                 error = it.mlModelError,
             )
-        }.stateIn(scope, WhileSubscribed, DetectionModelStore.State.NotDownloaded)
+        }.stateIn(scope, WhileSubscribed, DownloadedModelStore.State.NotDownloaded)
 
     // No audio-model carrier on the wire: the null-means-no-carrier degrade.
-    override val audioModelState: StateFlow<AudioModelStore.State?> =
+    override val audioModelState: StateFlow<DownloadedModelStore.State?> =
         MutableStateFlow(null)
 
     /**
@@ -1140,16 +1139,16 @@ object RemoteSettingsMap {
 
     /**
      * The document's response-only model-lifecycle fields → the screen's
-     * [DetectionModelStore.State] echo. `ready` maps to a marker file whose
+     * [DownloadedModelStore.State] echo. `ready` maps to a marker file whose
      * path is never meaningful on this side — the wire carries no path, and
      * the settings screen renders the Ready verdict, not the file.
      */
-    fun toDetectionModelState(state: String, progress: Double, error: String): DetectionModelStore.State =
+    fun toDetectionModelState(state: String, progress: Double, error: String): DownloadedModelStore.State =
         when (state) {
-            "downloading" -> DetectionModelStore.State.Downloading(progress.toFloat())
-            "ready" -> DetectionModelStore.State.Ready(File(""))
-            "failed" -> DetectionModelStore.State.Failed(error)
-            else -> DetectionModelStore.State.NotDownloaded
+            DownloadedModelStore.STATE_DOWNLOADING -> DownloadedModelStore.State.Downloading(progress.toFloat())
+            DownloadedModelStore.STATE_READY -> DownloadedModelStore.State.Ready(File(""))
+            DownloadedModelStore.STATE_FAILED -> DownloadedModelStore.State.Failed(error)
+            else -> DownloadedModelStore.State.NotDownloaded
         }
 
     /**

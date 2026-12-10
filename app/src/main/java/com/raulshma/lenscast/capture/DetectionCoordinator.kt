@@ -3,8 +3,7 @@ package com.raulshma.lenscast.capture
 import android.content.Context
 import android.util.Log
 import com.raulshma.lenscast.capture.ml.AnalysisFrame
-import com.raulshma.lenscast.capture.ml.AudioModelStore
-import com.raulshma.lenscast.capture.ml.DetectionModelStore
+import com.raulshma.lenscast.capture.ml.DownloadedModelStore
 import com.raulshma.lenscast.capture.ml.ObjectClassifier
 import com.raulshma.lenscast.capture.ml.ObjectDetectionEngine
 import com.raulshma.lenscast.capture.ml.SoundClassifier
@@ -132,13 +131,13 @@ class DetectionCoordinator(
      * model on the first gated motion event and resolves the file per init
      * attempt.
      */
-    private val detectionModelStore: DetectionModelStore,
+    private val detectionModelStore: DownloadedModelStore,
     /**
      * The on-demand home of the YAMNet classifier behind sound
      * classification: same auto-fetch/resolve contract as the ML gate's
      * store, one store per model.
      */
-    private val audioModelStore: AudioModelStore,
+    private val audioModelStore: DownloadedModelStore,
     private val streamingManager: () -> StreamingManager?,
     private val cameraService: () -> CameraService?,
     private val mqttPublisher: () -> MqttAlertPublisher? = { null },
@@ -254,7 +253,7 @@ class DetectionCoordinator(
 
     /**
      * The engine is built on first gated motion event; the model file (not
-     * bundled in the APK) is resolved through [DetectionModelStore] per init
+     * bundled in the APK) is resolved through [DownloadedModelStore] per init
      * attempt, so a model downloaded later is picked up on the next event.
      * The injected [objectClassifier] seam short-circuits the construction
      * (tests pin the submit ladder on fakes; the real engine stays unbuilt).
@@ -717,7 +716,7 @@ class DetectionCoordinator(
 
     /**
      * Built on first fed audio chunk while enabled; the YAMNet file (not
-     * bundled) resolves through [AudioModelStore] per init attempt, so a
+     * bundled) resolves through [DownloadedModelStore] per init attempt, so a
      * download landing later is picked up by the next window. The injected
      * [soundClassifier] seam short-circuits the construction (tests pin the
      * feed gating on fakes; the real engine stays unbuilt). The member keeps

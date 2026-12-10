@@ -40,6 +40,7 @@ import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.core.UseCase
 import androidx.camera.video.Recorder
 import androidx.camera.video.VideoCapture
+import com.raulshma.lenscast.camera.model.CameraApplyPlanPolicy
 import com.raulshma.lenscast.camera.model.CameraErrorPolicy
 import com.raulshma.lenscast.camera.model.CameraLensInfo
 import com.raulshma.lenscast.camera.model.CameraSettings
@@ -2553,10 +2554,6 @@ class CameraService internal constructor(
         android.view.Surface.ROTATION_0
     }
 
-    /** True when the two settings that steer the capture target rotation moved between the bound and requested values. */
-    private fun outputRotationChanged(bound: CameraSettings, requested: CameraSettings): Boolean =
-        bound.outputRotation != requested.outputRotation || bound.orientationLocked != requested.orientationLocked
-
     @androidx.annotation.OptIn(androidx.camera.camera2.interop.ExperimentalCamera2Interop::class)
     /**
      * The streaming analysis tier, applied by the Settings Applier when the
@@ -2682,80 +2679,54 @@ class CameraService internal constructor(
                 torchPersister(persistFact)
             }
         }
-        if (outputRotationChanged(boundSettings, effective)) {
-            // The ImageCapture bakes the output rotation in at bind time
-            // (target rotation); a change rebinds through the same arbiter
-            // consult the resolution seam rides — a busy camera picks the
-            // change up at the next natural rebind, since the builder reads
-            // [activeSettings] live.
-            when (
-                val action = CameraSessionArbiter.decide(
-                    demandState(CameraSessionArbiter.Trigger.RebindIfFree)
-                )
-            ) {
-                is CameraSessionArbiter.BindingAction -> {
-                    withContext(Dispatchers.Main) {
-                        executeBindingUnlessExclusiveStarted(action)
-                    }
+        // The three-axis rebind matrix (rotation / frame rate / resolution) is
+        // the pure [CameraApplyPlanPolicy] verdict; this loop executes its
+        // steps sequentially, each behind a FRESH arbiter consult (demand
+        // freshness must survive each step's Main hop — no up-front verdict).
+        // The ImageCapture bakes the output rotation in at bind time and
+        // SessionConfig.setFrameRateRange is baked at bind time too, so those
+        // axes rebind here when free and pick the change up at the next
+        // natural rebind when busy (the builder reads [activeSettings] live);
+        // the resolution step assigns [currentResolution] pre-consult, parks
+        // on a denied consult, and on a binding verdict applies controls and
+        // returns (its apply-and-return flag) instead of falling through.
+        val boundFps = boundFpsRange?.let { CaptureSupport.FpsRange(it.lower, it.upper) }
+        val nextFpsRange = boundFps?.let {
+            val nextPlan = CameraControlPlan.from(
+                effective,
+                _availableIsoRange.value,
+                sensorExposureTimeRange,
+                captureSupport,
+            )
+            CaptureSupport.FpsRange(nextPlan.fpsLower, nextPlan.fpsUpper)
+        }
+        val plan = CameraApplyPlanPolicy.plan(
+            CameraApplyPlanPolicy.Inputs(
+                bound = boundSettings,
+                effective = effective,
+                currentResolution = CameraApplyPlanPolicy.ResSize(
+                    currentResolution.width,
+                    currentResolution.height,
+                ),
+                effectiveResolution = CameraApplyPlanPolicy.ResSize(
+                    effective.resolution.size.width,
+                    effective.resolution.size.height,
+                ),
+                boundFpsRange = boundFps,
+                nextFpsRange = nextFpsRange,
+            )
+        )
+        for (step in plan.steps) {
+            val prepared = prepareApplyPlanStep(step, plan)
+            if (prepared is PreparedApplyStep.Bind) {
+                withContext(Dispatchers.Main) {
+                    executeBindingUnlessExclusiveStarted(prepared.action)
                 }
-                else -> Log.d(TAG, "applySettings: deferring output-rotation rebind until next active session")
-            }
-        }
-        val fpsAxisChanged = effective.frameRate != boundSettings.frameRate ||
-            effective.nightVisionMode != boundSettings.nightVisionMode
-        val needsFpsRebind = if (!fpsAxisChanged) {
-            false
-        } else {
-            val currentBindFps = boundFpsRange
-            if (currentBindFps == null) {
-                effective.frameRate != boundSettings.frameRate
-            } else {
-                val nextPlan = CameraControlPlan.from(
-                    effective,
-                    _availableIsoRange.value,
-                    sensorExposureTimeRange,
-                    captureSupport,
-                )
-                Range(nextPlan.fpsLower, nextPlan.fpsUpper) != currentBindFps
-            }
-        }
-        if (needsFpsRebind) {
-            // SessionConfig.setFrameRateRange is baked at bind time so a
-            // stream-config or night-vision fps-range switch (e.g. 30 <-> 60
-            // or NightVision ON 15 fps <-> OFF 60 fps) re-negotiates the
-            // Camera2 session when free instead of leaving a stale session bake.
-            when (
-                val action = CameraSessionArbiter.decide(
-                    demandState(CameraSessionArbiter.Trigger.RebindIfFree)
-                )
-            ) {
-                is CameraSessionArbiter.BindingAction -> {
-                    withContext(Dispatchers.Main) {
-                        executeBindingUnlessExclusiveStarted(action)
-                    }
-                }
-                else -> Log.d(TAG, "applySettings: deferring frame-rate rebind until next active session")
-            }
-        }
-        if (effective.resolution.size != currentResolution) {
-            currentResolution = effective.resolution.size
-            // One arbiter consult: rebind now while the camera is free, park
-            // the change otherwise (ResolutionApplyPolicy beneath it).
-            when (
-                val action = CameraSessionArbiter.decide(
-                    demandState(CameraSessionArbiter.Trigger.RebindIfFree)
-                )
-            ) {
-                is CameraSessionArbiter.BindingAction -> {
-                    withContext(Dispatchers.Main) {
-                        executeBindingUnlessExclusiveStarted(action)
-                    }
+                if (step is CameraApplyPlanPolicy.Step.ParkResolution &&
+                    plan.resolutionRebindAppliesControlsAndReturns
+                ) {
                     applyCameraControls(effective, forceFocusReapply = false)
                     return
-                }
-                else -> {
-                    pendingResolution = effective.resolution.size
-                    Log.d(TAG, "applySettings: deferring resolution change until next active session")
                 }
             }
         }
@@ -2763,26 +2734,74 @@ class CameraService internal constructor(
         applyCameraControls(effective, forceFocusReapply = false)
     }
 
+    /** The prepared half of one apply-plan step: bind [action] now, or nothing to bind. */
+    private sealed interface PreparedApplyStep {
+        data class Bind(val action: CameraSessionArbiter.BindingAction) : PreparedApplyStep
+        data object Continue : PreparedApplyStep
+    }
+
+    /**
+     * The one per-step consult + state transitions for both apply paths
+     * ([applySettings]' plan loop and [applyPendingResolution]'s flush): a
+     * FRESH [CameraSessionArbiter] verdict per step, the pre-consult
+     * `currentResolution` assignment on the resolution step, the park on a
+     * denied resolution consult, and the clear-then-assign on a flush the
+     * arbiter allows. Only the binding *performance* differs by caller
+     * threading and stays outside: the apply loop hops to Main behind the
+     * exclusive-session recheck ([executeBindingUnlessExclusiveStarted]),
+     * while the flush runs on its caller's (Main) thread straight through
+     * [executeBinding] — the consult and the bind are then one uninterruptible
+     * turn, so no recheck window opens. Denied steps log their deferral here
+     * and consult nothing further; a denied step never stops later steps.
+     */
+    private fun prepareApplyPlanStep(
+        step: CameraApplyPlanPolicy.Step,
+        plan: CameraApplyPlanPolicy.Plan,
+    ): PreparedApplyStep {
+        if (step is CameraApplyPlanPolicy.Step.ParkResolution && plan.updateCurrentResolution) {
+            currentResolution = Size(step.size.width, step.size.height)
+        }
+        val action = CameraSessionArbiter.decide(
+            demandState(CameraSessionArbiter.Trigger.RebindIfFree)
+        ) as? CameraSessionArbiter.BindingAction
+        if (action == null) {
+            when (step) {
+                CameraApplyPlanPolicy.Step.RebindRotation ->
+                    Log.d(TAG, "applySettings: deferring output-rotation rebind until next active session")
+                CameraApplyPlanPolicy.Step.RebindFps ->
+                    Log.d(TAG, "applySettings: deferring frame-rate rebind until next active session")
+                is CameraApplyPlanPolicy.Step.ParkResolution -> {
+                    pendingResolution = Size(step.size.width, step.size.height)
+                    Log.d(TAG, "applySettings: deferring resolution change until next active session")
+                }
+                is CameraApplyPlanPolicy.Step.FlushPendingResolution ->
+                    Log.d(TAG, "applyPendingResolution: camera busy; resolution ${step.size} stays parked")
+            }
+            return PreparedApplyStep.Continue
+        }
+        if (step is CameraApplyPlanPolicy.Step.FlushPendingResolution) {
+            // The consult already landed BEFORE clearing (above): a denied
+            // verdict keeps the change parked for a later resume's flush, and
+            // [currentResolution] stays on the bound size so the settings path
+            // keeps seeing the change as pending.
+            pendingResolution = null
+            currentResolution = Size(step.size.width, step.size.height)
+        }
+        return PreparedApplyStep.Bind(action)
+    }
+
     fun applyPendingResolution() {
         val res = pendingResolution ?: return
-        // Consult BEFORE clearing: a Noop verdict (an exclusive session
-        // started between the park and this flush) must keep the change
-        // parked — a later resume's flush re-reads it. Clearing first would
-        // silently drop the parked change, and [currentResolution] must stay
-        // on the bound size so the settings path keeps seeing the change as
-        // pending.
-        when (
-            val action = CameraSessionArbiter.decide(
-                demandState(CameraSessionArbiter.Trigger.RebindIfFree)
-            )
-        ) {
-            is CameraSessionArbiter.BindingAction -> {
-                pendingResolution = null
-                currentResolution = res
-                executeBinding(action)
+        val plan = CameraApplyPlanPolicy.pendingResolutionPlan(
+            CameraApplyPlanPolicy.ResSize(res.width, res.height),
+        )
+        val step = plan.steps.single()
+        when (val prepared = prepareApplyPlanStep(step, plan)) {
+            is PreparedApplyStep.Bind -> {
+                executeBinding(prepared.action)
                 Log.d(TAG, "applyPendingResolution: applied deferred resolution $res")
             }
-            else -> Log.d(TAG, "applyPendingResolution: camera busy; resolution $res stays parked")
+            PreparedApplyStep.Continue -> Unit
         }
     }
 

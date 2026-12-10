@@ -4,8 +4,7 @@ import android.app.Application
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
-import com.raulshma.lenscast.capture.ml.AudioModelStore
-import com.raulshma.lenscast.capture.ml.DetectionModelStore
+import com.raulshma.lenscast.capture.ml.DownloadedModelStore
 import com.raulshma.lenscast.core.StreamDefaults
 import com.raulshma.lenscast.data.SettingPref
 import com.raulshma.lenscast.data.SettingsDataStore
@@ -51,8 +50,8 @@ class SettingsWebHandlerAtomicSaveTest {
     private lateinit var store: SettingsDataStore
     private lateinit var handler: SettingsWebHandler
 
-    private val detectionModelStore = mockk<DetectionModelStore>(relaxed = true) {
-        every { state } returns MutableStateFlow(DetectionModelStore.State.NotDownloaded)
+    private val detectionModelStore = mockk<DownloadedModelStore>(relaxed = true) {
+        every { state } returns MutableStateFlow(DownloadedModelStore.State.NotDownloaded)
     }
 
     /** The committed disk value of one setting — the same seam the handler answers from. */
@@ -69,7 +68,7 @@ class SettingsWebHandlerAtomicSaveTest {
         handler = SettingsWebHandler(
             settingsDataStore = store,
             detectionModelStore = detectionModelStore,
-            audioModelStore = mockk<AudioModelStore>(relaxed = true),
+            audioModelStore = mockk<DownloadedModelStore>(relaxed = true),
         )
         // Settle the one-time RTSP-TLS seeding before any snapshot: with the
         // key planted, the migration's edit is a permanent no-op, so the

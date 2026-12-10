@@ -99,13 +99,13 @@ export default function InspectorSectionContent(props: Props): JSX.Element {
         </Show>
       )
     case 'exposure':
-      return <ExposurePanel settings={state.settings} updateCamera={state.updateCamera} />
+      return <ExposurePanel settings={state.settings} status={state.status} updateCamera={state.updateCamera} />
     case 'focus':
       return <FocusPanel settings={state.settings} updateCamera={state.updateCamera} />
     case 'white-balance':
       return <WhiteBalancePanel settings={state.settings} updateCamera={state.updateCamera} />
     case 'zoom-frame':
-      return <ZoomFramePanel settings={state.settings} updateCamera={state.updateCamera} />
+      return <ZoomFramePanel settings={state.settings} status={state.status} updateCamera={state.updateCamera} />
     case 'effects':
       return <EffectsPanel settings={state.settings} updateCamera={state.updateCamera} />
     case 'night-vision':

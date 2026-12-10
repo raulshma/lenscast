@@ -1,11 +1,9 @@
-import { createSignal, For, onCleanup, onMount, Show } from 'solid-js'
-import { kickStreamClient, listStreamClients } from '../../../../api/client'
+import { For, onCleanup, Show } from 'solid-js'
 import { t, tCount } from '../../../../lib/i18n'
+import { createClientsList } from '../../../../hooks/useClientsList'
 import { observeChildTransitions } from '../../lib/animateList'
 import { Panel, Badge, Empty, Button } from '../../ui'
 import { SettingItem, useInspectorSection } from '../../ui/SettingItem'
-import { clientLanes, previewViewerTotal } from '../../../../lib/streamClientLanes'
-import type { StreamClients } from '../../../../types'
 
 /**
  * Connected viewers with kick, ported from the classic ClientsCard.
@@ -14,52 +12,15 @@ import type { StreamClients } from '../../../../types'
  * the list but the kick buttons are disabled — the list itself is a read.
  */
 export default function ClientsPanel(props: { readOnly?: () => boolean } = {}) {
+  // Thin skin over hooks/useClientsList (the useGalleryPager precedent):
+  // the 3s self-poll on the shared createVisiblePoll seam and the kick
+  // live in the factory; this file keeps the kit markup (header badge,
+  // lane badges, animated list).
   const inspector = useInspectorSection()
-  const readOnly = () => props.readOnly?.() === true || inspector?.readOnly() === true
-  const [clients, setClients] = createSignal<StreamClients | null>(null)
-  const [error, setError] = createSignal('')
-  const [kicking, setKicking] = createSignal('')
-  const [kicked, setKicked] = createSignal('')
-
-  async function refresh() {
-    if (typeof document !== 'undefined' && document.hidden) return
-    try {
-      setClients(await listStreamClients())
-      setError('')
-    } catch (e: any) {
-      setError(e?.message || t('clients.listFailed'))
-    }
-  }
-
-  async function handleKick(id: string) {
-    if (readOnly() || kicking()) return
-    setKicking(id)
-    try {
-      await kickStreamClient(id)
-      setKicked(id)
-      setTimeout(() => setKicked(''), 2500)
-      await refresh()
-    } catch (e: any) {
-      setError(e?.message || t('clients.kickFailed'))
-    } finally {
-      setKicking('')
-    }
-  }
-
-  // The header badge: total preview viewers across the preview lanes
-  // (issue #38) — absent lanes on older firmware count as 0 here.
-  const previewTotal = () => {
-    const c = clients()
-    return c ? previewViewerTotal(c) : 0
-  }
-
-  const lanes = () => clientLanes(clients()!)
-
-  onMount(() => {
-    void refresh()
-    const timer = setInterval(refresh, 3000)
-    onCleanup(() => clearInterval(timer))
-  })
+  const { clients, error, kicking, kicked, readOnly, lanes, previewTotal, handleKick } =
+    createClientsList({
+      readOnly: () => props.readOnly?.() === true || inspector?.readOnly() === true,
+    })
 
   return (
     <Panel

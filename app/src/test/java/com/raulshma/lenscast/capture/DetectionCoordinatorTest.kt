@@ -4,8 +4,9 @@ import android.Manifest
 import android.app.Application
 import android.content.Context
 import com.raulshma.lenscast.capture.ml.AnalysisFrame
-import com.raulshma.lenscast.capture.ml.AudioModelStore
-import com.raulshma.lenscast.capture.ml.DetectionModelStore
+import com.raulshma.lenscast.capture.ml.AudioModelSpec
+import com.raulshma.lenscast.capture.ml.DetectionModelSpec
+import com.raulshma.lenscast.capture.ml.DownloadedModelStore
 import com.raulshma.lenscast.capture.ml.ObjectClassifier
 import com.raulshma.lenscast.capture.ml.ObjectDetectionEngine
 import com.raulshma.lenscast.capture.ml.SoundClassifier
@@ -1709,12 +1710,14 @@ class DetectionCoordinatorTest {
             eventStore = eventStore,
             appContext = context,
             suppressedStore = suppressedStore,
-            detectionModelStore = DetectionModelStore(
+            detectionModelStore = DownloadedModelStore(
                 modelsDir = File(context.filesDir, "test-detection-models"),
+                spec = DetectionModelSpec,
                 connectionFactory = offline,
             ),
-            audioModelStore = AudioModelStore(
+            audioModelStore = DownloadedModelStore(
                 modelsDir = File(context.filesDir, "test-audio-models"),
+                spec = AudioModelSpec,
                 connectionFactory = offline,
             ),
             streamingManager = { streamingManager },

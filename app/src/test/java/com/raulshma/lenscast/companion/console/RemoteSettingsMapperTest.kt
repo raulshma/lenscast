@@ -235,6 +235,11 @@ class RemoteSettingsMapperTest {
             // The PUT carries the change (the section travels whole).
             val patch = RemoteSettingsMapper.toPatch(previous, next) as SettingsUpdate
             assertEquals(RemoteSettingsMapper.toRemoteSection(next), patch.camera)
+            // The fresh merge over the same wire document lands on exactly
+            // `next` (fresh == previous here) with the same patch.
+            val merged = RemoteSettingsMapper.mergeFresh(previous, next, wire())
+            assertEquals(next, merged.merged)
+            assertEquals(patch, merged.patch)
         }
     }
 
@@ -288,6 +293,47 @@ class RemoteSettingsMapperTest {
         assertEquals("EDOF", patch.camera!!.focusMode)
         assertEquals(3.5, patch.camera!!.zoomRatio, 0.0)
         assertEquals(60, patch.camera!!.frameRate)
+    }
+
+    @Test
+    fun `mergeFresh applies the delta onto the fresh read and keeps its zoom and wire values`() {
+        // The visible snapshot (`previous`) is stale: the device has since
+        // moved frame rate and zoom and reports an unrecognized focus mode.
+        // The ISO edit (plus a zoom/torch wiggle, which never rides settings)
+        // must land on the FRESH read — merged snapshot and patch alike.
+        val previous = RemoteSettingsMapper.toCameraSettings(wire())
+        val next = previous.copy(iso = 200, zoomRatio = 9f, torchEnabled = true)
+        val freshWire = wire(iso = 999, frameRate = 24, zoomRatio = 3.5, focusMode = "EDOF")
+        val fresh = RemoteSettingsMapper.toCameraSettings(freshWire)
+
+        val result = RemoteSettingsMapper.mergeFresh(previous, next, freshWire)
+
+        // Merged == fresh-with-delta: only the edited carried field moved.
+        assertEquals(fresh.copy(iso = 200), result.merged)
+        assertEquals(3.5f, result.merged.zoomRatio)
+        assertEquals(false, result.merged.torchEnabled)
+        // …and the patch is the fresh-base PUT for that merged snapshot.
+        assertEquals(
+            RemoteSettingsMapper.toPatch(fresh, result.merged, freshWire),
+            result.patch,
+        )
+        assertEquals(200, result.patch!!.camera!!.iso)
+        assertEquals(24, result.patch!!.camera!!.frameRate)
+        assertEquals("EDOF", result.patch!!.camera!!.focusMode)
+        assertEquals(3.5, result.patch!!.camera!!.zoomRatio, 0.0)
+    }
+
+    @Test
+    fun `mergeFresh with no edit merges to the fresh read and refuses to put`() {
+        // The no-op publish path: merged is the fresh snapshot verbatim
+        // (the fallback the console publishes), and no PUT is emitted.
+        val previous = RemoteSettingsMapper.toCameraSettings(wire())
+        val freshWire = wire(frameRate = 24, zoomRatio = 3.5)
+
+        val result = RemoteSettingsMapper.mergeFresh(previous, previous.copy(), freshWire)
+
+        assertEquals(RemoteSettingsMapper.toCameraSettings(freshWire), result.merged)
+        assertNull(result.patch)
     }
 
     @Test
