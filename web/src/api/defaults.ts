@@ -263,9 +263,9 @@ export const API_DEFAULTS = {
   cameraIso: 800,
   // ISO bounds before the device publishes its range on /api/status, and
   // the exposure-time bounds (ms) both panels always declared — the single
-  // home for the camera field bounds `fields.tsx` used to re-type (its
-  // `ISO_FALLBACK_RANGE` / `EXPOSURE_TIME_MIN_MS` / `_MAX_MS` re-exports
-  // read from here).
+  // home for the camera field bounds (`cameraControlsPolicy.ts`'s
+  // `ISO_FALLBACK_RANGE` / `EXPOSURE_TIME_MIN_MS` / `_MAX_MS` read from here,
+  // and `fields.tsx` re-exports them).
   cameraIsoMin: 100,
   cameraIsoMax: 32_000,
   cameraExposureTime: 10_000_000,

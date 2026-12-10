@@ -1,6 +1,5 @@
 import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
 import * as api from '../api/client'
-import { API_DEFAULTS } from '../api/defaults'
 import {
   CAM_STRIP_STORAGE_KEY,
   clampExposureIndex,
@@ -12,6 +11,7 @@ import {
   stripCollapsedStorageValue,
   ZOOM_MIRROR_HOLD_MS,
   zoomFlushDelayMs,
+  zoomMax as zoomMaxForStatus,
   zoomSendVerdict,
 } from '../lib/cameraControlsPolicy'
 import { flashLater } from '../lib/flashLater'
@@ -52,8 +52,13 @@ export interface CameraControls {
   torchOn: () => boolean
   toggleTorch: () => void
   exposure: () => number
-  /** The device's published EV index range, or null while unknown (renderers fall back). */
-  evRange: () => ControlRange | null
+  /**
+   * The device's published (raw) EV index range, or null while unknown
+   * (renderers fall back). Distinct from the lib's `effectiveEvRange`
+   * (±12-intersected span the settings fields offer): the strip steps
+   * through the raw device range.
+   */
+  deviceEvRange: () => ControlRange | null
   stepExposure: (direction: 1 | -1) => void
   focusMode: () => FocusMode | null
   setFocusMode: (mode: FocusMode) => void
@@ -80,7 +85,9 @@ export function createCameraControls(deps: CameraControlsDeps): CameraControls {
   // stepper press gets the same hold (its echo can still carry the old ratio),
   // so the mirror only resyncs from quiet-device snapshots.
   let lastZoomActionAt = 0
-  const zoomMax = () => deps.status()?.zoomRange?.max ?? API_DEFAULTS.cameraZoomMaxRatio
+  // Lib verdict verbatim; its Math.max(1, …) floor is unreachable for sane
+  // device ranges ≥1, so semantics are otherwise identical to the inline read.
+  const zoomMax = () => zoomMaxForStatus(deps.status())
   createEffect(() => {
     const deviceZoom = deps.status()?.zoomRatio
     const dragging = document.activeElement?.id === 'remote-zoom-slider'
@@ -152,10 +159,12 @@ export function createCameraControls(deps: CameraControlsDeps): CameraControls {
   }
 
   // ── Exposure compensation: integer index steps through updateCamera ──
-  const evRange = () => deps.status()?.exposureCompensationRange ?? null
+  // Raw device range (null fallback) — NOT the lib's `effectiveEvRange`
+  // ±12 intersection the settings fields offer; the strip's span is unchanged.
+  const deviceEvRange = () => deps.status()?.exposureCompensationRange ?? null
 
   function stepExposure(direction: 1 | -1) {
-    const next = clampExposureIndex(exposure() + direction, evRange())
+    const next = clampExposureIndex(exposure() + direction, deviceEvRange())
     if (next === exposure()) return
     setExposure(next)
     lastEvPressAt = Date.now()
@@ -197,7 +206,7 @@ export function createCameraControls(deps: CameraControlsDeps): CameraControls {
     collapsed, toggleCollapsed,
     zoomRatio, zoomMax, setZoom, zoomIn, zoomOut, resetWide,
     torchOn, toggleTorch,
-    exposure, evRange, stepExposure,
+    exposure, deviceEvRange, stepExposure,
     focusMode, setFocusMode,
     whiteBalance, setWhiteBalance,
     lensOptions, selectedLensIndex, selectLens,

@@ -1,16 +1,21 @@
 import SettingsCard from './SettingsCard'
-import type { AllSettings, CameraSettings, OutputRotation, Resolution } from '../types'
+import type { AllSettings, CameraSettings, DeviceStatus, OutputRotation, Resolution } from '../types'
 import { RESOLUTION_LABELS, FRAME_RATE_OPTIONS, OUTPUT_ROTATION_OPTIONS } from '../types'
 import { API_DEFAULTS } from '../api/defaults'
+import { clampRatio, zoomMax, zoomReadout } from '../lib/cameraControlsPolicy'
 import { t } from '../lib/i18n'
 
 interface Props {
   settings: () => AllSettings | null
+  /** Device zoom ceiling; absent on hosts that have no status to hand over — the fallback ceiling applies. */
+  status?: () => DeviceStatus | null
   updateCamera: (patch: Partial<CameraSettings>) => void
 }
 
 export default function ZoomFrameCard(props: Props) {
   const s = () => props.settings()
+  const zoomCeiling = () => zoomMax(props.status?.() ?? null)
+  const zoomValue = () => clampRatio(s()?.camera?.zoomRatio ?? API_DEFAULTS.cameraZoomRatio, zoomCeiling())
 
   return (
     <SettingsCard
@@ -28,17 +33,17 @@ export default function ZoomFrameCard(props: Props) {
       <div class="field-group">
         <div class="field-row">
           <span class="field-label">{t('zoomframe.zoom')}</span>
-          <span class="field-value">{(s()?.camera?.zoomRatio ?? API_DEFAULTS.cameraZoomRatio).toFixed(1)}x</span>
+          <span class="field-value">{zoomReadout(zoomValue())}</span>
         </div>
         <input
           id="zoom-slider"
           type="range"
           class="custom-range"
           min={1}
-          max={10}
+          max={zoomCeiling()}
           step={0.1}
-          value={s()?.camera?.zoomRatio ?? API_DEFAULTS.cameraZoomRatio}
-          onInput={(e) => props.updateCamera({ zoomRatio: parseFloat(e.currentTarget.value) })}
+          value={zoomValue()}
+          onInput={(e) => props.updateCamera({ zoomRatio: clampRatio(parseFloat(e.currentTarget.value), zoomCeiling()) })}
         />
       </div>
 

@@ -1757,6 +1757,25 @@ is the completeness gate: every inspector item resolves, `CONTROL_FIELDS`
 keys are exactly the custom ids, and every catalog id has a field xor a
 declared exclusion. Adding a setting is one field + one record entry.
 
+The four camera numeric verdicts below (EV span, ISO clamp, exposure-time
+ms clamp + ns conversion, zoom ceiling) are homed in
+**`web/src/lib/cameraControlsPolicy.ts`** (`effectiveEvRange`, `isoRange` /
+`clampIso`, `clampExposureMs` / `clampExposureTimeNs` / `exposureTimeMs`,
+`zoomMax`), consumed verbatim by both shells from the lib directly: the
+fields here and the classic shell's `ExposureCard` / `ZoomFrameCard`.
+There is no `fields.tsx` re-export shim for the historical
+`ISO_FALLBACK_RANGE` / `EXPOSURE_TIME_MIN_MS` / `_MAX_MS` / `clampIso` /
+`clampExposureMs` names — grep-verified zero importers took those names
+from `fields` (the zero-consumer precedent in Web Client Core below:
+grep-verified, deleted rather than staged).
+Classic threading mirrors the next panels' optional-status pattern:
+`SettingsPanel` passes its `status` accessor to both cards, each card's
+`status` prop is optional, and an absent/null status (or an absent device
+range) takes exactly the next shell's fallbacks (±12 EV, the
+`API_DEFAULTS` ISO span, the 10x zoom ceiling). The classic exposure-time
+input therefore reads and writes in ms like the fields (it previously
+edited raw ns with an unclamped `parseInt(...) || null` write).
+
 Divergences resolved here (device/catalog truth wins; each pinned by
 `cards/fields.test.tsx` against the builtin panels, and by the unchanged
 `CustomSectionPanel.test.tsx` verdicts in custom context) — old custom
@@ -1782,12 +1801,32 @@ noted:
   the sensor range at apply; the web sliders' declared bounds are the
   write verdict. Both bounds live in `API_DEFAULTS` (`cameraIsoMin` /
   `cameraIsoMax`, `cameraExposureTimeMinMs` / `cameraExposureTimeMaxMs` in
-  `web/src/api/defaults.ts` — the single home; `fields.tsx`'s
-  `ISO_FALLBACK_RANGE` / `EXPOSURE_TIME_MIN_MS` / `_MAX_MS` re-exports read
-  from there, no literal re-typed beside the fields).
+  `web/src/api/defaults.ts` — the single home; `cameraControlsPolicy.ts`'s
+  `ISO_FALLBACK_RANGE` / `EXPOSURE_TIME_MIN_MS` / `_MAX_MS` read from there,
+  no literal re-typed beside a field and no `fields.tsx` re-export shim).
+  The classic card took the same verdict third: its raw-ns input became
+  the ms input above (999 ms → 500 ms written as 500,000,000 ns).
 - Zoom: panel hardcoded slider max 10 and wrote raw → ceiling is the
   device's `zoomRange.max` clamped ratio (fallback 10,
-  `CameraSettings.ZOOM_RATIO_MAX`).
+  `CameraSettings.ZOOM_RATIO_MAX`). The classic `ZoomFrameCard` took the
+  same verdict third (device max, display/write clamped, fallback 10).
+- Classic shell parity (numeric verdicts only): the classic
+  `ExposureCard` / `ZoomFrameCard` once re-derived the pre-fix verdicts
+  (raw ±12 EV span and writes, unclamped `parseInt(...) || null` ISO,
+  raw-ns exposure time, hardcoded zoom max 10) because their `Props`
+  carried no `status`. They now consume the lib verdicts above through
+  the optional `status` prop `SettingsPanel` threads to them — pinned by
+  `ExposureCard.test.tsx` / `ZoomFrameCard.test.tsx` (wider-than-±12
+  device range → ±12 bounds, ISO clamped to the device range with
+  empty = auto, 999 ms → 500 ms, device zoom max; absent/null status →
+  the same fallbacks as the next shell), with
+  `cameraControlsPolicy.test.ts` pinning the pure verdicts and the
+  unchanged `fields.test.tsx` pins as the parity proof (numeric verdicts)
+  that the next shell's behavior did not move. Scoped explicitly to
+  numeric verdicts: the classic cards still lack `fields.tsx`'
+  `cameraDisabled` hydration/readOnly gate and its localized
+  exposure-time hint (`t('exposure.timeHint', …)`) — presentation, not
+  verdicts, so outside this parity claim.
 - Hydration stand-down: builtin camera/streaming fields now render
   disabled while settings are absent (the custom surface's verdict;
   ungated mounts previously showed enabled defaults pre-hydration). Hosts
@@ -2095,7 +2134,12 @@ taps stopped from reaching the focus surface), so fullscreen and the two
 skins need no per-skin positioning logic. Zoom/torch/EV mirror rules and the
 send throttle are covered in the state-machine table below; the numeric
 verdicts are pure in `web/src/lib/cameraControlsPolicy.ts` (the
-previewRetryPolicy shape). The lens chips, focus/WB quick-selects reuse the
+previewRetryPolicy shape) — including the strip's `zoomMax`, now the lib
+verdict verbatim. The strip's `deviceEvRange` is deliberately not that
+lib verdict: it stays the raw device-published range (null while
+unknown) for the EV stepper, distinct from `effectiveEvRange`'s
+±12-intersected span the settings fields offer (locally `evSpan()` in
+`fields.tsx` / `ExposureCard.tsx`). The lens chips, focus/WB quick-selects reuse the
 shared label maps in `web/src/lib/cameraLabels.ts` (formerly duplicated in
 LensSelector, LensPanel, FocusCard, WhiteBalanceCard). Every write is
 admin-only on the device (RoleGatePolicy), so the viewer pair gets a disabled

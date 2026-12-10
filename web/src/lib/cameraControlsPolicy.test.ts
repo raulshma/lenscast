@@ -1,19 +1,31 @@
 import { describe, expect, it } from 'vitest'
+import type { DeviceStatus } from '../types'
+import { API_DEFAULTS } from '../api/defaults'
 import {
   CAM_STRIP_STORAGE_KEY,
   DEFAULT_EV_RANGE,
   EV_PRESS_WINDOW_MS,
+  EXPOSURE_TIME_MAX_MS,
+  EXPOSURE_TIME_MIN_MS,
+  ISO_FALLBACK_RANGE,
   ZOOM_MIRROR_HOLD_MS,
   ZOOM_SEND_THROTTLE_MS,
   ZOOM_STEP,
   clampExposureIndex,
+  clampExposureMs,
+  clampExposureTimeNs,
+  clampIso,
   clampRatio,
+  effectiveEvRange,
   evPressGuard,
+  exposureTimeMs,
+  isoRange,
   parseStripCollapsed,
   resetZoom,
   steppedZoom,
   stripCollapsedStorageValue,
   zoomFlushDelayMs,
+  zoomMax,
   zoomReadout,
   zoomSendVerdict,
 } from './cameraControlsPolicy'
@@ -76,6 +88,77 @@ describe('clampExposureIndex', () => {
   it('rounds fractional input back onto the integer index grid', () => {
     expect(clampExposureIndex(1.6, { min: -12, max: 12 })).toBe(2)
     expect(clampExposureIndex(-0.4, { min: -12, max: 12 })).toBe(0)
+  })
+})
+
+describe('effectiveEvRange', () => {
+  const withRange = (range: { min: number; max: number }): DeviceStatus =>
+    ({ exposureCompensationRange: range }) as unknown as DeviceStatus
+
+  it('intersects a device range wider than ±12 with the server PUT bound', () => {
+    expect(effectiveEvRange(withRange({ min: -24, max: 24 }))).toEqual({ min: -12, max: 12 })
+  })
+
+  it('keeps a device range inside ±12 verbatim', () => {
+    expect(effectiveEvRange(withRange({ min: -2, max: 4 }))).toEqual({ min: -2, max: 4 })
+  })
+
+  it('falls back to ±12 with no status or a disjoint device range', () => {
+    expect(effectiveEvRange(null)).toEqual(DEFAULT_EV_RANGE)
+    expect(effectiveEvRange(undefined)).toEqual(DEFAULT_EV_RANGE)
+    expect(effectiveEvRange(withRange({ min: 20, max: 30 }))).toEqual(DEFAULT_EV_RANGE)
+  })
+})
+
+describe('isoRange + clampIso', () => {
+  it('reads the bounds from API_DEFAULTS with no device range', () => {
+    expect(ISO_FALLBACK_RANGE).toEqual({ min: API_DEFAULTS.cameraIsoMin, max: API_DEFAULTS.cameraIsoMax })
+    expect(isoRange(null)).toEqual(ISO_FALLBACK_RANGE)
+    expect(isoRange({ isoRange: { min: 200, max: 1_600 } } as unknown as DeviceStatus)).toEqual({ min: 200, max: 1_600 })
+  })
+
+  it('clamps and rounds into the range, folding non-finite input to the default ISO first', () => {
+    const range = { min: 200, max: 1_600 }
+    expect(clampIso(9_999, range)).toBe(1_600)
+    expect(clampIso(50, range)).toBe(200)
+    expect(clampIso(800.6, range)).toBe(801)
+    expect(clampIso(Number.NaN, range)).toBe(800)
+    expect(clampIso(Number.POSITIVE_INFINITY, range)).toBe(800)
+  })
+})
+
+describe('exposure-time verdicts', () => {
+  it('clamps ms to the declared 0.1–500 ms bounds', () => {
+    expect([EXPOSURE_TIME_MIN_MS, EXPOSURE_TIME_MAX_MS]).toEqual([API_DEFAULTS.cameraExposureTimeMinMs, API_DEFAULTS.cameraExposureTimeMaxMs])
+    expect(clampExposureMs(999)).toBe(500)
+    expect(clampExposureMs(0)).toBe(EXPOSURE_TIME_MIN_MS)
+    expect(clampExposureMs(10)).toBe(10)
+  })
+
+  it('converts the clamped ms write to nanoseconds', () => {
+    expect(clampExposureTimeNs(999)).toBe(500_000_000)
+    expect(clampExposureTimeNs(0)).toBe(100_000)
+    expect(clampExposureTimeNs(10)).toBe(10_000_000)
+  })
+
+  it('reads stored nanoseconds back onto the ms display grid', () => {
+    expect(exposureTimeMs(10_000_000)).toBe(10)
+    expect(exposureTimeMs(1_500_000)).toBe(1.5)
+    expect(exposureTimeMs(null)).toBe(10)
+    expect(exposureTimeMs(undefined)).toBe(10)
+  })
+})
+
+describe('zoomMax', () => {
+  it('takes the device zoomRange.max, floored at 1', () => {
+    expect(zoomMax({ zoomRange: { min: 1, max: 6 } } as unknown as DeviceStatus)).toBe(6)
+    expect(zoomMax({ zoomRange: { min: 1, max: 0.5 } } as unknown as DeviceStatus)).toBe(1)
+  })
+
+  it('falls back to the camera zoom ceiling with no status or range', () => {
+    expect(zoomMax(null)).toBe(API_DEFAULTS.cameraZoomMaxRatio)
+    expect(zoomMax(undefined)).toBe(API_DEFAULTS.cameraZoomMaxRatio)
+    expect(zoomMax({} as DeviceStatus)).toBe(API_DEFAULTS.cameraZoomMaxRatio)
   })
 })
 

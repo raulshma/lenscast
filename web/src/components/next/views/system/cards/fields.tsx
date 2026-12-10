@@ -30,7 +30,19 @@ import { API_DEFAULTS } from '../../../../../api/defaults'
 import { type Deterrence } from '../../../../../hooks/createDeterrence'
 import { t } from '../../../../../lib/i18n'
 import { FOCUS_MODE_I18N_KEYS, WB_MODE_I18N_KEYS } from '../../../../../lib/cameraLabels'
-import { clampExposureIndex, clampRatio, DEFAULT_EV_RANGE, zoomReadout } from '../../../../../lib/cameraControlsPolicy'
+import {
+  clampExposureIndex,
+  clampExposureTimeNs,
+  clampIso,
+  clampRatio,
+  effectiveEvRange,
+  EXPOSURE_TIME_MAX_MS,
+  EXPOSURE_TIME_MIN_MS,
+  exposureTimeMs,
+  isoRange as isoRangeForStatus,
+  zoomMax as zoomMaxForStatus,
+  zoomReadout,
+} from '../../../../../lib/cameraControlsPolicy'
 import { maskEditActive } from '../../../../../lib/maskEditStore'
 import { fullSensorCropHint, rawCaptureHint } from '../../../../../lib/photoCapture'
 import { pendingVerbState, type PendingAction } from '../../../../../lib/recordingSettle'
@@ -150,26 +162,6 @@ export type NonDeterrenceActionFieldProps = Omit<ActionFieldProps, 'deterrence'>
 /** The registry's one props type: the union of the section bundles above. */
 export type ControlFieldProps = CameraFieldProps & StreamingFieldProps & ActionFieldProps
 
-/**
- * ISO bounds before the device publishes its range on /api/status and the
- * exposure-time bounds — the single home is `API_DEFAULTS` (`cameraIsoMin` /
- * `cameraIsoMax` / `cameraExposureTimeMinMs` / `cameraExposureTimeMaxMs` in
- * `api/defaults.ts`); these historical exported names read from there so no
- * literal is re-typed here.
- */
-export const ISO_FALLBACK_RANGE: ControlRange = { min: API_DEFAULTS.cameraIsoMin, max: API_DEFAULTS.cameraIsoMax }
-export const EXPOSURE_TIME_MIN_MS = API_DEFAULTS.cameraExposureTimeMinMs
-export const EXPOSURE_TIME_MAX_MS = API_DEFAULTS.cameraExposureTimeMaxMs
-
-export function clampIso(value: number, range: ControlRange): number {
-  const finite = Number.isFinite(value) ? value : API_DEFAULTS.cameraIso
-  return Math.min(Math.max(Math.round(finite), range.min), range.max)
-}
-
-export function clampExposureMs(value: number): number {
-  return Math.min(Math.max(value, EXPOSURE_TIME_MIN_MS), EXPOSURE_TIME_MAX_MS)
-}
-
 const STREAM_RESOLUTIONS: readonly SelectOption[] = [
   { value: '480p', label: '480p (4:3)' },
   { value: '720p', label: '720p' },
@@ -277,42 +269,31 @@ function SelectField(props: {
 
 export function ExposureCompensationField(props: CameraFieldProps) {
   const f = useFields(props)
-  // The offered span is the intersection of the device's published range
-  // with ±12 (`DEFAULT_EV_RANGE`): the Kotlin web PUT boundary still clamps
-  // to `CameraSettings.EXPOSURE_COMPENSATION_MIN/MAX` (−12..12) in
-  // `CameraFieldCatalog.kt`, so a wider device range offered verbatim
-  // would write values that do not persist. Until that server bound
-  // widens, display and writes clamp to the intersection (fallback ±12
-  // when the device publishes no range).
-  const evRange = (): ControlRange => {
-    const device = props.status?.()?.exposureCompensationRange ?? DEFAULT_EV_RANGE
-    const range: ControlRange = {
-      min: Math.max(device.min, DEFAULT_EV_RANGE.min),
-      max: Math.min(device.max, DEFAULT_EV_RANGE.max),
-    }
-    return range.min <= range.max ? range : DEFAULT_EV_RANGE
-  }
+  // The offered span is the intersection verdict in
+  // `lib/cameraControlsPolicy.ts` (`effectiveEvRange`) — see there for why
+  // a wider device range must not be offered verbatim yet.
+  const evSpan = (): ControlRange => effectiveEvRange(props.status?.())
   const evValue = () => clampExposureIndex(
     f.camera()?.exposureCompensation ?? API_DEFAULTS.cameraExposureCompensation,
-    evRange(),
+    evSpan(),
   )
   return (
     <SliderField
       label={t('exposure.compensation')}
-      min={evRange().min}
-      max={evRange().max}
+      min={evSpan().min}
+      max={evSpan().max}
       step={1}
       value={evValue()}
       display={`${evValue()} EV`}
       disabled={f.cameraDisabled()}
-      onChange={(value) => f.updateCamera({ exposureCompensation: clampExposureIndex(value, evRange()) })}
+      onChange={(value) => f.updateCamera({ exposureCompensation: clampExposureIndex(value, evSpan()) })}
     />
   )
 }
 
 export function ExposureIsoField(props: CameraFieldProps) {
   const f = useFields(props)
-  const isoRange = () => props.status?.()?.isoRange ?? ISO_FALLBACK_RANGE
+  const isoRange = () => isoRangeForStatus(props.status?.())
   const manualIso = () => {
     const value = f.camera()?.iso
     return value == null ? API_DEFAULTS.cameraIso : clampIso(value, isoRange())
@@ -361,7 +342,7 @@ export function ExposureIsoField(props: CameraFieldProps) {
 
 export function ExposureTimeField(props: CameraFieldProps) {
   const f = useFields(props)
-  const manualTimeMs = () => Number(((f.camera()?.exposureTime ?? API_DEFAULTS.cameraExposureTime) / 1_000_000).toFixed(3))
+  const manualTimeMs = () => exposureTimeMs(f.camera()?.exposureTime)
   return (
     <>
       <LabeledField variant={props.variant} label={t('exposure.time')}>
@@ -398,7 +379,7 @@ export function ExposureTimeField(props: CameraFieldProps) {
                 }
                 const milliseconds = Number.parseFloat(event.currentTarget.value)
                 if (Number.isFinite(milliseconds)) {
-                  f.updateCamera({ exposureTime: Math.round(clampExposureMs(milliseconds) * 1_000_000) })
+                  f.updateCamera({ exposureTime: clampExposureTimeNs(milliseconds) })
                 } else {
                   event.currentTarget.value = String(manualTimeMs())
                 }
@@ -510,7 +491,7 @@ export function WhiteBalanceTemperatureField(props: CameraFieldProps) {
 
 export function ZoomRatioField(props: CameraFieldProps) {
   const f = useFields(props)
-  const zoomMax = () => Math.max(1, props.status?.()?.zoomRange?.max ?? API_DEFAULTS.cameraZoomMaxRatio)
+  const zoomMax = () => zoomMaxForStatus(props.status?.())
   const zoomValue = () => clampRatio(f.camera()?.zoomRatio ?? API_DEFAULTS.cameraZoomRatio, zoomMax())
   return (
     <SliderField

@@ -101,10 +101,10 @@ export default function SettingsPanel(props: Props) {
         </Show>
 
         {/* Settings Cards */}
-        <ExposureCard settings={props.settings} updateCamera={props.updateCamera} />
+        <ExposureCard settings={props.settings} status={props.status} updateCamera={props.updateCamera} />
         <FocusCard settings={props.settings} updateCamera={props.updateCamera} />
         <WhiteBalanceCard settings={props.settings} updateCamera={props.updateCamera} />
-        <ZoomFrameCard settings={props.settings} updateCamera={props.updateCamera} />
+        <ZoomFrameCard settings={props.settings} status={props.status} updateCamera={props.updateCamera} />
         <EffectsCard settings={props.settings} updateCamera={props.updateCamera} />
         <NightVisionCard
           value={props.settings()?.camera?.nightVisionMode ?? API_DEFAULTS.cameraNightVisionMode}

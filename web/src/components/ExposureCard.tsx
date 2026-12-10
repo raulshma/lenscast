@@ -1,16 +1,39 @@
 import SettingsCard from './SettingsCard'
-import type { AllSettings, CameraSettings } from '../types'
+import type { AllSettings, CameraSettings, DeviceStatus } from '../types'
 import { API_DEFAULTS } from '../api/defaults'
-import { DEFAULT_EV_RANGE } from '../lib/cameraControlsPolicy'
+import {
+  clampExposureIndex,
+  clampExposureTimeNs,
+  clampIso,
+  effectiveEvRange,
+  EXPOSURE_TIME_MAX_MS,
+  EXPOSURE_TIME_MIN_MS,
+  exposureTimeMs,
+  isoRange,
+} from '../lib/cameraControlsPolicy'
 import { t } from '../lib/i18n'
 
 interface Props {
   settings: () => AllSettings | null
+  /** Device ranges (EV/ISO); absent on hosts that have no status to hand over — fallbacks apply. */
+  status?: () => DeviceStatus | null
   updateCamera: (patch: Partial<CameraSettings>) => void
 }
 
 export default function ExposureCard(props: Props) {
   const s = () => props.settings()
+  // Numeric verdicts are the shared lib ones (fields.tsx consumes the same):
+  // EV spans the device range intersected with ±12, ISO clamps to the device
+  // isoRange, exposure time clamps to 0.1–500 ms before the ns conversion.
+  const evSpan = () => effectiveEvRange(props.status?.() ?? null)
+  const evValue = () =>
+    clampExposureIndex(s()?.camera?.exposureCompensation ?? API_DEFAULTS.cameraExposureCompensation, evSpan())
+  const rangeIso = () => isoRange(props.status?.() ?? null)
+  const manualIso = () => {
+    const value = s()?.camera?.iso
+    return value == null ? API_DEFAULTS.cameraIso : clampIso(value, rangeIso())
+  }
+  const manualTimeMs = () => exposureTimeMs(s()?.camera?.exposureTime)
 
   return (
     <SettingsCard
@@ -27,16 +50,21 @@ export default function ExposureCard(props: Props) {
       <div class="field-group">
         <div class="field-row">
           <span class="field-label">{t('exposure.compensation')}</span>
-          <span class="field-value">{s()?.camera?.exposureCompensation ?? API_DEFAULTS.cameraExposureCompensation}</span>
+          <span class="field-value">{evValue()}</span>
         </div>
         <input
           id="exposure-comp-slider"
           type="range"
           class="custom-range"
-          min={DEFAULT_EV_RANGE.min}
-          max={DEFAULT_EV_RANGE.max}
-          value={s()?.camera?.exposureCompensation ?? API_DEFAULTS.cameraExposureCompensation}
-          onInput={(e) => props.updateCamera({ exposureCompensation: parseFloat(e.currentTarget.value) })}
+          min={evSpan().min}
+          max={evSpan().max}
+          step={1}
+          value={evValue()}
+          onInput={(e) =>
+            props.updateCamera({
+              exposureCompensation: clampExposureIndex(parseFloat(e.currentTarget.value), evSpan()),
+            })
+          }
         />
       </div>
 
@@ -54,7 +82,7 @@ export default function ExposureCard(props: Props) {
               if (e.currentTarget.value === 'auto') {
                 props.updateCamera({ iso: null })
               } else {
-                props.updateCamera({ iso: s()?.camera?.iso ?? API_DEFAULTS.cameraIso })
+                props.updateCamera({ iso: clampIso(s()?.camera?.iso ?? API_DEFAULTS.cameraIso, rangeIso()) })
               }
             }}
           >
@@ -66,10 +94,18 @@ export default function ExposureCard(props: Props) {
               id="iso-value-input"
               type="number"
               class="field-input field-input-sm"
-              value={s()?.camera?.iso ?? ''}
-              min={API_DEFAULTS.cameraIsoMin}
-              max={API_DEFAULTS.cameraIsoMax}
-              onChange={(e) => props.updateCamera({ iso: parseInt(e.currentTarget.value) || null })}
+              value={manualIso()}
+              min={rangeIso().min}
+              max={rangeIso().max}
+              step={1}
+              onChange={(e) => {
+                if (e.currentTarget.value.trim() === '') {
+                  props.updateCamera({ iso: null })
+                  return
+                }
+                const value = Number.parseFloat(e.currentTarget.value)
+                if (Number.isFinite(value)) props.updateCamera({ iso: clampIso(value, rangeIso()) })
+              }}
             />
           )}
         </div>
@@ -101,12 +137,23 @@ export default function ExposureCard(props: Props) {
               id="exposure-time-input"
               type="number"
               class="field-input field-input-sm"
-              value={s()?.camera?.exposureTime ?? ''}
-              min={API_DEFAULTS.cameraExposureTimeMinMs * 1_000_000}
-              max={API_DEFAULTS.cameraExposureTimeMaxMs * 1_000_000}
-              step={1000000}
-              placeholder="ns"
-              onChange={(e) => props.updateCamera({ exposureTime: parseInt(e.currentTarget.value) || null })}
+              value={manualTimeMs()}
+              min={EXPOSURE_TIME_MIN_MS}
+              max={EXPOSURE_TIME_MAX_MS}
+              step={0.1}
+              placeholder="ms"
+              onChange={(e) => {
+                if (e.currentTarget.value.trim() === '') {
+                  e.currentTarget.value = String(manualTimeMs())
+                  return
+                }
+                const milliseconds = Number.parseFloat(e.currentTarget.value)
+                if (Number.isFinite(milliseconds)) {
+                  props.updateCamera({ exposureTime: clampExposureTimeNs(milliseconds) })
+                } else {
+                  e.currentTarget.value = String(manualTimeMs())
+                }
+              }}
             />
           )}
         </div>

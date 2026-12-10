@@ -2,7 +2,8 @@
 // previewRetryPolicy shape: the browser primitives — the slider element, the
 // throttle timer, localStorage — stay at the call site, and the verdicts
 // themselves are vitest-pinned without one).
-import type { ControlRange } from '../types'
+import type { ControlRange, DeviceStatus } from '../types'
+import { API_DEFAULTS } from '../api/defaults'
 
 /** Each −/+ tap moves the camera zoom by half a step — the old slider's increment. */
 export const ZOOM_STEP = 0.5
@@ -60,6 +61,64 @@ export function clampExposureIndex(value: number, range: ControlRange | null | u
   const rounded = Math.round(value)
   // Math.round(-0.4) is -0, and Object.is(-0, 0) is false — normalize before clamping.
   return Math.min(Math.max(rounded === 0 ? 0 : rounded, bounds.min), bounds.max)
+}
+
+/**
+ * ISO bounds before the device publishes its range on /api/status and the
+ * exposure-time bounds — the single home is `API_DEFAULTS` (`cameraIsoMin` /
+ * `cameraIsoMax` / `cameraExposureTimeMinMs` / `cameraExposureTimeMaxMs` in
+ * `api/defaults.ts`); these names read from there so no literal is re-typed
+ * beside a field.
+ */
+export const ISO_FALLBACK_RANGE: ControlRange = { min: API_DEFAULTS.cameraIsoMin, max: API_DEFAULTS.cameraIsoMax }
+export const EXPOSURE_TIME_MIN_MS = API_DEFAULTS.cameraExposureTimeMinMs
+export const EXPOSURE_TIME_MAX_MS = API_DEFAULTS.cameraExposureTimeMaxMs
+
+/**
+ * The EV slider span both shells offer: the intersection of the device's
+ * published `exposureCompensationRange` with ±12 (`DEFAULT_EV_RANGE`). The
+ * Kotlin web PUT boundary still clamps to `CameraSettings.EXPOSURE_COMPENSATION_MIN/MAX`
+ * (−12..12) in `CameraFieldCatalog.kt`, so a wider device range offered
+ * verbatim would write values that do not persist. Until that server bound
+ * widens, display and writes clamp to the intersection (fallback ±12 when
+ * the device publishes no range — including a disjoint device range).
+ */
+export function effectiveEvRange(status: DeviceStatus | null | undefined): ControlRange {
+  const device = status?.exposureCompensationRange ?? DEFAULT_EV_RANGE
+  const range: ControlRange = {
+    min: Math.max(device.min, DEFAULT_EV_RANGE.min),
+    max: Math.min(device.max, DEFAULT_EV_RANGE.max),
+  }
+  return range.min <= range.max ? range : DEFAULT_EV_RANGE
+}
+
+/** The device's published ISO range, or the pre-status fallback span. */
+export function isoRange(status: DeviceStatus | null | undefined): ControlRange {
+  return status?.isoRange ?? ISO_FALLBACK_RANGE
+}
+
+export function clampIso(value: number, range: ControlRange): number {
+  const finite = Number.isFinite(value) ? value : API_DEFAULTS.cameraIso
+  return Math.min(Math.max(Math.round(finite), range.min), range.max)
+}
+
+export function clampExposureMs(value: number): number {
+  return Math.min(Math.max(value, EXPOSURE_TIME_MIN_MS), EXPOSURE_TIME_MAX_MS)
+}
+
+/** A millisecond exposure-time write as nanoseconds, clamped to the ms bounds first. */
+export function clampExposureTimeNs(milliseconds: number): number {
+  return Math.round(clampExposureMs(milliseconds) * 1_000_000)
+}
+
+/** The stored nanosecond exposure time read back in ms (3-decimal display grid). */
+export function exposureTimeMs(exposureTimeNs: number | null | undefined): number {
+  return Number(((exposureTimeNs ?? API_DEFAULTS.cameraExposureTime) / 1_000_000).toFixed(3))
+}
+
+/** The zoom slider ceiling: the device's `zoomRange.max`, floored at 1, fallback `cameraZoomMaxRatio`. */
+export function zoomMax(status: DeviceStatus | null | undefined): number {
+  return Math.max(1, status?.zoomRange?.max ?? API_DEFAULTS.cameraZoomMaxRatio)
 }
 
 /** True while a just-pressed EV mirror must not be resynced from settings/status yet. */
