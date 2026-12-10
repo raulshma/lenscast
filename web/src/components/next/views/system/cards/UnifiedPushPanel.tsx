@@ -4,7 +4,7 @@ import { API_DEFAULTS } from '../../../../../api/defaults'
 import { createUnifiedPushTargets } from '../../../../../hooks/useUnifiedPushTargets'
 import { t } from '../../../../../lib/i18n'
 import { Panel, FieldRow, ToggleField, Button, Empty } from '../../../ui'
-import { SettingItem, useInspectorSection } from '../../../ui/SettingItem'
+import { SettingItem, useGuardedStreamingSave } from '../../../ui/SettingItem'
 
 interface Props {
   settings: () => AllSettings | null
@@ -22,8 +22,7 @@ interface Props {
  * Auth card).
  */
 export default function UnifiedPushPanel(props: Props) {
-  const inspector = useInspectorSection()
-  const readOnly = () => inspector?.readOnly() === true
+  const { readOnly, save } = useGuardedStreamingSave(props)
   const s = () => props.settings()
   const enabled = () => s()?.streaming.unifiedPushEnabled ?? API_DEFAULTS.unifiedPushEnabled
 
@@ -40,9 +39,7 @@ export default function UnifiedPushPanel(props: Props) {
         disabled={readOnly()}
         label={t('unifiedPush.deviceToggle')}
         checked={enabled()}
-        onChange={() => {
-          if (!readOnly()) props.updateStreamingAndSave({ unifiedPushEnabled: !enabled() })
-        }}
+        onChange={() => save({ unifiedPushEnabled: !enabled() })}
       />
       <div class="nx-banner nx-banner-neutral" role="note" aria-live="polite">
         <span>{t('unifiedPush.desc')}</span>

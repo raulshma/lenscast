@@ -1,13 +1,8 @@
-import { createSignal, Show } from 'solid-js'
-import { exportSettings, importSettings } from '../../../../../api/client'
+import { Show } from 'solid-js'
 import { t } from '../../../../../lib/i18n'
+import { createConfigBackup } from '../../../../../hooks/useConfigBackup'
 import { Panel, Button } from '../../../ui'
-import { SettingItem, useInspectorSection } from '../../../ui/SettingItem'
-
-function exportFileName(): string {
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
-  return `lenscast-settings-${stamp}.json`
-}
+import { SettingItem, useInspectorReadOnly } from '../../../ui/SettingItem'
 
 /**
  * Settings export/import, ported from the classic ConfigBackupCard onto the
@@ -17,56 +12,16 @@ function exportFileName(): string {
  * so every validation and clamp holds; applied values appear in the
  * dashboard on the next settings poll. The import trigger stays a raw
  * `<label for>` (a kit Button can't own a file input), dressed in the kit
- * button classes; the hidden input keeps its id — upload() clears it so a
- * failed import can be retried with the same file.
+ * button classes; the hidden input keeps its id — the shared factory's
+ * upload clears the event's own input so a failed import can be retried
+ * with the same file. Export/import choreography is shared with the
+ * classic ConfigBackupCard (createConfigBackup); this panel's readOnly
+ * gates the import verb in the factory (download stays ungated, as in
+ * both twins).
  */
 export default function ConfigBackupPanel() {
-  const inspector = useInspectorSection()
-  const readOnly = () => inspector?.readOnly() === true
-  const [busy, setBusy] = createSignal(false)
-  const [message, setMessage] = createSignal('')
-  const [error, setError] = createSignal('')
-
-  async function download() {
-    if (busy()) return
-    setBusy(true)
-    setError('')
-    setMessage('')
-    try {
-      const exported = await exportSettings()
-      const blob = new Blob([JSON.stringify(exported, null, 2)], { type: 'application/json' })
-      const url = URL.createObjectURL(blob)
-      const anchor = document.createElement('a')
-      anchor.href = url
-      anchor.download = exportFileName()
-      anchor.click()
-      URL.revokeObjectURL(url)
-      setMessage(t('config.exported'))
-    } catch (e) {
-      setError(e instanceof Error ? e.message : t('config.exportFailed'))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function upload(file: File) {
-    if (readOnly() || busy()) return
-    setBusy(true)
-    setError('')
-    setMessage('')
-    try {
-      const parsed: unknown = JSON.parse(await file.text())
-      await importSettings(parsed)
-      setMessage(t('config.imported'))
-    } catch (e) {
-      setError(e instanceof Error ? e.message : t('config.importFailed'))
-    } finally {
-      setBusy(false)
-      // Allow re-selecting the same file after a failed attempt.
-      const input = document.getElementById('settings-import-input') as HTMLInputElement | null
-      if (input) input.value = ''
-    }
-  }
+  const readOnly = useInspectorReadOnly()
+  const { busy, message, error, download, upload } = createConfigBackup({ readOnly })
 
   return (
     <Panel title={t('config.title')} class="nx-panel-danger">
@@ -89,10 +44,7 @@ export default function ConfigBackupPanel() {
           accept="application/json,.json"
           style={{ display: 'none' }}
           disabled={readOnly()}
-          onChange={(e) => {
-            const file = e.currentTarget.files?.[0]
-            if (file) void upload(file)
-          }}
+          onChange={(e) => void upload(e)}
         />
       </div>
       <Show when={message()}>

@@ -1,6 +1,7 @@
 package com.raulshma.lenscast.streaming.srt
 
 import com.raulshma.lenscast.core.StreamDefaults
+import com.raulshma.lenscast.streaming.PushUrlAuthority
 
 /**
  * The SRT push endpoint parsed out of its URL — the pure mapper between what
@@ -59,41 +60,11 @@ data class SrtUrl(
                 queryStart >= 0 -> queryStart
                 else -> afterScheme.length
             }
-            val authority = afterScheme.substring(0, authorityEnd)
-            if (authority.isBlank()) return null
+            val authority = PushUrlAuthority.parse(
+                authority = afterScheme.substring(0, authorityEnd),
+                defaultPort = DEFAULT_PORT,
+            ) ?: return null
             val rest = afterScheme.substring(authorityEnd)
-
-            // userinfo@host:port — credentials optional, split on the first
-            // ':' (a password may contain colons).
-            val at = authority.lastIndexOf('@')
-            val userInfo = if (at >= 0) authority.substring(0, at) else null
-            val hostPort = if (at >= 0) authority.substring(at + 1) else authority
-            if (hostPort.isBlank() || hostPort.startsWith(":")) return null
-            var username: String? = null
-            var password: String? = null
-            if (!userInfo.isNullOrBlank()) {
-                val colon = userInfo.indexOf(':')
-                if (colon >= 0) {
-                    username = userInfo.substring(0, colon).takeIf { it.isNotEmpty() }
-                    password = userInfo.substring(colon + 1).takeIf { it.isNotEmpty() }
-                } else {
-                    username = userInfo
-                }
-            }
-
-            // host[:port] — split on the last ':' only when the tail parses
-            // as a port, so IPv6 literals survive.
-            var host = hostPort
-            var port = DEFAULT_PORT
-            val colon = hostPort.lastIndexOf(':')
-            if (colon > 0 && hostPort.indexOf(']') < colon) {
-                val parsed = hostPort.substring(colon + 1).toIntOrNull()
-                if (parsed != null && parsed in 1..65535) {
-                    host = hostPort.substring(0, colon)
-                    port = parsed
-                }
-            }
-            if (host.isBlank()) return null
 
             // The streamid query value, kept raw. A path segment (the slash
             // form `srt://host:port/streamid`) is tolerated as the stream id
@@ -119,10 +90,10 @@ data class SrtUrl(
             }
 
             return SrtUrl(
-                host = host,
-                port = port,
-                username = username,
-                password = password,
+                host = authority.host,
+                port = authority.port,
+                username = authority.username,
+                password = authority.password,
                 streamId = streamId,
             )
         }

@@ -3,37 +3,17 @@
 // field map to display text over plain values, so vitest can pin every
 // mapping without a browser.
 
-import type { StatusVariant } from './statusVariant'
+import { pushStatusView, type PushStatusInput, type PushStatusLabelSet, type PushStatusView, type PushStatusWire } from './statusVariant'
 
 /** The rtmpStatus wire names on the status snapshot (absent on pre-RTMP firmware). */
-export type RtmpStatusWire = 'idle' | 'connecting' | 'connected' | 'error'
+export type RtmpStatusWire = PushStatusWire
 
-export interface RtmpStatusInput {
-  /** status.streaming.rtmpStatus; undefined on older devices. */
-  status: RtmpStatusWire | undefined
-  /** status.streaming.rtmpActive — true while the push output runs. */
-  active: boolean | undefined
-  /** status.streaming.rtmpError — the readable failure reason. */
-  error?: string | null
-}
+export type RtmpStatusInput = PushStatusInput
 
-export interface RtmpStatusView {
-  /** One-line state label for the status banner. */
-  label: string
-  /** The failure reason; empty outside the error state. */
-  detail: string
-  /** The status-banner variant the card renders. */
-  variant: StatusVariant
-}
+export type RtmpStatusView = PushStatusView
 
 /** The display strings rtmpStatusView emits — overridden by the i18n caller. */
-export interface RtmpStatusLabelSet {
-  idle: string
-  connecting: string
-  connected: string
-  error: string
-  pushFailed: string
-}
+export type RtmpStatusLabelSet = PushStatusLabelSet
 
 export const RTMP_STATUS_LABELS_EN: RtmpStatusLabelSet = {
   idle: 'Idle',
@@ -44,27 +24,16 @@ export const RTMP_STATUS_LABELS_EN: RtmpStatusLabelSet = {
 }
 
 /**
- * Maps the RTMP slice of the status snapshot onto the card's status line.
- * `connecting` outranks `active` (the connect handshake is still in flight),
- * while a bare `active` without a status reads as connected — pre-RTMP
- * firmware omits the fields entirely and lands on idle. The default labels
- * keep the pure-English behavior the tests pin; the card passes localized
- * ones.
+ * Maps the RTMP slice of the status snapshot onto the card's status line
+ * via the shared `pushStatusView` ladder with RTMP's labels. The default
+ * labels keep the pure-English behavior the tests pin; the card passes
+ * localized ones.
  */
 export function rtmpStatusView(
   input: RtmpStatusInput,
   labels: RtmpStatusLabelSet = RTMP_STATUS_LABELS_EN,
 ): RtmpStatusView {
-  if (input.status === 'error') {
-    return { label: labels.error, detail: (input.error ?? '').trim() || labels.pushFailed, variant: 'error' }
-  }
-  if (input.status === 'connecting') {
-    return { label: labels.connecting, detail: '', variant: 'warning' }
-  }
-  if (input.status === 'connected' || (input.active ?? false)) {
-    return { label: labels.connected, detail: '', variant: 'success' }
-  }
-  return { label: labels.idle, detail: '', variant: 'info' }
+  return pushStatusView(input, labels)
 }
 
 export interface RtmpUrlFieldView {

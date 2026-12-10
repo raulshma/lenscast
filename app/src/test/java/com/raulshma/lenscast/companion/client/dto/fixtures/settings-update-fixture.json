@@ -10,6 +10,7 @@
     "streamAudioEchoCancellation": true,
     "recordingAudioEnabled": true,
     "rtspEnabled": true,
+    "rtspTlsEnabled": true,
     "rtspPort": 8554,
     "rtspBasicAuthCompat": true,
     "rtspInputFormat": "AUTO",
@@ -33,6 +34,7 @@
     "showBranding": false,
     "brandingText": "LensCast",
     "showStatus": false,
+    "showIlluminance": true,
     "showCustomText": false,
     "customText": "",
     "overlayPosition": "TOP_LEFT",
@@ -53,12 +55,26 @@
         "width": 0.3,
         "height": 0.4,
         "pixelateSize": 24,
-        "blurRadius": 12.5
+        "blurRadius": 12.5,
+        "polygons": [
+          {
+            "id": "zone-1#0",
+            "points": [
+              {"x": 0.1, "y": 0.2},
+              {"x": 0.4, "y": 0.2},
+              {"x": 0.4, "y": 0.6},
+              {"x": 0.1, "y": 0.6}
+            ]
+          }
+        ],
+        "color": "#e11d48"
       }
     ],
     "watchdogEnabled": false,
+    "mjpegStaleReapEnabled": true,
     "watchdogMaxRetries": 5,
     "watchdogCheckIntervalSeconds": 5,
+    "fsiCameraResumeEnabled": true,
     "mdnsEnabled": true,
     "motionDetectionEnabled": true,
     "motionSensitivityPercent": 72,
@@ -70,7 +86,19 @@
         "x": 0.0,
         "y": 0.5,
         "width": 0.5,
-        "height": 0.5
+        "height": 0.5,
+        "polygons": [
+          {
+            "id": "mz-1#0",
+            "points": [
+              {"x": 0.0, "y": 0.5},
+              {"x": 0.5, "y": 0.5},
+              {"x": 0.5, "y": 1.0},
+              {"x": 0.0, "y": 1.0}
+            ]
+          }
+        ],
+        "color": "#2563eb"
       }
     ],
     "motionRecordingEnabled": true,
@@ -142,6 +170,11 @@
     "continuousRecording": false,
     "continuousSegmentMinutes": 15,
     "onvifEnabled": false,
-    "ecoIdleFpsEnabled": true
+    "ecoIdleFpsEnabled": true,
+    "photoResolution": "MAX",
+    "photoAspectRatio": "R16_9",
+    "photoJpegQuality": 90,
+    "photoMaximizeQuality": false,
+    "rawCaptureEnabled": false
   }
 }

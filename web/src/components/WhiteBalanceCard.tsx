@@ -49,8 +49,8 @@ export default function WhiteBalanceCard(props: Props) {
             id="color-temp-slider"
             type="range"
             class="custom-range custom-range-warm"
-            min={2000}
-            max={9000}
+            min={API_DEFAULTS.cameraColorTemperatureMin}
+            max={API_DEFAULTS.cameraColorTemperatureMax}
             step={100}
             value={s()?.camera?.colorTemperature ?? API_DEFAULTS.cameraColorTemperature}
             onInput={(e) => props.updateCamera({ colorTemperature: parseFloat(e.currentTarget.value) })}

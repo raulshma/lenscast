@@ -2,6 +2,7 @@ import { createSignal, type Accessor } from 'solid-js'
 import * as api from '../api/client'
 import type { AuthSessionInfo } from '../api/client'
 import { t } from '../lib/i18n'
+import { copyText } from '../lib/share'
 import { createVisiblePoll } from './visiblePoll'
 
 /**
@@ -266,22 +267,15 @@ export function createAuthForm(deps: AuthFormDeps = {}): AuthForm {
     }
   }
 
+  // The shared copyText ladder (Clipboard API → execCommand): on a
+  // plain-HTTP origin navigator.clipboard is undefined and these used to
+  // always report copyFailed; now they gain the exec fallback.
   async function copyToken() {
-    try {
-      await navigator.clipboard.writeText(generatedToken())
-      setTokenMsg(t('auth.copied'))
-    } catch {
-      setTokenMsg(t('auth.copyFailed'))
-    }
+    setTokenMsg((await copyText(generatedToken())) ? t('auth.copied') : t('auth.copyFailed'))
   }
 
   async function copyPairing() {
-    try {
-      await navigator.clipboard.writeText(pairingJson())
-      setTokenMsg(t('auth.pairingCopied'))
-    } catch {
-      setTokenMsg(t('auth.pairingCopyFailed'))
-    }
+    setTokenMsg((await copyText(pairingJson())) ? t('auth.pairingCopied') : t('auth.pairingCopyFailed'))
   }
 
   async function apply() {

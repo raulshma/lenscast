@@ -46,7 +46,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
@@ -487,50 +486,12 @@ fun AppSettingsScreen(
                         onCheckedChange = { source.updateWebStreamingEnabled(it) },
                         enabled = canEdit,
                     )
-                    // Typed entry alongside the drag slider's range:
-                    // a phone slider cannot express 8080 precisely. The
-                    // draft survives out-of-range prefixes while typing
-                    // ("8" → "80" → "808" → "8080").
-                    var streamingPortText by remember { mutableStateOf(streamingPort.toString()) }
-                    LaunchedEffect(streamingPort) {
-                        if (streamingPortText.toIntOrNull() != streamingPort) {
-                            streamingPortText = streamingPort.toString()
-                        }
-                    }
-                    val typedStreamingPort = streamingPortText.toIntOrNull()
-                    val streamingPortInRange = typedStreamingPort != null &&
-                        typedStreamingPort in StreamDefaults.WEB_PORT_MIN..StreamDefaults.WEB_PORT_MAX
-                    OutlinedTextField(
-                        value = streamingPortText,
-                        onValueChange = { text ->
-                            if (text.length <= 5 && text.all(Char::isDigit)) {
-                                streamingPortText = text
-                                text.toIntOrNull()
-                                    ?.takeIf {
-                                        it in StreamDefaults.WEB_PORT_MIN..StreamDefaults.WEB_PORT_MAX
-                                    }
-                                    ?.let(source::updateStreamingPort)
-                            }
-                        },
-                        label = { Text(stringResource(R.string.settings_streaming_port)) },
-                        isError = streamingPortText.isNotEmpty() && !streamingPortInRange,
-                        supportingText = {
-                            if (streamingPortText.isNotEmpty() && !streamingPortInRange) {
-                                Text(
-                                    stringResource(
-                                        R.string.settings_streaming_port_invalid,
-                                        StreamDefaults.WEB_PORT_MIN,
-                                        StreamDefaults.WEB_PORT_MAX,
-                                    )
-                                )
-                            }
-                        },
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Number,
-                            imeAction = ImeAction.Done,
-                        ),
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
+                    PortTextField(
+                        port = streamingPort,
+                        range = StreamDefaults.WEB_PORT_MIN..StreamDefaults.WEB_PORT_MAX,
+                        onPort = source::updateStreamingPort,
+                        labelRes = R.string.settings_streaming_port,
+                        invalidRes = R.string.settings_streaming_port_invalid,
                         enabled = canEdit,
                     )
                     SliderSetting(
@@ -729,50 +690,12 @@ fun AppSettingsScreen(
                         enabled = canEdit,
                     )
                     if (rtspEnabled) {
-                        // Typed entry alongside the drag slider's range:
-                        // a phone slider cannot express 8554 precisely. The
-                        // draft survives out-of-range prefixes while typing
-                        // ("8" → "85" → "855" → "8554").
-                        var rtspPortText by remember { mutableStateOf(rtspPort.toString()) }
-                        LaunchedEffect(rtspPort) {
-                            if (rtspPortText.toIntOrNull() != rtspPort) {
-                                rtspPortText = rtspPort.toString()
-                            }
-                        }
-                        val typedPort = rtspPortText.toIntOrNull()
-                        val portInRange = typedPort != null &&
-                            typedPort in StreamDefaults.RTSP_PORT_MIN..StreamDefaults.RTSP_PORT_MAX
-                        OutlinedTextField(
-                            value = rtspPortText,
-                            onValueChange = { text ->
-                                if (text.length <= 5 && text.all(Char::isDigit)) {
-                                    rtspPortText = text
-                                    text.toIntOrNull()
-                                        ?.takeIf {
-                                            it in StreamDefaults.RTSP_PORT_MIN..StreamDefaults.RTSP_PORT_MAX
-                                        }
-                                        ?.let(source::updateRtspPort)
-                                }
-                            },
-                            label = { Text(stringResource(R.string.settings_rtsp_port)) },
-                            isError = rtspPortText.isNotEmpty() && !portInRange,
-                            supportingText = {
-                                if (rtspPortText.isNotEmpty() && !portInRange) {
-                                    Text(
-                                        stringResource(
-                                            R.string.settings_rtsp_port_invalid,
-                                            StreamDefaults.RTSP_PORT_MIN,
-                                            StreamDefaults.RTSP_PORT_MAX,
-                                        )
-                                    )
-                                }
-                            },
-                            keyboardOptions = KeyboardOptions(
-                                keyboardType = KeyboardType.Number,
-                                imeAction = ImeAction.Done,
-                            ),
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
+                        PortTextField(
+                            port = rtspPort,
+                            range = StreamDefaults.RTSP_PORT_MIN..StreamDefaults.RTSP_PORT_MAX,
+                            onPort = source::updateRtspPort,
+                            labelRes = R.string.settings_rtsp_port,
+                            invalidRes = R.string.settings_rtsp_port_invalid,
                             enabled = canEdit,
                         )
                         DropdownSetting(

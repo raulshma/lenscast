@@ -4,7 +4,7 @@ import { API_DEFAULTS } from '../../../../../api/defaults'
 import { t } from '../../../../../lib/i18n'
 import { streamToggle } from '../../../../../lib/streamToggle'
 import { Panel, Field, FieldRow, ToggleField, TextInput } from '../../../ui'
-import { SettingItem, useInspectorSection } from '../../../ui/SettingItem'
+import { SettingItem, useGuardedStreamingSave } from '../../../ui/SettingItem'
 
 interface Props {
   settings: () => AllSettings | null
@@ -29,14 +29,7 @@ function clampPort(raw: string): number | null {
  * settings refresh.
  */
 export default function MqttPanel(props: Props) {
-  const inspector = useInspectorSection()
-  const readOnly = () => inspector?.readOnly() === true
-  const save = (patch: Partial<AllSettings['streaming']>) => {
-    if (!readOnly()) props.updateStreamingAndSave(patch)
-  }
-  const saveDebounced = (patch: Partial<AllSettings['streaming']>) => {
-    if (!readOnly()) props.updateStreamingDebounced(patch)
-  }
+  const { readOnly, save, saveDebounced } = useGuardedStreamingSave(props)
   const s = () => props.settings()
   const stream = () => s()?.streaming
   const mqttOn = () => stream()?.mqttEnabled ?? API_DEFAULTS.mqttEnabled

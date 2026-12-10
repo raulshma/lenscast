@@ -3,7 +3,7 @@ import type { AnyEditableZone } from '../../../../../lib/zoneEditKind'
 import { t } from '../../../../../lib/i18n'
 import { IconChevronDown } from '../../../../icons'
 import { Button, Empty, FieldRow, Panel, Switch, TextInput, ToggleField } from '../../../ui'
-import { SettingItem, useInspectorSection } from '../../../ui/SettingItem'
+import { SettingItem, useInspectorReadOnly } from '../../../ui/SettingItem'
 import type { ZoneEditSession } from './zoneEditSession'
 import { GEOMETRY, PercentField, commitOnEnter, fromPercent, lateField, toPercent } from './zoneInspectorFields'
 import { polygonBBox, zoneColor, zonePolygonsOf } from '../../../../../lib/maskingZonePolicy'
@@ -68,8 +68,7 @@ type SharedToKind<Z extends AnyEditableZone> = Partial<Omit<Z, 'id'>>
  * label and the geometry fields go through `lateField`.
  */
 export default function ZoneInspector<Z extends AnyEditableZone>(props: ZoneInspectorProps<Z>) {
-  const inspector = useInspectorSection()
-  const readOnly = () => inspector?.readOnly() === true
+  const readOnly = useInspectorReadOnly()
   const session = props.session
   const messages = session.kind.messages
   const itemIds = session.kind.itemIds
@@ -180,8 +179,7 @@ function ZoneDetails<Z extends AnyEditableZone>(props: {
   zoneId: string
   details?: Component<ZoneDetailsProps<Z>>
 }) {
-  const inspector = useInspectorSection()
-  const readOnly = () => inspector?.readOnly() === true
+  const readOnly = useInspectorReadOnly()
   const session = props.session
   const messages = session.kind.messages
   const zone = () => session.zones().find((item) => item.id === props.zoneId) ?? null

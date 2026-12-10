@@ -6,7 +6,7 @@ import { statusTone } from '../../../../../lib/statusVariant'
 import { t } from '../../../../../lib/i18n'
 import { VARIANT_BANNER, VARIANT_LED } from './statusMaps'
 import { Panel, Field, TextInput, Button, Badge, Led, type BadgeTone } from '../../../ui'
-import { SettingItem, useInspectorSection } from '../../../ui/SettingItem'
+import { SettingItem, useGuardedStreamingSave } from '../../../ui/SettingItem'
 import { WhipEnabledField } from './fields'
 
 interface Props {
@@ -32,14 +32,7 @@ interface Props {
  * stream-action pipeline, exactly like the RTSP pair.
  */
 export default function WhipPanel(props: Props) {
-  const inspector = useInspectorSection()
-  const readOnly = () => inspector?.readOnly() === true
-  const save = (patch: Partial<AllSettings['streaming']>) => {
-    if (!readOnly()) props.updateStreamingAndSave(patch)
-  }
-  const saveDebounced = (patch: Partial<AllSettings['streaming']>) => {
-    if (!readOnly()) props.updateStreamingDebounced(patch)
-  }
+  const { readOnly, save, saveDebounced } = useGuardedStreamingSave(props)
   const s = () => props.settings()
   const stream = () => s()?.streaming
   const whipOn = () => stream()?.whipEnabled ?? API_DEFAULTS.whipEnabled

@@ -8,6 +8,7 @@ import androidx.lifecycle.ViewModel
 import androidx.media3.common.Player
 import com.raulshma.lenscast.R
 import com.raulshma.lenscast.camera.SelfTimerRunner
+import com.raulshma.lenscast.camera.StreamOutcomeReporter
 import com.raulshma.lenscast.camera.UrlClipboard
 import com.raulshma.lenscast.camera.CameraConsole
 import com.raulshma.lenscast.camera.model.CameraDashboardPolicy
@@ -301,17 +302,23 @@ class DeviceConsoleViewModel(
             ),
         )
 
-    // The dashboard's connection-quality card reads THIS server's per-client
-    // telemetry; no analysis/network stats cross the remote API for this
-    // phone, so null (the card's "nothing to show" value).
+    // The dashboard's connection-quality card reads THIS phone's local
+    // monitor snapshot; the paired device's own connectionQuality block
+    // crosses /api/status (the DTO models it), but its qualityLevel is the
+    // device's verdict string, not this monitor's enum — mapping it is not
+    // a passthrough, so the flow stays pinned at its "nothing to show" null.
     override val connectionQualityStats:
         StateFlow<NetworkQualityMonitor.NetworkStatsSnapshot?> = MutableStateFlow(null)
 
-    // The dashboard's Bandwidth row reads the encoded lane's measured block;
-    // no measured block crosses the remote API for this phone, so null — and
-    // with the MJPEG stats null too, the Bandwidth row reads the honest 0 idle.
+    // The dashboard's Bandwidth row reads the encoded lane's measured
+    // block, which DOES cross the remote API: /api/status's `encodedStream`
+    // block, mapped by [DeviceStatusMappers.encodedLaneStatus] on every
+    // applied status frame. Null while the device encodes nothing (or
+    // predates the block) — the honest 0 idle, with the MJPEG stats null too.
+    private val _encodedStreamStatus =
+        MutableStateFlow<CameraDashboardPolicy.EncodedLaneStatus?>(null)
     override val encodedStreamStatus:
-        StateFlow<CameraDashboardPolicy.EncodedLaneStatus?> = MutableStateFlow(null)
+        StateFlow<CameraDashboardPolicy.EncodedLaneStatus?> = _encodedStreamStatus.asStateFlow()
 
     // ── settings: the device document ⊕ the status lane's live facts ──
 
@@ -380,7 +387,7 @@ class DeviceConsoleViewModel(
             if (client == null) {
                 false
             } else {
-                runControl(revert = {}) { client.setZoom(target.toDouble()) }
+                runCommand(revert = {}) { client.setZoom(target.toDouble()) } != null
             }
         },
         canControl = { canControlResolver() },
@@ -400,7 +407,7 @@ class DeviceConsoleViewModel(
             if (client == null) {
                 false
             } else {
-                runControl(revert = {}) { client.setTorch(target) }
+                runCommand(revert = {}) { client.setTorch(target) } != null
             }
         },
         canControl = { canControlResolver() },
@@ -463,6 +470,15 @@ class DeviceConsoleViewModel(
      * backend's field of the same name.
      */
     override val lastServerError: StateFlow<String?> = _lastServerError.asStateFlow()
+
+    // The stream outcome mapping — the SHARED reporter the local backend
+    // runs (see StreamOutcomeReporter), fed this console's failure-line
+    // flow, toast sink and log tag so the verdicts land bit-identically.
+    private val streamOutcomeReporter = StreamOutcomeReporter(
+        setLastServerError = { _lastServerError.value = it },
+        showToast = toast,
+        logError = { message, cause -> Log.e(TAG, message, cause) },
+    )
 
     // ── capture truth ──
 
@@ -806,6 +822,11 @@ class DeviceConsoleViewModel(
                 isWebActive = if (webStreamInFlight.get()) _streamStatus.value.isWebActive else mapped.isWebActive,
                 isRtspActive = if (rtspStreamInFlight.get()) _streamStatus.value.isRtspActive else mapped.isRtspActive,
             )
+            // The measured encoded lane rides the same fence as the stream
+            // mirrors: a fenced frame's block predates the newer stream
+            // command, so the last applied measurement stands until the
+            // command's own confirmation reconciles it.
+            _encodedStreamStatus.value = DeviceStatusMappers.encodedLaneStatus(status.encodedStream)
         }
         _thermalState.value = DeviceStatusMappers.thermalState(status.thermal)
         _availableIsoRange.value = DeviceStatusMappers.isoRange(status.isoRange)
@@ -1063,42 +1084,51 @@ class DeviceConsoleViewModel(
         _recordingElapsedSeconds.value = status.elapsedSeconds
     }
 
-    // ── the control verdict mapper (the live view's runControl discipline) ──
+    // ── the control verdict mapper (the live view's runCommand discipline) ──
 
     private fun notice(resId: Int) {
         _consoleEvents.trySend(ConsoleEvent.Notice(resId))
     }
 
     /**
-     * One control command with the full verdict mapping: 403 → the
-     * viewer-permissions notice, 401 → the re-pair notice, anything else →
-     * the generic control notice — and the caller's [revert] runs on every
-     * failure path (no optimistic residue). True on success.
+     * One control command with the full verdict mapping, returning the
+     * block's answer: 403 → the viewer-permissions notice, 401 → the
+     * re-pair notice, anything else → the generic control notice — and
+     * the caller's [revert] runs on every failure path (no optimistic
+     * residue). Null on every failure path; cancellation rethrows
+     * untouched (no revert, no notice).
+     *
+     * [reportGenericFailure] is the one deliberate asymmetry: the
+     * whole-server toggle passes false, because its generic failures
+     * already report through the server panel's failure line (the
+     * null-kind outcome the reporter fills) — a generic notice would
+     * double-report them. The 403/401 notices always publish: they carry
+     * the permissions/re-pair guidance the line cannot.
      */
-    private suspend fun runControl(
+    private suspend fun <T> runCommand(
         revert: () -> Unit,
-        block: suspend () -> Unit,
-    ): Boolean = try {
+        reportGenericFailure: Boolean = true,
+        block: suspend () -> T,
+    ): T? = try {
         block()
-        true
     } catch (e: CancellationException) {
         throw e
     } catch (e: CompanionApiException.Forbidden) {
         revert()
         notice(R.string.companion_live_forbidden)
-        false
+        null
     } catch (e: CompanionApiException.Auth) {
         revert()
         notice(R.string.companion_live_control_auth)
-        false
+        null
     } catch (e: CompanionApiException) {
         revert()
-        notice(R.string.companion_live_control_failed)
-        false
+        if (reportGenericFailure) notice(R.string.companion_live_control_failed)
+        null
     } catch (e: IOException) {
         revert()
-        notice(R.string.companion_live_control_failed)
-        false
+        if (reportGenericFailure) notice(R.string.companion_live_control_failed)
+        null
     }
 
     // ── camera controls (canControl-gated writes) ──
@@ -1134,7 +1164,7 @@ class DeviceConsoleViewModel(
             // before this command must not publish over the confirmed
             // selection when it completes afterwards.
             lensReadGeneration.incrementAndGet()
-            val ok = runControl(revert = {}) { client.setLens(index) }
+            val ok = runCommand(revert = {}) { client.setLens(index) } != null
             if (ok) {
                 // Invalidate any read that DIALED while this command was in
                 // flight (past the first bump, answered from the
@@ -1155,7 +1185,7 @@ class DeviceConsoleViewModel(
         val client = currentApi() ?: return
         if (!canControlResolver()) return
         scope.launch {
-            runControl(revert = {}) { client.setFocus(x.toDouble(), y.toDouble()) }
+            runCommand(revert = {}) { client.setFocus(x.toDouble(), y.toDouble()) }
         }
     }
 
@@ -1219,12 +1249,12 @@ class DeviceConsoleViewModel(
                 scope.launch {
                     var settled = false
                     try {
-                        settled = runControl(revert = {
+                        settled = runCommand(revert = {
                             pendingQuickEdits.remove(type, edit)
                             publishSettings()
                         }) {
                             putSettingsSection(client, previous, next)
-                        }
+                        } != null
                     } finally {
                         settingsWriteInFlight.set(false)
                         // Conditional removal: a newer edit of this type that
@@ -1385,7 +1415,7 @@ class DeviceConsoleViewModel(
     private suspend fun capturePhoto() {
         val client = currentApi() ?: return
         if (!canControlResolver()) return
-        val ok = runControl(revert = {}) { client.capturePhoto() }
+        val ok = runCommand(revert = {}) { client.capturePhoto() } != null
         // The flash rides FIRE time only — a failed capture flashes nothing.
         if (ok) _captureFlashEvents.tryEmit(Unit)
     }
@@ -1430,7 +1460,7 @@ class DeviceConsoleViewModel(
             startConfig = RecordingConfig(),
         )) {
             is RecordingToggle.ToggleDecision.Start -> {
-                val ok = runControl(revert = {}) { client.recordingStart() }
+                val ok = runCommand(revert = {}) { client.recordingStart() } != null
                 if (ok) {
                     // Invalidate any poll that DIALED while this command
                     // was in flight (past the first bump, reading the
@@ -1448,7 +1478,7 @@ class DeviceConsoleViewModel(
                 }
             }
             RecordingToggle.ToggleDecision.Stop -> {
-                val ok = runControl(revert = {}) { client.recordingStop() }
+                val ok = runCommand(revert = {}) { client.recordingStop() } != null
                 if (ok) {
                     // Same invalidation as the start branch above.
                     recordingPollGeneration.incrementAndGet()
@@ -1501,27 +1531,18 @@ class DeviceConsoleViewModel(
             StreamKind.RTSP -> previous.copy(isRtspActive = next)
         }
         try {
-            val started = try {
-                val answer = when (kind) {
+            // The mirror revert rides the outcome check below (it also
+            // covers the in-band success:false answer, which no exception
+            // reaches), so the command's own revert stays empty — its
+            // notice ladder is the shared runCommand one.
+            val answer = runCommand(revert = {}) {
+                when (kind) {
                     StreamKind.WEB -> client.setWebStreamRunning(next)
                     StreamKind.RTSP -> client.setRtspStreamRunning(next)
                 }
-                commandOutcome(answer, kind, startIntent = next)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: CompanionApiException.Forbidden) {
-                notice(R.string.companion_live_forbidden)
-                StreamStartOutcome.StartFailed(kind)
-            } catch (e: CompanionApiException.Auth) {
-                notice(R.string.companion_live_control_auth)
-                StreamStartOutcome.StartFailed(kind)
-            } catch (e: CompanionApiException) {
-                notice(R.string.companion_live_control_failed)
-                StreamStartOutcome.StartFailed(kind)
-            } catch (e: IOException) {
-                notice(R.string.companion_live_control_failed)
-                StreamStartOutcome.StartFailed(kind)
             }
+            val started = answer?.let { commandOutcome(it, kind, startIntent = next) }
+                ?: StreamStartOutcome.StartFailed(kind)
             if (started !is StreamStartOutcome.Started && started !is StreamStartOutcome.Stopped) {
                 // The mirror reverts on EVERY non-success — a gate rejection
                 // (Disabled) leaves nothing live just like a start failure —
@@ -1535,7 +1556,7 @@ class DeviceConsoleViewModel(
                     StreamKind.RTSP -> _streamStatus.value.copy(isRtspActive = previous.isRtspActive)
                 }
             }
-            handleStreamOutcome(started)
+            streamOutcomeReporter.handleStreamOutcome(started)
         } finally {
             inFlight.set(false)
             // The verdict has landed: reconcile with a demand status read so
@@ -1567,55 +1588,25 @@ class DeviceConsoleViewModel(
         scope.launch {
             val running = session.status.value?.streaming?.isActive
                 ?: _streamStatus.value.isActive
-            val outcome = if (running) {
-                // The stop's verdict rides the SAME in-band mapping as the
-                // start: success is the silent Stopped, a success:false
-                // answer (or a failed dial) is the whole-server StartFailed —
-                // the runControl ok-Boolean this replaces conflated "command
-                // failed" with "stopped" and reported neither.
-                val answer = try {
-                    client.setAllStreamsRunning(false)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: CompanionApiException.Forbidden) {
-                    notice(R.string.companion_live_forbidden)
-                    null
-                } catch (e: CompanionApiException.Auth) {
-                    notice(R.string.companion_live_control_auth)
-                    null
-                } catch (e: CompanionApiException) {
-                    null
-                } catch (e: IOException) {
-                    null
-                }
-                when {
-                    answer == null -> StreamStartOutcome.StartFailed(kind = null)
-                    else -> commandOutcome(answer, kind = null, startIntent = false)
-                }
-            } else {
-                val answer = try {
-                    client.setAllStreamsRunning(true)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: CompanionApiException.Forbidden) {
-                    notice(R.string.companion_live_forbidden)
-                    null
-                } catch (e: CompanionApiException.Auth) {
-                    notice(R.string.companion_live_control_auth)
-                    null
-                } catch (e: CompanionApiException) {
-                    null
-                } catch (e: IOException) {
-                    null
-                }
-                when {
-                    answer == null -> StreamStartOutcome.StartFailed(kind = null)
-                    else -> commandOutcome(answer, kind = null, startIntent = true)
-                }
+            val start = !running
+            // Both directions ride the SAME in-band mapping: success is
+            // Started (start) or the silent Stopped (stop), a
+            // success:false answer (or a failed dial) is the whole-server
+            // StartFailed — the ok-Boolean this replaced conflated
+            // "command failed" with "stopped" and reported neither. A
+            // failed command is therefore total now: a stop rejection
+            // reports through the same StartFailed mapping (the failure
+            // line) instead of collapsing into null. Generic failures
+            // stay silent at the notice lane (reportGenericFailure =
+            // false — the failure line is their surface); the 403/401
+            // notices still publish.
+            val answer = runCommand(revert = {}, reportGenericFailure = false) {
+                client.setAllStreamsRunning(start)
             }
-            // Both verdicts are total now — a stop rejection reports through
-            // the same StartFailed mapping instead of collapsing into null.
-            handleStreamOutcome(outcome)
+            val outcome = answer?.let {
+                commandOutcome(it, kind = null, startIntent = start)
+            } ?: StreamStartOutcome.StartFailed(kind = null)
+            streamOutcomeReporter.handleStreamOutcome(outcome)
         }
     }
 
@@ -1640,40 +1631,6 @@ class DeviceConsoleViewModel(
         answer.error?.contains(DISABLED_ERROR_HINT, ignoreCase = true) == true && kind != null ->
             StreamStartOutcome.Disabled(kind)
         else -> StreamStartOutcome.StartFailed(kind)
-    }
-
-    /**
-     * The stream outcome mapping — the LOCAL backend's
-     * [StreamToggle]/toast semantics verbatim: a successful start clears the
-     * server panel's stale failure line, a stop leaves it alone, a gate
-     * rejection toasts the disabled wording, and a start failure reports
-     * through the one failure surface (outputs toast; the whole-server start
-     * fills [lastServerError]).
-     */
-    private fun handleStreamOutcome(outcome: StreamStartOutcome) {
-        when (outcome) {
-            StreamStartOutcome.Started -> _lastServerError.value = null
-            StreamStartOutcome.Stopped -> Unit
-            is StreamStartOutcome.Disabled ->
-                toast(StreamStartOutcome.disabledMessage(outcome.kind))
-            is StreamStartOutcome.StartFailed ->
-                reportStartFailure(outcome.kind, cause = null)
-            is StreamStartOutcome.BeginFailedRolledBack ->
-                reportStartFailure(outcome.kind, outcome.cause)
-        }
-    }
-
-    private fun reportStartFailure(kind: StreamKind?, cause: Exception?) {
-        if (cause != null) {
-            val subject = if (kind == null) "server" else "stream"
-            Log.e(TAG, "Streaming session setup failed; $subject rolled back", cause)
-        }
-        val message = StreamStartOutcome.startFailedMessage(kind)
-        if (kind == null) {
-            _lastServerError.value = message
-        } else {
-            toast(message)
-        }
     }
 
     // ── URL copy (the DEVICE's addresses) ──

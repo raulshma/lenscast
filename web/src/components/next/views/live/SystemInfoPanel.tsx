@@ -7,7 +7,7 @@ import { reliabilityAdvisories } from '../../../../lib/reliabilityHints'
 import { createSystemActions } from '../../../../hooks/useSystemActions'
 import { t } from '../../../../lib/i18n'
 import { Button, ConfirmDialog, FieldRow, Panel, Skeleton } from '../../ui'
-import { SettingItem, useInspectorSection } from '../../ui/SettingItem'
+import { SettingItem, useInspectorReadOnly } from '../../ui/SettingItem'
 
 function formatUptime(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return '—'
@@ -39,8 +39,7 @@ function batteryTempLabel(tenthsC: number | null | undefined): string {
  * recovery).
  */
 export default function SystemInfoPanel() {
-  const inspector = useInspectorSection()
-  const readOnly = () => inspector?.readOnly() === true
+  const readOnly = useInspectorReadOnly()
   const [info] = createResource<SystemInfo>(() => getSystemInfo())
   // The camera state rides the live status snapshot (GET /api/status's
   // `camera` line): the reset button sits beside it, so the row is both the

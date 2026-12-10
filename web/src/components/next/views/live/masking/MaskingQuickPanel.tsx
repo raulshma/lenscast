@@ -3,7 +3,7 @@ import type { NextState } from '../../../NextState'
 import { t } from '../../../../../lib/i18n'
 import { maskEditActive, startMaskEdit } from '../../../../../lib/maskEditStore'
 import { Led, Panel } from '../../../ui'
-import { SettingItem, useInspectorSection } from '../../../ui/SettingItem'
+import { SettingItem, useInspectorReadOnly } from '../../../ui/SettingItem'
 import { MaskingEditField } from '../../system/cards/fields'
 
 export interface MaskingQuickPanelProps {
@@ -27,8 +27,7 @@ export interface MaskingQuickPanelProps {
  * running, and the stage has the inspector.
  */
 export default function MaskingQuickPanel(props: MaskingQuickPanelProps) {
-  const inspector = useInspectorSection()
-  const readOnly = () => props.state.isViewer?.() === true || inspector?.readOnly() === true
+  const readOnly = useInspectorReadOnly(props.state.isViewer)
   const streaming = () => props.state.settings()?.streaming
   const zones = () => streaming()?.maskingZones ?? []
   const masking = () => streaming()?.maskingEnabled === true && zones().some((zone) => zone.enabled)

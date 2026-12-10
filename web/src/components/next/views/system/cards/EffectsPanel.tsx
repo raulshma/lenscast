@@ -3,7 +3,7 @@ import { SCENE_MODE_OPTIONS } from '../../../../../types'
 import { API_DEFAULTS } from '../../../../../api/defaults'
 import { t } from '../../../../../lib/i18n'
 import { Panel, FieldRow, Select } from '../../../ui'
-import { SettingItem, useInspectorSection } from '../../../ui/SettingItem'
+import { SettingItem, useInspectorReadOnly } from '../../../ui/SettingItem'
 import { HdrField, StabilizationField } from './fields'
 
 /** Wire value → i18n key for the scene-mode options ('' = Auto). */
@@ -40,8 +40,7 @@ interface Props {
  * registry order: this panel's scene-first order is its own.
  */
 export default function EffectsPanel(props: Props) {
-  const inspector = useInspectorSection()
-  const readOnly = () => inspector?.readOnly() === true
+  const readOnly = useInspectorReadOnly()
   const update = (patch: Partial<CameraSettings>) => {
     if (!readOnly()) props.updateCamera(patch)
   }

@@ -1,7 +1,6 @@
 package com.raulshma.lenscast.streaming
 
 import java.io.InputStream
-import java.util.Locale
 
 /**
  * The transport-neutral answer of a responder module. Responder modules
@@ -46,28 +45,13 @@ data class HttpResult(
         )
 
         /**
-         * The one JSON string escaper: quotes, backslashes, and every control
-         * character become their `\uXXXX` (or short) escape, so an error
-         * message can never break out of the JSON string it lives in.
+         * Delegates to the one JSON string escaper in `core/JsonStringEscaping`:
+         * quotes, backslashes, and every control character become their
+         * `\uXXXX` (or short) escape, so an error message can never break out
+         * of the JSON string it lives in.
          */
-        internal fun escapeJsonString(value: String): String {
-            val out = StringBuilder(value.length + 8)
-            for (c in value) {
-                when (c) {
-                    '\\' -> out.append("\\\\")
-                    '"' -> out.append("\\\"")
-                    '\n' -> out.append("\\n")
-                    '\r' -> out.append("\\r")
-                    '\t' -> out.append("\\t")
-                    '\b' -> out.append("\\b")
-                    '\u000C' -> out.append("\\f")
-                    else ->
-                        if (c < ' ') out.append(String.format(Locale.US, "\\u%04x", c.code))
-                        else out.append(c)
-                }
-            }
-            return out.toString()
-        }
+        internal fun escapeJsonString(value: String): String =
+            com.raulshma.lenscast.core.escapeJsonString(value)
 
         fun plainText(statusCode: Int, text: String): HttpResult = HttpResult(
             statusCode = statusCode,

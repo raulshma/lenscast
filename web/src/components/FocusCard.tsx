@@ -53,8 +53,8 @@ export default function FocusCard(props: Props) {
             id="focus-distance-slider"
             type="range"
             class="custom-range"
-            min={0}
-            max={10}
+            min={API_DEFAULTS.cameraFocusDistanceMin}
+            max={API_DEFAULTS.cameraFocusDistanceMax}
             step={0.1}
             value={s()?.camera?.focusDistance ?? API_DEFAULTS.cameraFocusDistance}
             onInput={(e) => props.updateCamera({ focusDistance: parseFloat(e.currentTarget.value) })}

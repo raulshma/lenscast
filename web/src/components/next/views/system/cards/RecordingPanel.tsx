@@ -1,9 +1,10 @@
 import { Show, createSignal } from 'solid-js'
 import type { RecordingConfig } from '../../../../../types'
-import { pendingVerbState, type PendingAction } from '../../../../../lib/recordingSettle'
+import { pendingVerbState, scheduledStartMs, type PendingAction } from '../../../../../lib/recordingSettle'
+import { API_DEFAULTS } from '../../../../../api/defaults'
 import { formatTime, t } from '../../../../../lib/i18n'
 import { Panel, SliderField, Field, TextInput, Badge, Led } from '../../../ui'
-import { SettingItem, useInspectorSection } from '../../../ui/SettingItem'
+import { SettingItem, useInspectorReadOnly } from '../../../ui/SettingItem'
 import { RecordingAudioField, RecordingQualityField, RecordingStartStopField } from './fields'
 
 interface Props {
@@ -26,8 +27,7 @@ interface Props {
  * tomorrow when it already passed today) into startTimeMs at start.
  */
 export default function RecordingPanel(props: Props) {
-  const inspector = useInspectorSection()
-  const readOnly = () => inspector?.readOnly() === true
+  const readOnly = useInspectorReadOnly()
   const setConfig = (value: RecordingConfig) => {
     if (!readOnly()) props.setRecordingConfig(value)
   }
@@ -49,14 +49,9 @@ export default function RecordingPanel(props: Props) {
     if (readOnly()) return
     const timeStr = scheduleTimeStr()
     if (timeStr) {
-      const now = new Date()
-      const [hours, minutes] = timeStr.split(':').map(Number)
-      const scheduledTime = new Date()
-      scheduledTime.setHours(hours, minutes, 0, 0)
-      if (scheduledTime.getTime() <= now.getTime()) {
-        scheduledTime.setDate(scheduledTime.getDate() + 1)
-      }
-      setConfig({ ...cfg(), startTimeMs: scheduledTime.getTime() })
+      // Shared HH:mm materialization (lib/recordingSettle's
+      // scheduledStartMs, mirroring Kotlin's scheduledStartFor).
+      setConfig({ ...cfg(), startTimeMs: scheduledStartMs(timeStr, Date.now()) })
     } else {
       setConfig({ ...cfg(), startTimeMs: null })
     }
@@ -130,8 +125,8 @@ export default function RecordingPanel(props: Props) {
       <SliderField
         label={t('recording.duration')}
         display={cfg().durationSeconds === 0 ? '∞' : `${cfg().durationSeconds}s`}
-        min={0}
-        max={3600}
+        min={API_DEFAULTS.recordingDurationMinSeconds}
+        max={API_DEFAULTS.recordingDurationMaxSeconds}
         value={cfg().durationSeconds}
         disabled={props.isRecording() || isPending() || readOnly()}
         onChange={(v) => setConfig({ ...cfg(), durationSeconds: v })}
@@ -141,8 +136,8 @@ export default function RecordingPanel(props: Props) {
       <SliderField
         label={t('recording.repeat')}
         display={cfg().repeatIntervalSeconds === 0 ? t('recording.none') : `${cfg().repeatIntervalSeconds}s`}
-        min={0}
-        max={3600}
+        min={API_DEFAULTS.recordingRepeatIntervalMinSeconds}
+        max={API_DEFAULTS.recordingRepeatIntervalMaxSeconds}
         value={cfg().repeatIntervalSeconds}
         disabled={props.isRecording() || props.isScheduled() || isPending() || readOnly()}
         onChange={(v) => setConfig({ ...cfg(), repeatIntervalSeconds: v })}

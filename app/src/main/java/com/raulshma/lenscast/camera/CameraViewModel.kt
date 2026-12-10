@@ -32,7 +32,6 @@ import com.raulshma.lenscast.camera.model.RecordingToggle
 import com.raulshma.lenscast.camera.model.SelfTimerMode
 import com.raulshma.lenscast.camera.model.SelfTimerPolicy
 import com.raulshma.lenscast.camera.model.StreamKind
-import com.raulshma.lenscast.camera.model.StreamStartOutcome
 import com.raulshma.lenscast.camera.model.StreamStatus
 import com.raulshma.lenscast.camera.model.StreamStatusSnapshot
 import com.raulshma.lenscast.camera.model.StreamToggle
@@ -452,6 +451,18 @@ class CameraViewModel(
      *  cleared by the next successful start — retrying is the natural dismiss. */
     override val lastServerError: StateFlow<String?> = _lastServerError.asStateFlow()
 
+    // The stream outcome mapping — the SHARED reporter the remote console
+    // backend runs (see StreamOutcomeReporter), fed this ViewModel's
+    // failure-line flow, toast mechanism and log tag so the verdicts land
+    // bit-identically over both backends.
+    private val streamOutcomeReporter = StreamOutcomeReporter(
+        setLastServerError = { _lastServerError.value = it },
+        showToast = { message ->
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        },
+        logError = { message, cause -> Log.e(TAG, message, cause) },
+    )
+
     // One stream start/stop seam for both outputs and the server: the
     // gate → start → session begin → rollback ladder lives once in
     // StreamToggle; this ViewModel only maps outcomes onto toasts. The
@@ -481,11 +492,15 @@ class CameraViewModel(
     )
 
     override fun toggleWebStreaming() {
-        viewModelScope.launch { handleStreamOutcome(streamToggle.toggleWeb()) }
+        viewModelScope.launch {
+            streamOutcomeReporter.handleStreamOutcome(streamToggle.toggleWeb())
+        }
     }
 
     override fun toggleRtspStreaming() {
-        viewModelScope.launch { handleStreamOutcome(streamToggle.toggleRtsp()) }
+        viewModelScope.launch {
+            streamOutcomeReporter.handleStreamOutcome(streamToggle.toggleRtsp())
+        }
     }
 
     override fun toggleServer() {
@@ -498,44 +513,8 @@ class CameraViewModel(
                 // The whole-server ladder is StreamToggle.startServer's
                 // (ensure server → session begin → rollback); the outcome
                 // rides the same mapping as the outputs'.
-                handleStreamOutcome(streamToggle.startServer())
+                streamOutcomeReporter.handleStreamOutcome(streamToggle.startServer())
             }
-        }
-    }
-
-    private fun handleStreamOutcome(outcome: StreamStartOutcome) {
-        when (outcome) {
-            // A successful start clears the panel's stale server-failure
-            // line; a stop leaves it alone (the old behavior) —
-            // StreamStatus itself is derived truth.
-            StreamStartOutcome.Started -> _lastServerError.value = null
-            StreamStartOutcome.Stopped -> Unit
-            is StreamStartOutcome.Disabled ->
-                Toast.makeText(
-                    context, StreamStartOutcome.disabledMessage(outcome.kind), Toast.LENGTH_SHORT
-                ).show()
-            is StreamStartOutcome.StartFailed ->
-                reportStartFailure(outcome.kind, cause = null)
-            is StreamStartOutcome.BeginFailedRolledBack ->
-                reportStartFailure(outcome.kind, outcome.cause)
-        }
-    }
-
-    // One failure surface per start kind, from the one outcome mapping: the
-    // outputs warn through the shared toast; the whole-server start (kind
-    // null) lands its message in the server status panel's failure line — no
-    // manager flow carries that failure, so it stays the one-shot state the
-    // next successful start clears.
-    private fun reportStartFailure(kind: StreamKind?, cause: Exception?) {
-        if (cause != null) {
-            val subject = if (kind == null) "server" else "stream"
-            Log.e(TAG, "Streaming session setup failed; $subject rolled back", cause)
-        }
-        val message = StreamStartOutcome.startFailedMessage(kind)
-        if (kind == null) {
-            _lastServerError.value = message
-        } else {
-            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
         }
     }
 

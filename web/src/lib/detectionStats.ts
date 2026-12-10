@@ -1,4 +1,5 @@
 import type { DailyCount, DetectionEventType, DetectionStats } from '../types'
+import { formatDate } from './i18n'
 
 // Pure view-model mapping for DetectionStatsCard — the pollLadder pattern:
 // no fetches or signals, just reshaping GET /api/detection/stats for the
@@ -14,6 +15,18 @@ export const STATS_WINDOWS: { value: StatsWindow; label: string }[] = [
 ]
 
 const KNOWN_TYPES: readonly DetectionEventType[] = ['motion', 'sound', 'tamper']
+
+/**
+ * The narrow weekday letter for a `YYYY-MM-DD` day key (the seven-day
+ * chart's column labels). A key whose y/m/d parts are not all truthy
+ * numbers renders verbatim — the chart's zero-filled series only ever
+ * carries well-formed keys, so this is purely defensive.
+ */
+export function weekdayLabel(day: string): string {
+  const [y, m, d] = day.split('-').map(Number)
+  if (!y || !m || !d) return day
+  return formatDate(new Date(y, m - 1, d), { weekday: 'narrow' })
+}
 
 function countsForWindow(stats: DetectionStats, window: StatsWindow): Record<string, number> {
   if (window === '24h') return stats.last24h ?? {}

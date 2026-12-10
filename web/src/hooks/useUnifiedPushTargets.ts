@@ -2,6 +2,7 @@ import { createSignal, onMount, type Accessor, type Setter } from 'solid-js'
 import * as api from '../api/client'
 import type { UnifiedPushTargetInfo } from '../api/client'
 import { t } from '../lib/i18n'
+import { copyText } from '../lib/share'
 
 /**
  * The UnifiedPush targets behavior, one factory consumed by two thin
@@ -82,13 +83,11 @@ export function createUnifiedPushTargets(deps: UnifiedPushTargetsDeps = {}): Uni
     }
   }
 
+  // The shared copyText ladder (Clipboard API → execCommand): on a
+  // plain-HTTP origin navigator.clipboard is undefined and this used to
+  // always report copyFailed; now it gains the exec fallback.
   async function copyVapid() {
-    try {
-      await navigator.clipboard.writeText(vapid())
-      setMessage(t('unifiedPush.copied'))
-    } catch {
-      setMessage(t('unifiedPush.copyFailed'))
-    }
+    setMessage((await copyText(vapid())) ? t('unifiedPush.copied') : t('unifiedPush.copyFailed'))
   }
 
   onMount(() => {

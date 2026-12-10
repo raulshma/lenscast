@@ -21,6 +21,8 @@ import { API_DEFAULTS } from '../api/defaults'
 import { h264Supported } from '../video/h264Player'
 import { cyclePlayerMode, hlsSupported, nextPlayerMode, type PlayerMode } from '../video/playerLadder'
 import { usePreviewRungs, type PreviewMedia } from '../hooks/usePreviewRungs'
+import { useCopyText } from '../hooks/useCopyText'
+import { downloadBlob } from '../lib/download'
 import { canShareFiles, shareSnapshotImage, snapshotFileName } from '../lib/share'
 import { previewActionsModeStore } from '../lib/previewActionsMode'
 import { motionOverlayHeld, motionOverlayRequested, motionOverlayShown, setMotionOverlay } from '../lib/motionOverlayStore'
@@ -238,26 +240,16 @@ export default function StreamPreview(props: Props) {
   onCleanup(() => ptt.dispose())
 
   // ── URL copy: the bars exist to hand the stream link to another device,
-  // so a one-tap clipboard affordance with a brief "copied" state. ──
-  const [copiedUrl, setCopiedUrl] = createSignal('')
-  const flashCopied = flashLater(setCopiedUrl, 2000)
+  // so a one-tap clipboard affordance with a brief "copied" state. The
+  // shared useCopyText ladder (Clipboard API → execCommand, so plain-HTTP
+  // LAN users still get one-tap copy) flashes the row's key ONLY on a
+  // successful copy — the old inline ladder flashed "copied"
+  // unconditionally, ignoring the execCommand result. ──
+  const urlCopy = useCopyText({ ms: 2000 })
+  const copiedUrl = urlCopy.value
 
   async function copyUrl(which: 'web' | 'rtsp', url: string) {
-    try {
-      await navigator.clipboard.writeText(url)
-    } catch {
-      // Clipboard API needs a secure context; fall back to the hidden-input
-      // execCommand path so plain-HTTP LAN users still get one-tap copy.
-      const scratch = document.createElement('textarea')
-      scratch.value = url
-      scratch.style.position = 'fixed'
-      scratch.style.opacity = '0'
-      document.body.appendChild(scratch)
-      scratch.select()
-      try { document.execCommand('copy') } catch { }
-      document.body.removeChild(scratch)
-    }
-    flashCopied(which)
+    await urlCopy.copy(url, which)
   }
 
   const handleStreamClick = async (e: MouseEvent) => {
@@ -357,16 +349,7 @@ export default function StreamPreview(props: Props) {
         shareFiles: canShareFiles(navigator)
           ? (data) => navigator.share(data as unknown as ShareData)
           : undefined,
-        download: (b, name) => {
-          const objectUrl = URL.createObjectURL(b)
-          const a = document.createElement('a')
-          a.href = objectUrl
-          a.download = name
-          document.body.appendChild(a)
-          a.click()
-          document.body.removeChild(a)
-          setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000)
-        },
+        download: (b, name) => downloadBlob(b, name),
       })
       if (outcome === 'downloaded') flashShareMsg(t('preview.snapshotDownloaded'))
       else if (outcome === 'shared') flashShareMsg(t('preview.snapshotShared'))

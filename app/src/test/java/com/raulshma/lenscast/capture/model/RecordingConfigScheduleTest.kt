@@ -45,6 +45,32 @@ class RecordingConfigScheduleTest {
     }
 
     @Test
+    fun `milliseconds are retained from now - only seconds are zeroed`() {
+        // The web twin (recordingSettle.scheduledStartMs) mirrors this:
+        // setHours(h, m, 0) without a ms argument retains now's ms.
+        val now = at(8, 0, second = 45, millis = 123)
+        val scheduled = RecordingConfig.scheduledStartFor(hour = 10, minute = 30, now = now)
+        val cal = calendarOf(scheduled)
+        assertEquals(10, cal.get(Calendar.HOUR_OF_DAY))
+        assertEquals(30, cal.get(Calendar.MINUTE))
+        assertEquals(0, cal.get(Calendar.SECOND))
+        assertEquals(123, cal.get(Calendar.MILLISECOND))
+        assertEquals(
+            calendarOf(now).get(Calendar.DAY_OF_YEAR),
+            cal.get(Calendar.DAY_OF_YEAR),
+        )
+    }
+
+    @Test
+    fun `the current minute at now plus one millisecond stays today`() {
+        // Candidate retains now's 1ms, so it equals now and the strict `<`
+        // rollover boundary keeps today — the pinned cross-platform parity.
+        val now = at(10, 30, second = 0, millis = 1)
+        val scheduled = RecordingConfig.scheduledStartFor(hour = 10, minute = 30, now = now)
+        assertEquals(now, scheduled)
+    }
+
+    @Test
     fun `exactly now stays today - locked boundary behavior`() {
         val now = at(10, 30)
         val scheduled = RecordingConfig.scheduledStartFor(hour = 10, minute = 30, now = now)

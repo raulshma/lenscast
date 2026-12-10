@@ -425,8 +425,8 @@ export function FocusDistanceField(props: CameraFieldProps) {
     <SliderField
       label={t('focus.distance')}
       display={(f.camera()?.focusDistance ?? API_DEFAULTS.cameraFocusDistance).toFixed(1)}
-      min={0}
-      max={10}
+      min={API_DEFAULTS.cameraFocusDistanceMin}
+      max={API_DEFAULTS.cameraFocusDistanceMax}
       step={0.1}
       value={f.camera()?.focusDistance ?? API_DEFAULTS.cameraFocusDistance}
       disabled={disabled()}
@@ -470,8 +470,8 @@ export function WhiteBalanceTemperatureField(props: CameraFieldProps) {
     <SliderField
       label={t('wb.temp')}
       display={`${f.camera()?.colorTemperature ?? API_DEFAULTS.cameraColorTemperature}K`}
-      min={2000}
-      max={9000}
+      min={API_DEFAULTS.cameraColorTemperatureMin}
+      max={API_DEFAULTS.cameraColorTemperatureMax}
       step={100}
       value={f.camera()?.colorTemperature ?? API_DEFAULTS.cameraColorTemperature}
       disabled={disabled()}

@@ -3,7 +3,7 @@ import type { AllSettings } from '../../../../../types'
 import { API_DEFAULTS } from '../../../../../api/defaults'
 import { t } from '../../../../../lib/i18n'
 import { Panel, Field, ToggleField, TextInput, Button } from '../../../ui'
-import { SettingItem, useInspectorSection } from '../../../ui/SettingItem'
+import { SettingItem, useGuardedStreamingSave } from '../../../ui/SettingItem'
 
 interface Props {
   settings: () => AllSettings | null
@@ -22,14 +22,7 @@ interface Props {
  * them would wipe the input mid-typing on the next settings refresh.
  */
 export default function BackupPanel(props: Props) {
-  const inspector = useInspectorSection()
-  const readOnly = () => inspector?.readOnly() === true
-  const save = (patch: Partial<AllSettings['streaming']>) => {
-    if (!readOnly()) props.updateStreamingAndSave(patch)
-  }
-  const saveDebounced = (patch: Partial<AllSettings['streaming']>) => {
-    if (!readOnly()) props.updateStreamingDebounced(patch)
-  }
+  const { readOnly, save, saveDebounced } = useGuardedStreamingSave(props)
   const s = () => props.settings()
   const stream = () => s()?.streaming
   const backupOn = () => stream()?.backupEnabled ?? API_DEFAULTS.backupEnabled

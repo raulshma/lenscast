@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { pendingVerbState, settleIntervalStatus, settleRecordingStatus } from './recordingSettle'
+import { pendingVerbState, scheduledStartMs, settleIntervalStatus, settleRecordingStatus } from './recordingSettle'
 import type { RecordingFailure, RecordingStatus } from '../types'
 
 const IDLE: RecordingStatus = { isRecording: false, elapsedSeconds: 0, isScheduled: false, scheduledStartTimeMs: null }
@@ -125,6 +125,72 @@ describe('settleIntervalStatus', () => {
       nextPending: null,
       applyFlags: true,
     })
+  })
+})
+
+describe('scheduledStartMs', () => {
+  // Local-time construction (the Kotlin RecordingConfigScheduleTest uses
+  // Calendar the same way), so the cases hold in any runner timezone.
+  const at = (hour: number, minute: number, second = 0, ms = 0) =>
+    new Date(2026, 8, 9, hour, minute, second, ms).getTime()
+  const parts = (ms: number) => {
+    const d = new Date(ms)
+    return [d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds(), d.getMilliseconds()]
+  }
+
+  it('a time later today schedules today, seconds zeroed, now milliseconds retained', () => {
+    // Kotlin parity: scheduledStartFor sets HOUR/MINUTE/SECOND and retains
+    // now's MILLISECOND, so 10:30 carries now's 123ms — never zeroed.
+    const now = at(8, 0, 45, 123)
+    expect(parts(scheduledStartMs('10:30', now))).toEqual([2026, 8, 9, 10, 30, 0, 123])
+  })
+
+  it('a time already past today rolls over to tomorrow', () => {
+    const now = at(12, 0)
+    expect(parts(scheduledStartMs('09:15', now))).toEqual([2026, 8, 10, 9, 15, 0, 0])
+  })
+
+  it('now milliseconds are retained on a rolled-over tomorrow too', () => {
+    expect(parts(scheduledStartMs('09:15', at(12, 0, 0, 7)))).toEqual([2026, 8, 10, 9, 15, 0, 7])
+  })
+
+  it('exactly now stays today — the Kotlin scheduledStartFor boundary (web twins used <=)', () => {
+    const now = at(10, 30)
+    expect(scheduledStartMs('10:30', now)).toBe(now)
+  })
+
+  it('picking the current minute at now+1ms stays today — candidate equals now at retained-ms granularity', () => {
+    // Kotlin parity: the candidate retains now's 1ms, so it equals now and
+    // the strict `<` boundary keeps today (zeroing ms rolled tomorrow).
+    const now = at(10, 30, 0, 1)
+    expect(scheduledStartMs('10:30', now)).toBe(now)
+    expect(parts(scheduledStartMs('10:30', now))).toEqual([2026, 8, 9, 10, 30, 0, 1])
+  })
+
+  it('midnight edge — late evening rolls an early slot to tomorrow', () => {
+    const now = at(23, 50)
+    const scheduled = scheduledStartMs('00:15', now)
+    expect(scheduled).toBeGreaterThan(now)
+    expect(parts(scheduled)).toEqual([2026, 8, 10, 0, 15, 0, 0])
+  })
+
+  it('invalid strings yield NaN, as the twins inline split+setHours did', () => {
+    const now = at(8, 0)
+    expect(scheduledStartMs('', now)).toBeNaN()
+    expect(scheduledStartMs('abc', now)).toBeNaN()
+    // Missing minute part: setHours(10, undefined) is an Invalid Date too.
+    expect(scheduledStartMs('10', now)).toBeNaN()
+    expect(scheduledStartMs('10:xx', now)).toBeNaN()
+  })
+
+  it('out-of-range fields normalize via Date, like the Kotlin lenient Calendar', () => {
+    // 25:70 on Sep 9 rolls to Sep 10 02:10 local — still in the future of
+    // Sep 9 08:00, so no extra day roll applies.
+    expect(parts(scheduledStartMs('25:70', at(8, 0)))).toEqual([2026, 8, 10, 2, 10, 0, 0])
+  })
+
+  it('extra colon segments are ignored (destructured HH:mm only)', () => {
+    expect(parts(scheduledStartMs('10:30:45', at(8, 0)))).toEqual([2026, 8, 9, 10, 30, 0, 0])
   })
 })
 

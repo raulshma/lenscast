@@ -9,7 +9,7 @@ import {
 } from '../../../../../hooks/useMultiCam'
 import { t, tCount } from '../../../../../lib/i18n'
 import { Panel, FieldRow, TextInput, Button } from '../../../ui'
-import { SettingItem, useInspectorSection } from '../../../ui/SettingItem'
+import { SettingItem, useInspectorReadOnly } from '../../../ui/SettingItem'
 
 /**
  * Known limitation: browsers cannot browse mDNS (.local) names, so remote
@@ -241,8 +241,7 @@ function CameraTile(props: {
  * classic multicam-* markup; the card chrome and buttons are the kit's.
  */
 export default function MultiCamPanel() {
-  const inspector = useInspectorSection()
-  const readOnly = () => inspector?.readOnly() === true
+  const readOnly = useInspectorReadOnly()
   const deck = createMultiCamDeck({ readOnly })
 
   return (

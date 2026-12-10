@@ -3,6 +3,7 @@ import SettingsCard from './SettingsCard'
 import type { IntervalCaptureConfig, FlashMode } from '../types'
 import { pendingVerbState, type PendingAction } from '../lib/recordingSettle'
 import { FLASH_MODE_LABELS } from '../types'
+import { API_DEFAULTS } from '../api/defaults'
 import { t } from '../lib/i18n'
 import type { FlashMode as FlashModeType } from '../types'
 
@@ -64,8 +65,8 @@ export default function IntervalCaptureCard(props: Props) {
           id="interval-seconds-slider"
           type="range"
           class="custom-range"
-          min={1}
-          max={3600}
+          min={API_DEFAULTS.intervalCaptureIntervalMinSeconds}
+          max={API_DEFAULTS.intervalCaptureIntervalMaxSeconds}
           value={cfg().intervalSeconds}
           onInput={(e) => props.setIntervalConfig({ ...cfg(), intervalSeconds: parseInt(e.currentTarget.value) })}
           disabled={props.intervalRunning() || isPending()}
@@ -82,8 +83,8 @@ export default function IntervalCaptureCard(props: Props) {
           id="total-captures-slider"
           type="range"
           class="custom-range"
-          min={1}
-          max={1000}
+          min={API_DEFAULTS.intervalCaptureTotalCapturesMin}
+          max={API_DEFAULTS.intervalCaptureTotalCapturesMax}
           value={cfg().totalCaptures}
           onInput={(e) => props.setIntervalConfig({ ...cfg(), totalCaptures: parseInt(e.currentTarget.value) })}
           disabled={props.intervalRunning() || isPending()}

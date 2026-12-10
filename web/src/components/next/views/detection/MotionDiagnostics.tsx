@@ -5,7 +5,7 @@ import { createVisiblePoll } from '../../../../hooks/visiblePoll'
 import { formatDateTime, t, tCount } from '../../../../lib/i18n'
 import { motionSuggestions, suppressedWhy, type MlGate, type MotionSuggestion } from '../../../../lib/motionSuggestion'
 import { Button, ConfirmDialog } from '../../ui'
-import { useInspectorSection } from '../../ui/SettingItem'
+import { useInspectorReadOnly } from '../../ui/SettingItem'
 
 /** Rows the record shows before "Show All"; the record itself keeps up to its cap. */
 const ROWS_SHOWN = 5
@@ -59,8 +59,7 @@ function suggestionText(suggestion: MotionSuggestion): string {
  * instead, and the next poll tries again.
  */
 export default function MotionDiagnostics(props: { gate: () => MlGate }) {
-  const inspector = useInspectorSection()
-  const readOnly = () => inspector?.readOnly() === true
+  const readOnly = useInspectorReadOnly()
 
   const [counters, setCounters] = createSignal<MotionCounters | null>(null)
   const [record, setRecord] = createSignal<SuppressedEpisodesResponse | null>(null)

@@ -147,6 +147,9 @@ class WhipUrlTest {
         assertNull(WhipUrl.parse("http:///whip"))
         assertNull(WhipUrl.parse("http:// /whip"))
         assertNull(WhipUrl.parse("http://@/whip"))
+        // The shared authority parser refuses a port with no host (the SRT
+        // verdict, now unified across all three push transports).
+        assertNull(WhipUrl.parse("http://:8889/whip"))
     }
 
     @Test

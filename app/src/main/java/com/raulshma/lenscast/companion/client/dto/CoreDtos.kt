@@ -9,7 +9,15 @@ import com.squareup.moshi.JsonClass
  * names (camelCase) so Moshi maps 1:1 with no @Json renames; nullability and
  * defaults follow the TS optionality, so an older device that omits an
  * additive field decodes cleanly. The checked-in web/contract fixtures
- * pin these shapes — CoreDtosFixtureTest fails on any drift.
+ * exercise these shapes on decode (CoreDtosFixtureTest asserts
+ * representative fields), and the three responses this client mirrors in
+ * full — [DeviceStatus], [SystemInfo], [RecordingStatus] — are pinned the
+ * same way the settings DTOs are: decode→re-encode wire-map equality
+ * against the fixture, so a server field with no companion mirror drops
+ * its key and fails the test instead of being silently dropped by Moshi.
+ * Every field those responses carry is modelled here, consumed by a
+ * companion screen or not; additive fields an older device lacks stay
+ * nullable-with-null-default so old-firmware decode still works.
  *
  * Two names are prefixed `Remote` because the plain TS name already exists
  * as an app-side Kotlin class the companion UI imports alongside these:
@@ -120,6 +128,38 @@ data class WatchdogStatus(
     val lastFailureReason: String? = null,
 )
 
+/**
+ * The encoded lane's measured-stream block of GET /api/status (issue #25):
+ * what the shared encoder actually produced over its sliding window.
+ * Presence IS the running fact — the device omits the whole block while
+ * no encoded stream runs — so there is no redundant running flag.
+ */
+@JsonClass(generateAdapter = true)
+data class EncodedStreamStatus(
+    val measuredBitrateKbps: Int,
+    val fps: Double,
+    val targetBitrateKbps: Int,
+    val codec: String,
+    val width: Int,
+    val height: Int,
+)
+
+/**
+ * The WHEP lane's measured-stream block of GET /api/status (issue #25):
+ * what libwebrtc sent to the viewers, summed over the live sessions.
+ * [codec]/[width]/[height] are the busiest viewer's report and stay null
+ * (omitted on the wire) until a report resolved them; the whole block is
+ * null while no viewer session has reported.
+ */
+@JsonClass(generateAdapter = true)
+data class WhepStreamStatus(
+    val measuredBitrateKbps: Int,
+    val fps: Double,
+    val codec: String? = null,
+    val width: Int? = null,
+    val height: Int? = null,
+)
+
 /** GET /api/status — the dashboard poll: stream outputs, power, camera controls. */
 @JsonClass(generateAdapter = true)
 data class DeviceStatus(
@@ -151,6 +191,17 @@ data class DeviceStatus(
     val watchdog: WatchdogStatus? = null,
     /** The encoded pipeline's effective target bitrate in bps. */
     val encodedVideoBitrate: Int? = null,
+    /**
+     * The encoded lane's MEASURED stream status; null while no encoded
+     * stream runs, absent on pre-issue-25 firmware. Presence IS the
+     * running fact for the console's encoded-lane readout.
+     */
+    val encodedStream: EncodedStreamStatus? = null,
+    /**
+     * The WHEP lane's MEASURED stream status; null while no viewer session
+     * has reported stats, absent on pre-issue-25 firmware.
+     */
+    val whepStream: WhepStreamStatus? = null,
     /** Smoothed ambient illuminance; absent on older firmware or while unsampled. */
     val illuminanceLux: Int? = null,
     /** Whether the paired device exposes an ambient-light sensor. */
@@ -185,6 +236,31 @@ data class StorageInfo(
     val totalBytes: Long,
 )
 
+/**
+ * The crash-relaunch loop guard's telemetry block of GET /api/system:
+ * [crashCount] is the persisted consecutive-crash counter, [state] its
+ * derived verdict — `ARM` | `BACKOFF` | `GIVE_UP`.
+ */
+@JsonClass(generateAdapter = true)
+data class CrashRelaunchTelemetry(
+    val crashCount: Int,
+    val state: String,
+)
+
+/**
+ * The alarm heartbeat's telemetry block of GET /api/system: [armed]
+ * mirrors the controller's arming seam, [misses] the consecutive-miss
+ * bookkeeping, [tier] the last escalation tier the policy emitted
+ * (`SOFT` | `MEDIUM` | `SOFT_RESTART` | `RELAUNCH`) — null until a
+ * verdict exists (a healthy heartbeat carries no tier).
+ */
+@JsonClass(generateAdapter = true)
+data class HeartbeatTelemetry(
+    val armed: Boolean,
+    val misses: Int,
+    val tier: String? = null,
+)
+
 /** GET /api/system — the read-only diagnostics snapshot for a headless phone. */
 @JsonClass(generateAdapter = true)
 data class SystemInfo(
@@ -199,8 +275,28 @@ data class SystemInfo(
     val processUptimeMs: Long,
     val battery: BatteryDetail,
     val storage: StorageInfo,
+    /**
+     * The torch strength ceiling the bound camera's HAL reports; null when
+     * unknown — pre-33, no flash unit, the key missing, or older firmware.
+     * A reported max of 1 is the binary-torch fallback (no brightness ladder).
+     */
+    val torchStrengthMaxLevel: Int? = null,
     /** Null below API 31 (no exact-alarm grant model) or on older firmware. */
     val canScheduleExactAlarms: Boolean? = null,
+    /**
+     * The app is on the battery-optimization allowlist ("Unrestricted").
+     * Nullable here (the server always sends it): null reads "no answer"
+     * on firmware that predates the field, never "optimized".
+     */
+    val isIgnoringBatteryOptimizations: Boolean? = null,
+    /** The device is in doze (device-idle) mode at snapshot time; null on older firmware. */
+    val isDeviceInDozeMode: Boolean? = null,
+    /** The per-app battery state — `UNRESTRICTED` | `OPTIMIZED` | `RESTRICTED`; null on older firmware. */
+    val batteryOptimizationState: String? = null,
+    /** The crash-relaunch loop guard's live state; null when the device's seam is unwired or on older firmware. */
+    val crashRelaunch: CrashRelaunchTelemetry? = null,
+    /** The alarm heartbeat's live state; null when the device's seam is unwired or on older firmware. */
+    val heartbeat: HeartbeatTelemetry? = null,
 )
 
 /**
@@ -391,6 +487,22 @@ data class GalleryResponse(
     val hasMore: Boolean,
 )
 
+/**
+ * The latest post-accept recording failure on GET /api/recording/status.
+ * `Remote`-prefixed: the plain TS name is the capture package's own
+ * `capture.model.RecordingFailure`, which the console's capture mappers
+ * import alongside this wire type. [detail] stays null for failures with
+ * no diagnostic token; [atMs] never resets, so clients detect a NEW
+ * failure by comparing it.
+ */
+@JsonClass(generateAdapter = true)
+data class RemoteRecordingFailure(
+    /** `start_failed` | `recording_error` | `start_dropped`. */
+    val reason: String,
+    val detail: String? = null,
+    val atMs: Long,
+)
+
 /** GET /api/recording/status — the manual/scheduled recording state. */
 @JsonClass(generateAdapter = true)
 data class RecordingStatus(
@@ -398,6 +510,8 @@ data class RecordingStatus(
     val elapsedSeconds: Int,
     val isScheduled: Boolean? = null,
     val scheduledStartTimeMs: Long? = null,
+    /** The most recent post-accept failure; null before any failure (or on older firmware). */
+    val lastFailure: RemoteRecordingFailure? = null,
 )
 
 /**

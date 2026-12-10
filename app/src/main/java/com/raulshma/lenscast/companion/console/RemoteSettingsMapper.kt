@@ -8,6 +8,7 @@ import com.raulshma.lenscast.camera.model.Resolution
 import com.raulshma.lenscast.camera.model.WhiteBalance
 import com.raulshma.lenscast.companion.client.dto.RemoteCameraSettings
 import com.raulshma.lenscast.companion.client.dto.SettingsUpdate
+import com.raulshma.lenscast.core.parseEnum
 
 /**
  * The settings seam between the camera dashboard's [CameraSettings] and the
@@ -375,8 +376,4 @@ object RemoteSettingsMapper {
         val withFieldFrom: (base: CameraSettings, source: CameraSettings) -> CameraSettings,
         val withWireFieldFrom: (base: RemoteCameraSettings, source: CameraSettings) -> RemoteCameraSettings,
     )
-
-    /** Enum-by-name decode with the app default as the fallback (see [toCameraSettings]). */
-    private inline fun <reified E : Enum<E>> parseEnum(name: String, fallback: E): E =
-        enumValues<E>().firstOrNull { it.name == name } ?: fallback
 }

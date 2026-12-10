@@ -1,16 +1,10 @@
 import { createResource, createSignal, For, Show } from 'solid-js'
 import type { DailyCount } from '../types'
 import { getDetectionStats } from '../api/client'
-import { STATS_WINDOWS, sevenDaySeries, windowCounts, windowTotal, type StatsWindow } from '../lib/detectionStats'
+import { STATS_WINDOWS, sevenDaySeries, weekdayLabel, windowCounts, windowTotal, type StatsWindow } from '../lib/detectionStats'
 import { todayKey } from '../lib/timeline'
 import SettingsCard from './SettingsCard'
-import { formatDate, t, tCount } from '../lib/i18n'
-
-function weekdayLabel(day: string): string {
-  const [y, m, d] = day.split('-').map(Number)
-  if (!y || !m || !d) return day
-  return formatDate(new Date(y, m - 1, d), { weekday: 'narrow' })
-}
+import { t, tCount } from '../lib/i18n'
 
 /**
  * Aggregate detection statistics (GET /api/detection/stats — the counterpart

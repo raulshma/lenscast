@@ -1,7 +1,7 @@
 import type { NightVisionMode } from '../../../../../types'
 import { t } from '../../../../../lib/i18n'
 import { Panel, Badge } from '../../../ui'
-import { SettingItem, useInspectorSection } from '../../../ui/SettingItem'
+import { SettingItem, useInspectorReadOnly } from '../../../ui/SettingItem'
 import { NightVisionField } from './fields'
 
 interface NightVisionPanelProps {
@@ -14,8 +14,7 @@ interface NightVisionPanelProps {
  * (builtin variant); the panel keeps only its title and state badge.
  */
 export default function NightVisionPanel(props: NightVisionPanelProps) {
-  const inspector = useInspectorSection()
-  const readOnly = () => inspector?.readOnly() === true
+  const readOnly = useInspectorReadOnly()
 
   return (
     <SettingItem id="nightVision.mode">

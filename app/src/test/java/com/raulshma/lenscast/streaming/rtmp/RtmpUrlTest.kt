@@ -130,5 +130,8 @@ class RtmpUrlTest {
         assertNull(RtmpUrl.parse("rtmp:///live/key"))
         assertNull(RtmpUrl.parse("rtmp://"))
         assertNull(RtmpUrl.parse("rtmp:///"))
+        // The shared authority parser refuses a port with no host (the SRT
+        // verdict, now unified across all three push transports).
+        assertNull(RtmpUrl.parse("rtmp://:1935/live/key"))
     }
 }

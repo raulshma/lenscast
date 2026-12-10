@@ -2,8 +2,9 @@ import { Show, createSignal } from 'solid-js'
 import SettingsCard from './SettingsCard'
 import StatusChip from './StatusChip'
 import type { RecordingConfig, RecordingQuality } from '../types'
-import { pendingVerbState, type PendingAction } from '../lib/recordingSettle'
+import { pendingVerbState, scheduledStartMs, type PendingAction } from '../lib/recordingSettle'
 import { RECORDING_QUALITY_LABELS } from '../types'
+import { API_DEFAULTS } from '../api/defaults'
 import { formatTime, t } from '../lib/i18n'
 
 /** Wire value → i18n key for the recording-quality options. */
@@ -43,14 +44,9 @@ export default function RecordingCard(props: Props) {
   const handleStartAction = () => {
     const timeStr = scheduleTimeStr()
     if (timeStr) {
-      const now = new Date()
-      const [hours, minutes] = timeStr.split(':').map(Number)
-      const scheduledTime = new Date()
-      scheduledTime.setHours(hours, minutes, 0, 0)
-      if (scheduledTime.getTime() <= now.getTime()) {
-        scheduledTime.setDate(scheduledTime.getDate() + 1)
-      }
-      props.setRecordingConfig({ ...cfg(), startTimeMs: scheduledTime.getTime() })
+      // Shared HH:mm materialization (lib/recordingSettle's
+      // scheduledStartMs, mirroring Kotlin's scheduledStartFor).
+      props.setRecordingConfig({ ...cfg(), startTimeMs: scheduledStartMs(timeStr, Date.now()) })
     } else {
       props.setRecordingConfig({ ...cfg(), startTimeMs: null })
     }
@@ -147,8 +143,8 @@ export default function RecordingCard(props: Props) {
           id="recording-duration-slider"
           type="range"
           class="custom-range"
-          min={0}
-          max={3600}
+          min={API_DEFAULTS.recordingDurationMinSeconds}
+          max={API_DEFAULTS.recordingDurationMaxSeconds}
           value={cfg().durationSeconds}
           onInput={(e) => props.setRecordingConfig({ ...cfg(), durationSeconds: parseInt(e.currentTarget.value) })}
           disabled={props.isRecording() || isPending()}
@@ -167,8 +163,8 @@ export default function RecordingCard(props: Props) {
           id="recording-repeat-slider"
           type="range"
           class="custom-range"
-          min={0}
-          max={3600}
+          min={API_DEFAULTS.recordingRepeatIntervalMinSeconds}
+          max={API_DEFAULTS.recordingRepeatIntervalMaxSeconds}
           value={cfg().repeatIntervalSeconds}
           onInput={(e) => props.setRecordingConfig({ ...cfg(), repeatIntervalSeconds: parseInt(e.currentTarget.value) })}
           disabled={props.isRecording() || props.isScheduled() || isPending()}

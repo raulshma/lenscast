@@ -1,6 +1,7 @@
 package com.raulshma.lenscast.companion.client.dto
 
 import com.raulshma.lenscast.core.AppJson
+import com.squareup.moshi.Types
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -11,13 +12,27 @@ import org.junit.Test
 /**
  * The companion settings DTOs' wire lockstep: the checked-in
  * `settings-update-fixture.json` (a PUT body written from the web console's
- * types.ts shape — the full streaming section a GET-merge-PUT save sends)
- * decodes, round-trips through encode unchanged, and serializes with the
- * `camera` key omitted (the "leave the camera section untouched" PUT
- * contract); the checked-in `web/contract/settings.json` document — the same
- * file the web dashboard's contract test pins — decodes into [AllSettings]
- * and round-trips losslessly. A wire-shape change that is not mirrored into
- * these DTOs fails here first.
+ * types.ts shape — the full streaming section a GET-merge-PUT save sends,
+ * zone `color`/`polygons` included) decodes, serializes with the `camera`
+ * key omitted (the "leave the camera section untouched" PUT contract), and
+ * — the drift-capable half — re-encodes to exactly the fixture's wire map;
+ * the checked-in `web/contract/settings.json` document — the same file the
+ * web dashboard's contract test and the server's `DtoContractFixtureTest`
+ * pin — likewise re-encodes from [AllSettings] to its fixture map.
+ *
+ * Why map equality, not object round trips: Moshi silently drops unknown
+ * keys, so decode→encode→decode through the companion DTOs alone
+ * (companion object → companion object) can never see a server field this
+ * client lacks — both sides of that comparison are missing it. Comparing
+ * the re-encoded JSON, as a map, against the fixture JSON fails the moment
+ * a fixture key (a server field mirrored in the contract) has no companion
+ * field to carry it, which is exactly the drift this guard exists for:
+ * scalars would be safe-but-invisible, but the zone lists the server
+ * replaces wholesale would lose their `color` on any companion save.
+ * Null-valued fixture members are stripped first ([withoutNullObjectMembers],
+ * mirroring `DtoContractFixtureTest`) because Moshi omits nulls on encode.
+ * The spot-check assertions below stay as readable decode checks; the map
+ * assertions are the lockstep.
  */
 class SettingsDtosTest {
 
@@ -43,6 +58,30 @@ class SettingsDtosTest {
 
     private inline fun <reified T> decode(text: String): T =
         moshi.adapter(T::class.java).fromJson(text) ?: error("Fixture decoded to null")
+
+    private val mapAdapter = moshi.adapter<Map<String, Any?>>(
+        Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java),
+    )
+
+    /**
+     * Field-order-insensitive step that makes the lockstep drift-capable:
+     * the fixture's wire map (null members stripped) vs the companion DTO's
+     * re-encoded wire map. A companion field deleted (or never added for a
+     * new server field) drops its key here and fails — an object round trip
+     * through the same DTOs could not see it.
+     */
+    private fun assertWireMapMatchesFixture(fixtureName: String, fixtureJson: String, reencodedJson: String) {
+        @Suppress("UNCHECKED_CAST")
+        val expected = withoutNullObjectMembers(mapAdapter.fromJson(fixtureJson)) as Map<String, Any?>
+        val actual = mapAdapter.fromJson(reencodedJson)
+        assertEquals(
+            "Re-encoded companion settings DTO does not match fixture $fixtureName " +
+                "(a companion field is missing, renamed, or retyped — Moshi drops " +
+                "unknown keys, so mirror the server field into SettingsDtos.kt)",
+            expected,
+            actual,
+        )
+    }
 
     @Test
     fun `the settings update fixture decodes with camera absent and the detection fields intact`() {
@@ -70,6 +109,11 @@ class SettingsDtosTest {
         // the round trip below re-encodes it verbatim), the additive field
         // the older-device decode test covers as its absent-field case.
         assertTrue(streaming.rtspBasicAuthCompat)
+        // The RTSP listener's own TLS gate, likewise NON-default here.
+        assertTrue(streaming.rtspTlsEnabled)
+        assertTrue(streaming.showIlluminance)
+        assertTrue(streaming.mjpegStaleReapEnabled)
+        assertTrue(streaming.fsiCameraResumeEnabled)
 
         assertTrue(streaming.soundDetectionEnabled)
         assertEquals(45, streaming.soundThresholdPercent)
@@ -89,19 +133,32 @@ class SettingsDtosTest {
         assertTrue(streaming.tamperDetectionEnabled)
 
         // The capture/storage group.
+        assertEquals("MAX", streaming.photoResolution)
+        assertEquals("R16_9", streaming.photoAspectRatio)
+        assertEquals(90, streaming.photoJpegQuality)
+        assertFalse(streaming.photoMaximizeQuality)
+        assertFalse(streaming.rawCaptureEnabled)
         assertEquals(30, streaming.captureRetentionDays)
         assertEquals(14, streaming.eventRetentionDays)
         assertEquals(8_192, streaming.storageQuotaMb)
 
-        // Zones decode whole (they are echoed back untouched on PUT).
+        // Zones decode whole (they are echoed back untouched on PUT) —
+        // colour and sub-region rings included: the server replaces these
+        // lists wholesale on a streaming save, so a dropped `color` here
+        // would wipe every zone's paint on the next companion save.
         val maskingZone = streaming.maskingZones.single()
         assertEquals("Doorway", maskingZone.label)
         assertEquals("PIXELATE", maskingZone.type)
         assertEquals(0.3, maskingZone.width, 0.0)
         assertEquals(12.5, maskingZone.blurRadius, 0.0)
+        assertEquals("#e11d48", maskingZone.color)
+        assertEquals("zone-1#0", maskingZone.polygons.single().id)
+        assertEquals(4, maskingZone.polygons.single().points.size)
         val motionZone = streaming.motionZones.single()
         assertEquals("Driveway", motionZone.label)
         assertEquals(0.5, motionZone.height, 0.0)
+        assertEquals("#2563eb", motionZone.color)
+        assertEquals("mz-1#0", motionZone.polygons.single().id)
 
         // Secrets ride blank (the write-only contract): the PUT never
         // carries a stored credential because GET never returned one.
@@ -117,13 +174,21 @@ class SettingsDtosTest {
     }
 
     @Test
-    fun `the settings update fixture round-trips through encode unchanged`() {
+    fun `the settings update fixture re-encodes to the fixture map`() {
+        // The drift-capable replacement for the old object round trip
+        // (companion object → companion object, which Moshi's unknown-key
+        // dropping made blind to a missing field): decode the zone-bearing
+        // PUT fixture, re-encode, and compare WIRE MAPS — zone `color` and
+        // `polygons` included, so deleting `color` from a zone DTO fails
+        // here instead of silently wiping colours on the next save.
+        val fixture = fixtureText("settings-update-fixture.json")
         val adapter = moshi.adapter(SettingsUpdate::class.java)
-        val original = adapter.fromJson(fixtureText("settings-update-fixture.json"))
-            ?: error("fixture decode failed")
-        val decodedAgain = adapter.fromJson(adapter.toJson(original))
-            ?: error("re-decode failed")
-        assertEquals(original, decodedAgain)
+        val update = adapter.fromJson(fixture) ?: error("fixture decode failed")
+        assertWireMapMatchesFixture(
+            "settings-update-fixture.json",
+            fixture,
+            adapter.toJson(update),
+        )
     }
 
     @Test
@@ -175,13 +240,17 @@ class SettingsDtosTest {
     }
 
     @Test
-    fun `the settings document round-trips losslessly through encode`() {
+    fun `the web contract settings document re-encodes to the fixture map`() {
+        // Same fixture-map discipline over the full GET document (camera
+        // included — 16 fields, pinned here alongside the streaming
+        // section's 129): decode web/contract/settings.json into
+        // [AllSettings], re-encode, and assert wire-map equality modulo
+        // null omission. Any server field added to the fixture without a
+        // companion mirror drops its key and fails here.
+        val fixture = contractText("settings.json")
         val adapter = moshi.adapter(AllSettings::class.java)
-        val original = adapter.fromJson(contractText("settings.json"))
-            ?: error("contract decode failed")
-        val decodedAgain = adapter.fromJson(adapter.toJson(original))
-            ?: error("re-decode failed")
-        assertEquals(original, decodedAgain)
+        val document = adapter.fromJson(fixture) ?: error("contract decode failed")
+        assertWireMapMatchesFixture("settings.json", fixture, adapter.toJson(document))
     }
 
     @Test
@@ -209,6 +278,12 @@ class SettingsDtosTest {
         // The compat knob is this test's own absent-field case: omitted →
         // the default false (the checked-in fixture carries the true side).
         assertEquals(false, streaming.rtspBasicAuthCompat)
+        assertEquals(false, streaming.rtspTlsEnabled)
+        assertEquals(false, streaming.fsiCameraResumeEnabled)
+        // Zone colour's server default: blank (zones saved before colours
+        // were stored), never a palette guess.
+        assertEquals("", RemoteMaskingZone().color)
+        assertEquals("", RemoteMotionZone().color)
         assertEquals(127, streaming.motionArmDaysMask)
         assertEquals(false, streaming.mlDetectionEnabled)
         assertEquals("not_downloaded", streaming.mlModelState)

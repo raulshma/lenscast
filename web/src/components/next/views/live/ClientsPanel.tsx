@@ -3,7 +3,7 @@ import { t, tCount } from '../../../../lib/i18n'
 import { createClientsList } from '../../../../hooks/useClientsList'
 import { observeChildTransitions } from '../../lib/animateList'
 import { Panel, Badge, Empty, Button } from '../../ui'
-import { SettingItem, useInspectorSection } from '../../ui/SettingItem'
+import { SettingItem, useInspectorReadOnly } from '../../ui/SettingItem'
 
 /**
  * Connected viewers with kick, ported from the classic ClientsCard.
@@ -16,11 +16,9 @@ export default function ClientsPanel(props: { readOnly?: () => boolean } = {}) {
   // the 3s self-poll on the shared createVisiblePoll seam and the kick
   // live in the factory; this file keeps the kit markup (header badge,
   // lane badges, animated list).
-  const inspector = useInspectorSection()
+  const inspectorReadOnly = useInspectorReadOnly(props.readOnly)
   const { clients, error, kicking, kicked, readOnly, lanes, previewTotal, handleKick } =
-    createClientsList({
-      readOnly: () => props.readOnly?.() === true || inspector?.readOnly() === true,
-    })
+    createClientsList({ readOnly: inspectorReadOnly })
 
   return (
     <Panel

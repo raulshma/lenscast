@@ -2,9 +2,10 @@ import { Show } from 'solid-js'
 import type { FlashMode, IntervalCaptureConfig } from '../../../../../types'
 import { pendingVerbState, type PendingAction } from '../../../../../lib/recordingSettle'
 import { FLASH_MODE_LABELS } from '../../../../../types'
+import { API_DEFAULTS } from '../../../../../api/defaults'
 import { t } from '../../../../../lib/i18n'
 import { Panel, SliderField, FieldRow, Select, Led, type SelectOption } from '../../../ui'
-import { SettingItem, useInspectorSection } from '../../../ui/SettingItem'
+import { SettingItem, useInspectorReadOnly } from '../../../ui/SettingItem'
 import { IntervalStartStopField } from './fields'
 
 /** Wire value → i18n key for the flash options. */
@@ -31,8 +32,7 @@ interface Props {
  * run is live, with a rec LED on the header while it is.
  */
 export default function IntervalCapturePanel(props: Props) {
-  const inspector = useInspectorSection()
-  const readOnly = () => inspector?.readOnly() === true
+  const readOnly = useInspectorReadOnly()
   const setConfig = (value: IntervalCaptureConfig) => {
     if (!readOnly()) props.setIntervalConfig(value)
   }
@@ -73,8 +73,8 @@ export default function IntervalCapturePanel(props: Props) {
       <SliderField
         label={t('interval.interval')}
         display={`${cfg().intervalSeconds}s`}
-        min={1}
-        max={3600}
+        min={API_DEFAULTS.intervalCaptureIntervalMinSeconds}
+        max={API_DEFAULTS.intervalCaptureIntervalMaxSeconds}
         value={cfg().intervalSeconds}
         disabled={props.intervalRunning() || isPending() || readOnly()}
         onChange={(v) => setConfig({ ...cfg(), intervalSeconds: v })}
@@ -84,8 +84,8 @@ export default function IntervalCapturePanel(props: Props) {
       <SliderField
         label={t('interval.total')}
         display={`${cfg().totalCaptures}`}
-        min={1}
-        max={1000}
+        min={API_DEFAULTS.intervalCaptureTotalCapturesMin}
+        max={API_DEFAULTS.intervalCaptureTotalCapturesMax}
         value={cfg().totalCaptures}
         disabled={props.intervalRunning() || isPending() || readOnly()}
         onChange={(v) => setConfig({ ...cfg(), totalCaptures: v })}

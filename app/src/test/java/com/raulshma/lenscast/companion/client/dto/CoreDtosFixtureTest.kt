@@ -1,6 +1,7 @@
 package com.raulshma.lenscast.companion.client.dto
 
 import com.raulshma.lenscast.core.AppJson
+import com.squareup.moshi.Types
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -12,12 +13,24 @@ import java.io.File
  * checked-in web/contract JSON fixture through the real [AppJson] adapters
  * and asserts representative fields. The fixtures are the same documents the
  * web dashboard's contract.test.ts pins against types.ts (and the app-side
- * DtoContractFixtureTest pins against the server DTOs), so a wire-shape
- * change that is not mirrored into [com.raulshma.lenscast.companion.client.dto]
- * fails here first — a fixture that stops decoding is a transcription bug,
- * not a fixture bug. Every DTO domain that has a fixture gets a case; the
- * auth probe responses (AuthStatusInfo / AuthSessionInfo / LoginResponse)
- * have no fixture yet and ride their client.ts shapes.
+ * DtoContractFixtureTest pins against the server DTOs), so a type change on
+ * a mirrored field fails decode here — a fixture that stops decoding is a
+ * transcription bug, not a fixture bug.
+ *
+ * Spot checks alone cannot see a server field with no companion mirror:
+ * Moshi drops unknown keys on decode, so both sides of a companion-only
+ * round trip miss it alike. [DeviceStatus], [SystemInfo] and
+ * [RecordingStatus] are therefore pinned the settings DTOs' way
+ * (`SettingsDtosTest`): decode → re-encode → wire-map equality against
+ * the fixture ([assertWireMapMatchesFixture]), which fails the moment a
+ * fixture key has no companion field to carry it. Those three DTOs mirror
+ * the full server shape, so the map tests declare NO exclusions today;
+ * a fixture key this client deliberately does not model must be added to
+ * [declaredFixtureExclusions] with its reason, never subsetted silently
+ * (the `CameraFieldCatalog.excludedDomainFields` discipline). Every DTO
+ * domain that has a fixture gets a case; the auth probe responses
+ * (AuthStatusInfo / AuthSessionInfo / LoginResponse) have no fixture yet
+ * and ride their client.ts shapes.
  */
 class CoreDtosFixtureTest {
 
@@ -32,6 +45,52 @@ class CoreDtosFixtureTest {
     private inline fun <reified T> decode(name: String): T =
         moshi.adapter(T::class.java).fromJson(fixtureFile(name).readText())
             ?: error("Fixture $name decoded to null")
+
+    private val mapAdapter = moshi.adapter<Map<String, Any?>>(
+        Types.newParameterizedType(Map::class.java, String::class.java, Any::class.java),
+    )
+
+    /**
+     * Fixture keys the companion DELIBERATELY does not model, per fixture,
+     * each with its reason — the declared-exclusion discipline (mirroring
+     * `CameraFieldCatalog.excludedDomainFields`): an exclusion is a named,
+     * justified decision a reviewer can audit, never a silent subset.
+     * Empty for all three pinned fixtures today: [DeviceStatus],
+     * [SystemInfo] and [RecordingStatus] mirror the full server shape
+     * (status `encodedStream`/`whepStream`, system battery-opt/torch/
+     * crash/heartbeat telemetry, recording `lastFailure` included), so
+     * the wire-map assertions below compare against the unsubsetted
+     * fixture documents.
+     */
+    private val declaredFixtureExclusions: Map<String, Set<String>> = mapOf(
+        "status.json" to emptySet(),
+        "system.json" to emptySet(),
+        "recording-status.json" to emptySet(),
+    )
+
+    /**
+     * The drift-capable half of the lockstep (mirrors
+     * `SettingsDtosTest.assertWireMapMatchesFixture`): the fixture's wire
+     * map (null members stripped, declared exclusions removed) vs the
+     * companion DTO's re-encoded wire map. A companion field deleted —
+     * or never added for a new server field — drops its key here and
+     * fails; an object round trip through the same DTOs cannot see it.
+     */
+    private fun assertWireMapMatchesFixture(fixtureName: String, reencodedJson: String) {
+        val fixtureJson = fixtureFile(fixtureName).readText()
+        @Suppress("UNCHECKED_CAST")
+        val expected = withoutNullObjectMembers(mapAdapter.fromJson(fixtureJson)) as MutableMap<String, Any?>
+        declaredFixtureExclusions[fixtureName].orEmpty().forEach { key -> expected.remove(key) }
+        val actual = mapAdapter.fromJson(reencodedJson)
+        assertEquals(
+            "Re-encoded companion DTO does not match fixture $fixtureName " +
+                "(a companion field is missing, renamed, or retyped — Moshi drops " +
+                "unknown keys, so mirror the server field into CoreDtos.kt, or " +
+                "declare the exclusion in declaredFixtureExclusions with its reason)",
+            expected,
+            actual,
+        )
+    }
 
     @Test
     fun `status fixture decodes into DeviceStatus`() {
@@ -73,9 +132,36 @@ class CoreDtosFixtureTest {
         assertEquals(3, status.watchdog?.totalRecoveries)
         assertEquals("Encoder stalled; pipeline restarted", status.watchdog?.lastFailureReason)
         assertEquals(2_000_000, status.encodedVideoBitrate)
+        // The encoded lane's measured block (issue #25) — presence is its running fact.
+        val encoded = status.encodedStream
+        assertEquals(1890, encoded?.measuredBitrateKbps)
+        assertEquals(23.5, encoded?.fps)
+        assertEquals(2000, encoded?.targetBitrateKbps)
+        assertEquals("h264", encoded?.codec)
+        assertEquals(1280, encoded?.width)
+        assertEquals(720, encoded?.height)
+        // The WHEP lane's measured block, independent of the encoded lane.
+        val whep = status.whepStream
+        assertEquals(1700, whep?.measuredBitrateKbps)
+        assertEquals(24.0, whep?.fps)
+        assertEquals("vp8", whep?.codec)
+        assertEquals(600, whep?.width)
+        assertEquals(800, whep?.height)
         assertEquals(320, status.illuminanceLux)
         assertEquals(true, status.lightSensorAvailable)
         assertEquals(true, status.rawCaptureSupported)
+    }
+
+    @Test
+    fun `status fixture re-encodes to the fixture map`() {
+        // The lockstep half spot checks cannot provide: every key in
+        // status.json — encodedStream/whepStream measured blocks included —
+        // must survive a companion decode→encode round trip (null members
+        // stripped, as Moshi omits them on encode).
+        val adapter = moshi.adapter(DeviceStatus::class.java)
+        val status = adapter.fromJson(fixtureFile("status.json").readText())
+            ?: error("status.json decode failed")
+        assertWireMapMatchesFixture("status.json", adapter.toJson(status))
     }
 
     @Test
@@ -95,6 +181,27 @@ class CoreDtosFixtureTest {
         assertEquals(212, system.battery.batteryCycleCount)
         assertEquals(53_687_091_200L, system.storage.freeBytes)
         assertEquals(107_374_182_400L, system.storage.totalBytes)
+        // The torch ceiling, the exact-alarm grant, and the battery-opt trio.
+        assertEquals(3, system.torchStrengthMaxLevel)
+        assertEquals(true, system.canScheduleExactAlarms)
+        assertEquals(true, system.isIgnoringBatteryOptimizations)
+        assertEquals(false, system.isDeviceInDozeMode)
+        assertEquals("UNRESTRICTED", system.batteryOptimizationState)
+        // The crash-relaunch guard and the alarm heartbeat telemetry.
+        assertEquals(CrashRelaunchTelemetry(crashCount = 1, state = "ARM"), system.crashRelaunch)
+        assertEquals(HeartbeatTelemetry(armed = true, misses = 0, tier = "SOFT"), system.heartbeat)
+    }
+
+    @Test
+    fun `system fixture re-encodes to the fixture map`() {
+        // Same fixture-map lockstep over GET /api/system: the torch ceiling,
+        // the battery-optimization trio and the crash/heartbeat telemetry
+        // blocks must all re-encode (no declared exclusions — see
+        // declaredFixtureExclusions).
+        val adapter = moshi.adapter(SystemInfo::class.java)
+        val system = adapter.fromJson(fixtureFile("system.json").readText())
+            ?: error("system.json decode failed")
+        assertWireMapMatchesFixture("system.json", adapter.toJson(system))
     }
 
     @Test
@@ -194,6 +301,25 @@ class CoreDtosFixtureTest {
         assertEquals(42, recording.elapsedSeconds)
         assertEquals(true, recording.isScheduled)
         assertEquals(1_788_825_600_000L, recording.scheduledStartTimeMs)
+        // The latest post-accept failure rides along the live state.
+        assertEquals(
+            RemoteRecordingFailure(
+                reason = "start_failed",
+                detail = "foreground_start_refused",
+                atMs = 1_788_825_590_000L,
+            ),
+            recording.lastFailure,
+        )
+    }
+
+    @Test
+    fun `recording status fixture re-encodes to the fixture map`() {
+        // Same fixture-map lockstep over GET /api/recording/status —
+        // lastFailure (and its nested reason/detail/atMs) included.
+        val adapter = moshi.adapter(RecordingStatus::class.java)
+        val recording = adapter.fromJson(fixtureFile("recording-status.json").readText())
+            ?: error("recording-status.json decode failed")
+        assertWireMapMatchesFixture("recording-status.json", adapter.toJson(recording))
     }
 
     @Test
@@ -260,9 +386,51 @@ class CoreDtosFixtureTest {
         assertNull(status.streaming.whepClients)
         assertNull(status.streaming.srtEnabled)
         assertNull(status.watchdog)
+        // The measured lane blocks fold to null too (no encoded stream
+        // measured — never a fabricated running verdict).
+        assertNull(status.encodedStream)
+        assertNull(status.whepStream)
         // The lux pair folds to null too — null sensor verdict reads "no
         // answer", never "no sensor", on a device that predates the fields.
         assertNull(status.illuminanceLux)
         assertNull(status.lightSensorAvailable)
+    }
+
+    @Test
+    fun `a system payload missing the additive fields decodes against older devices`() {
+        // Same wire tolerance on GET /api/system: a device predating the
+        // torch ceiling, the battery-optimization trio and the
+        // crash/heartbeat telemetry omits them all, and every one folds
+        // to null ("no answer") rather than a fabricated verdict.
+        val older = """
+            {
+              "appVersion": "1.0.0",
+              "deviceModel": "OldPhone",
+              "deviceManufacturer": "Acme",
+              "androidVersion": "11",
+              "sdkInt": 30,
+              "osUptimeMs": 1000,
+              "processUptimeMs": 900,
+              "battery": {"level": 40, "isCharging": false},
+              "storage": {"usedBytes": 1, "quotaBytes": 2, "freeBytes": 3, "totalBytes": 4}
+            }
+        """.trimIndent()
+        val system = moshi.adapter(SystemInfo::class.java).fromJson(older) ?: error("decode failed")
+        assertNull(system.torchStrengthMaxLevel)
+        assertNull(system.canScheduleExactAlarms)
+        assertNull(system.isIgnoringBatteryOptimizations)
+        assertNull(system.isDeviceInDozeMode)
+        assertNull(system.batteryOptimizationState)
+        assertNull(system.crashRelaunch)
+        assertNull(system.heartbeat)
+    }
+
+    @Test
+    fun `a recording status without lastFailure decodes against older devices`() {
+        val older = """{"isRecording":false,"elapsedSeconds":0}"""
+        val recording = moshi.adapter(RecordingStatus::class.java).fromJson(older)
+            ?: error("decode failed")
+        assertNull(recording.lastFailure)
+        assertNull(recording.isScheduled)
     }
 }

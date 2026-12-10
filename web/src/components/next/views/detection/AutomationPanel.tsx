@@ -15,7 +15,7 @@ import Empty from '../../ui/Empty'
 import Led from '../../ui/Led'
 import Panel from '../../ui/Panel'
 import ConfirmDialog from '../../ui/ConfirmDialog'
-import { SettingItem, useInspectorSection } from '../../ui/SettingItem'
+import { SettingItem, useInspectorReadOnly } from '../../ui/SettingItem'
 import AutomationRuleEditor from '../../../AutomationRuleEditor'
 
 interface Props {
@@ -41,10 +41,8 @@ export default function AutomationPanel(props: Props) {
   // keeps the kit markup and the ConfirmDialog presentation. The factory's
   // whenText covers time rules too (classic shape) — this skin's WHEN row
   // only renders it for event rules, exactly as before.
-  const inspector = useInspectorSection()
-  const rules = createAutomationRules({
-    readOnly: () => props.readOnly?.() === true || inspector?.readOnly() === true,
-  })
+  const inspectorReadOnly = useInspectorReadOnly(props.readOnly)
+  const rules = createAutomationRules({ readOnly: inspectorReadOnly })
   const {
     state, loadError, saveError, saving, editing, setEditing, isNewRule,
     pendingRemove, setPendingRemove, pendingTest, setPendingTest, testing,

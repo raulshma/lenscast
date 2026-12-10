@@ -3,7 +3,7 @@ import type { LensInfo } from '../../../../../types'
 import { t } from '../../../../../lib/i18n'
 import { fmtFocalLength, lensLabel } from '../../../../../lib/cameraLabels'
 import { Panel } from '../../../ui'
-import { SettingItem, useInspectorSection } from '../../../ui/SettingItem'
+import { SettingItem, useInspectorReadOnly } from '../../../ui/SettingItem'
 
 interface Props {
   lenses: () => LensInfo[]
@@ -16,8 +16,7 @@ interface Props {
  * wrap row of kit chips (active chip = selected lens).
  */
 export default function LensPanel(props: Props) {
-  const inspector = useInspectorSection()
-  const readOnly = () => inspector?.readOnly() === true
+  const readOnly = useInspectorReadOnly()
   const selectLens = (index: number) => {
     if (!readOnly()) props.handleSelectLens(index)
   }

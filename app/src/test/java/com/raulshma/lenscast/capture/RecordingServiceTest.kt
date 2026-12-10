@@ -1,6 +1,5 @@
 package com.raulshma.lenscast.capture
 
-import android.Manifest
 import android.app.Application
 import android.app.ForegroundServiceStartNotAllowedException
 import android.content.Intent
@@ -18,7 +17,6 @@ import com.raulshma.lenscast.streaming.StreamingManager
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
-import io.mockk.verifySequence
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -37,7 +35,7 @@ import kotlin.math.max
  * application to implement, so the real service runs against it. Every
  * collaborator the service reads is a mock the tests verify against, and the
  * camera mock keeps the same ref-count arithmetic the real CameraService
- * does — "what is still held" then reads off the very numbers issue #30
+ * does — "what is still held" reads off the very numbers issue #30
  * corrupted.
  */
 class RecordingServiceTestApplication : Application(), RecordingHost {
@@ -70,11 +68,18 @@ class RecordingServiceTestApplication : Application(), RecordingHost {
 }
 
 /**
+ * The service adapter's own pins (issue #30): the take lifecycle it drives —
+ * ledger, ordered give-back, teardown ladders — is [RecordingTakeSession]'s
+ * and is pinned once in `RecordingTakeSessionTest`. What remains here is
+ * what only the service does: its typed foreground promotion and refusal
+ * mapping, the `stopForeground` + `stopSelf` epilogue, and the
+ * destroy/retire guard over late Finalize events.
+ *
  * Issue #30 ("camera closes when LensCast goes to the background"): a start
  * whose foreground promotion Android refused ran the whole teardown ladder
  * over holds it never took — it dropped the live stream's keep-alive, ended
  * an exclusive session it never began, and rebound the stream's camera. The
- * service now keeps a ledger and gives back exactly what it took.
+ * session now keeps a ledger and gives back exactly what it took.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = RecordingServiceTestApplication::class)
@@ -138,120 +143,19 @@ class RecordingServiceTest {
     }
 
     @Test
-    fun `a refused start gives back the mic it had already claimed`() {
-        // Audio capture is claimed before the promotion, so a refusal owes
-        // the stream its mic back — once, not twice.
-        shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
-        refusePromotion()
-
-        service.onStartCommand(startIntent(includeAudio = true), 0, 1)
-
-        verify(exactly = 1) { app.streaming.setRecordingAudioCaptureActive(true) }
-        verify(exactly = 1) { app.streaming.setRecordingAudioCaptureActive(false) }
-        assertEquals(0, app.keepAliveRefs)
-        assertFailedStartRetired()
-    }
-
-    @Test
-    fun `a refused video-only start never touches the mic`() {
-        shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
-        refusePromotion()
-
-        service.onStartCommand(startIntent(includeAudio = false), 0, 1)
-
-        verify(exactly = 0) { app.streaming.setRecordingAudioCaptureActive(any()) }
-        assertFailedStartRetired()
-    }
-
-    @Test
-    fun `a bind the camera refuses gives back every hold the start took, the session before the binding`() {
-        // The whole camera conversation of that start, and nothing else: the
-        // seam's bind ladder unbinds the standard session before each
-        // attempt, so the refused bind owes a rebind — after the exclusive
-        // session ends, because the seam skips a rebind while one is active.
-        every { app.camera.bindRecording(any()) } returns false
-
-        service.onStartCommand(startIntent(includeAudio = false), 0, 1)
-
-        verifySequence {
-            app.camera.acquireKeepAlive()
-            app.camera.beginExclusiveSession()
-            app.camera.captureTargetRotation()
-            app.camera.bindRecording(any())
-            app.camera.endExclusiveSession()
-            app.camera.releaseKeepAlive()
-            app.camera.unbindRecording()
-        }
-        assertEquals(0, app.keepAliveRefs)
-        assertEquals(0, app.exclusiveSessionRefs)
-        assertFailedStartRetired()
-        verify(exactly = 1) {
-            app.controller.onServiceFailed(
-                RecordingFailureReason.START_FAILED,
-                RecordingFailurePolicy.DETAIL_CAMERA_BIND_REFUSED,
-            )
-        }
-    }
-
-    @Test
-    fun `a release that throws neither keeps the later holds nor swallows the stop report`() {
-        every { app.camera.bindRecording(any()) } returns false
-        every { app.camera.unbindRecording() } throws IllegalStateException("camera provider gone")
-
-        service.onStartCommand(startIntent(includeAudio = false), 0, 1)
-
-        verify(exactly = 1) { app.camera.endExclusiveSession() }
-        verify(exactly = 1) { app.camera.releaseKeepAlive() }
-        assertEquals(0, app.keepAliveRefs)
-        assertFailedStartRetired()
-    }
-
-    @Test
-    fun `a destroy mid-recording stops the recorder, gives back every hold once, and reports stopped`() {
-        // The live path needs a camera, so this plants the end state a start
-        // that went live leaves behind — the reflective seam the CameraService
-        // suites use — and drives the real onDestroy.
-        val recording = mockk<Recording>(relaxed = true)
-        plantPhase("Recording", recording)
-
-        service.onDestroy()
-
-        verify(exactly = 1) { recording.stop() }
-        verify(exactly = 1) { app.streaming.setRecordingAudioCaptureActive(false) }
-        assertEquals(0, app.keepAliveRefs)
-        assertEquals(0, app.exclusiveSessionRefs)
-        verify(exactly = 1) { app.camera.unbindRecording() }
-        verify(exactly = 1) { app.controller.onServiceStopped() }
-    }
-
-    @Test
-    fun `a destroy mid-drain gives back every hold once and reports stopped without re-stopping the recorder`() {
-        val recording = mockk<Recording>(relaxed = true)
-        plantPhase("Finalizing", recording)
-
-        service.onDestroy()
-
-        verify(exactly = 0) { recording.stop() }
-        verify(exactly = 1) { app.streaming.setRecordingAudioCaptureActive(false) }
-        assertEquals(0, app.keepAliveRefs)
-        assertEquals(0, app.exclusiveSessionRefs)
-        verify(exactly = 1) { app.camera.unbindRecording() }
-        verify(exactly = 1) { app.controller.onServiceStopped() }
-    }
-
-    @Test
     fun `a late Finalize after destroy, success or error, changes nothing`() {
         val recording = mockk<Recording>(relaxed = true)
         plantPhase("Finalizing", recording)
         val tempFile = java.io.File.createTempFile("lenscast_late_", ".mp4", app.cacheDir)
-        val pendingOutputClass = Class.forName("${RecordingService::class.java.name}\$PendingOutput")
+        val session = service.takeSession
+        val pendingOutputClass = Class.forName("${RecordingTakeSession::class.java.name}\$PendingOutput")
         val ctor = pendingOutputClass.getDeclaredConstructor(
             java.io.File::class.java,
             android.content.ContentValues::class.java,
             String::class.java,
         ).apply { isAccessible = true }
-        RecordingService::class.java.getDeclaredField("pendingOutput").apply { isAccessible = true }
-            .set(service, ctor.newInstance(tempFile, android.content.ContentValues(), "late.mp4"))
+        RecordingTakeSession::class.java.getDeclaredField("pendingOutput").apply { isAccessible = true }
+            .set(session, ctor.newInstance(tempFile, android.content.ContentValues(), "late.mp4"))
 
         service.onDestroy()
 
@@ -275,49 +179,23 @@ class RecordingServiceTest {
         verify(exactly = 0) { app.captureHistoryStore.add(any()) }
     }
 
-    @Test
-    fun `an errored Finalize reports recording_error with the CameraX error token`() {
-        val recording = mockk<Recording>(relaxed = true)
-        plantPhase("Finalizing", recording)
-
-        service.onFinalized(VideoRecordEvent.Finalize.ERROR_INSUFFICIENT_STORAGE, null)
-
-        verify(exactly = 1) { app.controller.onServiceStopped() }
-        verify(exactly = 1) {
-            app.controller.onServiceFailed(
-                RecordingFailureReason.RECORDING_ERROR,
-                "insufficient_storage",
-            )
-        }
-    }
-
-    @Test
-    fun `a start arriving while the service is busy drops it and reports start_dropped`() {
-        val recording = mockk<Recording>(relaxed = true)
-        plantPhase("Recording", recording)
-
-        service.onStartCommand(startIntent(includeAudio = false), 0, 1)
-
-        verify(exactly = 1) { app.controller.onServiceFailed(RecordingFailureReason.START_DROPPED) }
-        verify(exactly = 0) { app.controller.onServiceStopped() }
-    }
-
     private fun plantPhase(phaseName: String, recording: Recording) {
-        fun field(name: String) = RecordingService::class.java.getDeclaredField(name).apply { isAccessible = true }
+        val session = service.takeSession
+        fun field(name: String) = RecordingTakeSession::class.java.getDeclaredField(name).apply { isAccessible = true }
 
         val phase = field("phase")
         phase.set(
-            service,
+            session,
             requireNotNull(phase.type.enumConstants).single { (it as Enum<*>).name == phaseName },
         )
 
-        val holdClass = Class.forName("${RecordingService::class.java.name}\$Hold")
+        val holdClass = Class.forName("${RecordingTakeSession::class.java.name}\$Hold")
         @Suppress("UNCHECKED_CAST")
-        val holds = field("holds").get(service) as MutableSet<Any>
+        val holds = field("holds").get(session) as MutableSet<Any>
         holds.addAll(requireNotNull(holdClass.enumConstants).toList())
         app.camera.acquireKeepAlive()
         app.camera.beginExclusiveSession()
 
-        field("activeRecording").set(service, recording)
+        field("activeRecording").set(session, recording)
     }
 }

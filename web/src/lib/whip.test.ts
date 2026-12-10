@@ -1,16 +1,23 @@
 import { describe, expect, it } from 'vitest'
-import { whipStatusView, whipStunField } from './whip'
+import { WHIP_STATUS_LABELS_EN, whipStatusView, whipStunField } from './whip'
 
 const DEFAULT_STUN = 'stun.l.google.com:19302'
 
+// The status→label/detail/variant ladder itself is pinned once, against
+// `pushStatusView` in statusVariant.test.ts; here only WHIP's label set
+// (and that whipStatusView delegates to the shared ladder with it) is pinned.
 describe('whipStatusView', () => {
-  it('maps each wire status onto its banner variant', () => {
-    expect(whipStatusView({ status: 'idle', active: false })).toEqual({
-      label: 'Idle', detail: '', variant: 'info',
+  it('carries the WHIP English label set', () => {
+    expect(WHIP_STATUS_LABELS_EN).toEqual({
+      idle: 'Idle',
+      connecting: 'Connecting…',
+      connected: 'Connected',
+      error: 'Error',
+      pushFailed: 'WHIP push failed',
     })
-    expect(whipStatusView({ status: 'connecting', active: true })).toEqual({
-      label: 'Connecting…', detail: '', variant: 'warning',
-    })
+  })
+
+  it('renders through the shared ladder with WHIP labels by default', () => {
     expect(whipStatusView({ status: 'connected', active: true })).toEqual({
       label: 'Connected', detail: '', variant: 'success',
     })
@@ -19,26 +26,15 @@ describe('whipStatusView', () => {
     })
   })
 
-  it('keeps connecting ahead of active — the connect is still in flight', () => {
-    // The server flips whipActive on start; connecting is the precise state.
-    expect(whipStatusView({ status: 'connecting', active: true }).label).toBe('Connecting…')
-  })
-
-  it('treats a bare active flag as connected (older snapshots without whipStatus)', () => {
-    expect(whipStatusView({ status: undefined, active: true })).toEqual({
-      label: 'Connected', detail: '', variant: 'success',
-    })
-  })
-
-  it('reads absent fields (pre-WHIP firmware) as idle', () => {
-    expect(whipStatusView({ status: undefined, active: undefined })).toEqual({
-      label: 'Idle', detail: '', variant: 'info',
-    })
-  })
-
-  it('falls back to a generic message when the error reason is blank', () => {
+  it('falls back to the WHIP generic message when the error reason is blank', () => {
     expect(whipStatusView({ status: 'error', active: false, error: null }).detail).toBe('WHIP push failed')
     expect(whipStatusView({ status: 'error', active: false, error: '   ' }).detail).toBe('WHIP push failed')
+  })
+
+  it('reads any error as plain Error regardless of active', () => {
+    expect(whipStatusView({ status: 'error', active: true, error: 'retrying' })).toEqual({
+      label: 'Error', detail: 'retrying', variant: 'error',
+    })
   })
 })
 

@@ -34,6 +34,7 @@ import {
   inspectorSectionTitle,
   type InspectorCategory,
 } from './views/live/inspectorRegistry'
+import { downloadJson } from '../../lib/download'
 import { controlItem, customControlItems, type ControlItemDefinition } from './views/live/controlItemCatalog'
 
 interface Props {
@@ -153,13 +154,7 @@ export default function InspectorConfigurator(props: Props) {
   }
 
   function exportLayout(): void {
-    const blob = new Blob([JSON.stringify(props.layout.layout(), null, 2)], { type: 'application/json' })
-    const url = URL.createObjectURL(blob)
-    const anchor = document.createElement('a')
-    anchor.href = url
-    anchor.download = 'lenscast-inspector-layout.json'
-    anchor.click()
-    setTimeout(() => URL.revokeObjectURL(url), 0)
+    downloadJson(props.layout.layout(), 'lenscast-inspector-layout.json')
     pushToast('success', t('next.inspector.configurator.exported'))
   }
 

@@ -1,0 +1,162 @@
+import { createSignal, onMount, type Accessor, type Setter } from 'solid-js'
+import * as api from '../api/client'
+import type { AuditLogResponse } from '../types'
+import { t } from '../lib/i18n'
+
+/**
+ * The audit trail's behavior, one factory consumed by two thin skins:
+ * the classic `components/AuditCard.tsx` and the next kit panel
+ * `components/next/views/system/cards/AuditPanel.tsx` (the
+ * useGalleryPager precedent: the factory owns the fetch/clear
+ * choreography; the skins keep only markup — including their distinct
+ * confirm presentations and outcome badges).
+ *
+ * Who did what to the camera's config — every mutating Web API dispatch
+ * and every login outcome, newest first. The trail lives server-side
+ * (filesDir/audit_log.json); this factory reads it on mount and on
+ * demand, and clears it.
+ *
+ * BUG FIX (classic adopts the next panel's correct behavior): the
+ * classic `clear()` set `busy=true` and then awaited `refresh()`, which
+ * early-returns on `busy()` — so the classic list never refreshed after
+ * a clear and kept showing the just-deleted entries. The next panel had
+ * already fixed this with an inline fetch around the busy flag. Here
+ * the post-clear refetch is one internal `fetchAudit()` that bypasses
+ * the busy guard, used by both the guarded `refresh()` and the clear
+ * choreography, so the regression cannot come back in either skin.
+ *
+ * Confirm presentation stays skin-level: the classic `clear()` verb
+ * asks through the injectable `confirm` seam (production default:
+ * `window.confirm` with the localized prompt, exactly the classic
+ * card's behavior), while the next panel drives `requestClear()` →
+ * `confirmClearLog()` off its ConfirmDialog. Both verbs funnel into
+ * the one `performClear` below, including closing the dialog state on
+ * success and failure alike (the next panel's semantics).
+ */
+
+/** How many audit entries the dashboard surface reads. */
+export const AUDIT_LOG_LIMIT = 50
+
+export interface AuditLogDeps {
+  /** True for a viewer-role session (next panel): clear verbs gate off; reads stay open. */
+  readOnly?: Accessor<boolean>
+  /** Fetch seams — production defaults are the api client; tests inject fakes. */
+  getAuditLog?: typeof api.getAuditLog
+  clearAuditLog?: typeof api.clearAuditLog
+  /**
+   * The classic card's native confirm prompt. Production default is
+   * `window.confirm(t('audit.clearConfirm'))`; tests inject a fake, and
+   * the next panel never reaches it (it confirms via its dialog).
+   */
+  confirm?: () => boolean
+  limit?: number
+}
+
+export interface AuditLog {
+  audit: Accessor<AuditLogResponse | null>
+  setAudit: Setter<AuditLogResponse | null>
+  busy: Accessor<boolean>
+  setBusy: Setter<boolean>
+  error: Accessor<string>
+  setError: Setter<string>
+  readOnly: Accessor<boolean>
+  /** The next panel's clear-confirm dialog open state (unused by the classic card). */
+  confirmClear: Accessor<boolean>
+  setConfirmClear: Setter<boolean>
+  refresh: () => Promise<void>
+  /**
+   * The classic card's clear verb: confirm (native prompt), clear
+   * server-side, then refetch — the refetch always runs (see the module
+   * bug-fix note). Resolves false when gated off, declined, or failed.
+   */
+  clear: () => Promise<boolean>
+  /** Arm the next panel's confirm dialog (gated on readOnly/busy). */
+  requestClear: () => void
+  /** The next panel's dialog-confirmed clear: same choreography as `clear`, minus the prompt. */
+  confirmClearLog: () => Promise<boolean>
+}
+
+export function createAuditLog(deps: AuditLogDeps = {}): AuditLog {
+  const getAuditLogApi = deps.getAuditLog ?? api.getAuditLog
+  const clearAuditLogApi = deps.clearAuditLog ?? api.clearAuditLog
+  const confirmFn = deps.confirm ?? (() => window.confirm(t('audit.clearConfirm')))
+  const limit = deps.limit ?? AUDIT_LOG_LIMIT
+
+  const readOnly: Accessor<boolean> = () => deps.readOnly?.() ?? false
+
+  const [audit, setAudit] = createSignal<AuditLogResponse | null>(null)
+  const [busy, setBusy] = createSignal(false)
+  const [error, setError] = createSignal('')
+  const [confirmClear, setConfirmClear] = createSignal(false)
+
+  // The one fetch: writes the trail and clears any stale error. Callers
+  // own the busy flag and the error mapping (load vs clear failures read
+  // differently), which is exactly why the post-clear refetch can ride
+  // this directly instead of the busy-guarded refresh().
+  async function fetchAudit() {
+    setAudit(await getAuditLogApi(limit))
+    setError('')
+  }
+
+  async function refresh() {
+    if (busy()) return
+    setBusy(true)
+    try {
+      await fetchAudit()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : t('audit.loadFailed'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function performClear(): Promise<boolean> {
+    if (readOnly() || busy()) return false
+    setBusy(true)
+    try {
+      await clearAuditLogApi()
+      // Internal fetch, not refresh(): busy is still up here, and
+      // refresh() early-returns on busy (the classic card's bug).
+      await fetchAudit()
+      setConfirmClear(false)
+      return true
+    } catch (e) {
+      setError(e instanceof Error ? e.message : t('audit.clearFailed'))
+      setConfirmClear(false)
+      return false
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function clear(): Promise<boolean> {
+    if (readOnly() || busy()) return false
+    if (!confirmFn()) return false
+    return performClear()
+  }
+
+  function requestClear() {
+    if (readOnly() || busy()) return
+    setConfirmClear(true)
+  }
+
+  async function confirmClearLog(): Promise<boolean> {
+    return performClear()
+  }
+
+  onMount(() => {
+    void refresh()
+  })
+
+  return {
+    audit, setAudit,
+    busy, setBusy,
+    error, setError,
+    readOnly,
+    confirmClear, setConfirmClear,
+    refresh,
+    clear,
+    requestClear,
+    confirmClearLog,
+  }
+}

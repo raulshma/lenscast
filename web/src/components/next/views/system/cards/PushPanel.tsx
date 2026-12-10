@@ -4,7 +4,7 @@ import { API_DEFAULTS } from '../../../../../api/defaults'
 import { createPushSubscription, localizedPermissionLabel, SUPPORT_HINTS } from '../../../../../hooks/usePushSubscription'
 import { t } from '../../../../../lib/i18n'
 import { Panel, FieldRow, ToggleField, Button } from '../../../ui'
-import { SettingItem, useInspectorSection } from '../../../ui/SettingItem'
+import { SettingItem, useGuardedStreamingSave } from '../../../ui/SettingItem'
 
 interface Props {
   settings: () => AllSettings | null
@@ -22,8 +22,7 @@ interface Props {
  * device toggle is on.
  */
 export default function PushPanel(props: Props) {
-  const inspector = useInspectorSection()
-  const readOnly = () => inspector?.readOnly() === true
+  const { readOnly, save } = useGuardedStreamingSave(props)
   const s = () => props.settings()
   const pushOn = () => s()?.streaming.pushEnabled ?? API_DEFAULTS.pushEnabled
   // Thin skin over hooks/usePushSubscription (the useClientsList precedent):
@@ -39,9 +38,7 @@ export default function PushPanel(props: Props) {
           disabled={readOnly()}
           label={t('push.deviceToggle')}
           checked={pushOn()}
-          onChange={() => {
-            if (!readOnly()) props.updateStreamingAndSave({ pushEnabled: !pushOn() })
-          }}
+          onChange={() => save({ pushEnabled: !pushOn() })}
         />
         <div class="nx-banner nx-banner-neutral" role="note" aria-live="polite">
           <span>{t('push.desc')}</span>

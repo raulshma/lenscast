@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { MIN_HISTORY_DAYS, forecastStorage } from './storageForecast'
+import { API_DEFAULTS } from '../api/defaults'
+import { MIN_HISTORY_DAYS, clampQuotaMb, clampRetentionDays, forecastStorage } from './storageForecast'
 
 const GB = 1024 ** 3
 const DAY = 86_400_000
@@ -16,6 +17,33 @@ function input(overrides: Partial<Parameters<typeof forecastStorage>[0]> = {}) {
     ...overrides,
   }
 }
+
+describe('clampRetentionDays / clampQuotaMb (the twins shared input guard)', () => {
+  it('parses and passes through in-range integers', () => {
+    expect(clampRetentionDays('30')).toBe(30)
+    expect(clampRetentionDays('0')).toBe(0)
+    expect(clampQuotaMb('2048')).toBe(2048)
+  })
+
+  it('clamps free-typed values to the API_DEFAULTS bounds', () => {
+    expect(clampRetentionDays('-5')).toBe(API_DEFAULTS.retentionMinDays)
+    expect(clampRetentionDays('9999')).toBe(API_DEFAULTS.retentionMaxDays)
+    expect(clampQuotaMb('1')).toBe(API_DEFAULTS.storageQuotaMinMb)
+    expect(clampQuotaMb('999999')).toBe(API_DEFAULTS.storageQuotaMaxMb)
+  })
+
+  it('returns null for non-numeric text so the caller skips the save', () => {
+    expect(clampRetentionDays('')).toBeNull()
+    expect(clampRetentionDays('abc')).toBeNull()
+    expect(clampQuotaMb('')).toBeNull()
+    expect(clampQuotaMb('--')).toBeNull()
+  })
+
+  it('parses like the twins did (parseInt: leading integer of "12x" is 12)', () => {
+    expect(clampRetentionDays('12x')).toBe(12)
+    expect(clampQuotaMb('512.9')).toBe(512)
+  })
+})
 
 describe('forecastStorage', () => {
   it('projects remaining quota over the average daily growth', () => {

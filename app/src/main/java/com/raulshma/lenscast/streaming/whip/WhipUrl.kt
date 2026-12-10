@@ -1,5 +1,7 @@
 package com.raulshma.lenscast.streaming.whip
 
+import com.raulshma.lenscast.streaming.PushUrlAuthority
+
 /**
  * The WHIP push endpoint parsed out of its URL — the one pure mapper between
  * what the user configures and what the signaling needs on the wire
@@ -45,9 +47,12 @@ data class WhipUrl(
 
     /** The scheme's default port — 443 for https, 80 for http. */
     val defaultPort: Int
-        get() = if (secure) 443 else 80
+        get() = if (secure) DEFAULT_SECURE_PORT else DEFAULT_PORT
 
     companion object {
+        const val DEFAULT_PORT = 80
+        const val DEFAULT_SECURE_PORT = 443
+
         /** The tolerant decode: null for anything not a usable WHIP endpoint. */
         fun parse(raw: String): WhipUrl? {
             val url = raw.trim()
@@ -68,59 +73,21 @@ data class WhipUrl(
 
             val slash = afterScheme.indexOf('/')
             if (slash <= 0) return null // no path at all, or no authority
-            val authority = afterScheme.substring(0, slash)
+            val authority = PushUrlAuthority.parse(
+                authority = afterScheme.substring(0, slash),
+                defaultPort = if (secure) DEFAULT_SECURE_PORT else DEFAULT_PORT,
+            ) ?: return null
             val pathAndQuery = afterScheme.substring(slash)
-            if (authority.isBlank()) return null
-
-            // userinfo@host:port — credentials are optional and split on the
-            // first ':' (a password may contain colons).
-            val userInfo: String?
-            val hostPort: String
-            val at = authority.lastIndexOf('@')
-            if (at >= 0) {
-                userInfo = authority.substring(0, at)
-                hostPort = authority.substring(at + 1)
-            } else {
-                userInfo = null
-                hostPort = authority
-            }
-            var username: String? = null
-            var password: String? = null
-            if (!userInfo.isNullOrBlank()) {
-                val colon = userInfo.indexOf(':')
-                if (colon >= 0) {
-                    username = userInfo.substring(0, colon).takeIf { it.isNotEmpty() }
-                    password = userInfo.substring(colon + 1).takeIf { it.isNotEmpty() }
-                } else {
-                    username = userInfo
-                }
-            }
-
-            // host[:port] — split on the last ':' only when the tail parses as
-            // a port, so bracketed IPv6 literals survive (their colons are
-            // inside brackets and the last ':' is the port separator at most).
-            var host = hostPort
-            var port = if (secure) 443 else 80
-            val colon = hostPort.lastIndexOf(':')
-            if (colon > 0 && hostPort.indexOf(']') < colon) {
-                val portPart = hostPort.substring(colon + 1)
-                val parsed = portPart.toIntOrNull()
-                if (parsed != null && parsed in 1..65535) {
-                    host = hostPort.substring(0, colon)
-                    port = parsed
-                }
-            }
-            if (host.isBlank()) return null
 
             val segments = pathAndQuery.split('?').first().split('/').filter { it.isNotBlank() }
             if (segments.isEmpty()) return null // a bare "/" is not an endpoint
 
             return WhipUrl(
                 secure = secure,
-                host = host,
-                port = port,
-                username = username,
-                password = password,
+                host = authority.host,
+                port = authority.port,
+                username = authority.username,
+                password = authority.password,
                 resourcePath = pathAndQuery,
             )
         }

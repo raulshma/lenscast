@@ -279,13 +279,17 @@ trouble. "An FGS of that type is already running" is *not* an exemption.
 
 So this backend takes no Intent and calls no `startForeground` at all: it runs
 in-process on the app scope, posts an ordinary (non-foreground) notification on
-the recording slot, and keeps every camera/stream hold `RecordingService`
-keeps — the same `holds` ledger, the same order, the same
+the recording slot, and drives the shared Recording Take Session (below) —
+the same `holds` ledger, the same order, the same
 give-back-only-what-was-taken rule, so a start that fails partway never tears
-down what was holding the camera before it. The write seam is
-`RecordingService`'s: plaintext rides MediaStore directly, encryption rides a
-temp file promoted through `EncryptedMediaSink` on Finalize. Camera work
-marshals to Main through a `Handler`, matching the service's threading.
+down what was holding the camera before it. The write seam is the session's:
+plaintext rides MediaStore directly, encryption rides a temp file promoted
+through `EncryptedMediaSink` on Finalize. Camera work marshals to Main
+through a `Handler`, matching the service's threading. What this backend
+still owns is only the hosted shell around the session: the two-hop start
+below, the microphone claim, and the ordinary-notification hooks (the
+channel created per start, notification posted instead of promoting,
+cancelled at teardown).
 
 The one behaviour that differs is audio: a hosted take can only capture the
 microphone when the host's promotion carries the MICROPHONE type. The
@@ -305,7 +309,10 @@ landing on a draining take claims nothing), then the mic claim and host
 re-promotion off-main, then the session back on Main. `startPending` /
 `stopBeforeStart` close the window that opens between them: a stop landing
 while the mic standing resolves has already reported `onStopped`, so the take
-must never come live behind it.
+must never come live behind it. The session's stop-while-idle hook records
+that verdict (`stopBeforeStart = startPending`), and a start dropped behind
+it hands a pre-claimed mic back through the session unless the live take
+holds the claim.
 
 ### Runtime Foreground Standing
 **`streaming/RuntimeForegroundStanding.kt`** — the runtime host's typed
@@ -345,12 +352,49 @@ session only for `Accepted`: a refused start (another recording is live,
 the previous one is draining) claims no clip, no "recording" action in the
 event log, and no extension on a later episode.
 
+### Recording Take Session
+**`capture/RecordingTakeSession.kt`** — the one take lifecycle behind
+Recording Service and Hosted Recording Backend, which were ~290-line
+copy-paste twins before this extraction (issue #30's ledger rules existed in
+both copies). The session owns the phase shadow (Idle/Recording/Finalizing —
+never Scheduled; scheduling stays in the controller), the `holds` ledger in
+take order (mic, keep-alive, exclusive session, recording bind), the write
+seam (plaintext to MediaStore; encryption via a cache-dir temp promoted
+through `EncryptedMediaSink` on Finalize), and every ladder: the start
+ladder with the bind on the ledger *before* `bindRecording()`, the stop
+drain (including the report-anyway wedge-avoidance for a stop aimed at a
+stale take), the finalize/publish ladder (encrypted-temp promotion, history
+entry with the config's trigger stamped at creation, `BackupWorker.enqueue`,
+failed-row delete), and the teardown tail (ordered give-back — audio,
+exclusive session, keep-alive, binding — each release best-effort, a re-run
+a no-op). `retire()` is the destroy ladder (retired flag first, recorder
+stop unless already draining, temp cleanup, hold release, single stopped
+report; no epilogue), and a late Finalize after it returns without touching
+holds, files, or the controller. Threading is the contract both transports
+already had: entry points are main-thread-written (service intents and
+lifecycle arrive on Main; the hosted backend marshals through its Main
+`Handler`), only the encrypted promotion runs on the injected scope and
+hops back to Main. Transitions report through `RecordingBackend.Callbacks`;
+collaborators are constructor-explicit (the streaming manager as a
+resolve-on-use lambda, for the composition root's lazy cycle) — the session
+never casts a context to a graph. Everything genuinely different between
+the transports enters through its `Hooks`, each with a real service adapter
+and a real hosted adapter: notification build, promotion (typed
+`startForeground` vs an ordinary post inside the host's standing), teardown
+epilogue (`stopForeground` + `stopSelf` vs notification cancel),
+start-failure cause mapping (`foreground_start_refused` vs the simple
+name), the stop-while-idle window (the service has none; the hosted backend
+records `stopBeforeStart`), and the log tag. The shared behaviour is pinned
+once by `RecordingTakeSessionTest`; each adapter's suite pins only its own
+differences.
+
 ### Recording Service
 **`capture/RecordingService.kt`** — the foreground service holding the live
 recording. Stateless to consumers: every transition is reported to the
 Recording Controller. Camera binding goes through CameraService's
 `bindRecording()` seam — it never touches the provider or the use-case
-getters. It resolves its collaborators through Recording Host. It keeps a
+getters. It resolves its collaborators through Recording Host and hands them
+explicitly to the shared Recording Take Session (above), which keeps a
 ledger (`holds`) of what the current recording took — the mic, the
 keep-alive, the exclusive session, the recording bind — and the one
 teardown ladder (a normal finish, a failed start, a destroy mid-recording or
@@ -361,15 +405,19 @@ it dropped the live stream's keep-alive, ended a session it never began, and
 rebound the stream's camera, so the camera closed the moment a background
 start was refused. The bind goes on the ledger *before* `bindRecording()`
 because the seam's own ladder unbinds the standard session before each
-attempt: a refused bind owes the `unbindRecording()` rebind. `onDestroy` sets a
-`retired` flag first and runs the same hold-release + temp-cleanup + single
-`onServiceStopped()` ladder for both `Phase.Recording` (stopping the recorder
-first) and `Phase.Finalizing` (leaving the camera holds no longer leaked);
-the CameraX `Finalize` handler delegates to `onFinalized`, which returns
-early without touching holds, files, or the controller once `retired`. Late
-failures are reported through `onServiceFailed` at three sites:
-`cleanupFailedStart(cause)` (`start_failed`), errored Finalize
-(`recording_error`), and the busy `startRecording` return (`start_dropped`).
+attempt: a refused bind owes the `unbindRecording()` rebind. `onDestroy`
+calls the session's `retire()`, which sets a `retired` flag first and runs
+the same hold-release + temp-cleanup + single `onServiceStopped()` ladder
+for both `Phase.Recording` (stopping the recorder first) and
+`Phase.Finalizing` (leaving the camera holds no longer leaked); the CameraX
+`Finalize` handler delegates to `onFinalized`, which returns early without
+touching holds, files, or the controller once `retired`. Late failures are
+reported through `onServiceFailed` at three sites: `cleanupFailedStart(cause)`
+(`start_failed`), errored Finalize (`recording_error`), and the busy
+`startRecording` return (`start_dropped`). The service's own remainder is
+the adapter shell around the session: the intent surface, the typed
+CAMERA `startForeground` promotion hook, the `foreground_start_refused`
+cause mapping, and the `stopForeground` + `stopSelf` teardown epilogue.
 
 ### Recording Failure
 **`capture/model/RecordingFailure.kt`** — pure value types and CameraX error
@@ -2810,6 +2858,21 @@ codec-aware: RTSP always receives, the HLS TS muxer flips its PMT stream
 type and the WS sidecar sends the `LCHC` hvcC config (see Encoded Stream
 Hub), while the RTMP and SRT pushes are gated off at the hub's fan-out.
 
+### Push Url Authority
+**`streaming/PushUrlAuthority.kt`** — the one pure `[user:pass@]host[:port]`
+authority decode behind the three push URL parsers (`RtmpUrl`, `SrtUrl`,
+`WhipUrl`): each transport delegates its `scheme://authority/...` head here
+and keeps only scheme matching, path/query/streamid semantics, and result
+construction. Strict where silence would lie: a null return means "no
+usable authority" — a blank authority, a blank host after userinfo, or a
+host-port starting with `:` (`rtmp://:1935/...`, `srt://user@:9000`) is
+refused for every transport. Userinfo splits on the last `@` and its
+credentials on the first `:` (a password may contain colons; empty
+user/pass parts fold to null), and host/port split on the last `:` only
+when the tail parses as a port in 1..65535 — otherwise the default port
+applies and bracketed IPv6 literals keep their colons. Pure Kotlin, no
+Android; JVM-pinned by `PushUrlAuthorityTest`.
+
 ### Push Transport Outputs
 **`streaming/PushOutput.kt`** — the deep module the three push transports
 are configurations of (the `RtspOutput` pattern collapsed across the
@@ -2821,7 +2884,11 @@ gate, the start-time validation ladder (enabled → URL parse → optional
 H.264 codec gate), the publisher lifecycle with restart-on-config-change
 through one `update(trigger, transform)` entry, and the status mirror. The
 per-transport configuration points: `parse` (the pure `RtmpUrl`/`SrtUrl`/
-`WhipUrl` decode), `videoCodec` (the H.264 gate — RTMP and SRT gate, WHIP
+`WhipUrl` decode — all three delegate the `[user:pass@]host[:port]`
+authority head to the shared pure `PushUrlAuthority` parser (see Push Url
+Authority); each keeps only its scheme matching, path/query/streamid
+semantics, and result type),
+`videoCodec` (the H.264 gate — RTMP and SRT gate, WHIP
 passes null), `publisherFactory` + `startPublisher`/`stopPublisher` (the
 per-transport handle seams, untouched), `describeTarget` (the log
 redaction seam — SRT's `SrtUrl.redacted`), `idleStatus`/`errorStatus` (the
@@ -3918,6 +3985,28 @@ ISO span, zoom, color temperature, frame rate) plus
 zoom ceiling meets the persistence ceiling, so pinch and settings re-apply
 agree; the device's live ranges from CameraService always win at apply time.
 
+### Port Draft Policy
+**`settings/PortDraftPolicy.kt`** + **`settings/PortTextField.kt`** — the
+typed port-entry ladder the streaming (web) and RTSP port fields in
+`AppSettingsScreen` share verbatim, replacing their two inline copies so
+they can never diverge again. The policy owns only the draft mechanics —
+the bounds stay the caller's (`StreamDefaults.WEB_PORT_*` /
+`RTSP_PORT_*`): an accept-filter (at most five digits, `Char.isDigit`,
+empty passes as a mid-edit state; a rejected keystroke leaves the draft
+untouched), a parse+range `Verdict` (`Valid` live-applies on every
+accepted keystroke; `Empty` applies nothing and never errors; any other
+non-empty draft — including a typed prefix like "8" still heading for a
+valid port — paints the error state), and the external-sync verdict. Sync
+overwrites the draft only when it does not already parse to the external
+port (`draft.toIntOrNull() != externalPort`, the range deliberately not
+consulted): a draft equal to the external value — leading zeros and all
+("08080" against 8080) — is left alone, while a differing draft (typed
+prefix, empty field) yields. `PortTextField` is the composable half: the
+draft seeded from the current port beside a slider's range (a slider
+cannot express 8080/8554 precisely), folded back on external change,
+live-applying every valid value, with the range-error text formatted from
+the caller's bounds. Pinned by `PortDraftPolicyTest`.
+
 ### Jpeg Downscaler
 **`core/JpegDownscaler.kt`** — the one JPEG downscale ladder behind every
 consumer that re-encodes a JPEG smaller: decode at the largest power-of-two
@@ -3982,6 +4071,16 @@ the gesture and delegates.
 behind every JSON serializer: the web DTO layer, CaptureHistoryStore's
 persistence, the RecordingController intent shuttle, and UpdateChecker. No
 private Moshi stacks left to drift.
+
+### JSON String Escaping
+**`core/JsonStringEscaping.kt`** — the one `escapeJsonString(value)`: quotes,
+backslashes, and every control character become their `\uXXXX` (or short)
+escape, so a value interpolated into a hand-built JSON string can never
+break out of the string it lives in. It returns the escaped contents
+WITHOUT the surrounding quotes — callers add those (`HttpResult.jsonError`,
+whose internal `escapeJsonString` delegates here, and the `PushEncryption`
+claims builder, the two former homes of this rule). No other hand-rolled
+escaper survives.
 
 ### Network Adaptation Policy
 **`core/NetworkAdaptationPolicy.kt`** — the pure network ladders the monitor
@@ -4056,6 +4155,19 @@ strip alpha-blends into the frame via the pure
 read. The rasterization seam (the shared text-box bitmap in production,
 fakes in tests) and the blend math are both JVM-tested; the visual parity
 between the two paths is the reason the text-box bitmap is shared.
+
+### Upright Stamped Frame
+**`streaming/UprightStampedFrame.kt`** — the one upright-rotate + overlay-stamp
+frame prep for the raw-NV21 outputs that bypass the encoded hub: the WHEP tap,
+the WHIP publisher, and the detection snapshot fallback (`SnapshotFrameStore`).
+`prepare(nv21, width, height, rotation, compositor, nowMs)` rotates via
+`YuvConverter.rotateNv21` (90°/270° swap the dimensions), copies exactly when
+that rotation aliases the caller's array (every other rotation returns the
+input itself), and stamps with `frameShared = false` — sound because the
+result is already privately owned, so the caller's shared analysis frame (or
+the snapshot store's retained frame, across encodes and settings changes)
+stays clean. `nowMs` stays caller-supplied (the wall clock at all three call
+sites). Pinned by `UprightStampedFrameTest`.
 
 ### Status Snapshot Builder
 **`streaming/web/StatusSnapshotBuilder.kt`** — the pure `/api/status`
@@ -4452,6 +4564,20 @@ policy's answers plus the shutter dispatch (a now-capture delegates to the
 caller's lambda, a countdown fires the shared `onFire` at the policy's Fire
 boundary). Injectable clock + pacing keep it JVM-testable without virtual
 time; `dispose` cancels the job.
+
+### Stream Outcome Reporter
+**`camera/StreamOutcomeReporter.kt`** — the `StreamStartOutcome` → surface
+mapping BOTH console backends run, extracted from their duplicated copies
+(the SelfTimerRunner precedent): a successful start clears the server
+panel's failure line, a stop leaves it alone, a gate rejection toasts the
+disabled wording, and a start failure reports through the one failure
+surface (outputs toast; the whole-server start fills `lastServerError`),
+with a rolled-back session begin logging first. The verdicts and wording
+stay in `StreamStartOutcome`; each backend supplies only its sinks
+(failure-line setter, toast mechanism, log tag). The remote backend's
+writes all ride its one `runCommand` verdict ladder (403/401 notices
+always; the generic notice except on the whole-server toggle, whose
+generic failures already report through the failure line).
 
 ### Automation Rule
 **`automation/schedule/AutomationRule.kt`** — one if/then rule as the user

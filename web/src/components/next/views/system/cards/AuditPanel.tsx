@@ -1,12 +1,10 @@
-import { createSignal, For, onCleanup, onMount, Show } from 'solid-js'
-import type { AuditEntry, AuditLogResponse } from '../../../../../types'
-import { clearAuditLog, getAuditLog } from '../../../../../api/client'
+import { For, onCleanup, Show } from 'solid-js'
+import type { AuditEntry } from '../../../../../types'
 import { formatDateTime, t } from '../../../../../lib/i18n'
+import { createAuditLog } from '../../../../../hooks/useAuditLog'
 import { observeChildTransitions } from '../../../lib/animateList'
 import { Panel, FieldRow, Button, Badge, Empty, ConfirmDialog } from '../../../ui'
-import { SettingItem, useInspectorSection } from '../../../ui/SettingItem'
-
-const DEFAULT_LIMIT = 50
+import { SettingItem, useInspectorReadOnly } from '../../../ui/SettingItem'
 
 function formatTime(timestampMs: number): string {
   return formatDateTime(timestampMs)
@@ -20,52 +18,16 @@ function formatTime(timestampMs: number): string {
  * demand, and can clear it (a ConfirmDialog guard).
  */
 export default function AuditPanel() {
-  const inspector = useInspectorSection()
-  const readOnly = () => inspector?.readOnly() === true
-  const [audit, setAudit] = createSignal<AuditLogResponse | null>(null)
-  const [busy, setBusy] = createSignal(false)
-  const [error, setError] = createSignal('')
-  const [confirmClear, setConfirmClear] = createSignal(false)
-
-  async function refresh() {
-    if (busy()) return
-    setBusy(true)
-    try {
-      setAudit(await getAuditLog(DEFAULT_LIMIT))
-      setError('')
-    } catch (e) {
-      setError(e instanceof Error ? e.message : t('audit.loadFailed'))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  function clear() {
-    if (readOnly() || busy()) return
-    setConfirmClear(true)
-  }
-
-  async function confirmClearLog() {
-    if (readOnly() || busy()) return
-    setBusy(true)
-    try {
-      await clearAuditLog()
-      // Inline fetch, not refresh(): the clear's busy flag is still up here,
-      // and refresh() early-returns on busy.
-      setAudit(await getAuditLog(DEFAULT_LIMIT))
-      setError('')
-      setConfirmClear(false)
-    } catch (e) {
-      setError(e instanceof Error ? e.message : t('audit.clearFailed'))
-      setConfirmClear(false)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  onMount(() => {
-    void refresh()
-  })
+  const readOnly = useInspectorReadOnly()
+  // Refresh/clear choreography is shared with the classic AuditCard
+  // (createAuditLog): the kit ConfirmDialog drives requestClear →
+  // confirmClearLog, whose post-clear refetch bypasses the busy guard
+  // inside the factory (the next panel's inline-fetch fix, now the one
+  // implementation for both skins).
+  const {
+    audit, busy, error, confirmClear, setConfirmClear,
+    refresh, requestClear, confirmClearLog,
+  } = createAuditLog({ readOnly })
 
   const outcomeTone = (entry: AuditEntry) =>
     entry.outcome === 'ok' ? ('success' as const) : ('danger' as const)
@@ -78,7 +40,7 @@ export default function AuditPanel() {
           <Button size="sm" variant="ghost" disabled={busy()} onClick={refresh}>
             {t('audit.refresh')}
           </Button>
-          <Button size="sm" variant="danger-soft" disabled={busy() || readOnly()} onClick={clear}>
+          <Button size="sm" variant="danger-soft" disabled={busy() || readOnly()} onClick={requestClear}>
             {t('audit.clear')}
           </Button>
         </div>

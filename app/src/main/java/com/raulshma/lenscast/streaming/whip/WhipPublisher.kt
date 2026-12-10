@@ -4,10 +4,10 @@ import android.content.Context
 import android.media.MediaRecorder
 import android.util.Log
 import com.raulshma.lenscast.core.StreamDefaults
-import com.raulshma.lenscast.core.YuvConverter
 import com.raulshma.lenscast.streaming.EncodedOverlayCompositor
 import com.raulshma.lenscast.streaming.FramePacer
 import com.raulshma.lenscast.streaming.FrameTiming
+import com.raulshma.lenscast.streaming.UprightStampedFrame
 import com.raulshma.lenscast.streaming.PublisherSession
 import com.raulshma.lenscast.streaming.webrtc.GatherObserver
 import com.raulshma.lenscast.streaming.webrtc.WebRtcPlumbing
@@ -78,8 +78,9 @@ internal interface WhipPublisherHandle {
  *
  * Video frames arrive at the tap's native resolution and are never rescaled;
  * they are throttled to the stream's target fps ([setFrameRate]) and
- * rotated to upright with the same [YuvConverter.rotateNv21] the encoded
- * hub applies. Privacy zones are applied only after that rotation, in the
+ * rotated to upright by the shared [UprightStampedFrame] prep (the same
+ * [com.raulshma.lenscast.core.YuvConverter.rotateNv21] the encoded hub uses).
+ * Privacy zones are applied only after that rotation, in the
  * upright coordinates the editor uses, so the wire carries rotation-0,
  * privacy-stamped frames.
  *
@@ -168,7 +169,9 @@ internal class WhipPublisher(
         val sampleNs = if (timestampNs > 0L) timestampNs else System.nanoTime()
         if (!framePacer.accept(sampleNs)) return
 
-        val prepared = prepareFrame(nv21, width, height, rotation, overlayCompositor, System.currentTimeMillis())
+        val prepared = UprightStampedFrame.prepare(
+            nv21, width, height, rotation, overlayCompositor, System.currentTimeMillis(),
+        )
         val frame = VideoFrame(NV21Buffer(prepared.nv21, prepared.width, prepared.height, null), 0, sampleNs)
         source.capturerObserver.onFrameCaptured(frame)
     }
@@ -305,39 +308,6 @@ internal class WhipPublisher(
     }
 
     companion object {
-        /** Pure frame prep: rotate upright, then stamp masks/text into the private result. */
-        internal fun prepareFrame(
-            nv21: ByteArray,
-            width: Int,
-            height: Int,
-            rotation: Int,
-            compositor: EncodedOverlayCompositor,
-            nowMs: Long,
-        ): WhipFrame {
-            val upright: ByteArray
-            val upWidth: Int
-            val upHeight: Int
-            when (rotation) {
-                90, 270 -> {
-                    upright = YuvConverter.rotateNv21(nv21, width, height, rotation)
-                    upWidth = height
-                    upHeight = width
-                }
-                180 -> {
-                    upright = YuvConverter.rotateNv21(nv21, width, height, rotation)
-                    upWidth = width
-                    upHeight = height
-                }
-                else -> {
-                    upright = nv21.copyOf()
-                    upWidth = width
-                    upHeight = height
-                }
-            }
-            val stamped = compositor.applyTo(upright, upWidth, upHeight, nowMs, frameShared = false)
-            return WhipFrame(stamped, upWidth, upHeight)
-        }
-
         private const val TAG = "WhipPublisher"
 
         private const val VIDEO_TRACK_ID = "lenscast-video"
@@ -346,9 +316,6 @@ internal class WhipPublisher(
         private const val SESSION_WATCH_INTERVAL_MS = 1_000L
     }
 }
-
-/** The upright, privacy-stamped NV21 frame WHIP hands to libwebrtc. */
-internal class WhipFrame(val nv21: ByteArray, val width: Int, val height: Int)
 
 /**
  * The default signaling transport: `HttpsURLConnection` over the platform's

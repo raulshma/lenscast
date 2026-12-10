@@ -4,7 +4,8 @@ import StatusChip, { type StatusTone } from './StatusChip'
 import type { AllSettings, DeviceStatus, SystemInfo } from '../types'
 import { getSystemInfo } from '../api/client'
 import { API_DEFAULTS } from '../api/defaults'
-import { formatTime, t } from '../lib/i18n'
+import { formatWatchdogTimestamp, watchdogStateKey } from '../lib/watchdog'
+import { t } from '../lib/i18n'
 
 interface Props {
   settings: () => AllSettings | null
@@ -13,14 +14,8 @@ interface Props {
   updateStreamingDebounced: (patch: Partial<AllSettings['streaming']>) => void
 }
 
-const STATE_KEYS: Record<string, string> = {
-  IDLE: 'watchdog.state.idle',
-  MONITORING: 'watchdog.state.monitoring',
-  RECOVERING: 'watchdog.state.recovering',
-  FAILED: 'watchdog.state.failed',
-  COOLDOWN: 'watchdog.state.cooldown',
-}
-
+// STATE_KEYS live in lib/watchdog (shared with the next panel); the
+// classic color map stays skin-level presentation.
 const STATE_COLORS: Record<string, string> = {
   IDLE: 'var(--lc-text-muted)',
   MONITORING: 'var(--lc-success)',
@@ -54,12 +49,7 @@ export default function WatchdogCard(props: Props) {
 
   const statusInfo = () => {
     const st = wd()?.status ?? 'IDLE'
-    return { label: t(STATE_KEYS[st] ?? STATE_KEYS.IDLE), color: STATE_COLORS[st] ?? STATE_COLORS.IDLE }
-  }
-
-  const formatTimestamp = (ts: number) => {
-    if (!ts) return '—'
-    return formatTime(ts, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    return { label: t(watchdogStateKey(st)), color: STATE_COLORS[st] ?? STATE_COLORS.IDLE }
   }
 
   return (
@@ -247,7 +237,7 @@ export default function WatchdogCard(props: Props) {
               <Show when={wd()!.lastRecoveryTimestamp > 0}>
                 <div class="field-row">
                   <span class="field-label">{t('watchdog.lastRecovery')}</span>
-                  <span class="field-value">{formatTimestamp(wd()!.lastRecoveryTimestamp)}</span>
+                  <span class="field-value">{formatWatchdogTimestamp(wd()!.lastRecoveryTimestamp)}</span>
                 </div>
               </Show>
             </div>

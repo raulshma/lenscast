@@ -3,10 +3,10 @@ package com.raulshma.lenscast.companion.roster
 import android.util.Log
 import com.raulshma.lenscast.companion.model.CompanionDevice
 import com.raulshma.lenscast.companion.model.StoredCredentials
+import com.raulshma.lenscast.core.AppJson
 import com.raulshma.lenscast.core.Base64Codec
 import com.raulshma.lenscast.core.readJsonOrDefault
 import com.raulshma.lenscast.core.writeAtomicallyOrWarn
-import com.squareup.moshi.Moshi
 import com.squareup.moshi.Types
 import java.io.File
 
@@ -55,18 +55,18 @@ class CompanionCredentialStore(
 
     private val file = File(File(filesDir, "companion"), "credentials.bin")
 
-    // A private Moshi (not AppJson): the credentials wire shape uses only
-    // codegen'd adapters — no Secret redaction, no custom types — and the
-    // frozen constructor deliberately takes no shared instance.
-    private val moshi = Moshi.Builder().build()
-
+    // Through AppJson, the app's single Moshi instance: StoredCredentials
+    // is a codegen adapter over plain fields (the auth-kind enum name plus
+    // nullable strings, no Secret fields), so sharing it changes neither
+    // the encoding nor the decode — and the frozen constructor keeps
+    // taking no Moshi instance.
     private val mapAdapter by lazy {
-        moshi.adapter<Map<String, String>>(
+        AppJson.moshi.adapter<Map<String, String>>(
             Types.newParameterizedType(Map::class.java, String::class.java, String::class.java),
         )
     }
 
-    private val credentialsAdapter by lazy { moshi.adapter(StoredCredentials::class.java) }
+    private val credentialsAdapter by lazy { AppJson.moshi.adapter(StoredCredentials::class.java) }
 
     @Volatile
     private var decodedCache: Map<String, StoredCredentials>? = null

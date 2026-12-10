@@ -1,17 +1,11 @@
 import { createResource, createSignal, For, Show } from 'solid-js'
 import type { DailyCount } from '../../../../types'
 import { getDetectionStats } from '../../../../api/client'
-import { STATS_WINDOWS, sevenDaySeries, windowCounts, windowTotal, type StatsWindow } from '../../../../lib/detectionStats'
+import { STATS_WINDOWS, sevenDaySeries, weekdayLabel, windowCounts, windowTotal, type StatsWindow } from '../../../../lib/detectionStats'
 import { todayKey } from '../../../../lib/timeline'
-import { formatDate, t, tCount } from '../../../../lib/i18n'
+import { t, tCount } from '../../../../lib/i18n'
 import { Panel, Segmented, Skeleton, FieldRow, Empty } from '../../ui'
 import { SettingItem } from '../../ui/SettingItem'
-
-function weekdayLabel(day: string): string {
-  const [y, m, d] = day.split('-').map(Number)
-  if (!y || !m || !d) return day
-  return formatDate(new Date(y, m - 1, d), { weekday: 'narrow' })
-}
 
 /** Golos label for a metric row, reusing the event-filter strings. */
 function typeLabel(type: string): string {

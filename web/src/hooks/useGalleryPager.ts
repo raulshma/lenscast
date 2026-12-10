@@ -2,6 +2,7 @@ import { createEffect, createMemo, createSignal, onCleanup, untrack, type Access
 import * as api from '../api/client'
 import type { GalleryFilter, GalleryItem } from '../types'
 import { groupGalleryByDay, listCaptureDays, type GalleryDayGroup, type GalleryDayOption } from '../gallery/groupByDay'
+import { downloadUrl } from '../lib/download'
 import { filterByQuery } from '../lib/mediaSearch'
 import { t } from '../lib/i18n'
 
@@ -351,12 +352,7 @@ export function createGalleryPager(deps: GalleryPagerDeps = {}): GalleryPager {
   function downloadSelected() {
     const selected = items().filter((i) => selectedIds().has(i.id))
     for (const item of selected) {
-      const a = document.createElement('a')
-      a.href = item.downloadUrl
-      a.download = item.fileName
-      document.body.appendChild(a)
-      a.click()
-      document.body.removeChild(a)
+      downloadUrl(item.downloadUrl, item.fileName)
     }
   }
 

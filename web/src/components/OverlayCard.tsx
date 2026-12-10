@@ -2,6 +2,7 @@ import { Show } from 'solid-js'
 import SettingsCard from './SettingsCard'
 import type { DeviceStatus, OverlayPosition, StreamingSettings } from '../types'
 import { OVERLAY_POSITION_LABELS } from '../types'
+import { API_DEFAULTS } from '../api/defaults'
 import { t } from '../lib/i18n'
 import { illuminanceLuxValue, illuminanceUnavailable } from '../lib/illuminance'
 
@@ -188,8 +189,8 @@ export default function OverlayCard(props: Props) {
             <input
               type="range"
               class="range-input"
-              min="8"
-              max="72"
+              min={API_DEFAULTS.overlayFontSizeMin}
+              max={API_DEFAULTS.overlayFontSizeMax}
               value={s().overlayFontSize}
               onInput={(e) => props.onUpdate({ overlayFontSize: parseInt(e.currentTarget.value) })}
             />
@@ -225,8 +226,8 @@ export default function OverlayCard(props: Props) {
             <input
               type="range"
               class="range-input"
-              min="0"
-              max="32"
+              min={API_DEFAULTS.overlayPaddingMin}
+              max={API_DEFAULTS.overlayPaddingMax}
               value={s().overlayPadding}
               onInput={(e) => props.onUpdate({ overlayPadding: parseInt(e.currentTarget.value) })}
             />
@@ -238,8 +239,8 @@ export default function OverlayCard(props: Props) {
             <input
               type="range"
               class="range-input"
-              min="0"
-              max="20"
+              min={API_DEFAULTS.overlayLineHeightMin}
+              max={API_DEFAULTS.overlayLineHeightMax}
               value={s().overlayLineHeight}
               onInput={(e) => props.onUpdate({ overlayLineHeight: parseInt(e.currentTarget.value) })}
             />

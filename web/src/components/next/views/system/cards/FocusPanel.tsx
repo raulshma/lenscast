@@ -3,7 +3,7 @@ import { Dynamic } from 'solid-js/web'
 import type { AllSettings, CameraSettings } from '../../../../../types'
 import { t } from '../../../../../lib/i18n'
 import { Panel } from '../../../ui'
-import { SettingItem, useInspectorSection } from '../../../ui/SettingItem'
+import { SettingItem, useInspectorReadOnly } from '../../../ui/SettingItem'
 import { createDeterrence } from '../../../../../hooks/createDeterrence'
 import type { ControlFieldProps } from './fields'
 import { CONTROL_FIELDS } from '../../live/controlItemCatalog'
@@ -16,8 +16,7 @@ interface Props {
 
 /** Focus mode + distance, as the shared fields in the focus section's order. */
 export default function FocusPanel(props: Props) {
-  const inspector = useInspectorSection()
-  const readOnly = () => inspector?.readOnly() === true
+  const readOnly = useInspectorReadOnly()
   const update = (patch: Partial<CameraSettings>) => {
     if (!readOnly()) props.updateCamera(patch)
   }

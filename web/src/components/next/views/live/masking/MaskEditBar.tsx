@@ -3,7 +3,7 @@ import { t } from '../../../../../lib/i18n'
 import type { AnyZoneEditSession } from '../../../../../lib/maskEditStore'
 import { IconPlus } from '../../../../icons'
 import { Button } from '../../../ui'
-import { SettingItem, useInspectorSection } from '../../../ui/SettingItem'
+import { SettingItem, useInspectorReadOnly } from '../../../ui/SettingItem'
 
 export interface MaskEditBarProps {
   /** The mounted editor's controller, of either kind. */
@@ -28,8 +28,7 @@ export interface MaskEditBarProps {
  * same draft, the same selection, the same "armed" flag the layer draws.
  */
 export default function MaskEditBar(props: MaskEditBarProps) {
-  const inspector = useInspectorSection()
-  const readOnly = () => inspector?.readOnly() === true
+  const readOnly = useInspectorReadOnly()
   const session = props.session
   const messages = session.kind.messages
   const drawing = () => session.drawing()

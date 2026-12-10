@@ -1,35 +1,16 @@
-import { createEffect, createSignal, onCleanup, Show } from 'solid-js'
-import { toCanvas } from 'qrcode'
-import { copyText, dashboardUrl } from '../../../../../lib/share'
+import { Show } from 'solid-js'
+import { dashboardUrl } from '../../../../../lib/share'
+import { useCopyText } from '../../../../../hooks/useCopyText'
+import { createShareQr } from '../../../../../hooks/useShareQr'
 import { t } from '../../../../../lib/i18n'
 import { Panel, Button } from '../../../ui'
 import { SettingItem } from '../../../ui/SettingItem'
 
 function CopyButton(props: { text: () => string; label: string }) {
-  const [copied, setCopied] = createSignal(false)
-  let timer: ReturnType<typeof setTimeout> | null = null
-  onCleanup(() => { if (timer) clearTimeout(timer) })
+  const { copied, copy } = useCopyText()
 
   async function handleCopy() {
-    const ok = await copyText(props.text(), {
-      writeText: (t) => navigator.clipboard.writeText(t),
-      execCopy: (t) => {
-        const el = document.createElement('textarea')
-        el.value = t
-        el.style.position = 'fixed'
-        el.style.opacity = '0'
-        document.body.appendChild(el)
-        el.select()
-        const okExec = document.execCommand('copy')
-        document.body.removeChild(el)
-        return okExec
-      },
-    })
-    if (ok) {
-      setCopied(true)
-      if (timer) clearTimeout(timer)
-      timer = setTimeout(() => setCopied(false), 1500)
-    }
+    await copy(props.text)
   }
 
   return (
@@ -62,20 +43,11 @@ export default function SharePanel() {
     origin: typeof location !== 'undefined' ? location.origin : '',
     pathname: typeof location !== 'undefined' ? location.pathname : '/',
   })
-  const [qrError, setQrError] = createSignal(false)
-  let canvas: HTMLCanvasElement | undefined
-
-  createEffect(() => {
-    const target = url()
-    if (!target || !canvas) return
-    let cancelled = false
-    setQrError(false)
-    // margin: 4 paints the spec quiet zone inside the canvas itself — the
-    // console's QR wrap is a paper plate, not a white card (cards.css).
-    toCanvas(canvas, target, { width: 148, margin: 4, errorCorrectionLevel: 'M' })
-      .catch(() => { if (!cancelled) setQrError(true) })
-    onCleanup(() => { cancelled = true })
-  })
+  // The QR render chain is shared with the classic ShareCard
+  // (createShareQr); margin: 4 paints the spec quiet zone inside the
+  // canvas itself — the console's QR wrap is a paper plate, not a white
+  // card (cards.css).
+  const { qrError, bindCanvas } = createShareQr({ target: url, margin: 4 })
 
   return (
     <Panel title={t('share.title')}>
@@ -85,7 +57,7 @@ export default function SharePanel() {
           <Show when={!qrError()} fallback={
             <span class="share-qr-error">{t('share.qrError')}</span>
           }>
-            <canvas ref={canvas} class="share-qr-canvas" aria-label={t('share.qrAria')} />
+            <canvas ref={bindCanvas} class="share-qr-canvas" aria-label={t('share.qrAria')} />
           </Show>
         </div>
         <div class="share-card-copy">

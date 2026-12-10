@@ -72,7 +72,13 @@ sealed interface RecordingStart {
  */
 interface RecordingBackend {
     interface Callbacks {
-        fun onStarted(startedAtMs: Long, config: RecordingConfig)
+        /**
+         * A take came live. [config] is nullable for the one transport that
+         * can carry no decodable config — [RecordingService] started from a
+         * malformed intent reports null, exactly as it always has; the
+         * in-process backends (pre-roll, hosted) always pass their config.
+         */
+        fun onStarted(startedAtMs: Long, config: RecordingConfig?)
         fun onFinalizing()
         fun onFailed(reason: RecordingFailureReason, detail: String? = null)
         fun onStopped()
@@ -166,7 +172,7 @@ class RecordingController(
 
     private val preRollBackend: RecordingBackend? = preRollBackendFactory?.invoke(
         object : RecordingBackend.Callbacks {
-            override fun onStarted(startedAtMs: Long, config: RecordingConfig) =
+            override fun onStarted(startedAtMs: Long, config: RecordingConfig?) =
                 onServiceStarted(startedAtMs, config)
 
             override fun onFinalizing() = onServiceFinalizing()
@@ -180,7 +186,7 @@ class RecordingController(
 
     private val hostedBackend: RecordingBackend? = hostedBackendFactory?.invoke(
         object : RecordingBackend.Callbacks {
-            override fun onStarted(startedAtMs: Long, config: RecordingConfig) =
+            override fun onStarted(startedAtMs: Long, config: RecordingConfig?) =
                 onServiceStarted(startedAtMs, config)
 
             override fun onFinalizing() = onServiceFinalizing()

@@ -1,16 +1,20 @@
 package com.raulshma.lenscast.companion.console
 
 import com.raulshma.lenscast.camera.LensInventory
+import com.raulshma.lenscast.camera.model.CameraDashboardPolicy
 import com.raulshma.lenscast.camera.model.CameraSettings
 import com.raulshma.lenscast.camera.model.CameraState
 import com.raulshma.lenscast.camera.model.LensLabelKind
 import com.raulshma.lenscast.camera.model.StreamStatus
 import com.raulshma.lenscast.camera.model.StreamStatusSnapshot
 import com.raulshma.lenscast.companion.client.dto.ControlRange
+import com.raulshma.lenscast.companion.client.dto.EncodedStreamStatus
 import com.raulshma.lenscast.companion.client.dto.LensInfo
 import com.raulshma.lenscast.companion.client.dto.StreamingStatus
 import com.raulshma.lenscast.companion.session.ConnectionState
 import com.raulshma.lenscast.core.ThermalState
+import com.raulshma.lenscast.core.parseEnum
+import com.raulshma.lenscast.core.parseEnumOrNull
 import kotlin.math.roundToInt
 
 /**
@@ -113,6 +117,28 @@ object DeviceStatusMappers {
         )
 
     /**
+     * The status poll's measured encoded lane → the dashboard's encoded-lane
+     * readout: the same [CameraDashboardPolicy.EncodedLaneStatus] pair the
+     * local backend derives from its hub snapshot (running + window-measured
+     * bitrate). The wire block carries no running flag — presence IS the
+     * running fact (the device omits it while nothing encodes) — so a
+     * present block maps to `running = true` and an absent one (idle lane,
+     * or pre-issue-25 firmware) to null, the readout's "nothing to show".
+     *
+     * The sibling `whepStream` block has no dashboard-model target — there
+     * is no WHEP-lane field beside [CameraDashboardPolicy.EncodedLaneStatus],
+     * and folding libwebrtc's viewer sum into the encoded lane would lie
+     * about which lane carries the bytes — so it stays on the DTO only.
+     */
+    fun encodedLaneStatus(encodedStream: EncodedStreamStatus?): CameraDashboardPolicy.EncodedLaneStatus? =
+        encodedStream?.let { block ->
+            CameraDashboardPolicy.EncodedLaneStatus(
+                running = true,
+                measuredBitrateKbps = block.measuredBitrateKbps,
+            )
+        }
+
+    /**
      * The device's live ISO range → the quick-settings sheet's span. A null
      * range (pre-lens-ranges firmware) or an inverted one (a device bug —
      * publishing it would break every slider) falls back to the
@@ -165,8 +191,7 @@ object DeviceStatusMappers {
      * throttling chips treat as "no thermal story to tell".
      */
     fun thermalState(platformName: String?): ThermalState =
-        platformName?.let { name -> runCatching { ThermalState.valueOf(name) }.getOrNull() }
-            ?: ThermalState.NORMAL
+        parseEnum(platformName, ThermalState.NORMAL)
 
     /**
      * One wire lens → the dashboard's lens model fields, field by field.
@@ -198,7 +223,7 @@ object DeviceStatusMappers {
         // included) from the wire's isFront + focalLength — the same algorithm
         // that produced the device-side kind, so the chip lands in the same
         // band the device would have sent.
-        val kind = source.kind?.let { runCatching { LensLabelKind.valueOf(it) }.getOrNull() }
+        val kind = parseEnumOrNull<LensLabelKind>(source.kind)
             ?: LensInventory.labelKind(facing, focal)
         return MappedLens(
             id = source.id,

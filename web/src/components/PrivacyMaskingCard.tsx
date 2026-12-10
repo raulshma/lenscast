@@ -2,6 +2,7 @@ import { Show, For, createSignal } from 'solid-js'
 import SettingsCard from './SettingsCard'
 import type { MaskingType, MaskingZone, StreamingSettings } from '../types'
 import { MASKING_TYPE_LABELS } from '../types'
+import { API_DEFAULTS } from '../api/defaults'
 import { t } from '../lib/i18n'
 import { nextZoneColor, polygonBBox, rectPolygonOf, withZoneBbox, zonePolygonsOf } from '../lib/maskingZonePolicy'
 import { newId } from '../lib/ids'
@@ -276,8 +277,8 @@ export default function PrivacyMaskingCard(props: Props) {
                       <input
                         type="range"
                         class="range-input"
-                        min="4"
-                        max="64"
+                        min={API_DEFAULTS.maskingPixelateSizeMin}
+                        max={API_DEFAULTS.maskingPixelateSizeMax}
                         value={zone.pixelateSize}
                         onInput={(e) => updateZone(zone.id, { pixelateSize: parseInt(e.currentTarget.value) })}
                       />
@@ -291,8 +292,8 @@ export default function PrivacyMaskingCard(props: Props) {
                       <input
                         type="range"
                         class="range-input"
-                        min="1"
-                        max="50"
+                        min={API_DEFAULTS.maskingBlurRadiusMin}
+                        max={API_DEFAULTS.maskingBlurRadiusMax}
                         value={Math.round(zone.blurRadius)}
                         onInput={(e) => updateZone(zone.id, { blurRadius: parseFloat(e.currentTarget.value) })}
                       />

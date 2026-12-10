@@ -1,6 +1,7 @@
 package com.raulshma.lenscast.companion.console
 
 import androidx.camera.core.CameraSelector
+import com.raulshma.lenscast.camera.model.CameraDashboardPolicy
 import com.raulshma.lenscast.camera.model.CameraSettings
 import com.raulshma.lenscast.camera.model.CameraState
 import com.raulshma.lenscast.camera.model.FocusMode
@@ -9,6 +10,7 @@ import com.raulshma.lenscast.camera.model.LensLabelKind
 import com.raulshma.lenscast.camera.model.Resolution
 import com.raulshma.lenscast.camera.model.WhiteBalance
 import com.raulshma.lenscast.companion.client.dto.ControlRange
+import com.raulshma.lenscast.companion.client.dto.EncodedStreamStatus
 import com.raulshma.lenscast.companion.client.dto.LensInfo
 import com.raulshma.lenscast.companion.client.dto.StreamingStatus
 import com.raulshma.lenscast.companion.session.ConnectionState
@@ -137,6 +139,36 @@ class DeviceStatusMappersTest {
         // lane and must NOT be summed into clientCount.
         val status = DeviceStatusMappers.streamStatus(streaming(clientCount = 2, whepClients = 9))
         assertEquals(2, status.clientCount)
+    }
+
+    // ── EncodedStreamStatus → EncodedLaneStatus ──
+
+    @Test
+    fun `a measured encoded block maps to a running lane with its window bitrate`() {
+        // Presence IS the running fact on the wire (no running flag in the
+        // block); the dashboard pair carries running + measured bitrate only.
+        val lane = DeviceStatusMappers.encodedLaneStatus(
+            EncodedStreamStatus(
+                measuredBitrateKbps = 1890,
+                fps = 23.5,
+                targetBitrateKbps = 2000,
+                codec = "h264",
+                width = 1280,
+                height = 720,
+            ),
+        )
+        assertEquals(
+            CameraDashboardPolicy.EncodedLaneStatus(running = true, measuredBitrateKbps = 1890),
+            lane,
+        )
+    }
+
+    @Test
+    fun `an absent encoded block maps to null, never a fabricated idle lane`() {
+        // Idle lane / older firmware: the readout's "nothing to show" —
+        // NOT EncodedLaneStatus(running=false, 0), which local polling
+        // only ever produces as a pre-poll state, never wire-derived here.
+        assertNull(DeviceStatusMappers.encodedLaneStatus(null))
     }
 
     // ── ControlRange → ranges ──

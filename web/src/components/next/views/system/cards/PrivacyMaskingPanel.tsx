@@ -1,11 +1,12 @@
 import { Show, For, createSignal } from 'solid-js'
 import type { MaskingType, MaskingZone, StreamingSettings } from '../../../../../types'
 import { MASKING_TYPE_LABELS } from '../../../../../types'
+import { API_DEFAULTS } from '../../../../../api/defaults'
 import { t } from '../../../../../lib/i18n'
 import { hashRouter } from '../../../../../lib/router'
 import { startMaskEdit } from '../../../../../lib/maskEditStore'
 import { Panel, FieldRow, ToggleField, Select, TextInput, SliderField, Button, Badge, Empty, Led } from '../../../ui'
-import { SettingItem, useInspectorSection } from '../../../ui/SettingItem'
+import { SettingItem, useInspectorReadOnly } from '../../../ui/SettingItem'
 import { MaskingEditField, MaskingEnabledField } from './fields'
 
 /** Wire value → i18n key for the masking-type options. */
@@ -44,8 +45,7 @@ interface Props {
  * stream, the picture zones are drawn on.
  */
 export default function PrivacyMaskingPanel(props: Props) {
-  const inspector = useInspectorSection()
-  const readOnly = () => inspector?.readOnly() === true
+  const readOnly = useInspectorReadOnly()
   const update = (patch: Partial<StreamingSettings>) => {
     if (!readOnly()) props.onUpdate(patch)
   }
@@ -206,8 +206,8 @@ export default function PrivacyMaskingPanel(props: Props) {
                       disabled={readOnly()}
                       label={t('privacy.pixelSize')}
                       display={`${zone.pixelateSize}px`}
-                      min={4}
-                      max={64}
+                      min={API_DEFAULTS.maskingPixelateSizeMin}
+                      max={API_DEFAULTS.maskingPixelateSizeMax}
                       step={1}
                       value={zone.pixelateSize}
                       onChange={(v) => updateZone(zone.id, { pixelateSize: v })}
@@ -219,8 +219,8 @@ export default function PrivacyMaskingPanel(props: Props) {
                       disabled={readOnly()}
                       label={t('privacy.blurRadius')}
                       display={String(Math.round(zone.blurRadius))}
-                      min={1}
-                      max={50}
+                      min={API_DEFAULTS.maskingBlurRadiusMin}
+                      max={API_DEFAULTS.maskingBlurRadiusMax}
                       step={1}
                       value={Math.round(zone.blurRadius)}
                       onChange={(v) => updateZone(zone.id, { blurRadius: v })}

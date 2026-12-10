@@ -111,6 +111,43 @@ export function settleRecordingStatus(
   }
 }
 
+/**
+ * The next occurrence of the wall-clock `"HH:mm"` in `timeStr` after `now`
+ * (ms epoch): today when that time has not passed yet, tomorrow when it
+ * has. Seconds are zeroed on the result; milliseconds are retained from
+ * `now`, exactly as the Kotlin twin `RecordingConfig.scheduledStartFor`
+ * (capture/model/CaptureHistory.kt) retains them — it sets HOUR_OF_DAY,
+ * MINUTE, and SECOND on a `Calendar` seeded at `now` and never touches
+ * MILLISECOND, so this calls `setHours(h, m, 0)` without a millisecond
+ * argument and the `Date` keeps `now`'s ms. This is the shared
+ * materialization the classic RecordingCard and the next RecordingPanel
+ * each hand-rolled inline at the start verb, and it mirrors the Kotlin
+ * twin including its lenient-calendar normalization: out-of-range fields
+ * (`"25:70"`) roll over via `Date` exactly as the Kotlin `Calendar` set
+ * rolls them — for a web caller the only source is an
+ * `<input type="time">`, whose values are in range or empty.
+ *
+ * Rollover boundary: rolls only when the target is strictly before `now`
+ * (`<`), mirroring Kotlin. At ms granularity picking the current minute
+ * yields a candidate equal to `now` (the retained ms are `now`'s), which
+ * stays today; the previous web zeroing of ms made `now`+1ms roll to
+ * tomorrow instead, diverging from Kotlin at exactly that boundary.
+ *
+ * Invalid input (empty string, missing or non-numeric parts) yields NaN,
+ * preserved verbatim from the twins' inline `split(':').map(Number)` +
+ * `setHours` flow (`setHours(NaN)` produces an Invalid Date). Callers
+ * only invoke this for a non-empty time draft.
+ */
+export function scheduledStartMs(timeStr: string, now: number): number {
+  const [hours, minutes] = timeStr.split(':').map(Number)
+  const scheduled = new Date(now)
+  scheduled.setHours(hours, minutes, 0)
+  if (scheduled.getTime() < now) {
+    scheduled.setDate(scheduled.getDate() + 1)
+  }
+  return scheduled.getTime()
+}
+
 /** Decides what a single `GET /api/capture/interval/status` read settles. */
 export function settleIntervalStatus(
   status: IntervalCaptureStatus,

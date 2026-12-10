@@ -16,7 +16,7 @@ import {
 } from '../../../../hooks/useSecurityForm'
 import { webStreamActive } from '../live/masking/webStreamActive'
 import { Panel, ToggleField, SliderField, FieldRow, TextInput, Button, Empty } from '../../ui'
-import { SettingItem, useInspectorSection } from '../../ui/SettingItem'
+import { SettingItem, useInspectorReadOnly } from '../../ui/SettingItem'
 import {
   MlDetectionField,
   MotionDetectionField,
@@ -52,13 +52,13 @@ interface Props {
  * GalleryPager `onOpenItem` shape).
  */
 export default function SecurityPanel(props: Props) {
-  const inspector = useInspectorSection()
+  const inspectorReadOnly = useInspectorReadOnly()
   const form = createSecurityForm({
     settings: props.settings,
     status: props.status,
     save: props.updateStreamingAndSave,
     saveDebounced: props.updateStreamingDebounced,
-    readOnly: () => inspector?.readOnly() === true,
+    readOnly: inspectorReadOnly,
   })
   const readOnly = form.readOnly
   // The shared fields (motion/sound/ml toggles, sensitivity, test alert,

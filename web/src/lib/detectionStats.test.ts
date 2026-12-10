@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { DetectionStats } from '../types'
 import detectionStatsFixture from '../../contract/detection-stats.json'
-import { STATS_WINDOWS, sevenDaySeries, windowCounts, windowTotal, type StatsWindow } from './detectionStats'
+import { STATS_WINDOWS, sevenDaySeries, weekdayLabel, windowCounts, windowTotal, type StatsWindow } from './detectionStats'
+import { formatDate } from './i18n'
 
 function stats(overrides: Partial<DetectionStats> = {}): DetectionStats {
   return { ...(detectionStatsFixture as DetectionStats), ...overrides }
@@ -93,6 +94,24 @@ describe('seven-day series', () => {
   it('returns seven zero columns for an empty series and handles a malformed today', () => {
     expect(sevenDaySeries(undefined, '2026-09-09')).toHaveLength(7)
     expect(sevenDaySeries([{ day: '2026-09-09', count: 1 }], 'oops')).toEqual([])
+  })
+})
+
+describe('weekdayLabel (the chart column labels, shared by both skins)', () => {
+  it('renders the narrow weekday of the parsed local date', () => {
+    // 2026-09-07 is a Monday; compare against the same Intl rendering the
+    // helper wraps so the pin is on the y/m-1/d parse, locale-independent.
+    expect(weekdayLabel('2026-09-07')).toBe(formatDate(new Date(2026, 8, 7), { weekday: 'narrow' }))
+    expect(weekdayLabel('2026-09-07')).toHaveLength(1)
+    expect(weekdayLabel('2026-09-13')).toBe(formatDate(new Date(2026, 8, 13), { weekday: 'narrow' }))
+    expect(weekdayLabel('2026-09-13')).not.toBe(weekdayLabel('2026-09-07'))
+  })
+
+  it('returns malformed keys verbatim instead of throwing', () => {
+    expect(weekdayLabel('')).toBe('')
+    expect(weekdayLabel('bogus')).toBe('bogus')
+    expect(weekdayLabel('2026-09')).toBe('2026-09')
+    expect(weekdayLabel('2026-00-10')).toBe('2026-00-10')
   })
 })
 

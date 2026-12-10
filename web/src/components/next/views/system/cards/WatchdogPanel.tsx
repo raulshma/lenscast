@@ -2,9 +2,10 @@ import { createResource, Show } from 'solid-js'
 import type { AllSettings, DeviceStatus, SystemInfo } from '../../../../../types'
 import { getSystemInfo } from '../../../../../api/client'
 import { API_DEFAULTS } from '../../../../../api/defaults'
-import { formatTime, t } from '../../../../../lib/i18n'
+import { formatWatchdogTimestamp, watchdogStateKey } from '../../../../../lib/watchdog'
+import { t } from '../../../../../lib/i18n'
 import { Panel, ToggleField, SliderField, FieldRow, Badge, Led, type BadgeTone, type LedTone } from '../../../ui'
-import { SettingItem, useInspectorSection } from '../../../ui/SettingItem'
+import { SettingItem, useGuardedStreamingSave } from '../../../ui/SettingItem'
 
 interface Props {
   settings: () => AllSettings | null
@@ -13,13 +14,8 @@ interface Props {
   updateStreamingDebounced: (patch: Partial<AllSettings['streaming']>) => void
 }
 
-const STATE_KEYS: Record<string, string> = {
-  IDLE: 'watchdog.state.idle',
-  MONITORING: 'watchdog.state.monitoring',
-  RECOVERING: 'watchdog.state.recovering',
-  FAILED: 'watchdog.state.failed',
-  COOLDOWN: 'watchdog.state.cooldown',
-}
+// STATE_KEYS live in lib/watchdog (shared with the classic card); the
+// badge-tone/LED maps below stay skin-level presentation.
 
 const STATE_TONES: Record<string, BadgeTone> = {
   IDLE: 'neutral',
@@ -49,14 +45,7 @@ const STATE_LEDS: Record<string, LedTone> = {
  * independent of the watchdog toggle.
  */
 export default function WatchdogPanel(props: Props) {
-  const inspector = useInspectorSection()
-  const readOnly = () => inspector?.readOnly() === true
-  const save = (patch: Partial<AllSettings['streaming']>) => {
-    if (!readOnly()) props.updateStreamingAndSave(patch)
-  }
-  const saveDebounced = (patch: Partial<AllSettings['streaming']>) => {
-    if (!readOnly()) props.updateStreamingDebounced(patch)
-  }
+  const { readOnly, save, saveDebounced } = useGuardedStreamingSave(props)
   const s = () => props.settings()
   const wd = () => props.status()?.watchdog
   const enabled = () => s()?.streaming?.watchdogEnabled ?? API_DEFAULTS.watchdogEnabled
@@ -71,12 +60,7 @@ export default function WatchdogPanel(props: Props) {
   const crashGuard = () => sys()?.crashRelaunch
   const heartbeat = () => sys()?.heartbeat
 
-  const statusLabel = () => t(STATE_KEYS[wd()?.status ?? 'IDLE'] ?? STATE_KEYS.IDLE)
-
-  const formatTimestamp = (ts: number) => {
-    if (!ts) return '—'
-    return formatTime(ts, { hour: '2-digit', minute: '2-digit', second: '2-digit' })
-  }
+  const statusLabel = () => t(watchdogStateKey(wd()?.status))
 
   return (
     <Panel
@@ -203,7 +187,7 @@ export default function WatchdogPanel(props: Props) {
             </FieldRow>
             <Show when={wd()!.lastRecoveryTimestamp > 0}>
               <FieldRow label={t('watchdog.lastRecovery')}>
-                <span class="nx-mono nx-info-value">{formatTimestamp(wd()!.lastRecoveryTimestamp)}</span>
+                <span class="nx-mono nx-info-value">{formatWatchdogTimestamp(wd()!.lastRecoveryTimestamp)}</span>
               </FieldRow>
             </Show>
           </Show>

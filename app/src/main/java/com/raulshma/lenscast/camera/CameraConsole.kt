@@ -76,10 +76,11 @@ interface CameraConsole {
 
     /**
      * The encoded lane's measured block, or null before the backend polls
-     * it. Local-only feed: the local backend republishes
-     * [StreamingManager.encodedStreamStatus] on the connection-quality poll;
-     * the remote backend holds it at null (no measured block crosses its
-     * API), which parks the Bandwidth row on the MJPEG windows — null there
+     * it. The local backend republishes [StreamingManager.encodedStreamStatus]
+     * on the connection-quality poll; the remote backend maps the paired
+     * device's `/api/status` `encodedStream` block (presence = running)
+     * onto the same pair, null while the device encodes nothing — in both
+     * cases the Bandwidth row falls back to the MJPEG windows, null there
      * too, so ultimately the honest 0 idle.
      */
     val encodedStreamStatus: StateFlow<CameraDashboardPolicy.EncodedLaneStatus?>

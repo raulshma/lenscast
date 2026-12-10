@@ -5,12 +5,12 @@ import android.media.MediaRecorder
 import android.os.SystemClock
 import android.util.Log
 import com.raulshma.lenscast.core.StreamDefaults
-import com.raulshma.lenscast.core.YuvConverter
 import com.raulshma.lenscast.core.toHexString
 import com.raulshma.lenscast.camera.model.OverlaySettings
 import com.raulshma.lenscast.streaming.EncodedOverlayCompositor
 import com.raulshma.lenscast.streaming.FramePacer
 import com.raulshma.lenscast.streaming.FrameTiming
+import com.raulshma.lenscast.streaming.UprightStampedFrame
 import com.raulshma.lenscast.streaming.whip.WhipOfferBuilder
 import com.raulshma.lenscast.streaming.webrtc.GatherObserver
 import com.raulshma.lenscast.streaming.webrtc.WebRtcPlumbing
@@ -217,7 +217,9 @@ class WhepServer internal constructor(
         if (sessions.isEmpty()) return
         val sampleNs = if (timestampNs > 0L) timestampNs else System.nanoTime()
         if (!framePacer.accept(sampleNs)) return
-        val tap = prepareTapFrame(nv21, width, height, rotation, overlayCompositor, System.currentTimeMillis())
+        val tap = UprightStampedFrame.prepare(
+            nv21, width, height, rotation, overlayCompositor, System.currentTimeMillis(),
+        )
         val frame = VideoFrame(NV21Buffer(tap.nv21, tap.width, tap.height, null), 0, sampleNs)
         env.videoSource.capturerObserver.onFrameCaptured(frame)
     }
@@ -644,48 +646,5 @@ class WhepServer internal constructor(
          * for exactly one interval).
          */
         private const val REAP_INTERVAL_MS = 2_000L
-
-        /**
-         * The tap's frame prep: rotate upright and stamp the burned-in
-         * overlay. Pure NV21 (no libwebrtc), so the stamp contract is
-         * JVM-tested while the transport around it stays device-only.
-         */
-        internal fun prepareTapFrame(
-            nv21: ByteArray,
-            width: Int,
-            height: Int,
-            rotation: Int,
-            compositor: EncodedOverlayCompositor,
-            nowMs: Long,
-        ): TapFrame {
-            val upright: ByteArray
-            val upWidth: Int
-            val upHeight: Int
-            when (rotation) {
-                90, 270 -> {
-                    upright = YuvConverter.rotateNv21(nv21, width, height, rotation)
-                    upWidth = height
-                    upHeight = width
-                }
-                180 -> {
-                    upright = YuvConverter.rotateNv21(nv21, width, height, rotation)
-                    upWidth = width
-                    upHeight = height
-                }
-                else -> {
-                    upright = nv21.copyOf()
-                    upWidth = width
-                    upHeight = height
-                }
-            }
-            // [upright] is privately owned (a rotation result or an explicit
-            // copy), so the overlay blends in place without touching the
-            // camera's shared analysis array that the other taps still read.
-            val stamped = compositor.applyTo(upright, upWidth, upHeight, nowMs, frameShared = false)
-            return TapFrame(stamped, upWidth, upHeight)
-        }
     }
 }
-
-/** The upright, overlay-stamped NV21 the shared video source consumes. */
-internal class TapFrame(val nv21: ByteArray, val width: Int, val height: Int)

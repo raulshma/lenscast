@@ -3,7 +3,6 @@ package com.raulshma.lenscast.streaming
 import android.graphics.ImageFormat
 import android.graphics.Rect
 import android.graphics.YuvImage
-import com.raulshma.lenscast.core.YuvConverter
 import java.io.ByteArrayOutputStream
 
 /**
@@ -45,7 +44,10 @@ class SnapshotFrameStore {
     ): ByteArray? {
         val retained = frame ?: return null
         return try {
-            val prepared = prepareFrame(
+            // The shared prep copies exactly when rotation aliases the
+            // retained array, so stamping here can never bake a mask into
+            // the store's raw source across settings changes.
+            val prepared = UprightStampedFrame.prepare(
                 retained.nv21,
                 retained.width,
                 retained.height,
@@ -65,31 +67,5 @@ class SnapshotFrameStore {
     companion object {
         /** Retention cadence: fresh enough for an event snapshot, ~free next to 30 fps. */
         private const val REFRESH_INTERVAL_MS = 1_000L
-
-        internal fun prepareFrame(
-            nv21: ByteArray,
-            width: Int,
-            height: Int,
-            rotation: Int,
-            compositor: EncodedOverlayCompositor?,
-            nowMs: Long,
-        ): PreparedSnapshotFrame {
-            val uprightWidth = if (rotation == 90 || rotation == 270) height else width
-            val uprightHeight = if (rotation == 90 || rotation == 270) width else height
-            val rotated = YuvConverter.rotateNv21(nv21, width, height, rotation)
-            // The retained frame belongs to the store across settings changes;
-            // stamping must never make an old mask part of its raw source.
-            val source = if (compositor != null && rotated === nv21) rotated.copyOf() else rotated
-            val stamped = compositor?.applyTo(
-                source,
-                uprightWidth,
-                uprightHeight,
-                nowMs,
-                frameShared = false,
-            ) ?: source
-            return PreparedSnapshotFrame(stamped, uprightWidth, uprightHeight)
-        }
     }
 }
-
-internal class PreparedSnapshotFrame(val nv21: ByteArray, val width: Int, val height: Int)

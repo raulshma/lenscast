@@ -1,6 +1,7 @@
 package com.raulshma.lenscast.core.push
 
 import com.raulshma.lenscast.core.Base64Codec
+import com.raulshma.lenscast.core.escapeJsonString
 import java.math.BigInteger
 import java.net.URI
 import java.security.KeyPair
@@ -320,9 +321,9 @@ object PushEncryption {
         rs.toByte(),
     )
 
-    /** A minimal JSON string literal — the claims builder's only escaping need. */
+    /** A JSON string literal for the claims builder, via the one core escaper. */
     private fun jsonString(value: String): String =
-        "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+        "\"" + escapeJsonString(value) + "\""
 
     private const val P256_COORDINATE_BYTES = 32
     private const val P256_POINT_BYTES = 65

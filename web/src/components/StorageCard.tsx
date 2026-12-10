@@ -1,8 +1,8 @@
-import { createMemo, createResource, Show } from 'solid-js'
+import { Show } from 'solid-js'
 import type { AllSettings } from '../types'
 import { API_DEFAULTS } from '../api/defaults'
-import { getGallery, getSystemInfo } from '../api/client'
-import { forecastStorage, type StorageForecast } from '../lib/storageForecast'
+import { clampQuotaMb, clampRetentionDays } from '../lib/storageForecast'
+import { createStorageForecast } from '../hooks/useStorageForecast'
 import { formatBytes } from '../format'
 import SettingsCard from './SettingsCard'
 import { t, tCount } from '../lib/i18n'
@@ -11,30 +11,6 @@ interface Props {
   settings: () => AllSettings | null
   updateStreamingAndSave: (patch: Partial<AllSettings['streaming']>) => void
   updateStreamingDebounced: (patch: Partial<AllSettings['streaming']>) => void
-}
-
-/** Page size for the forecast's gallery probes — matches Gallery's grid page. */
-const FORECAST_PAGE_SIZE = 50
-
-/** The oldest and newest retained capture timestamps, from the gallery's newest-first pages. */
-interface CaptureEdges {
-  oldestMs: number | null
-  newestMs: number | null
-}
-
-async function fetchCaptureEdges(): Promise<CaptureEdges> {
-  // Newest edge from page 0; the oldest needs the last page when one exists.
-  const first = await getGallery(undefined, 0, FORECAST_PAGE_SIZE)
-  const stamps = first.items.map((i) => i.timestamp)
-  if (stamps.length === 0) return { oldestMs: null, newestMs: null }
-  const newestMs = Math.max(...stamps)
-  if (!first.hasMore) return { oldestMs: Math.min(...stamps), newestMs }
-  const lastPage = Math.max(0, Math.floor((first.total - 1) / FORECAST_PAGE_SIZE))
-  const last = lastPage === 0 ? first : await getGallery(undefined, lastPage, FORECAST_PAGE_SIZE)
-  const lastStamps = last.items.map((i) => i.timestamp)
-  return lastStamps.length === 0
-    ? { oldestMs: Math.min(...stamps), newestMs }
-    : { oldestMs: Math.min(...lastStamps), newestMs }
 }
 
 /**
@@ -50,38 +26,13 @@ async function fetchCaptureEdges(): Promise<CaptureEdges> {
  * capture span from /api/gallery — pure math in lib/storageForecast, which
  * also decides when the data is too thin to show a number).
  */
-function clampRetentionDays(raw: string): number | null {
-  const v = parseInt(raw, 10)
-  if (!Number.isFinite(v)) return null
-  return Math.min(API_DEFAULTS.retentionMaxDays, Math.max(API_DEFAULTS.retentionMinDays, v))
-}
-
-function clampQuotaMb(raw: string): number | null {
-  const v = parseInt(raw, 10)
-  if (!Number.isFinite(v)) return null
-  return Math.min(API_DEFAULTS.storageQuotaMaxMb, Math.max(API_DEFAULTS.storageQuotaMinMb, v))
-}
-
 export default function StorageCard(props: Props) {
   const s = () => props.settings()
   const stream = () => s()?.streaming
 
-  const [system] = createResource(() => getSystemInfo())
-  const [edges] = createResource(() => fetchCaptureEdges())
-
-  // Null (any fetch failure, empty gallery, <2 days of history, zero usage)
-  // simply hides the line — a made-up estimate is worse than none.
-  const forecast = createMemo<StorageForecast | null>(() => {
-    const sys = system()
-    const cap = edges()
-    if (!sys || !cap || cap.oldestMs === null || cap.newestMs === null) return null
-    return forecastStorage({
-      oldestCaptureMs: cap.oldestMs,
-      newestCaptureMs: cap.newestMs,
-      usedBytes: sys.storage.usedBytes,
-      quotaBytes: sys.storage.quotaBytes,
-    })
-  })
+  // The forecast fetch/memo is shared with the next StoragePanel
+  // (createStorageForecast); null simply hides the line below.
+  const { forecast } = createStorageForecast()
 
   return (
     <SettingsCard

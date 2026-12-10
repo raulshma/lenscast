@@ -1,5 +1,7 @@
 package com.raulshma.lenscast.streaming.rtmp
 
+import com.raulshma.lenscast.streaming.PushUrlAuthority
+
 /**
  * The RTMP push endpoint parsed out of its URL — the one pure mapper between
  * what the user configures and what the publisher needs on the wire:
@@ -66,49 +68,11 @@ data class RtmpUrl(
 
             val slash = afterScheme.indexOf('/')
             if (slash <= 0) return null // no path at all, or no authority
-            val authority = afterScheme.substring(0, slash)
+            val authority = PushUrlAuthority.parse(
+                authority = afterScheme.substring(0, slash),
+                defaultPort = if (secure) DEFAULT_SECURE_PORT else DEFAULT_PORT,
+            ) ?: return null
             val pathAndQuery = afterScheme.substring(slash + 1)
-            if (authority.isBlank()) return null
-
-            // userinfo@host:port — credentials are optional and split on the
-            // first ':' (a password may contain colons).
-            val userInfo: String?
-            val hostPort: String
-            val at = authority.lastIndexOf('@')
-            if (at >= 0) {
-                userInfo = authority.substring(0, at)
-                hostPort = authority.substring(at + 1)
-            } else {
-                userInfo = null
-                hostPort = authority
-            }
-            var username: String? = null
-            var password: String? = null
-            if (!userInfo.isNullOrBlank()) {
-                val colon = userInfo.indexOf(':')
-                if (colon >= 0) {
-                    username = userInfo.substring(0, colon).takeIf { it.isNotEmpty() }
-                    password = userInfo.substring(colon + 1).takeIf { it.isNotEmpty() }
-                } else {
-                    username = userInfo
-                }
-            }
-
-            // host[:port] — split on the last ':' only when the tail parses as
-            // a port, so bracketed IPv6 literals survive (their colons are
-            // inside brackets and the last ':' is the port separator at most).
-            var host = hostPort
-            var port = if (secure) DEFAULT_SECURE_PORT else DEFAULT_PORT
-            val colon = hostPort.lastIndexOf(':')
-            if (colon > 0 && hostPort.indexOf(']') < colon) {
-                val portPart = hostPort.substring(colon + 1)
-                val parsed = portPart.toIntOrNull()
-                if (parsed != null && parsed in 1..65535) {
-                    host = hostPort.substring(0, colon)
-                    port = parsed
-                }
-            }
-            if (host.isBlank()) return null
 
             // path (and optional ?query): the query stays with the app —
             // nginx-rtmp reads auth from `app?user=..&pass=..`.
@@ -133,10 +97,10 @@ data class RtmpUrl(
 
             return RtmpUrl(
                 secure = secure,
-                host = host,
-                port = port,
-                username = username,
-                password = password,
+                host = authority.host,
+                port = authority.port,
+                username = authority.username,
+                password = authority.password,
                 app = app,
                 streamKey = segments.last(),
             )

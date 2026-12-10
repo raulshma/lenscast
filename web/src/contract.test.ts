@@ -1095,5 +1095,63 @@ describe('API_DEFAULTS lockstep with the fixtures', () => {
     expect(streaming.motionCooldownSeconds).toBeLessThanOrEqual(API_DEFAULTS.detectionCooldownMaxSeconds)
     expect(streaming.soundCooldownSeconds).toBeGreaterThanOrEqual(API_DEFAULTS.detectionCooldownMinSeconds)
     expect(streaming.soundCooldownSeconds).toBeLessThanOrEqual(API_DEFAULTS.detectionCooldownMaxSeconds)
+
+    // Masking pixelate/blur bounds match OverlaySettings.MaskingZone
+    // PIXELATE_SIZE_MIN..MAX / BLUR_RADIUS_MIN..MAX exactly.
+    expect(API_DEFAULTS.maskingPixelateSizeMin).toBe(4)
+    expect(API_DEFAULTS.maskingPixelateSizeMax).toBe(64)
+    expect(API_DEFAULTS.maskingBlurRadiusMin).toBe(1)
+    expect(API_DEFAULTS.maskingBlurRadiusMax).toBe(50)
+
+    // Interval-capture bounds match IntervalCapturePolicy
+    // MIN_INTERVAL_SECONDS..MAX_INTERVAL_SECONDS and the
+    // TOTAL_CAPTURES_MAX slider span (1..1000, as CaptureScreen offers it).
+    expect(API_DEFAULTS.intervalCaptureIntervalMinSeconds).toBe(1)
+    expect(API_DEFAULTS.intervalCaptureIntervalMaxSeconds).toBe(3600)
+    expect(API_DEFAULTS.intervalCaptureTotalCapturesMin).toBe(1)
+    expect(API_DEFAULTS.intervalCaptureTotalCapturesMax).toBe(1000)
+
+    // Manual-recording bounds match RecordingConfig MAX_DURATION_SECONDS /
+    // MAX_REPEAT_SECONDS (3600 each, offered from the 0 unbounded/none
+    // sentinel).
+    expect(API_DEFAULTS.recordingDurationMinSeconds).toBe(0)
+    expect(API_DEFAULTS.recordingDurationMaxSeconds).toBe(3600)
+    expect(API_DEFAULTS.recordingRepeatIntervalMinSeconds).toBe(0)
+    expect(API_DEFAULTS.recordingRepeatIntervalMaxSeconds).toBe(3600)
+
+    // Declared web subsets — NOT Kotlin equality. Focus distance, colour
+    // temperature and the overlay sliders deliberately offer narrower spans
+    // than Kotlin's CameraSettings (FOCUS_DISTANCE_MAX 20;
+    // COLOR_TEMPERATURE 1000..15000) and OverlaySettings (FONT_SIZE 8..120,
+    // PADDING 0..48, LINE_HEIGHT 0..32) bounds. Pinned here as the declared
+    // web values, inside those Kotlin spans (see defaults.ts).
+    expect(API_DEFAULTS.cameraFocusDistanceMin).toBe(0)
+    expect(API_DEFAULTS.cameraFocusDistanceMax).toBe(10)
+    expect(API_DEFAULTS.cameraFocusDistanceMax).toBeLessThan(20)
+    expect(camera.focusDistance).toBeGreaterThanOrEqual(API_DEFAULTS.cameraFocusDistanceMin)
+    expect(camera.focusDistance).toBeLessThanOrEqual(API_DEFAULTS.cameraFocusDistanceMax)
+
+    expect(API_DEFAULTS.cameraColorTemperatureMin).toBe(2000)
+    expect(API_DEFAULTS.cameraColorTemperatureMax).toBe(9000)
+    expect(API_DEFAULTS.cameraColorTemperatureMin).toBeGreaterThan(1000)
+    expect(API_DEFAULTS.cameraColorTemperatureMax).toBeLessThan(15000)
+    expect(camera.colorTemperature).toBeGreaterThanOrEqual(API_DEFAULTS.cameraColorTemperatureMin)
+    expect(camera.colorTemperature).toBeLessThanOrEqual(API_DEFAULTS.cameraColorTemperatureMax)
+
+    expect(API_DEFAULTS.overlayFontSizeMin).toBe(8)
+    expect(API_DEFAULTS.overlayFontSizeMax).toBe(72)
+    expect(API_DEFAULTS.overlayFontSizeMax).toBeLessThan(120)
+    expect(API_DEFAULTS.overlayPaddingMin).toBe(0)
+    expect(API_DEFAULTS.overlayPaddingMax).toBe(32)
+    expect(API_DEFAULTS.overlayPaddingMax).toBeLessThan(48)
+    expect(API_DEFAULTS.overlayLineHeightMin).toBe(0)
+    expect(API_DEFAULTS.overlayLineHeightMax).toBe(20)
+    expect(API_DEFAULTS.overlayLineHeightMax).toBeLessThan(32)
+    expect(streaming.overlayFontSize).toBeGreaterThanOrEqual(API_DEFAULTS.overlayFontSizeMin)
+    expect(streaming.overlayFontSize).toBeLessThanOrEqual(API_DEFAULTS.overlayFontSizeMax)
+    expect(streaming.overlayPadding).toBeGreaterThanOrEqual(API_DEFAULTS.overlayPaddingMin)
+    expect(streaming.overlayPadding).toBeLessThanOrEqual(API_DEFAULTS.overlayPaddingMax)
+    expect(streaming.overlayLineHeight).toBeGreaterThanOrEqual(API_DEFAULTS.overlayLineHeightMin)
+    expect(streaming.overlayLineHeight).toBeLessThanOrEqual(API_DEFAULTS.overlayLineHeightMax)
   })
 })

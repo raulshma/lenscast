@@ -14,7 +14,13 @@ import com.squareup.moshi.JsonClass
  * section carries (the server persists a present section WHOLESALE: omitted
  * fields take the server defaults, not the stored values — the web console's
  * "a partial object would reset the other fields to their defaults" rule,
- * which is why every save is a GET-merge-PUT of the full section).
+ * which is why every save is a GET-merge-PUT of the full section). The
+ * transcription is pinned field-for-field by `SettingsDtosTest`'s
+ * fixture-map equality against `web/contract/settings.json` and
+ * `settings-update-fixture.json`: Moshi silently drops unknown keys, so
+ * only comparing the re-encoded wire map to the fixture (never a
+ * companion-object round trip) fails when the server adds a field this
+ * client does not mirror.
  *
  * Naming: three TS names are prefixed `Remote` because the plain name already
  * exists as an app-side Kotlin class (`camera.model.CameraSettings`,
@@ -76,6 +82,15 @@ data class RemoteMaskingZone(
     val blurRadius: Double = 0.0,
     /** Sub-region rings (echoed untouched so a PUT never drops them). */
     val polygons: List<RemoteZonePolygon> = emptyList(),
+    /**
+     * The editor's paint for this main zone: a `#rrggbb` string the console
+     * assigns so every main zone is told apart by colour. Blank on zones
+     * saved before colours were stored — the editor then falls back to its
+     * palette by list position. Carried verbatim: the server replaces the
+     * zone lists wholesale on a streaming save, so omitting it would wipe
+     * every zone's colour.
+     */
+    val color: String = "",
 )
 
 /** One vertex of a zone sub-region ring (normalized 0..1 picture space). */
@@ -108,15 +123,20 @@ data class RemoteMotionZone(
     val height: Double = 0.0,
     /** Sub-region rings (echoed untouched so a PUT never drops them). */
     val polygons: List<RemoteZonePolygon> = emptyList(),
+    /** The editor's paint for this main zone (`#rrggbb`; see [RemoteMaskingZone.color]). */
+    val color: String = "",
 )
 
 /**
  * The streaming half of GET /api/settings (TS `StreamingSettings`) — the
  * whole device-side settings document in one flat block: stream outputs,
  * overlay/masking, motion/sound/ML detection, alerts, integrations, storage.
- * Every field the server's DTO carries is mirrored here with a default, so
- * the PUT round trip (a full-section echo) never drops a field the server
- * would otherwise reset to its default.
+ * Every field the server's `StreamingSettingsDto` carries is mirrored here
+ * with the server's default (including each zone's `color`, default `""`),
+ * so the PUT round trip (a full-section echo) never drops a field the
+ * server would otherwise reset to its default — for the zone lists, which
+ * the server replaces wholesale, a dropped field (colour above all) would
+ * be actively wiped rather than merely reset.
  */
 @JsonClass(generateAdapter = true)
 data class StreamingSettings(
@@ -130,6 +150,12 @@ data class StreamingSettings(
     val streamAudioEchoCancellation: Boolean = true,
     val recordingAudioEnabled: Boolean = true,
     val rtspEnabled: Boolean = false,
+    /**
+     * The RTSP listener's own TLS setting: `rtsps://` when true, independent
+     * of `httpsEnabled` — an HTTPS dashboard no longer forces the RTSP
+     * listener to TLS.
+     */
+    val rtspTlsEnabled: Boolean = false,
     val rtspPort: Int = 8554,
     /**
      * Send RTSP Basic auth instead of Digest when the client cannot speak
@@ -181,6 +207,15 @@ data class StreamingSettings(
     val mjpegStaleReapEnabled: Boolean = false,
     val watchdogMaxRetries: Int = 5,
     val watchdogCheckIntervalSeconds: Int = 5,
+    /**
+     * The FSI camera-resume prompt: opt-in, default OFF. When a process death
+     * or reboot lands the app back in the SERVER-ONLY state with the journal
+     * still recording live outputs, the prompt posts a full-screen-intent
+     * notification that restarts the journal-recorded outputs while visible —
+     * the only unattended path that restores CAMERA. Off by default because
+     * it lights the screen.
+     */
+    val fsiCameraResumeEnabled: Boolean = false,
     val mdnsEnabled: Boolean = true,
     val motionDetectionEnabled: Boolean = false,
     val motionSensitivityPercent: Int = 50,

@@ -4,7 +4,7 @@ import { createAuthForm } from '../../../../../hooks/useAuthForm'
 import { formatTime, t } from '../../../../../lib/i18n'
 import { observeChildTransitions } from '../../../lib/animateList'
 import { Panel, FieldRow, ToggleField, TextInput, Button, Empty } from '../../../ui'
-import { SettingItem, useInspectorSection } from '../../../ui/SettingItem'
+import { SettingItem, useInspectorReadOnly } from '../../../ui/SettingItem'
 
 /**
  * Remote credential rotation + session management, ported from the classic
@@ -31,9 +31,9 @@ import { SettingItem, useInspectorSection } from '../../../ui/SettingItem'
  * removal transition), which is presentation.
  */
 export default function AuthPanel() {
-  const inspector = useInspectorSection()
+  const inspectorReadOnly = useInspectorReadOnly()
   const form = createAuthForm({
-    readOnly: () => inspector?.readOnly() === true,
+    readOnly: inspectorReadOnly,
   })
   const readOnly = form.readOnly
 

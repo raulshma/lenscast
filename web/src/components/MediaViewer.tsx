@@ -6,7 +6,8 @@ import {
   resolveViewerMedia,
   viewerTarget,
 } from '../lib/viewerStore'
-import { copyText, mediaShareUrl } from '../lib/share'
+import { mediaShareUrl } from '../lib/share'
+import { useCopyText } from '../hooks/useCopyText'
 import { useZoomable } from '../hooks/useZoomable'
 import * as api from '../api/client'
 import { t } from '../lib/i18n'
@@ -16,30 +17,10 @@ import { t } from '../lib/i18n'
  * #/gallery/<id> deep link) onto the clipboard, "Copied!" for 1.5 s.
  */
 function CopyLinkButton(props: { url: () => string }) {
-  const [copied, setCopied] = createSignal(false)
-  let timer: ReturnType<typeof setTimeout> | null = null
-  onCleanup(() => { if (timer) clearTimeout(timer) })
+  const { copied, copy } = useCopyText()
 
   async function handleCopy() {
-    const ok = await copyText(props.url(), {
-      writeText: (t) => navigator.clipboard.writeText(t),
-      execCopy: (t) => {
-        const el = document.createElement('textarea')
-        el.value = t
-        el.style.position = 'fixed'
-        el.style.opacity = '0'
-        document.body.appendChild(el)
-        el.select()
-        const okExec = document.execCommand('copy')
-        document.body.removeChild(el)
-        return okExec
-      },
-    })
-    if (ok) {
-      setCopied(true)
-      if (timer) clearTimeout(timer)
-      timer = setTimeout(() => setCopied(false), 1500)
-    }
+    await copy(props.url)
   }
 
   return (

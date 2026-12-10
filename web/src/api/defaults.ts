@@ -248,6 +248,26 @@ export const API_DEFAULTS = {
   overlayFontSize: 28,
   overlayPadding: 8,
   overlayLineHeight: 4,
+  // Overlay slider bounds. Declared web subsets, deliberately narrower
+  // than the Kotlin bounds they sit inside (OverlaySettings FONT_SIZE_MIN..
+  // MAX 8..120, PADDING_MIN..MAX 0..48, LINE_HEIGHT_MIN..MAX 0..32): the web
+  // sliders offer font 8..72, padding 0..32 and line-height 0..20 even
+  // though the server's `normalized` would accept the wider Kotlin spans.
+  // Do not widen these to the Kotlin bounds without a product decision —
+  // they are web-declared, mirroring the exposure-time precedent below.
+  overlayFontSizeMin: 8,
+  overlayFontSizeMax: 72,
+  overlayPaddingMin: 0,
+  overlayPaddingMax: 32,
+  overlayLineHeightMin: 0,
+  overlayLineHeightMax: 20,
+  // Masking-zone pixelate/blur slider bounds — these match Kotlin
+  // OverlaySettings.MaskingZone PIXELATE_SIZE_MIN..MAX (4..64) and
+  // BLUR_RADIUS_MIN..MAX (1..50) exactly.
+  maskingPixelateSizeMin: 4,
+  maskingPixelateSizeMax: 64,
+  maskingBlurRadiusMin: 1,
+  maskingBlurRadiusMax: 50,
   // The overlay's per-facet toggles (OverlaySettings.DEFAULT, embedded in
   // StreamingSettingsDto): only the timestamp ships enabled.
   showTimestamp: true,
@@ -271,6 +291,17 @@ export const API_DEFAULTS = {
   cameraExposureTime: 10_000_000,
   cameraExposureTimeMinMs: 0.1,
   cameraExposureTimeMaxMs: 500,
+  // Focus-distance and colour-temperature slider bounds. Declared web
+  // subsets, deliberately narrower than the Kotlin bounds they sit inside:
+  // focus distance 0..10 inside CameraSettings FOCUS_DISTANCE_MAX's 0..20,
+  // and colour temperature 2000..9000 inside COLOR_TEMPERATURE_MIN..MAX
+  // (1000..15000). The store/server accept the wider Kotlin spans; the web
+  // sliders' declared bounds are the offered verdict (the exposure-time
+  // precedent above). Do not widen without a product decision.
+  cameraFocusDistanceMin: 0,
+  cameraFocusDistanceMax: 10,
+  cameraColorTemperatureMin: 2000,
+  cameraColorTemperatureMax: 9000,
   cameraFocusMode: 'AUTO',
   cameraFocusDistance: 0,
   cameraWhiteBalance: 'AUTO',
@@ -288,6 +319,22 @@ export const API_DEFAULTS = {
   cameraNightVisionMode: 'OFF',
   cameraOutputRotation: 0,
   cameraOrientationLocked: false,
+
+  // Interval-capture and manual-recording slider bounds. These match the
+  // Kotlin slider bounds exactly: IntervalCapturePolicy MIN_INTERVAL_SECONDS..
+  // MAX_INTERVAL_SECONDS (1..3600) and TOTAL_CAPTURES_MAX (1000, offered from
+  // a slider minimum of 1, as CaptureScreen offers it); RecordingConfig
+  // MAX_DURATION_SECONDS / MAX_REPEAT_SECONDS (3600 each, offered from 0 —
+  // 0 is the unbounded / no-repeat sentinel on both the Kotlin and web
+  // sliders).
+  intervalCaptureIntervalMinSeconds: 1,
+  intervalCaptureIntervalMaxSeconds: 3600,
+  intervalCaptureTotalCapturesMin: 1,
+  intervalCaptureTotalCapturesMax: 1000,
+  recordingDurationMinSeconds: 0,
+  recordingDurationMaxSeconds: 3600,
+  recordingRepeatIntervalMinSeconds: 0,
+  recordingRepeatIntervalMaxSeconds: 3600,
 
   // Status fallbacks (used when /api/status has not loaded yet)
   clientCount: 0,

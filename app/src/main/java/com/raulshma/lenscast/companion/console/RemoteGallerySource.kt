@@ -12,6 +12,7 @@ import com.raulshma.lenscast.capture.model.CaptureHistory
 import com.raulshma.lenscast.capture.model.CaptureType
 import com.raulshma.lenscast.companion.client.LenscastApiClient
 import com.raulshma.lenscast.companion.client.dto.GalleryItem
+import com.raulshma.lenscast.core.parseEnum
 import com.raulshma.lenscast.data.CaptureHistoryStore
 import com.raulshma.lenscast.gallery.GallerySource
 import kotlinx.coroutines.CancellationException
@@ -333,7 +334,7 @@ class RemoteGallerySource(
  */
 internal fun GalleryItem.toCaptureHistory(mediaUrl: String): CaptureHistory = CaptureHistory(
     id = id,
-    type = CaptureType.entries.firstOrNull { it.name == type } ?: CaptureType.PHOTO,
+    type = parseEnum(type, CaptureType.PHOTO),
     fileName = fileName,
     filePath = mediaUrl,
     timestamp = timestamp,

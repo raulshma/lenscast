@@ -1,9 +1,10 @@
 import { Show } from 'solid-js'
 import type { MaskingType, MaskingZone } from '../../../../../types'
 import { MASKING_TYPE_LABELS } from '../../../../../types'
+import { API_DEFAULTS } from '../../../../../api/defaults'
 import { t } from '../../../../../lib/i18n'
 import { Badge, FieldRow, Select, SliderField } from '../../../ui'
-import { useInspectorSection } from '../../../ui/SettingItem'
+import { useInspectorReadOnly } from '../../../ui/SettingItem'
 import type { ZoneEditSession } from './zoneEditSession'
 import ZoneInspector, { type ZoneDetailsProps } from './ZoneInspector'
 import { lateField } from './zoneInspectorFields'
@@ -52,8 +53,7 @@ function MaskTypeBadge(props: { zone: MaskingZone }) {
 
 /** The selected mask's type, and the parameter that belongs to it: one slider is on screen at a time. */
 function MaskDetails(props: ZoneDetailsProps<MaskingZone>) {
-  const inspector = useInspectorSection()
-  const readOnly = () => inspector?.readOnly() === true
+  const readOnly = useInspectorReadOnly()
   const zone = props.zone
   const pixelSize = lateField(
     () => zone()?.pixelateSize ?? 16,
@@ -82,8 +82,8 @@ function MaskDetails(props: ZoneDetailsProps<MaskingZone>) {
           disabled={readOnly()}
           label={t('privacy.pixelSize')}
           display={`${pixelSize.draft()}px`}
-          min={4}
-          max={64}
+          min={API_DEFAULTS.maskingPixelateSizeMin}
+          max={API_DEFAULTS.maskingPixelateSizeMax}
           step={1}
           value={pixelSize.draft()}
           onChange={pixelSize.edit}
@@ -94,8 +94,8 @@ function MaskDetails(props: ZoneDetailsProps<MaskingZone>) {
           disabled={readOnly()}
           label={t('privacy.blurRadius')}
           display={String(Math.round(blurRadius.draft()))}
-          min={1}
-          max={50}
+          min={API_DEFAULTS.maskingBlurRadiusMin}
+          max={API_DEFAULTS.maskingBlurRadiusMax}
           step={1}
           value={Math.round(blurRadius.draft())}
           onChange={blurRadius.edit}

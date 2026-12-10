@@ -2,6 +2,7 @@ package com.raulshma.lenscast.companion.console
 
 import app.cash.turbine.test
 import com.raulshma.lenscast.R
+import com.raulshma.lenscast.camera.model.CameraDashboardPolicy
 import com.raulshma.lenscast.camera.model.CameraState
 import com.raulshma.lenscast.camera.model.CountdownState
 import com.raulshma.lenscast.camera.model.QuickSettingType
@@ -87,7 +88,9 @@ import org.robolectric.RuntimeEnvironment
  *   to the Disabled toast without leaving optimistic residue;
  * - the settings composition: the fetched document mapped through
  *   [RemoteSettingsMapper], overlaid with the status lane's live torch/zoom
- *   and the mapped control ranges.
+ *   and the mapped control ranges;
+ * - the encoded lane's measured block (`encodedStream`) mirrored onto
+ *   `encodedStreamStatus`, present-block-or-null.
  *
  * Robolectric is here only for [SettingsDataStore] (the viewer-local lanes —
  * the SettingsWebHandlerTorchTest pattern); every network interaction is a
@@ -190,6 +193,7 @@ class DeviceConsoleViewModelTest {
         zoomRatio: Double = 1.0,
         active: Boolean = false,
         withRanges: Boolean = false,
+        encodedBitrateKbps: Int? = null,
     ): String {
         val ranges = if (withRanges) {
             "," + "\"zoomRange\":{\"min\":1.0,\"max\":8.0}" +
@@ -198,13 +202,17 @@ class DeviceConsoleViewModelTest {
         } else {
             ""
         }
+        val encoded = encodedBitrateKbps?.let { kbps ->
+            ",\"encodedStream\":{\"measuredBitrateKbps\":$kbps,\"fps\":23.5," +
+                "\"targetBitrateKbps\":2000,\"codec\":\"h264\",\"width\":1280,\"height\":720}"
+        }.orEmpty()
         return "{\"streaming\":{\"isActive\":$active,\"url\":\"http://x/stream\"," +
             "\"webStreamingEnabled\":true,\"webStreamingActive\":false,\"clientCount\":0," +
             "\"audioEnabled\":false,\"audioUrl\":\"http://x/audio\",\"rtspEnabled\":true," +
             "\"rtspStreamingActive\":false,\"rtspUrl\":\"rtsp://x/live\"},\"thermal\":\"NORMAL\"," +
             "\"camera\":\"Ready\",\"battery\":{\"level\":50,\"isCharging\":false," +
             "\"isPowerSaveMode\":false},\"torchOn\":$torchOn,\"sirenActive\":false," +
-            "\"zoomRatio\":$zoomRatio$ranges}"
+            "\"zoomRatio\":$zoomRatio$ranges$encoded}"
     }
 
     private fun statusFrame(json: String) = "event: status\ndata: $json"
@@ -910,6 +918,59 @@ class DeviceConsoleViewModelTest {
                 scope.cancel()
             }
         }
+
+    @Test
+    fun `the status lane publishes the encoded lane's measured block`() = runBlocking {
+        // The /api/status `encodedStream` block crosses the remote API:
+        // presence is the running fact, so the dashboard's encoded-lane
+        // readout mirrors the device's window-measured bitrate (the same
+        // EncodedLaneStatus pair the local backend derives from its hub).
+        val live = statusJson(active = true, encodedBitrateKbps = 1890)
+        route("/api/status") { ok(live) }
+        route("/api/events") { completingSse(statusFrame(live)) }
+        route("/api/detection/events/stream") { completingSse() }
+        routeConnectedDefaults()
+
+        val session = connectedSession(coroutineContext.job)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val vm = viewModel(scope, session = session)
+            val lane = awaitFlow(vm.encodedStreamStatus) { it != null }
+            assertEquals(
+                CameraDashboardPolicy.EncodedLaneStatus(running = true, measuredBitrateKbps = 1890),
+                lane,
+            )
+        } finally {
+            session.stop()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a status frame without an encoded block leaves the lane readout null`() = runBlocking {
+        // No encoded stream on the device (block absent) — the readout
+        // stays at its "nothing to show" null, never a fabricated
+        // running=false/0 lane from the wire.
+        val idle = statusJson(active = false)
+        route("/api/status") { ok(idle) }
+        route("/api/events") { completingSse(statusFrame(idle)) }
+        route("/api/detection/events/stream") { completingSse() }
+        routeConnectedDefaults()
+
+        val session = connectedSession(coroutineContext.job)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val vm = viewModel(scope, session = session)
+            // Prove the status lane applied (the stream mirror is its
+            // end-state marker — same frame, same apply): a null read is
+            // only meaningful after the frame landed.
+            awaitFlow(vm.streamStatus) { it.isActive == false && it.isServerRunning }
+            assertEquals(null, vm.encodedStreamStatus.value)
+        } finally {
+            session.stop()
+            scope.cancel()
+        }
+    }
 
     // ── 9. capability verdicts ──
 

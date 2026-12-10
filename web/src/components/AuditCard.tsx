@@ -1,10 +1,8 @@
-import { createSignal, For, onMount, Show } from 'solid-js'
-import type { AuditEntry, AuditLogResponse } from '../types'
-import { clearAuditLog, getAuditLog } from '../api/client'
+import { For, Show } from 'solid-js'
+import type { AuditEntry } from '../types'
 import SettingsCard from './SettingsCard'
+import { createAuditLog } from '../hooks/useAuditLog'
 import { formatDateTime, t } from '../lib/i18n'
-
-const DEFAULT_LIMIT = 50
 
 function formatTime(timestampMs: number): string {
   return formatDateTime(timestampMs)
@@ -17,39 +15,10 @@ function formatTime(timestampMs: number): string {
  * refreshes on demand, and can clear it.
  */
 export default function AuditCard() {
-  const [audit, setAudit] = createSignal<AuditLogResponse | null>(null)
-  const [busy, setBusy] = createSignal(false)
-  const [error, setError] = createSignal('')
-
-  async function refresh() {
-    if (busy()) return
-    setBusy(true)
-    try {
-      setAudit(await getAuditLog(DEFAULT_LIMIT))
-      setError('')
-    } catch (e) {
-      setError(e instanceof Error ? e.message : t('audit.loadFailed'))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function clear() {
-    if (busy() || !window.confirm(t('audit.clearConfirm'))) return
-    setBusy(true)
-    try {
-      await clearAuditLog()
-      await refresh()
-    } catch (e) {
-      setError(e instanceof Error ? e.message : t('audit.clearFailed'))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  onMount(() => {
-    void refresh()
-  })
+  // Refresh/clear choreography is shared with the next AuditPanel
+  // (createAuditLog) — including the post-clear refetch the classic
+  // card's busy-guarded refresh used to swallow (see the factory doc).
+  const { audit, busy, error, refresh, clear } = createAuditLog()
 
   const outcomeBadge = (entry: AuditEntry) =>
     entry.outcome === 'ok' ? 'audit-badge-ok' : 'audit-badge-error'

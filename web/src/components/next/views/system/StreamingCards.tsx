@@ -4,7 +4,7 @@ import { API_DEFAULTS } from '../../../../api/defaults'
 import { t } from '../../../../lib/i18n'
 import { streamToggle } from '../../../../lib/streamToggle'
 import { Panel, ToggleField, SliderField, FieldRow, Select, Led, TextInput } from '../../ui'
-import { SettingItem, useInspectorSection } from '../../ui/SettingItem'
+import { SettingItem, useGuardedStreamingSave } from '../../ui/SettingItem'
 import {
   AdaptiveBitrateField,
   KeepAwakeField,
@@ -30,16 +30,9 @@ export interface StreamingCardProps {
 }
 
 function useToggles(props: StreamingCardProps) {
-  const inspector = useInspectorSection()
-  const readOnly = () => inspector?.readOnly() === true
+  const { readOnly, save, saveDebounced } = useGuardedStreamingSave(props)
   const s = () => props.settings()
   const streaming = () => s()?.streaming
-  const save = (patch: Partial<AllSettings['streaming']>) => {
-    if (!readOnly()) props.updateStreamingAndSave(patch)
-  }
-  const saveDebounced = (patch: Partial<AllSettings['streaming']>) => {
-    if (!readOnly()) props.updateStreamingDebounced(patch)
-  }
   const setRecordingAudio = (enabled: boolean) => {
     if (!readOnly()) props.setRecordingConfigAudio(enabled)
   }

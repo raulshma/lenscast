@@ -7,7 +7,7 @@ import { openMedia } from '../../../../lib/viewerStore'
 import { formatDateTime, t, tCount } from '../../../../lib/i18n'
 import { observeChildTransitions } from '../../lib/animateList'
 import { Panel, Led, Badge, Segmented, Empty, Button } from '../../ui'
-import { SettingItem, useInspectorSection } from '../../ui/SettingItem'
+import { SettingItem, useInspectorReadOnly } from '../../ui/SettingItem'
 
 const TYPE_FILTERS: { value: EventFilter['type']; label: () => string }[] = [
   { value: 'all', label: () => t('events.filter.all') },
@@ -62,8 +62,7 @@ const MODE_LEDS = { live: 'ok', polling: 'warn', connecting: 'off' } as const
  * genuine fault (tamper) speaks red.
  */
 export default function EventLog(props: { readOnly?: () => boolean } = {}) {
-  const inspector = useInspectorSection()
-  const readOnly = () => props.readOnly?.() === true || inspector?.readOnly() === true
+  const readOnly = useInspectorReadOnly(props.readOnly)
   const { events, mode, clear } = useEventStream()
   const [typeFilter, setTypeFilter] = createSignal<EventFilter['type']>('all')
   const [labelFilter, setLabelFilter] = createSignal<string | null>(null)

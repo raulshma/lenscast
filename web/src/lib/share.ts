@@ -1,6 +1,8 @@
 // Pure share/deep-link helpers — the push.ts pattern: every decision takes
-// structural inputs (no DOM globals), so vitest pins the URL shapes and the
-// Web Share capability ladder without a browser.
+// structural inputs, so vitest pins the URL shapes and the Web Share
+// capability ladder without a browser. The one exception is copyText's
+// browser defaults, resolved lazily at call time (never at import) so this
+// module still loads in node/jsdom tests.
 
 /** Structural slice of `Location` for building absolute LAN URLs. */
 export interface LocationLike {
@@ -101,29 +103,82 @@ export async function shareSnapshotImage(
   throw new Error('Sharing is not available in this browser')
 }
 
+/** Primitive seams for {@link copyText}; each may be omitted to use the browser default. */
+export interface CopyTextDeps {
+  writeText?: (t: string) => Promise<void>
+  execCopy?: (t: string) => boolean
+}
+
 /**
- * Clipboard write with a legacy fallback, over injected primitives so the
- * ordering is testable: the async Clipboard API first, then the deprecated
- * execCommand path, false when both are unavailable.
+ * The browser's async Clipboard API, resolved at call time. Undefined on
+ * plain-HTTP LAN origins (no secure context → no `navigator.clipboard`),
+ * which is exactly where the execCommand fallback below matters.
+ */
+function browserWriteText(): CopyTextDeps['writeText'] {
+  try {
+    const clipboard = (globalThis as { navigator?: Navigator }).navigator?.clipboard
+    if (!clipboard || typeof clipboard.writeText !== 'function') return undefined
+    return (t) => clipboard.writeText(t)
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * The legacy hidden-textarea execCommand copy, resolved at call time.
+ * Undefined when there is no document/execCommand (node, jsdom) or no body
+ * to host the scratch element yet.
+ */
+function browserExecCopy(): CopyTextDeps['execCopy'] {
+  try {
+    const doc = (globalThis as { document?: Document }).document
+    if (!doc || typeof doc.execCommand !== 'function' || !doc.body) return undefined
+    return (t) => {
+      const el = doc.createElement('textarea')
+      el.value = t
+      el.style.position = 'fixed'
+      el.style.opacity = '0'
+      doc.body.appendChild(el)
+      try {
+        el.select()
+        return Boolean(doc.execCommand('copy'))
+      } finally {
+        doc.body.removeChild(el)
+      }
+    }
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Clipboard write with a legacy fallback — the single clipboard ladder:
+ * the async Clipboard API first, then the deprecated execCommand path,
+ * false when both are unavailable/fail.
+ *
+ * Browser defaults are wired lazily at call time (no DOM access at import),
+ * so callers normally pass no deps at all — on a plain-HTTP origin this
+ * still works via execCommand where `navigator.clipboard` is undefined.
+ * Injected primitives override the defaults per-rung (the test seam):
+ * supplying `writeText` replaces only that rung, likewise `execCopy`.
  */
 export async function copyText(
   text: string,
-  deps: {
-    writeText?: (t: string) => Promise<void>
-    execCopy?: (t: string) => boolean
-  } = {},
+  deps: CopyTextDeps = {},
 ): Promise<boolean> {
-  if (typeof deps.writeText === 'function') {
+  const writeText = deps.writeText ?? browserWriteText()
+  const execCopy = deps.execCopy ?? browserExecCopy()
+  if (typeof writeText === 'function') {
     try {
-      await deps.writeText(text)
+      await writeText(text)
       return true
     } catch {
       // fall through to the legacy path
     }
   }
-  if (typeof deps.execCopy === 'function') {
+  if (typeof execCopy === 'function') {
     try {
-      return deps.execCopy(text)
+      return execCopy(text)
     } catch {
       return false
     }

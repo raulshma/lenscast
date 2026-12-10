@@ -1,10 +1,11 @@
 import { Show } from 'solid-js'
 import type { DeviceStatus, OverlayPosition, StreamingSettings } from '../../../../../types'
 import { OVERLAY_POSITION_LABELS } from '../../../../../types'
+import { API_DEFAULTS } from '../../../../../api/defaults'
 import { t } from '../../../../../lib/i18n'
 import { illuminanceLuxValue, illuminanceUnavailable } from '../../../../../lib/illuminance'
 import { Panel, FieldRow, ToggleField, Select, TextInput, SliderField, Led } from '../../../ui'
-import { SettingItem, useInspectorSection } from '../../../ui/SettingItem'
+import { SettingItem, useInspectorReadOnly } from '../../../ui/SettingItem'
 import { OverlayEnabledField } from './fields'
 
 /** Wire value → i18n key for the overlay-position options. */
@@ -22,8 +23,7 @@ interface Props {
 }
 
 export default function OverlayPanel(props: Props) {
-  const inspector = useInspectorSection()
-  const readOnly = () => inspector?.readOnly() === true
+  const readOnly = useInspectorReadOnly()
   const update = (patch: Partial<StreamingSettings>) => {
     if (!readOnly()) props.onUpdate(patch)
   }
@@ -162,8 +162,8 @@ export default function OverlayPanel(props: Props) {
           disabled={readOnly()}
           label={t('overlay.fontSize')}
           display={`${s().overlayFontSize}px`}
-          min={8}
-          max={72}
+          min={API_DEFAULTS.overlayFontSizeMin}
+          max={API_DEFAULTS.overlayFontSizeMax}
           step={1}
           value={s().overlayFontSize}
           onChange={(v) => update({ overlayFontSize: v })}
@@ -199,8 +199,8 @@ export default function OverlayPanel(props: Props) {
           disabled={readOnly()}
           label={t('overlay.padding')}
           display={`${s().overlayPadding}px`}
-          min={0}
-          max={32}
+          min={API_DEFAULTS.overlayPaddingMin}
+          max={API_DEFAULTS.overlayPaddingMax}
           step={1}
           value={s().overlayPadding}
           onChange={(v) => update({ overlayPadding: v })}
@@ -210,8 +210,8 @@ export default function OverlayPanel(props: Props) {
           disabled={readOnly()}
           label={t('overlay.lineHeight')}
           display={`${s().overlayLineHeight}px`}
-          min={0}
-          max={20}
+          min={API_DEFAULTS.overlayLineHeightMin}
+          max={API_DEFAULTS.overlayLineHeightMax}
           step={1}
           value={s().overlayLineHeight}
           onChange={(v) => update({ overlayLineHeight: v })}

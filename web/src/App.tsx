@@ -11,18 +11,9 @@ import { cyclePlayerMode } from './video/playerLadder'
 import { uiModeStore } from './lib/uiMode'
 import { streamStatsOverlayStore } from './lib/streamStatsOverlay'
 import { hashRouter } from './lib/router'
+import { downloadUrl } from './lib/download'
 import { t } from './lib/i18n'
 import './App.css'
-
-/** Programmatic download of a GET route, the Gallery batch-download pattern. */
-function triggerDownload(url: string) {
-  const a = document.createElement('a')
-  a.href = url
-  a.download = ''
-  document.body.appendChild(a)
-  a.click()
-  document.body.removeChild(a)
-}
 
 /**
  * App is the shell dispatcher: it owns the single useAppState instance, the
@@ -74,7 +65,7 @@ function App() {
       if (state.status()?.streaming?.isActive) state.handleCapture()
     },
     snapshot: () => {
-      triggerDownload('/snapshot?highres=1&save=1')
+      downloadUrl('/snapshot?highres=1&save=1')
     },
     'toggle-web': () => {
       if (state.isViewer() || state.streamActionLoading()) return

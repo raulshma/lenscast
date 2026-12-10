@@ -1,12 +1,7 @@
-import { createSignal, Show } from 'solid-js'
-import { exportSettings, importSettings } from '../api/client'
+import { Show } from 'solid-js'
 import SettingsCard from './SettingsCard'
+import { createConfigBackup } from '../hooks/useConfigBackup'
 import { t } from '../lib/i18n'
-
-function exportFileName(): string {
-  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
-  return `lenscast-settings-${stamp}.json`
-}
 
 /**
  * Settings export/import: download the device's configuration (secrets
@@ -16,50 +11,9 @@ function exportFileName(): string {
  * the dashboard on the next settings poll.
  */
 export default function ConfigBackupCard() {
-  const [busy, setBusy] = createSignal(false)
-  const [message, setMessage] = createSignal('')
-  const [error, setError] = createSignal('')
-
-  async function download() {
-    if (busy()) return
-    setBusy(true)
-    setError('')
-    setMessage('')
-    try {
-      const exported = await exportSettings()
-      const blob = new Blob([JSON.stringify(exported, null, 2)], { type: 'application/json' })
-      const url = URL.createObjectURL(blob)
-      const anchor = document.createElement('a')
-      anchor.href = url
-      anchor.download = exportFileName()
-      anchor.click()
-      URL.revokeObjectURL(url)
-      setMessage(t('config.exported'))
-    } catch (e) {
-      setError(e instanceof Error ? e.message : t('config.exportFailed'))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function upload(file: File) {
-    if (busy()) return
-    setBusy(true)
-    setError('')
-    setMessage('')
-    try {
-      const parsed: unknown = JSON.parse(await file.text())
-      await importSettings(parsed)
-      setMessage(t('config.imported'))
-    } catch (e) {
-      setError(e instanceof Error ? e.message : t('config.importFailed'))
-    } finally {
-      setBusy(false)
-      // Allow re-selecting the same file after a failed attempt.
-      const input = document.getElementById('settings-import-input') as HTMLInputElement | null
-      if (input) input.value = ''
-    }
-  }
+  // Export/import choreography is shared with the next ConfigBackupPanel
+  // (createConfigBackup); the classic card has no readOnly gate.
+  const { busy, message, error, download, upload } = createConfigBackup()
 
   return (
     <SettingsCard
@@ -85,10 +39,7 @@ export default function ConfigBackupCard() {
             type="file"
             accept="application/json,.json"
             style={{ display: 'none' }}
-            onChange={(e) => {
-              const file = e.currentTarget.files?.[0]
-              if (file) void upload(file)
-            }}
+            onChange={(e) => void upload(e)}
           />
         </div>
         <Show when={message()}>

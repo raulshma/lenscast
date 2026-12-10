@@ -1,14 +1,21 @@
 import { describe, expect, it } from 'vitest'
-import { rtmpStatusView, rtmpUrlField } from './rtmp'
+import { RTMP_STATUS_LABELS_EN, rtmpStatusView, rtmpUrlField } from './rtmp'
 
+// The status→label/detail/variant ladder itself is pinned once, against
+// `pushStatusView` in statusVariant.test.ts; here only RTMP's label set
+// (and that rtmpStatusView delegates to the shared ladder with it) is pinned.
 describe('rtmpStatusView', () => {
-  it('maps each wire status onto its banner variant', () => {
-    expect(rtmpStatusView({ status: 'idle', active: false })).toEqual({
-      label: 'Idle', detail: '', variant: 'info',
+  it('carries the RTMP English label set', () => {
+    expect(RTMP_STATUS_LABELS_EN).toEqual({
+      idle: 'Idle',
+      connecting: 'Connecting…',
+      connected: 'Connected',
+      error: 'Error',
+      pushFailed: 'RTMP push failed',
     })
-    expect(rtmpStatusView({ status: 'connecting', active: true })).toEqual({
-      label: 'Connecting…', detail: '', variant: 'warning',
-    })
+  })
+
+  it('renders through the shared ladder with RTMP labels by default', () => {
     expect(rtmpStatusView({ status: 'connected', active: true })).toEqual({
       label: 'Connected', detail: '', variant: 'success',
     })
@@ -17,26 +24,15 @@ describe('rtmpStatusView', () => {
     })
   })
 
-  it('keeps connecting ahead of active — the handshake is still in flight', () => {
-    // The server flips rtmpActive on start; connecting is the precise state.
-    expect(rtmpStatusView({ status: 'connecting', active: true }).label).toBe('Connecting…')
-  })
-
-  it('treats a bare active flag as connected (older snapshots without rtmpStatus)', () => {
-    expect(rtmpStatusView({ status: undefined, active: true })).toEqual({
-      label: 'Connected', detail: '', variant: 'success',
-    })
-  })
-
-  it('reads absent fields (pre-RTMP firmware) as idle', () => {
-    expect(rtmpStatusView({ status: undefined, active: undefined })).toEqual({
-      label: 'Idle', detail: '', variant: 'info',
-    })
-  })
-
-  it('falls back to a generic message when the error reason is blank', () => {
+  it('falls back to the RTMP generic message when the error reason is blank', () => {
     expect(rtmpStatusView({ status: 'error', active: false, error: null }).detail).toBe('RTMP push failed')
     expect(rtmpStatusView({ status: 'error', active: false, error: '   ' }).detail).toBe('RTMP push failed')
+  })
+
+  it('reads any error as plain Error regardless of active', () => {
+    expect(rtmpStatusView({ status: 'error', active: true, error: 'retrying' })).toEqual({
+      label: 'Error', detail: 'retrying', variant: 'error',
+    })
   })
 })
 
