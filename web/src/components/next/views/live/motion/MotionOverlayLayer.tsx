@@ -1,10 +1,10 @@
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Show } from 'solid-js'
 import type { PreviewMedia } from '../../../../StreamPreview'
 import type { MotionDetection, MotionLive } from '../../../../../types'
 import { t } from '../../../../../lib/i18n'
 import { decodeMotionMask, paintMotionMask } from '../../../../../lib/motionLiveMask'
-import { sameRect, type PixelSize } from '../../../../../lib/maskingZonePolicy'
-import { intrinsicSize, isMjpegImage, measurePicture, type Measurement } from '../pictureMeasure'
+import { sameRect } from '../../../../../lib/maskingZonePolicy'
+import { isMjpegImage, measurePicture, observePictureMeasure, type Measurement } from '../pictureMeasure'
 
 /**
  * The motion overlay: what the detector sees, drawn over the Live stage's
@@ -45,53 +45,22 @@ export default function MotionOverlayLayer(props: {
   const [canvasEl, setCanvasEl] = createSignal<HTMLCanvasElement | null>(null)
 
   // ── Where the picture is ──
-  // The picture's box follows the media element: taken when the element
-  // changes, and again on everything that can move it (the zone editor's
-  // list: the frame arriving, the element or the window resizing, the
-  // element's transform settling).
-  createEffect(() => {
-    const el = props.media()
-    if (!el || !isMjpegImage(el)) {
-      setPicture(null)
-      return
-    }
-    const remeasure = (): void => {
-      const next = measurePicture(props.media(), layerEl())
-      // Unmoved: the previous measurement stands, and nothing re-renders.
-      setPicture((prev) => (prev && next && sameRect(prev.rect, next.rect) ? prev : next))
-    }
-    // An MJPEG <img> fires `load` on every frame; only a frame of a new
-    // size can move the picture.
-    let loadedSize: PixelSize | null = null
-    const onLoad = (): void => {
-      const media = props.media()
-      if (!media) return
-      const size = intrinsicSize(media)
-      if (loadedSize && loadedSize.width === size.width && loadedSize.height === size.height) return
-      loadedSize = size
-      remeasure()
-    }
-    el.addEventListener('load', onLoad)
-    el.addEventListener('loadedmetadata', remeasure)
-    el.addEventListener('resize', remeasure)
-    el.addEventListener('transitionend', remeasure)
-    remeasure()
-    let observer: ResizeObserver | undefined
-    if (typeof ResizeObserver !== 'undefined') {
-      observer = new ResizeObserver(remeasure)
-      observer.observe(el)
-      const host = layerEl()
-      if (host) observer.observe(host)
-    }
-    window.addEventListener('resize', remeasure)
-    onCleanup(() => {
-      el.removeEventListener('load', onLoad)
-      el.removeEventListener('loadedmetadata', remeasure)
-      el.removeEventListener('resize', remeasure)
-      el.removeEventListener('transitionend', remeasure)
-      observer?.disconnect()
-      window.removeEventListener('resize', remeasure)
-    })
+  // The picture's box follows the media element (observePictureMeasure,
+  // shared with the zone editor): taken when the element changes, and
+  // again on everything that can move it. This layer's divergences from
+  // the editor's wiring: the load guard starts unseeded, so the first
+  // `load` re-measures, and the window listener lives with the element
+  // (`withElement`), only while an MJPEG `<img>` is on stage.
+  const remeasure = (): void => {
+    const next = measurePicture(props.media(), layerEl())
+    // Unmoved: the previous measurement stands, and nothing re-renders.
+    setPicture((prev) => (prev && next && sameRect(prev.rect, next.rect) ? prev : next))
+  }
+  observePictureMeasure(() => props.media(), layerEl, {
+    onRemeasure: remeasure,
+    onNoPicture: () => setPicture(null),
+    seedLoadedSize: false,
+    windowResize: 'withElement',
   })
 
   /** The sample while it is a look at the scene: not stale, and of a grid of known size. */

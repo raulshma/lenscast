@@ -376,4 +376,34 @@ class AuthWebHandlerTest {
         // The blanket revocation subsumes the viewer one.
         verify(exactly = 0) { webAuthGate.revokeViewerSessions() }
     }
+
+    // ── revokeSession: the prefix reaches the gate verbatim, verdict mapped ──
+
+    @Test
+    fun `revokeSession passes the prefix verbatim and maps a revoked verdict to success`() {
+        val sent = slot<String>()
+        every { webAuthGate.revokeSessionByPrefix(capture(sent)) } returns true
+        val handler = AuthWebHandler(settingsDataStore, webAuthGate)
+
+        val response = handler.revokeSession("abc12345")
+
+        assertTrue(successOf(response))
+        assertEquals("abc12345", sent.captured)
+        verify(exactly = 1) { webAuthGate.revokeSessionByPrefix("abc12345") }
+        verify(exactly = 0) { webAuthGate.revokeSessionByPrefix("deadbeef") }
+    }
+
+    @Test
+    fun `revokeSession passes the prefix verbatim and maps a miss to failure`() {
+        val sent = slot<String>()
+        every { webAuthGate.revokeSessionByPrefix(capture(sent)) } returns false
+        val handler = AuthWebHandler(settingsDataStore, webAuthGate)
+
+        val response = handler.revokeSession("deadbeef")
+
+        assertFalse(successOf(response))
+        assertEquals("deadbeef", sent.captured)
+        verify(exactly = 1) { webAuthGate.revokeSessionByPrefix("deadbeef") }
+        verify(exactly = 0) { webAuthGate.revokeSessionByPrefix("abc12345") }
+    }
 }

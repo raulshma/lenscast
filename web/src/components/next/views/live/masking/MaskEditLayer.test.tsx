@@ -22,6 +22,12 @@ import type { NextState } from '../../../NextState'
 import { createMaskEditSession, type MaskEditSession, type MaskEditState } from './maskEditSession'
 import { createMotionEditSession } from './motionEditSession'
 import MaskEditLayer from './MaskEditLayer'
+import {
+  FakeResizeObserver,
+  fakeResizeObservers as observers,
+  layoutChange,
+  resetFakeResizeObservers,
+} from '../../../../../testing/fakeResizeObserver'
 
 // The masking-zone editor's picture layer, in jsdom: a real session, driven
 // through real pointer and key events on the rendered layer. The session's
@@ -107,22 +113,7 @@ function saver() {
 // ── The DOM jsdom does not provide ──
 
 let boxes: WeakMap<Element, Box>
-let observers: FakeResizeObserver[] = []
 let captures: number[] = []
-
-class FakeResizeObserver {
-  observe = vi.fn()
-  unobserve = vi.fn()
-  disconnect = vi.fn()
-  constructor(readonly callback: ResizeObserverCallback) {
-    observers.push(this)
-  }
-}
-
-/** What the browser does after a layout change: every observer reports its entries. */
-function layoutChange(): void {
-  for (const observer of observers) observer.callback([], observer as unknown as ResizeObserver)
-}
 
 /** The media <img> reporting a new box (a resize, a rotation) — without notifying anyone. */
 function rebox(el: Element, box: Box): void {
@@ -197,7 +188,7 @@ const settle = () => new Promise<void>((done) => setTimeout(done, 0))
 beforeEach(() => {
   resetMaskEditStoreForTests()
   boxes = new WeakMap()
-  observers = []
+  resetFakeResizeObservers()
   captures = []
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
     const { left, top, width, height } = boxes.get(this) ?? CONTAINER

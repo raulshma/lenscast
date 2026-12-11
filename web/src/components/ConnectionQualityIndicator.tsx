@@ -95,8 +95,16 @@ export default function ConnectionQualityIndicator(props: Props) {
 
   return (
     <div class="connection-quality-wrapper" style={{ position: 'relative' }}>
-      <div
+      {/* A real button, not a clickable div: Enter/Space and focus come
+          natively, and aria-expanded announces the detail panel below.
+          The cq-badge class + inline styles are the whole visual recipe in
+          both shells (Tailwind preflight + the next base button reset
+          already clear the native chrome; the next .cq-badge rule still
+          supplies its border), so nothing else changes. */}
+      <button
+        type="button"
         class="cq-badge"
+        aria-expanded={expanded()}
         onClick={() => setExpanded(!expanded())}
         style={{
           cursor: 'pointer',
@@ -113,9 +121,14 @@ export default function ConnectionQualityIndicator(props: Props) {
         {/* The quality verdict belongs to the MJPEG lane's network monitor;
             the WHEP and encoded lanes' badges show numbers only. */}
         <Show when={isMjpegLane()}>
-          <div style={{ display: 'flex', 'align-items': 'center', gap: '4px' }}>
-            <div
+          {/* Spans, not divs: a <button> may only carry phrasing content.
+              The outer span keeps the div's display:flex; the dot span is
+              display:block (and a flex item, so blockified anyway) so its
+              width/height apply exactly as the div's did. */}
+          <span style={{ display: 'flex', 'align-items': 'center', gap: '4px' }}>
+            <span
               style={{
+                display: 'block',
                 width: '8px',
                 height: '8px',
                 'border-radius': '50%',
@@ -132,7 +145,7 @@ export default function ConnectionQualityIndicator(props: Props) {
             >
               {label()}
             </span>
-          </div>
+          </span>
         </Show>
         <Show when={lane()}>
           <span
@@ -145,7 +158,7 @@ export default function ConnectionQualityIndicator(props: Props) {
             {num(lane()?.fps).toFixed(1)} fps · {num(lane()?.bitrateKbps)} kbps
           </span>
         </Show>
-      </div>
+      </button>
 
       <Show when={expanded() && (lane() || encoded() || hasClients())}>
         <div

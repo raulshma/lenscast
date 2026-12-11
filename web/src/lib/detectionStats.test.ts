@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { DetectionStats } from '../types'
 import detectionStatsFixture from '../../contract/detection-stats.json'
-import { STATS_WINDOWS, sevenDaySeries, weekdayLabel, windowCounts, windowTotal, type StatsWindow } from './detectionStats'
+import { STATS_WINDOWS, isAllTimeWindow, sevenDaySeries, weekdayLabel, windowCounts, windowTotal, type StatsWindow } from './detectionStats'
 import { formatDate } from './i18n'
 
 function stats(overrides: Partial<DetectionStats> = {}): DetectionStats {
@@ -118,5 +118,12 @@ describe('weekdayLabel (the chart column labels, shared by both skins)', () => {
 describe('window chips', () => {
   it('cover 24h, 7d and all-time in toggle order', () => {
     expect(STATS_WINDOWS.map((w) => w.value)).toEqual<StatsWindow[]>(['24h', '7d', 'all-time'])
+  })
+
+  it('isAllTimeWindow picks out the all-time window by value, not by label', () => {
+    expect(STATS_WINDOWS.map((w) => isAllTimeWindow(w.value))).toEqual([false, false, true])
+    expect(isAllTimeWindow('all-time')).toBe(true)
+    expect(isAllTimeWindow('24h')).toBe(false)
+    expect(isAllTimeWindow('7d')).toBe(false)
   })
 })

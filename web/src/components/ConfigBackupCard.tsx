@@ -14,6 +14,11 @@ export default function ConfigBackupCard() {
   // Export/import choreography is shared with the next ConfigBackupPanel
   // (createConfigBackup); the classic card has no readOnly gate.
   const { busy, message, error, download, upload } = createConfigBackup()
+  // The hidden file input's ref, stable for the card's life: the import
+  // button (a real button, so keyboard users can reach it — the old
+  // <label for> could not be tabbed to) opens the picker by clicking it,
+  // and the genuine change event still drives upload.
+  let importInput: HTMLInputElement | undefined
 
   return (
     <SettingsCard
@@ -31,10 +36,16 @@ export default function ConfigBackupCard() {
           <button type="button" class="action-btn action-btn-ghost" disabled={busy()} onClick={download}>
             {t('config.export')}
           </button>
-          <label class="action-btn action-btn-ghost" for="settings-import-input">
+          <button
+            type="button"
+            class="action-btn action-btn-ghost"
+            disabled={busy()}
+            onClick={() => importInput?.click()}
+          >
             {busy() ? t('config.working') : t('config.import')}
-          </label>
+          </button>
           <input
+            ref={importInput}
             id="settings-import-input"
             type="file"
             accept="application/json,.json"

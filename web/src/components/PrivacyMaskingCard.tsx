@@ -101,12 +101,32 @@ export default function PrivacyMaskingCard(props: Props) {
         <For each={zones()}>
           {(zone) => (
             <div class="settings-group" style={{ 'margin-top': '4px' }}>
+              {/* The row itself takes no click: its disclosure is a real
+                  button (Enter/Space natively, like the next panel's), and
+                  the × beside it is that button's sibling — a press on
+                  either is its own, and never toggles the other. */}
               <div
                 class="setting-row"
-                style={{ cursor: 'pointer', 'flex-wrap': 'wrap', gap: '4px' }}
-                onClick={() => toggleZoneExpanded(zone.id)}
+                style={{ 'flex-wrap': 'wrap', gap: '4px' }}
               >
-                <div style={{ display: 'flex', 'align-items': 'center', gap: '8px', flex: 1 }}>
+                <button
+                  type="button"
+                  aria-expanded={expandedZoneId() === zone.id}
+                  onClick={() => toggleZoneExpanded(zone.id)}
+                  style={{
+                    display: 'flex',
+                    'align-items': 'center',
+                    gap: '8px',
+                    flex: 1,
+                    cursor: 'pointer',
+                    background: 'transparent',
+                    border: 'none',
+                    padding: '0',
+                    font: 'inherit',
+                    color: 'inherit',
+                    'text-align': 'left',
+                  }}
+                >
                   <svg
                     width="16"
                     height="16"
@@ -114,6 +134,7 @@ export default function PrivacyMaskingCard(props: Props) {
                     fill="none"
                     stroke="currentColor"
                     stroke-width="2"
+                    aria-hidden="true"
                     style={{
                       transform: expandedZoneId() === zone.id ? 'rotate(90deg)' : 'none',
                       transition: 'transform 0.15s',
@@ -135,7 +156,7 @@ export default function PrivacyMaskingCard(props: Props) {
                   >
                     {t(MASK_KEYS[zone.type])}
                   </span>
-                </div>
+                </button>
                 <button
                   class="card-btn"
                   style={{

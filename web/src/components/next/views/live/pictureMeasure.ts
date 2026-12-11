@@ -1,3 +1,4 @@
+import { createEffect, onCleanup } from 'solid-js'
 import type { PreviewMedia } from '../../../StreamPreview'
 import { containRect, type PixelRect, type PixelSize } from '../../../../lib/maskingZonePolicy'
 
@@ -59,5 +60,89 @@ export function measurePicture(el: PreviewMedia | undefined, host: HTMLElement |
   return {
     client: { left, top, width: fit.width, height: fit.height },
     rect: { x: left - origin.left, y: top - origin.top, width: fit.width, height: fit.height },
+  }
+}
+
+export interface ObservePictureMeasureOptions {
+  /** Measure and publish: called on setup and on every trigger that survives the load guard. The caller owns its own guards and publishing (the zone editor's drag hold and focus handoff, the motion overlay's unchanged-rect dedup). */
+  onRemeasure: () => void
+  /** No measuring surface right now (no media, or another rung): called instead of `onRemeasure` on setup and on every media change into that state. */
+  onNoPicture: () => void
+  /**
+   * Seed the load guard with the element's current frame size, so a `load`
+   * for a frame of that size is turned away unmeasured (the zone editor: a
+   * stream already playing when the edit opened keeps firing `load`).
+   * Unseeded, the first `load` always re-measures (the motion overlay).
+   * Default false.
+   */
+  seedLoadedSize?: boolean
+  /**
+   * Where the window-resize listener lives: `'always'` registers it once
+   * with the component, across media changes and picture-less stretches
+   * (the zone editor); `'withElement'` registers it per media element,
+   * only while an MJPEG `<img>` is on stage (the motion overlay). Default
+   * `'withElement'`.
+   */
+  windowResize?: 'always' | 'withElement'
+}
+
+/**
+ * The re-measure wiring both picture layers share, moved verbatim from
+ * their inline copies: the picture's box follows the media element —
+ * measured when the element changes, and re-measured by everything that
+ * can move it (the element's own `load`/`loadedmetadata`/`resize`/
+ * `transitionend`, a ResizeObserver over the element and its host layer,
+ * the window). An MJPEG `<img>` fires `load` on every frame, so only a
+ * frame of a new size re-measures. Registration and cleanup order are the
+ * copies' own; the two divergences between them are the options above.
+ */
+export function observePictureMeasure(
+  media: () => PreviewMedia | undefined,
+  host: () => HTMLElement | null,
+  options: ObservePictureMeasureOptions,
+): void {
+  const { onRemeasure } = options
+  createEffect(() => {
+    const el = media()
+    // Only the MJPEG <img> is a surface (isMjpegImage): another rung is the
+    // no-picture case, never a re-measure onto a frame nothing lines up with.
+    if (!el || !isMjpegImage(el)) {
+      options.onNoPicture()
+      return
+    }
+    let loadedSize: PixelSize | null = options.seedLoadedSize ? intrinsicSize(el) : null
+    const onLoad = (): void => {
+      const current = media()
+      if (!current) return
+      const size = intrinsicSize(current)
+      if (loadedSize && loadedSize.width === size.width && loadedSize.height === size.height) return
+      loadedSize = size
+      onRemeasure()
+    }
+    el.addEventListener('load', onLoad)
+    el.addEventListener('loadedmetadata', onRemeasure)
+    el.addEventListener('resize', onRemeasure)
+    el.addEventListener('transitionend', onRemeasure)
+    onRemeasure()
+    let observer: ResizeObserver | undefined
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(onRemeasure)
+      observer.observe(el)
+      const layer = host()
+      if (layer) observer.observe(layer)
+    }
+    if (options.windowResize !== 'always') window.addEventListener('resize', onRemeasure)
+    onCleanup(() => {
+      el.removeEventListener('load', onLoad)
+      el.removeEventListener('loadedmetadata', onRemeasure)
+      el.removeEventListener('resize', onRemeasure)
+      el.removeEventListener('transitionend', onRemeasure)
+      observer?.disconnect()
+      if (options.windowResize !== 'always') window.removeEventListener('resize', onRemeasure)
+    })
+  })
+  if (options.windowResize === 'always') {
+    window.addEventListener('resize', onRemeasure)
+    onCleanup(() => window.removeEventListener('resize', onRemeasure))
   }
 }

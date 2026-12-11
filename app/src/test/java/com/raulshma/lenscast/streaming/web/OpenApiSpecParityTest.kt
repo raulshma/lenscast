@@ -85,6 +85,14 @@ import java.io.File
  *     schemas (pinned once, referenced from several properties) and the
  *     one cross-fixture reference are accounted for by an explicit,
  *     stale-checked exemption map, so a new mismatch fails closed.
+ *  8. Numeric bounds: every `minimum`/`maximum` the DTO schema mapper
+ *     derives (`OpenApiDtoSchemaMapper.numericBounds`) is pinned against a
+ *     LITERAL table on the served generated schemas — generation only
+ *     requires each default to sit INSIDE its span, so swapping e.g.
+ *     `jpegQuality` (10..100) with `photoJpegQuality` (60..100) would pass
+ *     generation while misdocumenting both; the literal compare fails.
+ *     A reverse census (bounded properties on those schemas == table
+ *     cells) fails closed on a new bound without a table row.
  */
 class OpenApiSpecParityTest {
 
@@ -847,6 +855,156 @@ class OpenApiSpecParityTest {
             assertEquals("$name.polygons must stay nullable", true, polygons["nullable"])
             assertTrue("$name.polygons must pin no default", "default" !in polygons)
         }
+    }
+
+    // ── numeric bounds: the mapper's clamp spans, pinned literally ──
+
+    /**
+     * Every `numericBounds` entry in `OpenApiDtoSchemaMapper` (38 distinct
+     * wire fields) served with its LITERAL pair on the generated schema
+     * that carries the field: the streaming section for the settings
+     * fields (including `photoJpegQuality`, which lives on
+     * `StreamingSettingsDto`, not the camera section), the zone schemas
+     * for the rectangle/point fields (`x`/`y` also serve on
+     * `ZonePointDto`, whose coordinates run through the same bound).
+     * Values are literals, NOT the `StreamDefaults`/`OverlaySettings`/
+     * zone constants the mapper derives from — a constant edit or a
+     * swapped pair (the `jpegQuality` 10..100 ↔ `photoJpegQuality`
+     * 60..100 swap generation's inside-the-span `require` cannot see)
+     * must fail here drift-visibly. `width`'s minimum is the float
+     * `SIZE_MIN` widened (`0.01f.toDouble()`), exactly as the mapper
+     * widens it; the other double bounds are exact.
+     *
+     * The reverse census below walks EVERY schema in
+     * `OpenApiSpec.schemas()`, collects every property cell carrying a
+     * `minimum`/`maximum`, and requires that collected set to EQUAL the
+     * literal table cells (44) plus the one hand-written bound the global
+     * walk surfaced — `StatusResponseDto.illuminanceLux` (bound directly
+     * in `OpenApiSpec`, not via the mapper; pinned literally below too) —
+     * so a new bound anywhere in the spec (or a row whose field lost its
+     * bound) fails closed.
+     */
+    @Test
+    fun `every mapper numeric bound serves its literal minimum and maximum`() {
+        val schemas = OpenApiSpec.schemas()
+        val expected: Map<String, Map<String, Pair<Number, Number>>> = mapOf(
+            "StreamingSettingsDto" to mapOf(
+                "port" to (1024 to 65535),
+                "jpegQuality" to (10 to 100),
+                "streamAudioBitrateKbps" to (32 to 320),
+                "streamAudioChannels" to (1 to 2),
+                "rtspPort" to (1024 to 65535),
+                "hlsDvrSegments" to (0 to 120),
+                "watchdogMaxRetries" to (1 to 20),
+                "watchdogCheckIntervalSeconds" to (3 to 30),
+                "motionSensitivityPercent" to (1 to 100),
+                "motionPreRollSeconds" to (0 to 15),
+                "motionPostRollSeconds" to (0 to 120),
+                "motionArmStartMinute" to (0 to 1439),
+                "motionArmEndMinute" to (0 to 1439),
+                "motionArmDaysMask" to (1 to 127),
+                "soundThresholdPercent" to (1 to 100),
+                "alertQuietHoursStartMinute" to (0 to 1439),
+                "alertQuietHoursEndMinute" to (0 to 1439),
+                "motionCooldownSeconds" to (1 to 300),
+                "soundCooldownSeconds" to (1 to 300),
+                "soundClassificationConfidencePercent" to (10 to 95),
+                "mlMinScorePercent" to (10 to 95),
+                "continuousSegmentMinutes" to (5 to 60),
+                "sirenDurationSeconds" to (5 to 60),
+                "autoDeterrenceCooldownSeconds" to (30 to 600),
+                "photoJpegQuality" to (60 to 100),
+                "mqttBrokerPort" to (1 to 65535),
+                "captureRetentionDays" to (0 to 365),
+                "eventRetentionDays" to (0 to 365),
+                "storageQuotaMb" to (100 to 32768),
+                "overlayFontSize" to (8 to 120),
+                "overlayPadding" to (0 to 48),
+                "overlayLineHeight" to (0 to 32),
+            ),
+            "MaskingZoneDto" to mapOf(
+                "x" to (0.0 to 1.0),
+                "y" to (0.0 to 1.0),
+                "width" to (0.01f.toDouble() to 1.0),
+                "height" to (0.01f.toDouble() to 1.0),
+                "pixelateSize" to (4 to 64),
+                "blurRadius" to (1.0 to 50.0),
+            ),
+            "MotionZoneDto" to mapOf(
+                "x" to (0.0 to 1.0),
+                "y" to (0.0 to 1.0),
+                "width" to (0.01f.toDouble() to 1.0),
+                "height" to (0.01f.toDouble() to 1.0),
+            ),
+            "ZonePointDto" to mapOf(
+                "x" to (0.0 to 1.0),
+                "y" to (0.0 to 1.0),
+            ),
+        )
+
+        fun propertiesOf(schemaName: String): Map<String, Map<String, Any?>> {
+            @Suppress("UNCHECKED_CAST")
+            return (schemas.getValue(schemaName)["properties"] as? Map<String, Map<String, Any?>>) ?: emptyMap()
+        }
+
+        // Forward: every literal cell serves its exact pair.
+        val expectedCells = mutableSetOf<String>()
+        for ((schemaName, fields) in expected) {
+            val properties = propertiesOf(schemaName)
+            for ((field, bounds) in fields) {
+                val key = "$schemaName.$field"
+                expectedCells += key
+                val property = properties[key.substringAfter('.')]
+                    ?: error("Bound table names $key, which the served $schemaName schema does not carry")
+                assertEquals("$key minimum", bounds.first, property["minimum"])
+                assertEquals("$key maximum", bounds.second, property["maximum"])
+            }
+        }
+
+        // The one hand-written bound outside the mapper's numericBounds:
+        // StatusResponseDto.illuminanceLux carries its minimum/maximum
+        // directly in OpenApiSpec (StreamDefaults.LIGHT_SENSOR_MIN_LUX /
+        // _MAX_LUX). Pinned literally here so the global census below has
+        // exactly one accounted-for extra cell.
+        val handBoundCells = setOf("StatusResponseDto.illuminanceLux")
+        val illuminance = propertiesOf("StatusResponseDto")["illuminanceLux"]
+            ?: error("StatusResponseDto schema lost its illuminanceLux property")
+        assertEquals("StatusResponseDto.illuminanceLux minimum", 0, illuminance["minimum"])
+        assertEquals("StatusResponseDto.illuminanceLux maximum", 100_000, illuminance["maximum"])
+
+        // Reverse census over ALL schemas: every property cell carrying a
+        // minimum/maximum, anywhere in the spec, is exactly a table cell
+        // or the hand-written illuminanceLux cell above — no new bound
+        // reaches the spec without a row, and no row outlives its bound.
+        val actualCells = mutableSetOf<String>()
+        for ((schemaName, schema) in schemas) {
+            val properties = schema["properties"] as? Map<*, *> ?: continue
+            for ((field, propertyCell) in properties) {
+                val property = propertyCell as? Map<*, *> ?: continue
+                if ("minimum" in property || "maximum" in property) {
+                    actualCells += "$schemaName.$field"
+                }
+            }
+        }
+        val accountedCells = expectedCells + handBoundCells
+        assertEquals(
+            "Bounded properties across ALL schemas must equal the literal bound table " +
+                "plus the hand-written illuminanceLux cell " +
+                "(unaccounted: ${actualCells - accountedCells}; accounted-but-unbounded: ${accountedCells - actualCells})",
+            accountedCells,
+            actualCells,
+        )
+        // Census pin: 38 distinct numericBounds wire fields (32 streaming
+        // settings + x/y/width/height/pixelateSize/blurRadius), served on
+        // 44 schema cells (x/y repeat across the zone schemas and points);
+        // the global census collects those 44 plus illuminanceLux = 45.
+        assertEquals(
+            "Distinct bound fields pinned changed — update the table (and this census) with the mapper",
+            38,
+            expected.values.flatMap { it.keys }.toSet().size,
+        )
+        assertEquals(44, expectedCells.size)
+        assertEquals(45, actualCells.size)
     }
 
     // ── meta-assertion: every schema is accounted for ──

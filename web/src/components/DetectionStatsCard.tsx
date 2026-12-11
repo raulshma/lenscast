@@ -1,7 +1,7 @@
 import { createResource, createSignal, For, Show } from 'solid-js'
 import type { DailyCount } from '../types'
 import { getDetectionStats } from '../api/client'
-import { STATS_WINDOWS, sevenDaySeries, weekdayLabel, windowCounts, windowTotal, type StatsWindow } from '../lib/detectionStats'
+import { STATS_WINDOWS, isAllTimeWindow, sevenDaySeries, weekdayLabel, windowCounts, windowTotal, type StatsWindow } from '../lib/detectionStats'
 import { todayKey } from '../lib/timeline'
 import { eventTypeLabel } from '../lib/eventPresentation'
 import SettingsCard from './SettingsCard'
@@ -55,7 +55,7 @@ export default function DetectionStatsCard() {
                     classList={{ 'gallery-filter-active': window() === value }}
                     onClick={() => setWindow(value)}
                   >
-                    {label === 'All time' ? t('stats.window.all') : label}
+                    {isAllTimeWindow(value) ? t('stats.window.all') : label}
                   </button>
                 )}
               </For>

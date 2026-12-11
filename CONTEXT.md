@@ -2034,6 +2034,16 @@ Escape, `document` listener) vs `ConfirmDialog` (Escape blocked while `busy`,
 no preventDefault, `window` listener). Behaviour is locked by
 `useModalTrap.test.tsx`, `Drawer.test.tsx` and `ConfirmDialog.test.tsx`.
 
+### Escape To Close
+**`web/src/hooks/useEscapeToClose.ts`** — the document-level Escape listener
+the gallery media viewer (`MediaViewer`) and the shortcuts help
+(`ShortcutsOverlay`) each registered verbatim: Escape `preventDefault`s and
+closes, every other key passes through, and the listener lives exactly as
+long as the (open-only) component. Callers whose Escape is guarded (the
+gallery's higher-overlay deferral, the automation editor's picker/discard
+steps) keep their own listeners. Behaviour is locked by
+`useEscapeToClose.test.tsx`.
+
 ### Event Presentation
 **`web/src/lib/eventPresentation.ts`** — the i18n-aware presentation helpers
 the two detection-event journals share: `TYPE_FILTERS`, `eventTypeLabel`,
@@ -2253,6 +2263,15 @@ issue-#28 Add zone contract once for both Detection surfaces
 default console's `SecurityPanel` speak it identically, so each test file
 supplies only its JSX wiring and owns the jsdom docblock and the afterEach that cleans
 up and unstubs the global.
+
+### Fake Resize Observer
+**`web/src/testing/fakeResizeObserver.ts`** — the `ResizeObserver` stand-in
+for jsdom (which has none): a picture layer's observer is registered here
+and fired by hand (`layoutChange`) when a test reboxes an element; shared
+by the masking and motion layer tests and `pictureMeasure.test.tsx`. The
+fidelity contract mirrors a real observer: `disconnect()` marks the fake
+disconnected and it never reports again — `layoutChange()` fires only
+still-connected observers.
 
 ### Touched-Key Settings Save
 **`web/src/lib/touchedPatch.ts`** — the client half of issue #25's
@@ -2767,7 +2786,16 @@ device's own frame, letterboxing or not. It measures the MJPEG rung's
 the whole frame the device sees; the videos (whep, hls) and the canvas
 (h264) centre-crop it, so anything measured against them would sit wrong
 on the stream. A layer on another rung is the no-picture case, waiting
-chip and all.
+chip and all. `observePictureMeasure` is the shared re-measure wiring
+(element `load`/`loadedmetadata`/`resize`/`transitionend` listeners, a
+ResizeObserver over element + host, the window) behind both layers, with
+their two divergences as options: `seedLoadedSize` seeds the load guard
+with the element's current frame size, so a same-size `load` is turned
+away unmeasured (the zone editor; unseeded, the first `load` always
+re-measures — the motion overlay), and `windowResize: 'always'` registers
+the window listener once with the component across media changes (the
+zone editor) while the default `'withElement'` registers it per element,
+only while an MJPEG `<img>` is on stage (the motion overlay).
 
 ### Motion Overlay
 **`web/src/components/next/views/live/motion/MotionOverlayLayer.tsx`**,

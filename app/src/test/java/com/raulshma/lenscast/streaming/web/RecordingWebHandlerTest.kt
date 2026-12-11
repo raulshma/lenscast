@@ -10,6 +10,7 @@ import com.raulshma.lenscast.capture.model.RecordingFailureReason
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
+import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -76,6 +77,34 @@ class RecordingWebHandlerTest {
         assertEquals("recording_active", RecordingWebHandler.REASON_RECORDING_ACTIVE)
         assertEquals("recording_finalizing", RecordingWebHandler.REASON_RECORDING_FINALIZING)
         assertEquals("start_denied", RecordingWebHandler.REASON_START_DENIED)
+    }
+
+    // ── stop / cancelSchedule: each route drives only its own call ──
+    // Both controller calls are stubbed in both tests, so swapping the two
+    // delegations fails the verify counts (not merely an unstubbed mock).
+
+    @Test
+    fun `stop drives only the controller stop and answers success`() = runBlocking {
+        every { controller.stop() } returns Unit
+        every { controller.cancelSchedule() } returns Unit
+
+        val body = RecordingWebHandler(controller).stop()
+
+        assertEquals("""{"success":true}""", body)
+        verify(exactly = 1) { controller.stop() }
+        verify(exactly = 0) { controller.cancelSchedule() }
+    }
+
+    @Test
+    fun `cancelSchedule drives only the controller cancel and answers success`() = runBlocking {
+        every { controller.stop() } returns Unit
+        every { controller.cancelSchedule() } returns Unit
+
+        val body = RecordingWebHandler(controller).cancelSchedule()
+
+        assertEquals("""{"success":true}""", body)
+        verify(exactly = 1) { controller.cancelSchedule() }
+        verify(exactly = 0) { controller.stop() }
     }
 
     @Test

@@ -1,4 +1,4 @@
-import { For, Index, Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
+import { For, Index, Show, createMemo, createSignal, onCleanup } from 'solid-js'
 import type { NextState } from '../../../NextState'
 import type { PreviewMedia } from '../../../../StreamPreview'
 import { zoneEditActive, zoneEditSession } from '../../../../../lib/maskEditStore'
@@ -11,13 +11,12 @@ import {
   zoneColor,
   zonePolygonsOf,
   type EditableZone,
-  type PixelSize,
   type ResizeHandle,
   type ZonePoint,
   type ZoneRect,
 } from '../../../../../lib/maskingZonePolicy'
 import { t } from '../../../../../lib/i18n'
-import { intrinsicSize, isMjpegImage, measurePicture, type ClientBox, type Measurement } from '../pictureMeasure'
+import { measurePicture, observePictureMeasure, type ClientBox, type Measurement } from '../pictureMeasure'
 
 /**
  * The zone editor's picture layer: the surface the zones are drawn, moved
@@ -214,59 +213,21 @@ function MaskEditPicture(props: {
     publish(measure())
   }
 
-  // An MJPEG <img> fires `load` on every frame. Only a frame of a new size
-  // can move the picture's box, so the rest are turned away without a measurement.
-  let loadedSize: PixelSize | null = null
-  function onLoad(): void {
-    const el = props.media()
-    if (!el) return
-    const size = intrinsicSize(el)
-    if (loadedSize && loadedSize.width === size.width && loadedSize.height === size.height) return
-    loadedSize = size
-    remeasure()
-  }
-
-  // The picture's box follows the media element: measured when the element
-  // changes, and re-measured by everything that can move it — the element's
-  // own size (ResizeObserver, the frame arriving), the window, and the
-  // element's transform settling (the preview's zoom reset animates it).
-  createEffect(() => {
-    const el = props.media()
-    // Only the MJPEG <img> is a surface (isMjpegImage): the ladder falling
-    // to another rung mid-edit is the no-media case — the waiting chip,
-    // every gesture locked — never a re-measure onto a frame the device
-    // does not mask.
-    if (!el || !isMjpegImage(el)) {
-      loadedSize = null
-      publish(null)
-      return
-    }
-    // The size the element already has counts as loaded: a stream that was
-    // playing before the edit opened keeps firing `load` for frames of it.
-    loadedSize = intrinsicSize(el)
-    el.addEventListener('load', onLoad)
-    el.addEventListener('loadedmetadata', remeasure)
-    el.addEventListener('resize', remeasure)
-    el.addEventListener('transitionend', remeasure)
-    remeasure()
-    let observer: ResizeObserver | undefined
-    if (typeof ResizeObserver !== 'undefined') {
-      observer = new ResizeObserver(remeasure)
-      observer.observe(el)
-      const host = layerEl()
-      if (host) observer.observe(host)
-    }
-    onCleanup(() => {
-      el.removeEventListener('load', onLoad)
-      el.removeEventListener('loadedmetadata', remeasure)
-      el.removeEventListener('resize', remeasure)
-      el.removeEventListener('transitionend', remeasure)
-      observer?.disconnect()
-    })
+  // The picture's box follows the media element (observePictureMeasure,
+  // shared with the motion overlay): re-measured by everything that can
+  // move it, with this layer's two divergences — the size the element
+  // already has counts as loaded (a stream playing before the edit opened
+  // keeps firing `load`), and the window listener lives with the component
+  // (`always`), not with the element. Another rung is no picture at all:
+  // `publish(null)` directly, past the drag guard — the waiting chip,
+  // every gesture locked — never a re-measure onto a frame the device
+  // does not mask.
+  observePictureMeasure(() => props.media(), layerEl, {
+    onRemeasure: remeasure,
+    onNoPicture: () => publish(null),
+    seedLoadedSize: true,
+    windowResize: 'always',
   })
-
-  window.addEventListener('resize', remeasure)
-  onCleanup(() => window.removeEventListener('resize', remeasure))
 
   /** A pointer position on the picture, normalized and pinned inside it. */
   function pointAt(e: { clientX: number; clientY: number }, box: ClientBox): ZonePoint {

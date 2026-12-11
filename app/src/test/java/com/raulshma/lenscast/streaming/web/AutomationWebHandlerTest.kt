@@ -1,6 +1,7 @@
 package com.raulshma.lenscast.streaming.web
 
 import android.app.Application
+import com.raulshma.lenscast.automation.AutomationTestController
 import com.raulshma.lenscast.automation.schedule.AutomationFireJournal
 import com.raulshma.lenscast.automation.schedule.AutomationRule
 import com.raulshma.lenscast.automation.schedule.AutomationRuleJson
@@ -9,8 +10,12 @@ import com.raulshma.lenscast.automation.schedule.MissedRunPolicy
 import com.raulshma.lenscast.contracttest.stringAnyMapAdapter
 import com.raulshma.lenscast.data.SettingsDataStore
 import com.raulshma.lenscast.streaming.model.AutomationStateDto
+import io.mockk.every
+import io.mockk.mockk
 import java.util.TimeZone
 import java.util.UUID
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -46,10 +51,13 @@ import org.robolectric.annotation.Config
  * in SettingsDataStoreAutomationPrefsTest), GET exposing the fire
  * journal as a decoded `lastFiredAt` per rule (null until a fire is
  * recorded; both journal value kinds decode through
- * AutomationSchedulePolicy.decodeOccurrenceKey), GET emitting a non-null id
- * for every rule (a null id never serializes on the read side), and a
- * client-echoed `lastFiredAt` in a PUT body never surviving the save (the
- * read-only transport decoration, stripped by the sanitizer).
+ * AutomationSchedulePolicy.decodeOccurrenceKey); both GET and PUT carry
+ * the Automation Test controller's armed rule id as `testArmedRuleId`
+ * (the sentinel while armed, null while unarmed or no controller is
+ * wired); GET emits a non-null id for every rule (a null id never
+ * serializes on the read side); and a client-echoed `lastFiredAt` in a
+ * PUT body never survives the save (the read-only transport decoration,
+ * stripped by the sanitizer).
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = AutomationWebHandlerTest.PlainApplication::class)
@@ -58,6 +66,8 @@ class AutomationWebHandlerTest {
     class PlainApplication : Application()
 
     private lateinit var handler: AutomationWebHandler
+
+    private lateinit var store: SettingsDataStore
 
     private lateinit var journal: AutomationFireJournal
 
@@ -69,12 +79,29 @@ class AutomationWebHandlerTest {
     @Before
     fun setUp() {
         journal = AutomationFireJournal(RuntimeEnvironment.getApplication())
-        handler = AutomationWebHandler(SettingsDataStore(RuntimeEnvironment.getApplication()), journal)
+        // One store instance shared by every handler in a test: a second
+        // SettingsDataStore over the same DataStore file would be a second
+        // active DataStore for it.
+        store = SettingsDataStore(RuntimeEnvironment.getApplication())
+        handler = AutomationWebHandler(store, journal)
     }
 
-    private fun putOneRule(id: String = ""): AutomationStateDto = runBlocking {
+    /**
+     * A handler wired with a fake Automation Test controller whose
+     * `armedRuleId` flow holds [armedRuleId] — the harness pattern from
+     * `LocalAutomationSourceTest` (a relaxed mockk whose armed flow is
+     * stubbed). The handler's only read of the controller is that flow's
+     * current value, on both the GET and the PUT path.
+     */
+    private fun handlerWithTestController(armedRuleId: StateFlow<String?>): AutomationWebHandler {
+        val testController = mockk<AutomationTestController>(relaxed = true)
+        every { testController.armedRuleId } returns armedRuleId
+        return AutomationWebHandler(store, journal, testController)
+    }
+
+    private fun putOneRule(id: String = "", target: AutomationWebHandler = handler): AutomationStateDto = runBlocking {
         stateAdapter.fromJson(
-            handler.put(
+            target.put(
                 // One deliberately invalid rule: blank id, unknown trigger,
                 // unknown condition/action, out-of-bounds fields — and an
                 // unknown missed-run policy with an out-of-span window.
@@ -259,5 +286,38 @@ class AutomationWebHandlerTest {
             assertTrue(entry.group.isNotBlank())
             assertTrue(entry.icon.isNotBlank())
         }
+    }
+
+    @Test
+    fun `get and put carry the armed test rule id from the test controller`() = runBlocking {
+        val sentinel = "rule-armed-xyz"
+        val armedHandler = handlerWithTestController(MutableStateFlow<String?>(sentinel))
+
+        // GET — before any save, and on the raw wire — carries the armed id,
+        // so a reloaded dashboard re-learns the pending restore.
+        val rawGet = armedHandler.get()
+        assertEquals(sentinel, stateAdapter.fromJson(rawGet)!!.testArmedRuleId)
+        assertTrue(rawGet.contains(""""testArmedRuleId":"$sentinel""""))
+
+        // PUT answers with a fresh disk read built the same way: the armed
+        // id rides that response too (dropping the wiring on either path
+        // answers null here and fails).
+        val putResponse = putOneRule(target = armedHandler)
+        assertEquals(sentinel, putResponse.testArmedRuleId)
+
+        // And a subsequent GET still carries it — the save did not clear it.
+        assertEquals(sentinel, stateAdapter.fromJson(armedHandler.get())!!.testArmedRuleId)
+    }
+
+    @Test
+    fun `get and put carry a null testArmedRuleId when nothing is armed`() = runBlocking {
+        val unarmedHandler = handlerWithTestController(MutableStateFlow<String?>(null))
+
+        assertNull(stateAdapter.fromJson(unarmedHandler.get())!!.testArmedRuleId)
+        assertNull(putOneRule(target = unarmedHandler).testArmedRuleId)
+        assertNull(stateAdapter.fromJson(unarmedHandler.get())!!.testArmedRuleId)
+
+        // The default wiring (no test controller at all) answers null too.
+        assertNull(stateAdapter.fromJson(handler.get())!!.testArmedRuleId)
     }
 }

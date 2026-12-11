@@ -199,75 +199,11 @@ export const IconSearch = icon(
   </>,
 )
 
-/** Start / stop transport controls. */
-export const IconPlay = icon(<polygon points="7 4 19 12 7 20 7 4" fill="currentColor" stroke="none" />)
+/** Stop transport control. */
 export const IconStop = icon(<rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor" stroke="none" />)
 
-/** Capture — lens rings. */
-export const IconCapture = icon(
-  <>
-    <circle cx="12" cy="12" r="9" />
-    <circle cx="12" cy="12" r="3.5" />
-  </>,
-)
-
-/** Clipboard copy / copied check. */
-export const IconCopy = icon(
-  <>
-    <rect x="9" y="9" width="13" height="13" rx="2" />
-    <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" />
-  </>,
-)
+/** Copied check. */
 export const IconCheck = icon(<polyline points="20 6 9 17 4 12" />)
-
-/** Connected clients. */
-export const IconUsers = icon(
-  <>
-    <path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2" />
-    <circle cx="9" cy="7" r="4" />
-    <path d="M23 21v-2a4 4 0 00-3-3.87" />
-    <path d="M16 3.13a4 4 0 010 7.75" />
-  </>,
-)
-
-/** Throughput / activity. */
-export const IconActivity = icon(<polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />)
-
-/** Storage. */
-export const IconFolder = icon(<path d="M22 19a2 2 0 01-2 2H4a2 2 0 01-2-2V5a2 2 0 012-2h5l2 3h9a2 2 0 012 2z" />)
-
-/** Device / silicon — system info. */
-export const IconChip = icon(
-  <>
-    <rect x="4" y="4" width="16" height="16" rx="2" />
-    <rect x="9" y="9" width="6" height="6" />
-    <line x1="9" y1="1" x2="9" y2="4" />
-    <line x1="15" y1="1" x2="15" y2="4" />
-    <line x1="9" y1="20" x2="9" y2="23" />
-    <line x1="15" y1="20" x2="15" y2="23" />
-    <line x1="20" y1="9" x2="23" y2="9" />
-    <line x1="20" y1="14" x2="23" y2="14" />
-    <line x1="1" y1="9" x2="4" y2="9" />
-    <line x1="1" y1="14" x2="4" y2="14" />
-  </>,
-)
-
-/** Link / channels. */
-export const IconLink = icon(
-  <>
-    <path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71" />
-    <path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71" />
-  </>,
-)
-
-/** Download / export. */
-export const IconDownload = icon(
-  <>
-    <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4" />
-    <polyline points="7 10 12 15 17 10" />
-    <line x1="12" y1="15" x2="12" y2="3" />
-  </>,
-)
 
 /** Photo / clip media filters. */
 export const IconPhoto = icon(
@@ -297,15 +233,6 @@ export const IconTrash = icon(
   </>,
 )
 
-/** Open in viewer — external arrow. */
-export const IconExternal = icon(
-  <>
-    <path d="M18 13v6a2 2 0 01-2 2H5a2 2 0 01-2-2V8a2 2 0 012-2h6" />
-    <polyline points="15 3 21 3 21 9" />
-    <line x1="10" y1="14" x2="21" y2="3" />
-  </>,
-)
-
 /* ── Camera controls strip ─────────────────────────────────────────── */
 
 /** Plus / minus strokes — the strip's steppers (zoom, exposure). */
@@ -317,39 +244,9 @@ export const IconPlus = icon(
 )
 export const IconMinus = icon(<line x1="5" y1="12" x2="19" y2="12" />)
 
-/** Zoom tele / wide — magnifier with a ± inside. */
-export const IconZoomIn = icon(
-  <>
-    <circle cx="11" cy="11" r="8" />
-    <line x1="21" y1="21" x2="16.65" y2="16.65" />
-    <line x1="11" y1="8" x2="11" y2="14" />
-    <line x1="8" y1="11" x2="14" y2="11" />
-  </>,
-)
-export const IconZoomOut = icon(
-  <>
-    <circle cx="11" cy="11" r="8" />
-    <line x1="21" y1="21" x2="16.65" y2="16.65" />
-    <line x1="8" y1="11" x2="14" y2="11" />
-  </>,
-)
-
 /** Torch — the same bolt the classic preview bar uses. */
 export const IconTorch = icon(
   <path d="M8 2h8l-1 7h3L10 22l2-9H7l1-11z" />,
-)
-
-/** Lens — aperture iris. */
-export const IconAperture = icon(
-  <>
-    <circle cx="12" cy="12" r="10" />
-    <line x1="14.31" y1="8" x2="20.05" y2="17.94" />
-    <line x1="9.69" y1="8" x2="21.17" y2="8" />
-    <line x1="7.38" y1="12" x2="13.12" y2="2.06" />
-    <line x1="9.69" y1="16" x2="3.95" y2="6.06" />
-    <line x1="14.31" y1="16" x2="2.83" y2="16" />
-    <line x1="16.62" y1="12" x2="10.88" y2="21.94" />
-  </>,
 )
 
 /** Collapse chevron (the strip rotates it 180° when collapsed). */

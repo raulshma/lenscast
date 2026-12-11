@@ -1,6 +1,7 @@
-import { createEffect, onCleanup, Show } from 'solid-js'
+import { Show } from 'solid-js'
 import { For } from 'solid-js'
 import { SHORTCUT_HELP } from '../lib/shortcuts'
+import { useEscapeToClose } from '../hooks/useEscapeToClose'
 import { t } from '../lib/i18n'
 
 /**
@@ -10,17 +11,7 @@ import { t } from '../lib/i18n'
  * drift from lib/shortcuts' key map.
  */
 export default function ShortcutsOverlay(props: { onClose: () => void }) {
-  function handleKeyDown(e: KeyboardEvent) {
-    if (e.key === 'Escape') {
-      e.preventDefault()
-      props.onClose()
-    }
-  }
-
-  createEffect(() => {
-    document.addEventListener('keydown', handleKeyDown)
-    onCleanup(() => document.removeEventListener('keydown', handleKeyDown))
-  })
+  useEscapeToClose(() => props.onClose())
 
   return (
     <div class="gallery-overlay" onClick={props.onClose}>

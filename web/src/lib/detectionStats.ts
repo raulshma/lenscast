@@ -14,6 +14,11 @@ export const STATS_WINDOWS: { value: StatsWindow; label: string }[] = [
   { value: 'all-time', label: 'All time' },
 ]
 
+/** The all-time window: the one whose chip label is localized ('All time' in English), so callers compare the value, never the label. */
+export function isAllTimeWindow(value: StatsWindow): boolean {
+  return value === 'all-time'
+}
+
 const KNOWN_TYPES: readonly DetectionEventType[] = ['motion', 'sound', 'tamper']
 
 /**

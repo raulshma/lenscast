@@ -127,6 +127,72 @@ class DeviceStatusMappersTest {
         assertEquals(true, status.isRtspEnabled)
     }
 
+    // Heterogeneous fixtures: the all-true case above passes even if two
+    // boolean sources are swapped (isActive <-> webStreamingActive,
+    // webStreamingEnabled <-> rtspEnabled, ...). Cases A/B invert the four
+    // lane flags, audioEnabled stays false across both so it separates from
+    // whichever lane is on, and case C breaks the A/B ties (e.g. isActive
+    // vs webEnabled, audioEnabled vs rtspStreamingActive).
+    @Test
+    fun `stream status heterogeneous A - streaming and web-enabled on, web-active and rtsp off`() {
+        val status = DeviceStatusMappers.streamStatus(
+            streaming(
+                isActive = true,
+                webActive = false,
+                webEnabled = true,
+                rtspEnabled = false,
+                audioEnabled = false,
+                rtspActive = false,
+            ),
+        )
+        assertEquals(true, status.isActive)
+        assertEquals(false, status.isWebActive)
+        assertEquals(true, status.isWebEnabled)
+        assertEquals(false, status.isRtspEnabled)
+        assertEquals(false, status.isAudioActive)
+        assertEquals(false, status.isRtspActive)
+    }
+
+    @Test
+    fun `stream status heterogeneous B - inverse, web-active and rtsp-enabled on`() {
+        val status = DeviceStatusMappers.streamStatus(
+            streaming(
+                isActive = false,
+                webActive = true,
+                webEnabled = false,
+                rtspEnabled = true,
+                audioEnabled = false,
+                rtspActive = false,
+            ),
+        )
+        assertEquals(false, status.isActive)
+        assertEquals(true, status.isWebActive)
+        assertEquals(false, status.isWebEnabled)
+        assertEquals(true, status.isRtspEnabled)
+        assertEquals(false, status.isAudioActive)
+        assertEquals(false, status.isRtspActive)
+    }
+
+    @Test
+    fun `stream status heterogeneous C - streaming via rtsp separates active from enabled`() {
+        val status = DeviceStatusMappers.streamStatus(
+            streaming(
+                isActive = true,
+                webActive = false,
+                webEnabled = false,
+                rtspEnabled = true,
+                audioEnabled = false,
+                rtspActive = true,
+            ),
+        )
+        assertEquals(true, status.isActive)
+        assertEquals(false, status.isWebActive)
+        assertEquals(false, status.isWebEnabled)
+        assertEquals(true, status.isRtspEnabled)
+        assertEquals(false, status.isAudioActive)
+        assertEquals(true, status.isRtspActive)
+    }
+
     @Test
     fun `audio enablement stands in for the local active flag`() {
         assertEquals(false, DeviceStatusMappers.streamStatus(streaming(audioEnabled = false)).isAudioActive)

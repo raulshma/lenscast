@@ -2,6 +2,7 @@ package com.raulshma.lenscast.streaming.web
 
 import com.raulshma.lenscast.capture.DetectionEvent
 import com.raulshma.lenscast.capture.DetectionEventClip
+import com.raulshma.lenscast.capture.DetectionEventLogPolicy
 import com.raulshma.lenscast.capture.DetectionEventStore
 import com.raulshma.lenscast.capture.model.DetectionEventDeepLink
 import com.raulshma.lenscast.capture.motion.MotionCounters
@@ -13,9 +14,12 @@ import com.raulshma.lenscast.streaming.model.DetectionEventsResponseDto
 import com.raulshma.lenscast.streaming.model.DetectionStatsResponseDto
 import com.raulshma.lenscast.streaming.model.LabeledCountDto
 import com.raulshma.lenscast.streaming.model.MotionCountersDto
+import com.raulshma.lenscast.streaming.model.SuccessResponse
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -34,7 +38,11 @@ import org.junit.Test
  * harness: [DetectionEventsWebHandler.stats] (the `DetectionStatsPolicy`
  * windows/per-day/tops plus every distinct motion counter, via the injected
  * `nowMs`/`motionCounters` lambdas) and the CSV branch of
- * [DetectionEventsWebHandler.export] (exact header/rows/CRLF bytes).
+ * [DetectionEventsWebHandler.export] (exact header/rows/CRLF bytes). The
+ * last two pin [DetectionEventsWebHandler.clear] driving the store's clear
+ * exactly once under its success payload, and
+ * [DetectionEventsWebHandler.replayBacklog] reversing the store's
+ * newest-first, limit-truncated read into chronological order.
  */
 class DetectionEventsWebHandlerTest {
 
@@ -362,5 +370,86 @@ class DetectionEventsWebHandlerTest {
             "evt-max-002,sound,barn-mic,2026-09-10T13:31:01Z,1789047061000,Barn,\"owl, barn\",siren,",
         ).joinToString("\r\n")
         assertEquals(expectedCsv, response.body)
+    }
+
+    @Test
+    fun `clear drives the store clear exactly once and answers the success payload`() {
+        // A recording fake over a backing list in the real store's
+        // newest-first order: clear() is stubbed to count its invocations
+        // and apply itself to the backing list, so both the invocation and
+        // its effect are observable. Deleting the handler's
+        // `eventStore.clear()` call fails the count, the verify, and the
+        // emptied backing alike.
+        val backing = mutableListOf(
+            statsEvent("evt-clear-2", "motion", 2_000L),
+            statsEvent("evt-clear-1", "motion", 1_000L),
+        )
+        var clearCalls = 0
+        val store = mockk<DetectionEventStore>()
+        every { store.events(limit = null, type = null) } answers { backing.toList() }
+        every { store.clear() } answers {
+            clearCalls++
+            backing.clear()
+            Unit
+        }
+        val handler = DetectionEventsWebHandler(store)
+
+        val json = handler.clear()
+        val response = decode<SuccessResponse>(json)
+
+        assertEquals(1, clearCalls)
+        verify(exactly = 1) { store.clear() }
+        assertTrue(backing.isEmpty())
+        assertTrue(store.events(limit = null, type = null).isEmpty())
+        // The clear answer is the bare SuccessResponse: success, no error
+        // (and no total — that shape belongs to the list read).
+        assertEquals(SuccessResponse(), response)
+        assertTrue(response.success)
+        assertNull(response.error)
+        assertEquals("""{"success":true}""", json)
+    }
+
+    @Test
+    fun `replayBacklog reverses the newest-first store read to chronological and forwards the limit`() {
+        // Four events, distinct ids, ascending timestamps. The backing list
+        // is in the real store's newest-first order: `events(limit)` reads
+        // at most the newest `limit` of them (the store's
+        // `DetectionEventLogPolicy.readNewestFirst` truncation, modelled
+        // here over the fake's backing list), so the handler's reversal
+        // lands them oldest-first — deleting the `.reversed()` answers
+        // newest-first and fails the exact sequences below.
+        val oldestFirst = listOf(
+            statsEvent("evt-backlog-1", "motion", 1_000L),
+            statsEvent("evt-backlog-2", "motion", 2_000L),
+            statsEvent("evt-backlog-3", "motion", 3_000L),
+            statsEvent("evt-backlog-4", "motion", 4_000L),
+        )
+        val backing = oldestFirst.reversed().toMutableList()
+        val store = mockk<DetectionEventStore>()
+        every { store.events(limit = 4, type = null) } answers {
+            DetectionEventLogPolicy.readNewestFirst(backing, 4)
+        }
+        every { store.events(limit = 2, type = null) } answers {
+            DetectionEventLogPolicy.readNewestFirst(backing, 2)
+        }
+        val handler = DetectionEventsWebHandler(store)
+
+        // Full backlog: the whole log, chronological (oldest first).
+        assertEquals(
+            listOf("evt-backlog-1", "evt-backlog-2", "evt-backlog-3", "evt-backlog-4"),
+            handler.replayBacklog(4).map { it.id },
+        )
+        // Limit respected with the handler's actual semantics: the limit
+        // truncates the store's newest-first read BEFORE the reversal, so
+        // limit=2 replays the two NEWEST events in chronological order
+        // (evt-backlog-3, then evt-backlog-4) — not the first two of the
+        // full chronological list.
+        assertEquals(
+            listOf("evt-backlog-3", "evt-backlog-4"),
+            handler.replayBacklog(2).map { it.id },
+        )
+        // The limit reached the store unchanged on both calls.
+        verify(exactly = 1) { store.events(limit = 4, type = null) }
+        verify(exactly = 1) { store.events(limit = 2, type = null) }
     }
 }

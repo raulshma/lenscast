@@ -9,6 +9,12 @@ import type { MotionLive } from '../../../../../types'
 import type { PixelSize } from '../../../../../lib/maskingZonePolicy'
 import { en } from '../../../../../i18n/en'
 import MotionOverlayLayer from './MotionOverlayLayer'
+import {
+  FakeResizeObserver,
+  fakeResizeObservers as observers,
+  layoutChange,
+  resetFakeResizeObservers,
+} from '../../../../../testing/fakeResizeObserver'
 
 // The motion overlay's layer, in jsdom: what it draws over the picture — the
 // grid's canvas, the gate's boxes, the readout — and what it says when there
@@ -49,21 +55,6 @@ const text = (key: string, params: Record<string, string | number> = {}): string
 // ── The DOM jsdom does not provide ──
 
 let boxes: WeakMap<Element, Box>
-let observers: FakeResizeObserver[] = []
-
-class FakeResizeObserver {
-  observe = vi.fn()
-  unobserve = vi.fn()
-  disconnect = vi.fn()
-  constructor(readonly callback: ResizeObserverCallback) {
-    observers.push(this)
-  }
-}
-
-/** What the browser does after a layout change: every observer reports its entries. */
-function layoutChange(): void {
-  for (const observer of observers) observer.callback([], observer as unknown as ResizeObserver)
-}
 
 /** An element reporting a new box (a resize, a rotation) — without notifying anyone. */
 function rebox(el: Element, box: Box): void {
@@ -126,7 +117,7 @@ function mount(
 
 beforeEach(() => {
   boxes = new WeakMap()
-  observers = []
+  resetFakeResizeObservers()
   vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
     const { left, top, width, height } = boxes.get(this) ?? CONTAINER
     return { left, top, width, height, x: left, y: top, right: left + width, bottom: top + height, toJSON: () => ({}) } as DOMRect

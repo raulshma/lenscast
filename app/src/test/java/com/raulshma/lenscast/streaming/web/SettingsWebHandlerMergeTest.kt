@@ -10,14 +10,20 @@ import com.raulshma.lenscast.data.rtspBasicAuthCompatPref
 import com.raulshma.lenscast.data.rtspEnabledPref
 import com.raulshma.lenscast.data.rtspPortPref
 import com.raulshma.lenscast.data.streamingPortPref
+import com.raulshma.lenscast.streaming.model.CameraSettingsDto
+import com.raulshma.lenscast.streaming.model.SettingsExportDto
 import com.raulshma.lenscast.streaming.model.SettingsResponseDto
 import com.raulshma.lenscast.streaming.model.SettingsUpdateRequestDto
+import com.raulshma.lenscast.streaming.model.StreamingSettingsDto
+import com.raulshma.lenscast.streaming.model.SuccessResponse
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -50,6 +56,10 @@ class SettingsWebHandlerMergeTest {
         every { state } returns MutableStateFlow(DownloadedModelStore.State.NotDownloaded)
     }
 
+    private val audioModelStore = mockk<DownloadedModelStore>(relaxed = true) {
+        every { state } returns MutableStateFlow(DownloadedModelStore.State.NotDownloaded)
+    }
+
     /** The committed disk value of one setting — the same seam the handler answers from. */
     private suspend fun <T> stored(pref: SettingPref<T>): T = store.readFresh(pref.decode)
 
@@ -63,7 +73,7 @@ class SettingsWebHandlerMergeTest {
         handler = SettingsWebHandler(
             settingsDataStore = store,
             detectionModelStore = detectionModelStore,
-            audioModelStore = mockk<DownloadedModelStore>(relaxed = true),
+            audioModelStore = audioModelStore,
         )
     }
 
@@ -183,5 +193,51 @@ class SettingsWebHandlerMergeTest {
         assertEquals(true, stored(rtspBasicAuthCompatPref))
         val carriedPort = doc.streaming?.port ?: throw AssertionError("GET document carried no port")
         assertEquals(carriedPort, stored(streamingPortPref))
+    }
+
+    @Test
+    fun `downloadModel requests the detection store only`() = runBlocking {
+        val json = handler.downloadModel()
+
+        assertTrue(AppJson.moshi.adapter(SuccessResponse::class.java).fromJson(json)!!.success)
+        verify(exactly = 1) { detectionModelStore.requestDownload() }
+        verify(exactly = 0) { audioModelStore.requestDownload() }
+    }
+
+    @Test
+    fun `downloadAudioModel requests the audio store only`() = runBlocking {
+        val json = handler.downloadAudioModel()
+
+        assertTrue(AppJson.moshi.adapter(SuccessResponse::class.java).fromJson(json)!!.success)
+        verify(exactly = 1) { audioModelStore.requestDownload() }
+        verify(exactly = 0) { detectionModelStore.requestDownload() }
+    }
+
+    @Test
+    fun `import envelope applies both camera and streaming sections`() = runBlocking {
+        // Pin distinct pre-import state (this class shares one DataStore
+        // file) so a dropped section cannot pass on leftover values.
+        store.saveSettings(store.settingsFromDisk().copy(frameRate = 24))
+        store.saveRtspPort(8554)
+
+        val envelope = SettingsExportDto(
+            schemaVersion = SettingsExportDto.SETTINGS_SCHEMA_VERSION,
+            exportedAtMs = 1_788_825_600_000L,
+            app = SettingsExportDto.APP_IDENTITY,
+            settings = SettingsResponseDto(
+                camera = CameraSettingsDto(frameRate = 17),
+                streaming = StreamingSettingsDto(rtspPort = 18554),
+            ),
+        )
+        val envelopeJson = AppJson.moshi.adapter(SettingsExportDto::class.java).toJson(envelope)
+
+        val json = handler.import(envelopeJson)
+
+        assertTrue(AppJson.moshi.adapter(SuccessResponse::class.java).fromJson(json)!!.success)
+        val doc = responseAdapter.fromJson(handler.get())!!
+        assertEquals(17, doc.camera.frameRate)
+        assertEquals(18554, doc.streaming.rtspPort)
+        assertEquals(17, store.settingsFromDisk().frameRate)
+        assertEquals(18554, stored(rtspPortPref))
     }
 }

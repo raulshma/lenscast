@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import type { DeviceStatus } from '../types'
+import { pressEnter, pressSpace } from '../testing/keyboard'
 import ConnectionQualityIndicator from './ConnectionQualityIndicator'
 
 // The panel's rows for the WHEP lane (issue #25): libwebrtc encodes the
@@ -19,6 +20,9 @@ function openPanel(whepStream: NonNullable<DeviceStatus['whepStream']>) {
   fireEvent.click(screen.getByText('24.0 fps · 1700 kbps'))
   return setStatus
 }
+
+// Native-button keyboard activation goes through the shared
+// testing/keyboard helpers (the jsdom click-synthesis caveat lives there).
 
 /** The value cell beside a row label, or null when the panel has no such row. */
 function rowValue(label: string): string | null {
@@ -43,5 +47,49 @@ describe('ConnectionQualityIndicator — the WHEP lane', () => {
     expect(rowValue('Codec')).toBeNull()
     expect(rowValue('Resolution')).toBeNull()
     expect(rowValue('Target')).toBeNull()
+  })
+})
+
+describe('ConnectionQualityIndicator — the badge is a real button', () => {
+  const badge = () => document.querySelector('.cq-badge') as HTMLButtonElement
+  const detailPanel = () => document.querySelector('.cq-detail-panel')
+
+  function mountBadge() {
+    const [status] = createSignal<DeviceStatus | undefined>(
+      { whepStream: { measuredBitrateKbps: 1700, fps: 24 } } as DeviceStatus,
+    )
+    render(() => <ConnectionQualityIndicator status={status} previewMode={() => 'whep'} />)
+  }
+
+  it('is a BUTTON carrying aria-expanded, collapsed at rest', () => {
+    mountBadge()
+    expect(badge().tagName).toBe('BUTTON')
+    expect(badge().type).toBe('button')
+    expect(badge().tabIndex).toBe(0)
+    expect(badge().classList.contains('cq-badge')).toBe(true)
+    expect(badge().getAttribute('aria-expanded')).toBe('false')
+    expect(detailPanel()).toBeNull()
+  })
+
+  it('click flips aria-expanded and shows/hides the detail panel (pointer unchanged)', () => {
+    mountBadge()
+    fireEvent.click(badge())
+    expect(badge().getAttribute('aria-expanded')).toBe('true')
+    expect(detailPanel()).not.toBeNull()
+    fireEvent.click(badge())
+    expect(badge().getAttribute('aria-expanded')).toBe('false')
+    expect(detailPanel()).toBeNull()
+  })
+
+  it('Enter toggles the detail panel, Space toggles it back', () => {
+    mountBadge()
+    pressEnter(badge())
+    expect(badge().getAttribute('aria-expanded')).toBe('true')
+    expect(detailPanel()).not.toBeNull()
+    expect(rowValue('Bitrate')).toBe('1700 kbps')
+
+    pressSpace(badge())
+    expect(badge().getAttribute('aria-expanded')).toBe('false')
+    expect(detailPanel()).toBeNull()
   })
 })

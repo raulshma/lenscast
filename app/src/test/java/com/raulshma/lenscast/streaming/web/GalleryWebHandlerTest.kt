@@ -2,18 +2,42 @@ package com.raulshma.lenscast.streaming.web
 
 import android.content.ContentResolver
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.net.Uri
 import com.raulshma.lenscast.capture.model.CaptureHistory
 import com.raulshma.lenscast.capture.model.CaptureType
 import com.raulshma.lenscast.core.AppJson
+import com.raulshma.lenscast.core.MediaCrypto
 import com.raulshma.lenscast.data.CaptureHistoryStore
+import com.raulshma.lenscast.streaming.model.BatchDeleteRequest
+import com.raulshma.lenscast.streaming.model.BatchDeleteResponse
+import com.raulshma.lenscast.streaming.model.ErrorResponse
 import com.raulshma.lenscast.streaming.model.GalleryItemDto
 import com.raulshma.lenscast.streaming.model.GalleryResponseDto
+import com.raulshma.lenscast.streaming.model.SuccessResponse
 import io.mockk.every
 import io.mockk.mockk
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /**
  * The maximal pass-through of [GalleryWebHandler.getGallery]: every
@@ -26,7 +50,19 @@ import org.junit.rules.TemporaryFolder
  * [Context] is mocked only to point `filesDir`/`cacheDir` at that dir and to
  * answer the MediaStore refresh with an empty cursor: no device media, so
  * the refresh merges to the same sorted list the adds produced).
+ *
+ * Also pinned here against the same real store: [GalleryWebHandler.deleteMedia]
+ * / `batchDelete` (response DTO plus the store's post-delete history), and the
+ * MediaResponder-facing resolvers — the photo/video thumbnail type gates and
+ * the numeric MediaStore clip-id fallback in `resolveMediaFile`. The runner is
+ * Robolectric native graphics (the MjpegPlayerTest precedent) because those
+ * resolvers need real `BitmapFactory` JPEG decode and real `Uri.parse`; the
+ * getGallery tests above run unchanged under it — the mocked context still
+ * answers the MediaStore refresh with an empty cursor.
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class GalleryWebHandlerTest {
 
     @get:Rule
@@ -84,20 +120,50 @@ class GalleryWebHandlerTest {
         downloadUrl = "/api/media/${entry.id}?download=1",
     )
 
-    private fun handlerWith(vararg entries: CaptureHistory): GalleryWebHandler {
+    /**
+     * The loop7 harness, plus the store handed back so delete tests can
+     * re-read `history` after the handler call. [configureResolver] runs
+     * before the store/handler capture the resolver (the content-URI clip
+     * test answers `openInputStream` through it).
+     */
+    private fun seeded(
+        configureResolver: (ContentResolver) -> Unit = {},
+        vararg entries: CaptureHistory,
+    ): Pair<GalleryWebHandler, CaptureHistoryStore> {
         val context = mockk<Context>()
+        val resolver = mockk<ContentResolver>(relaxed = true)
+        // The MediaStore refresh answers an empty cursor (null) immediately —
+        // no relaxed-mock Cursor fabrication on the store's IO thread.
+        every { resolver.query(any(), any(), any(), any(), any()) } answers { null }
+        configureResolver(resolver)
         every { context.filesDir } returns tmp.root
         every { context.cacheDir } returns tmp.root
-        every { context.contentResolver } returns mockk<ContentResolver>(relaxed = true)
+        every { context.contentResolver } returns resolver
         every { context.applicationContext } returns context
+        // The store queues its MediaStore refresh at construction; that
+        // refresh merges the snapshot it took before querying, so entries
+        // added/deleted while its query is in flight can be overwritten by
+        // the stale merge. Wait for it to settle before seeding: the refresh
+        // ends with an enforceRetention sweep, whose retentionDays read is
+        // the second one (the first is the init sweep) — after that read the
+        // merge assignment is already done and later adds/deletes are safe.
+        val refreshSettled = CountDownLatch(1)
+        val retentionReads = AtomicInteger(0)
         val store = CaptureHistoryStore(
             context = context,
-            retentionDays = { 0 },
+            retentionDays = {
+                if (retentionReads.incrementAndGet() >= 2) refreshSettled.countDown()
+                0
+            },
             quotaMb = { 2048 },
         )
+        assertTrue("init MediaStore refresh settled", refreshSettled.await(10, TimeUnit.SECONDS))
         entries.forEach(store::add)
-        return GalleryWebHandler(context, store)
+        return GalleryWebHandler(context, store) to store
     }
+
+    private fun handlerWith(vararg entries: CaptureHistory): GalleryWebHandler =
+        seeded({}, *entries).first
 
     private fun assertItem(expected: GalleryItemDto, actual: GalleryItemDto) {
         assertEquals("id", expected.id, actual.id)
@@ -171,5 +237,228 @@ class GalleryWebHandlerTest {
         assertEquals("/api/media/gal-video-003/thumbnail", response.items[0].thumbnailUrl)
         assertEquals("/api/media/gal-video-003", response.items[0].url)
         assertEquals("/api/media/gal-video-003?download=1", response.items[0].downloadUrl)
+    }
+
+    // ── deleteMedia / batchDelete ──────────────────────────────────────
+
+    private fun batchBody(ids: List<String>): String =
+        AppJson.moshi.adapter(BatchDeleteRequest::class.java).toJson(BatchDeleteRequest(ids))
+
+    @Test
+    fun `deleteMedia removes only the named entry and answers success`() {
+        val (handler, store) = seeded({}, photo, videoTwo)
+        assertEquals(listOf(photo.id, videoTwo.id), store.history.value.map { it.id })
+
+        val response = decode<SuccessResponse>(handler.deleteMedia(photo.id))
+
+        assertEquals(SuccessResponse(), response)
+        assertEquals(true, response.success)
+        assertNull(response.error)
+        assertEquals(listOf(videoTwo.id), store.history.value.map { it.id })
+    }
+
+    @Test
+    fun `deleteMedia for an unknown id answers Media not found and removes nothing`() {
+        val (handler, store) = seeded({}, photo, videoTwo)
+
+        val response = decode<ErrorResponse>(handler.deleteMedia("gal-missing-999"))
+
+        assertEquals(ErrorResponse(success = false, error = "Media not found"), response)
+        assertEquals(false, response.success)
+        assertEquals("Media not found", response.error)
+        assertEquals(listOf(photo.id, videoTwo.id), store.history.value.map { it.id })
+    }
+
+    @Test
+    fun `batchDelete deletes exactly the requested ids and reports them in request order`() {
+        val (handler, store) = seeded({}, photo, videoTwo, videoThree)
+        val requested = listOf(videoThree.id, photo.id)
+
+        val response = decode<BatchDeleteResponse>(handler.batchDelete(batchBody(requested)))
+
+        assertEquals(BatchDeleteResponse(success = true, deleted = requested), response)
+        assertEquals(true, response.success)
+        assertEquals(requested, response.deleted)
+        assertEquals(listOf(videoTwo.id), store.history.value.map { it.id })
+    }
+
+    @Test
+    fun `batchDelete with a mixed known and unknown id reports and removes only the known one`() {
+        // deleteAll filters unknown ids out (it `continue`s past entries
+        // with no history record) rather than echoing the request: the
+        // response carries exactly the deleted ids, and the store loses
+        // only the known entry.
+        val (handler, store) = seeded({}, photo, videoTwo)
+        val requested = listOf(photo.id, "gal-missing-999")
+
+        val response = decode<BatchDeleteResponse>(handler.batchDelete(batchBody(requested)))
+
+        assertEquals(BatchDeleteResponse(success = true, deleted = listOf(photo.id)), response)
+        assertEquals(listOf(photo.id), response.deleted)
+        assertEquals(listOf(videoTwo.id), store.history.value.map { it.id })
+    }
+
+    @Test
+    fun `batchDelete with empty ids deletes nothing and reports an empty list`() {
+        val (handler, store) = seeded({}, photo, videoTwo, videoThree)
+
+        val response = decode<BatchDeleteResponse>(handler.batchDelete(batchBody(emptyList())))
+
+        assertEquals(BatchDeleteResponse(success = true, deleted = emptyList()), response)
+        assertEquals(emptyList<String>(), response.deleted)
+        assertEquals(
+            listOf(photo.id, videoTwo.id, videoThree.id),
+            store.history.value.map { it.id },
+        )
+    }
+
+    // ── Thumbnail gates and the numeric clip-id fallback ───────────────
+
+    /** A genuinely decodable JPEG file (a compressed bitmap), MjpegPlayerTest-style. */
+    private fun realJpegFile(name: String, width: Int, height: Int): File {
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(Color.rgb(186, 41, 41))
+        val out = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
+        bitmap.recycle()
+        return File(tmp.root, name).apply { writeBytes(out.toByteArray()) }
+    }
+
+    private fun jpegEntry(base: CaptureHistory, name: String, width: Int, height: Int): CaptureHistory {
+        val file = realJpegFile(name, width, height)
+        return base.copy(filePath = file.absolutePath, fileSizeBytes = file.length())
+    }
+
+    @Test
+    fun `photo thumbnail is the downscaled jpeg of the real photo file`() {
+        // 1024x768 at the 512 target: sample size 2 → a 512x384 thumbnail.
+        val entry = jpegEntry(photo, "real-photo.jpg", width = 1024, height = 768)
+        val (handler, _) = seeded({}, entry)
+
+        val thumbnail = handler.resolvePhotoThumbnail(entry.id)
+
+        assertNotNull(thumbnail)
+        assertTrue(thumbnail!!.isNotEmpty())
+        // JPEG SOI marker — the downscale ladder re-encoded real JPEG bytes.
+        assertEquals(0xFF, thumbnail[0].toInt() and 0xFF)
+        assertEquals(0xD8, thumbnail[1].toInt() and 0xFF)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(thumbnail, 0, thumbnail.size, bounds)
+        assertEquals(512, bounds.outWidth)
+        assertEquals(384, bounds.outHeight)
+        // The same photo through the video resolver: the type gate refuses it.
+        assertNull(handler.resolveVideoThumbnail(entry.id))
+    }
+
+    @Test
+    fun `photo thumbnail gate rejects a video entry even when its file is a readable jpeg`() {
+        // The backing file decodes as a JPEG, so only the type gate can
+        // produce null here — removing or swapping the gate would let the
+        // downscale ladder return bytes.
+        val entry = jpegEntry(videoTwo, "video-backed-by-jpeg.mp4", width = 32, height = 24)
+        val (handler, _) = seeded({}, entry)
+
+        assertNull(handler.resolvePhotoThumbnail(entry.id))
+    }
+
+    @Test
+    fun `video thumbnail gate rejects a photo entry even when its file is encrypted at rest`() {
+        // An LCE1-headered photo file: were the video gate removed or swapped
+        // to PHOTO, the encrypted-at-rest branch would answer the generated
+        // placeholder (non-null) — so null can only come from the gate.
+        val file = File(tmp.root, "photo-encrypted.jpg").apply {
+            writeBytes(
+                MediaCrypto.headerFor(ByteArray(MediaCrypto.NONCE_SIZE_BYTES)) +
+                    byteArrayOf(1, 2, 3, 4, 5),
+            )
+        }
+        val entry = photo.copy(filePath = file.absolutePath, fileSizeBytes = file.length())
+        val (handler, _) = seeded({}, entry)
+
+        assertNull(handler.resolveVideoThumbnail(entry.id))
+    }
+
+    @Test
+    fun `video thumbnail for an encrypted-at-rest video is the generated placeholder`() {
+        // The positive twin of the gate test above: a VIDEO entry whose
+        // file carries the LCE1 header takes the encrypted-at-rest branch
+        // and answers the generated filmstrip placeholder — non-null JPEG
+        // bytes at the placeholder's exact size (PHOTO_THUMBNAIL_MAX_PX
+        // wide, 9/16 as tall), cached and re-served as the same array.
+        val file = File(tmp.root, "video-encrypted.mp4").apply {
+            writeBytes(
+                MediaCrypto.headerFor(ByteArray(MediaCrypto.NONCE_SIZE_BYTES)) +
+                    byteArrayOf(1, 2, 3, 4, 5),
+            )
+        }
+        val entry = videoTwo.copy(filePath = file.absolutePath, fileSizeBytes = file.length())
+        val (handler, _) = seeded({}, entry)
+
+        val thumbnail = handler.resolveVideoThumbnail(entry.id)
+
+        assertNotNull(thumbnail)
+        assertTrue(thumbnail!!.isNotEmpty())
+        // JPEG SOI marker — the placeholder is served as a real JPEG.
+        assertEquals(0xFF, thumbnail[0].toInt() and 0xFF)
+        assertEquals(0xD8, thumbnail[1].toInt() and 0xFF)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(thumbnail, 0, thumbnail.size, bounds)
+        assertEquals(512, bounds.outWidth)
+        assertEquals(288, bounds.outHeight)
+        // Rendered once and reused: the same cached array answers again.
+        assertSame(thumbnail, handler.resolveVideoThumbnail(entry.id))
+    }
+
+    private val clipBytes = "lenscast-clip-payload-0123456789".toByteArray()
+    private val clipUri = "content://media/external/video/media/424242"
+    private val clipRecordedSize = 987_654L
+    private val clipEntry = CaptureHistory(
+        id = "gal-clip-001",
+        type = CaptureType.VIDEO,
+        fileName = "VID_clip.mp4",
+        filePath = clipUri,
+        timestamp = 1_788_826_444_444L,
+        fileSizeBytes = clipRecordedSize,
+        durationMs = 12_345L,
+        favorite = false,
+    )
+
+    private fun clipHandler(): GalleryWebHandler = seeded(
+        { resolver ->
+            every { resolver.openInputStream(Uri.parse(clipUri)) } answers {
+                ByteArrayInputStream(clipBytes)
+            }
+        },
+        clipEntry,
+    ).first
+
+    @Test
+    fun `media file resolves by numeric clip id through the content uri fallback`() {
+        val handler = clipHandler()
+
+        val resolved = handler.resolveMediaFile("424242")
+
+        assertNotNull(resolved)
+        assertEquals("video/mp4", resolved!!.mimeType)
+        // Content URIs report the recorded size, not the stream length.
+        assertEquals(clipRecordedSize, resolved.fileSizeBytes)
+        assertArrayEquals(clipBytes, resolved.stream.use { it.readBytes() })
+
+        // The history UUID resolves to the same entry through the direct path.
+        val byId = handler.resolveMediaFile(clipEntry.id)
+        assertNotNull(byId)
+        assertEquals("video/mp4", byId!!.mimeType)
+        assertEquals(clipRecordedSize, byId.fileSizeBytes)
+        assertArrayEquals(clipBytes, byId.stream.use { it.readBytes() })
+    }
+
+    @Test
+    fun `resolvers return null for unknown ids including an unknown numeric clip id`() {
+        val handler = clipHandler()
+
+        assertNull(handler.resolveMediaFile("987654"))
+        assertNull(handler.resolveMediaFile("gal-nope-999"))
+        assertNull(handler.resolvePhotoThumbnail("gal-nope-999"))
+        assertNull(handler.resolveVideoThumbnail("gal-nope-999"))
     }
 }

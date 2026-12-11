@@ -10,6 +10,7 @@ import com.raulshma.lenscast.core.AppJson
 import com.raulshma.lenscast.data.SettingsDataStore
 import com.raulshma.lenscast.streaming.model.LensDto
 import com.raulshma.lenscast.streaming.model.LensesResponseDto
+import com.squareup.moshi.JsonEncodingException
 import com.raulshma.lenscast.data.parkedDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import io.mockk.every
@@ -213,6 +214,28 @@ class LensWebHandlerTest {
         handler.tapFocus("""{"x":1.5,"y":-0.25}""")
 
         verify(exactly = 1) { cameraService.tapToFocus(1f, 0f) }
+    }
+
+    // ── selectLens: the decoded index reaches the camera seam verbatim ──
+
+    @Test
+    fun `selectLens forwards the body's index to the camera exactly once`() = runBlocking {
+        every { cameraService.selectLens(any()) } returns Unit
+
+        val response = handler.selectLens("""{"index":2}""")
+
+        assertTrue(response.contains("\"success\":true"))
+        verify(exactly = 1) { cameraService.selectLens(2) }
+    }
+
+    @Test
+    fun `a malformed lens selection body throws and never touches the camera`() = runBlocking {
+        try {
+            handler.selectLens("not json")
+            fail("a malformed lens selection body must throw")
+        } catch (expected: JsonEncodingException) {
+        }
+        verify(exactly = 0) { cameraService.selectLens(any()) }
     }
 
     @Test

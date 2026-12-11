@@ -8,6 +8,7 @@ import {
 } from '../lib/viewerStore'
 import { mediaShareUrl } from '../lib/share'
 import { useCopyText } from '../hooks/useCopyText'
+import { useEscapeToClose } from '../hooks/useEscapeToClose'
 import { useZoomable } from '../hooks/useZoomable'
 import * as api from '../api/client'
 import { t } from '../lib/i18n'
@@ -56,17 +57,7 @@ export function MediaViewer(props: {
   const [videoLoading, setVideoLoading] = createSignal(false)
   const zoom = useZoomable({ minScale: 1, maxScale: 8, wheelZoomFactor: 0.15 })
 
-  function handleKeyDown(e: KeyboardEvent) {
-    if (e.key === 'Escape') {
-      e.preventDefault()
-      props.onClose()
-    }
-  }
-
-  createEffect(() => {
-    document.addEventListener('keydown', handleKeyDown)
-    onCleanup(() => document.removeEventListener('keydown', handleKeyDown))
-  })
+  useEscapeToClose(() => props.onClose())
 
   const shareUrl = () => mediaShareUrl(
     { origin: location.origin, pathname: location.pathname },
