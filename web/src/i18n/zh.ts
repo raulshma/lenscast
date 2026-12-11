@@ -225,6 +225,9 @@ export const zh: Partial<Record<MessageKey, string>> = {
   'preview.fullscreenNeedsHttps': '屏幕常亮需要 HTTPS——请在设备设置中启用 HTTPS 以保持屏幕常亮',
   'preview.fullscreenUnavailable': '此浏览器不支持全屏',
 
+  // ── 观看者界面（只读会话的监控画面） ──
+  'viewer.streamOffHint': '直播由摄像头的操作者开启，开始后会自动显示在这里',
+
   // ── 移动叠加层（检测器所见，叠加于实时画面之上） ──
   'motion.overlay.label': '移动',
   'motion.overlay.labelState': '移动：{state}',

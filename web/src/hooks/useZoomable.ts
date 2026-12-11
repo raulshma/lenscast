@@ -1,4 +1,5 @@
 import { createSignal, onCleanup, onMount } from 'solid-js'
+import { createTapWindow, SYNTHETIC_DBLCLICK_GRACE_MS } from '../lib/doubleTap'
 
 interface UseZoomableOptions {
   minScale?: number
@@ -11,6 +12,17 @@ interface UseZoomableOptions {
    * true: the gestures run as they always have.
    */
   enabled?: () => boolean
+  /**
+   * A double tap on the picture (touch), and the double-click with it: the
+   * monitoring deck's full-screen toggle. It fires on the second tap's
+   * touchend — inside that tap's user activation, where `requestFullscreen`
+   * is allowed — and the browser's own synthesized `dblclick` is ignored
+   * for a moment after, so one gesture never fires twice. Absent: no
+   * handler, and double-click zooms as it always did.
+   */
+  onDoubleTap?: () => void
+  /** The clock the tap window reads (ms, monotonic). Default: `performance.now`. */
+  now?: () => number
 }
 
 interface UseZoomableReturn {
@@ -44,6 +56,14 @@ export function useZoomable(options: UseZoomableOptions = {}): UseZoomableReturn
   let startTranslateY = 0
   let initialPinchDistance = 0
   let initialPinchScale = 1
+
+  // The double-tap window (lib/doubleTap) and the clock it reads — read
+  // through the injected seam so a test can hold time still.
+  const now = options.now ?? (() => performance.now())
+  const taps = createTapWindow()
+  // When the last touch double tap fired, for ignoring the dblclick the
+  // browser synthesizes behind it.
+  let lastDoubleTapAt = Number.NEGATIVE_INFINITY
 
   // The lock is read at event time and never tracked: the listeners stay
   // attached exactly as they are, and a locked handler returns before any
@@ -121,12 +141,19 @@ export function useZoomable(options: UseZoomableOptions = {}): UseZoomableReturn
       e.preventDefault()
       initialPinchDistance = getTouchDistance(e.touches)
       initialPinchScale = scale()
-    } else if (e.touches.length === 1 && isZoomed()) {
-      isPanning = true
-      startX = e.touches[0].clientX
-      startY = e.touches[0].clientY
-      startTranslateX = translateX()
-      startTranslateY = translateY()
+      // A pinch is no tap pair in the making.
+      taps.cancel()
+    } else if (e.touches.length === 1) {
+      taps.start(e.touches[0].clientX, e.touches[0].clientY, now())
+      if (isZoomed()) {
+        isPanning = true
+        startX = e.touches[0].clientX
+        startY = e.touches[0].clientY
+        startTranslateX = translateX()
+        startTranslateY = translateY()
+      }
+    } else {
+      taps.cancel()
     }
   }
 
@@ -152,7 +179,9 @@ export function useZoomable(options: UseZoomableOptions = {}): UseZoomableReturn
       setScale(newScale)
       setTranslateX(clamped.x)
       setTranslateY(clamped.y)
-    } else if (e.touches.length === 1 && isPanning) {
+    } else if (e.touches.length === 1) {
+      taps.move(e.touches[0].clientX, e.touches[0].clientY)
+      if (!isPanning) return
       e.preventDefault()
       const dx = e.touches[0].clientX - startX
       const dy = e.touches[0].clientY - startY
@@ -169,6 +198,13 @@ export function useZoomable(options: UseZoomableOptions = {}): UseZoomableReturn
     }
     if (e.touches.length === 0) {
       isPanning = false
+      // The double tap is judged as the last finger lifts — and fires right
+      // here, on that touchend, while the tap's user activation is current.
+      const lifted = e.changedTouches[0]
+      if (lifted && taps.end(lifted.clientX, lifted.clientY, now()) && options.onDoubleTap) {
+        lastDoubleTapAt = now()
+        options.onDoubleTap()
+      }
     }
   }
 
@@ -209,6 +245,15 @@ export function useZoomable(options: UseZoomableOptions = {}): UseZoomableReturn
   function handleDblClick(e: MouseEvent) {
     if (locked()) return
     e.preventDefault()
+    // With a double-tap handler aboard, the double-click is the same
+    // gesture — and a dblclick the browser synthesizes from a touch double
+    // tap lands just after that tap's touchend: ignored, the gesture
+    // already fired on the second tap.
+    if (options.onDoubleTap) {
+      if (now() - lastDoubleTapAt <= SYNTHETIC_DBLCLICK_GRACE_MS) return
+      options.onDoubleTap()
+      return
+    }
     if (isZoomed()) {
       resetZoom()
     } else {

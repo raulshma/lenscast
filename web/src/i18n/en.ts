@@ -225,6 +225,9 @@ export const en: Record<string, string> = {
   'preview.fullscreenNeedsHttps': 'Screen wake lock needs HTTPS — enable HTTPS in the device settings to keep the screen awake',
   'preview.fullscreenUnavailable': 'Full screen is not available in this browser',
 
+  // ── Viewer shell (the read-only session's monitoring screen) ──
+  'viewer.streamOffHint': 'The stream is started by whoever operates the camera and appears here as soon as it begins',
+
   // ── Motion overlay (what the detector sees, over the live picture) ──
   'motion.overlay.label': 'Motion',
   'motion.overlay.labelState': 'Motion: {state}',

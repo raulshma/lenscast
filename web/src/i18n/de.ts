@@ -225,6 +225,9 @@ export const de: Partial<Record<MessageKey, string>> = {
   'preview.fullscreenNeedsHttps': 'Bildschirm-Wachhalter braucht HTTPS — aktiviere HTTPS in den Geräteeinstellungen, um den Bildschirm wach zu halten',
   'preview.fullscreenUnavailable': 'Vollbild ist in diesem Browser nicht verfügbar',
 
+  // ── Betrachter-Shell (der Monitor-Bildschirm der Nur-Lese-Sitzung) ──
+  'viewer.streamOffHint': 'Der Live-Stream wird von der Person gestartet, die die Kamera bedient, und erscheint hier, sobald er läuft',
+
   // ── Bewegungs-Overlay (was der Detektor sieht, über dem Live-Bild) ──
   'motion.overlay.label': 'Bewegung',
   'motion.overlay.labelState': 'Bewegung: {state}',

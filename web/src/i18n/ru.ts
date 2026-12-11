@@ -226,6 +226,9 @@ export const ru: Partial<Record<MessageKey, string>> = {
   'preview.fullscreenNeedsHttps': 'Для удержания экрана нужен HTTPS — включите HTTPS в настройках устройства, чтобы экран не гас',
   'preview.fullscreenUnavailable': 'Полноэкранный режим недоступен в этом браузере',
 
+  // ── Оболочка зрителя (экран наблюдения сеанса только для чтения) ──
+  'viewer.streamOffHint': 'Трансляцию запускает тот, кто управляет камерой — она появится здесь, как только начнётся',
+
   // ── Слой движения (что видит детектор, поверх живого изображения) ──
   'motion.overlay.label': 'Движение',
   'motion.overlay.labelState': 'Движение: {state}',

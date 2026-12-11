@@ -66,3 +66,13 @@ export function downloadJson(data: unknown, fileName: string, deps: DownloadDeps
 export function downloadUrl(url: string, fileName = ''): void {
   clickAnchor(url, fileName)
 }
+
+/**
+ * The high-resolution snapshot route — the one spelling, shared by the Snap
+ * link and the S shortcut. `save` asks the device to keep the capture in its
+ * gallery: an operator's write, so a viewer session's deck passes false and
+ * only downloads.
+ */
+export function snapshotUrl(save: boolean): string {
+  return save ? '/snapshot?highres=1&save=1' : '/snapshot?highres=1'
+}

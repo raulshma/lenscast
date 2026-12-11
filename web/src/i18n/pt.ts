@@ -225,6 +225,9 @@ export const pt: Partial<Record<MessageKey, string>> = {
   'preview.fullscreenNeedsHttps': 'O bloqueio de tela precisa de HTTPS — ative o HTTPS nas configurações do dispositivo para manter a tela ativa',
   'preview.fullscreenUnavailable': 'A tela cheia não está disponível neste navegador',
 
+  // ── Shell do espectador (a tela de monitoramento da sessão somente leitura) ──
+  'viewer.streamOffHint': 'A transmissão é iniciada por quem opera a câmera e aparece aqui assim que começa',
+
   // ── Sobreposição de movimento (o que o detector vê, sobre a imagem ao vivo) ──
   'motion.overlay.label': 'Movimento',
   'motion.overlay.labelState': 'Movimento: {state}',

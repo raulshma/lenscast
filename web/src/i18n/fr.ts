@@ -225,6 +225,9 @@ export const fr: Partial<Record<MessageKey, string>> = {
   'preview.fullscreenNeedsHttps': 'Le verrouillage d’écran exige HTTPS — activez HTTPS dans les réglages de l’appareil pour garder l’écran allumé',
   'preview.fullscreenUnavailable': 'Le plein écran n’est pas disponible dans ce navigateur',
 
+  // ── Coque spectateur (l’écran de suivi de la session en lecture seule) ──
+  'viewer.streamOffHint': 'Le flux est démarré par la personne qui opère la caméra et s’affiche ici dès qu’il commence',
+
   // ── Superposition de mouvement (ce que voit le détecteur, sur l’image en direct) ──
   'motion.overlay.label': 'Mouvement',
   'motion.overlay.labelState': 'Mouvement : {state}',

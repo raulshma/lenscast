@@ -22,7 +22,8 @@ import { h264Supported } from '../video/h264Player'
 import { cyclePlayerMode, hlsSupported, nextPlayerMode, type PlayerMode } from '../video/playerLadder'
 import { usePreviewRungs, type PreviewMedia } from '../hooks/usePreviewRungs'
 import { useCopyText } from '../hooks/useCopyText'
-import { downloadBlob } from '../lib/download'
+import { downloadBlob, snapshotUrl } from '../lib/download'
+import { doubleTapVerdict } from '../lib/doubleTap'
 import { canShareFiles, shareSnapshotImage, snapshotFileName } from '../lib/share'
 import { previewActionsModeStore } from '../lib/previewActionsMode'
 import { motionOverlayHeld, motionOverlayRequested, motionOverlayShown, setMotionOverlay } from '../lib/motionOverlayStore'
@@ -86,6 +87,17 @@ interface Props {
    * and a persisted toggle to switch back to full-text buttons.
    */
   compactActions?: boolean
+  /**
+   * The monitoring deck (issue #40): what a read-only viewer session gets.
+   * Only the actions a viewer can use — player rung, stats, full screen,
+   * snap, share, talk — each with its text label beside the icon, the bar
+   * leading the section above the picture, a double tap or double-click
+   * toggling full screen instead of zooming, no tap-to-focus, and a Snap
+   * that never asks the device to save. Read once at mount: the deck is a
+   * property of the shell that mounts the player, not a state that flips.
+   * Absent: the operator deck as ever.
+   */
+  monitor?: boolean
 }
 
 /**
@@ -176,9 +188,24 @@ export default function StreamPreview(props: Props) {
   const statsLabel = () => statsStateLabel(statsOverlay.mode())
 
   const actionsMode = previewActionsModeStore()
-  const isCompactActions = () => !!props.compactActions && actionsMode.mode() === 'compact'
-  const tipAttr = (text: string) => (props.compactActions ? text : undefined)
-  const titleAttr = (text: string) => (props.compactActions ? undefined : text)
+  const monitor = props.monitor === true
+  // The monitoring deck always speaks in labels, so the icon-first skin and
+  // its label-mode toggle stand down for it; it keeps the styled tooltips
+  // (they say more than a label fits) and, like the compact skin, no native title.
+  const isCompactActions = () => !!props.compactActions && !monitor && actionsMode.mode() === 'compact'
+  const tipAttr = (text: string) => (props.compactActions || monitor ? text : undefined)
+  const titleAttr = (text: string) => (props.compactActions || monitor ? undefined : text)
+
+  // Double tap or double-click on the monitoring deck: full screen, the
+  // gesture a viewer reaches for on a phone — zoom comes back to the full
+  // frame first (lib/doubleTap's verdict). The tap itself is recognized in
+  // useZoomable, off the touch events, and fires on the second tap's
+  // touchend, where requestFullscreen is allowed.
+  function handleDoubleTap() {
+    const verdict = doubleTapVerdict(zoom.isZoomed(), fullscreen.active())
+    if (verdict === 'reset-zoom') zoom.resetZoom()
+    else fullscreen.toggle()
+  }
 
   // The motion overlay's switch (motionOverlayStore). Its label and tip
   // say whether the overlay is drawn and what the click does; a motion-zone
@@ -273,6 +300,7 @@ export default function StreamPreview(props: Props) {
     maxScale: 10,
     wheelZoomFactor: 0.15,
     enabled: () => !props.gesturesLocked?.() && stageLive(),
+    onDoubleTap: monitor ? handleDoubleTap : undefined,
   })
   // Zoom belongs to one picture: locks, mode changes (manual or fallback),
   // stage loss and stream replacements all start from the full frame again.
@@ -341,7 +369,7 @@ export default function StreamPreview(props: Props) {
     if (sharingSnapshot()) return
     setSharingSnapshot(true)
     try {
-      const res = await fetch('/snapshot?highres=1')
+      const res = await fetch(snapshotUrl(false))
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const blob = await res.blob()
       const fileName = snapshotFileName(new Date())
@@ -366,7 +394,7 @@ export default function StreamPreview(props: Props) {
   const stripVisible = () => !!props.stripOverlay && props.previewVisible() && webActive() && !!st() && !blockedByLock()
 
   return (
-    <section class="preview-section" id="preview-section">
+    <section class="preview-section" id="preview-section" classList={{ 'preview-section-monitor': monitor }}>
       <div
         class="preview-container zoomable-container"
         classList={{
@@ -386,7 +414,7 @@ export default function StreamPreview(props: Props) {
             draggable={false}
             loading="eager"
             decoding={useMjpegFetch ? 'sync' : 'async'}
-            onClick={handleStreamClick}
+            onClick={monitor ? undefined : handleStreamClick}
             onLoad={() => {
               // A successful load clears the error budget; the count must
               // never accumulate across recovery windows.
@@ -479,9 +507,11 @@ export default function StreamPreview(props: Props) {
             <span class="preview-placeholder-sub">
               {blockedByLock()
                 ? t('preview.hint.blockedByLock')
-                : !webStreamingEnabled() && !rtspEnabled()
-                  ? t('preview.hint.disabled')
-                  : webStreamingEnabled() ? t('preview.hint.web') : t('preview.hint.webOff')}
+                : monitor
+                  ? t('viewer.streamOffHint')
+                  : !webStreamingEnabled() && !rtspEnabled()
+                    ? t('preview.hint.disabled')
+                    : webStreamingEnabled() ? t('preview.hint.web') : t('preview.hint.webOff')}
             </span>
           </div>
         )}
@@ -597,6 +627,7 @@ export default function StreamPreview(props: Props) {
         classList={{
           'preview-actions-compact': isCompactActions(),
           'preview-actions-full': !!props.compactActions && !isCompactActions(),
+          'preview-actions-monitor': monitor,
         }}
       >
         <div class="preview-actions-left">
@@ -647,26 +678,28 @@ export default function StreamPreview(props: Props) {
               picture and reads it there). A motion-zone edit has the overlay
               on its own, so the switch stands down until the edit ends: a
               click that could change nothing is no click to offer. */}
-          <button
-            type="button"
-            class="action-btn action-btn-ghost action-btn-icon"
-            classList={{ 'action-btn-cool': motionOverlayShown() }}
-            onClick={() => setMotionOverlay(!motionOverlayRequested())}
-            disabled={motionOverlayHeld()}
-            aria-pressed={motionOverlayShown()}
-            data-tooltip={tipAttr(motionTitle())}
-            data-tooltip-edge={tipAttr('left')}
-            aria-label={tipAttr(motionTitle())}
-            title={titleAttr(motionTitle())}
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="3" y="3" width="8" height="8" rx="1" />
-              <rect x="13" y="3" width="8" height="8" rx="1" fill="currentColor" />
-              <rect x="3" y="13" width="8" height="8" rx="1" />
-              <rect x="13" y="13" width="8" height="8" rx="1" />
-            </svg>
-            <span>{motionLabel()}</span>
-          </button>
+          <Show when={!monitor}>
+            <button
+              type="button"
+              class="action-btn action-btn-ghost action-btn-icon"
+              classList={{ 'action-btn-cool': motionOverlayShown() }}
+              onClick={() => setMotionOverlay(!motionOverlayRequested())}
+              disabled={motionOverlayHeld()}
+              aria-pressed={motionOverlayShown()}
+              data-tooltip={tipAttr(motionTitle())}
+              data-tooltip-edge={tipAttr('left')}
+              aria-label={tipAttr(motionTitle())}
+              title={titleAttr(motionTitle())}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="3" width="8" height="8" rx="1" />
+                <rect x="13" y="3" width="8" height="8" rx="1" fill="currentColor" />
+                <rect x="3" y="13" width="8" height="8" rx="1" />
+                <rect x="13" y="13" width="8" height="8" rx="1" />
+              </svg>
+              <span>{motionLabel()}</span>
+            </button>
+          </Show>
           <button
             type="button"
             class="action-btn action-btn-ghost action-btn-icon"
@@ -685,97 +718,102 @@ export default function StreamPreview(props: Props) {
             <span>{t('preview.fullscreen')}</span>
           </button>
 
-          <span class="preview-actions-divider" aria-hidden="true" />
+          {/* The operator's keys — the shutter and the two stream lanes:
+              writes a viewer session is refused, so the monitoring deck
+              does not offer them. */}
+          <Show when={!monitor}>
+            <span class="preview-actions-divider" aria-hidden="true" />
 
-          <button
-            id="capture-btn"
-            type="button"
-            class="action-btn action-btn-primary"
-            onClick={props.handleCapture}
-            disabled={!isActive()}
-            data-tooltip={tipAttr(t('preview.captureTitle'))}
-            aria-label={tipAttr(t('preview.captureTitle'))}
-            title={titleAttr(t('preview.captureTitle'))}
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <circle cx="12" cy="12" r="10" />
-              <circle cx="12" cy="12" r="4" />
-            </svg>
-            <span>{t('preview.capture')}</span>
-          </button>
-
-          <span class="preview-actions-divider" aria-hidden="true" />
-
-          {webActive() ? (
             <button
+              id="capture-btn"
               type="button"
-              class="action-btn action-btn-warning"
-              onClick={props.handleStopWebStream}
-              disabled={props.streamActionLoading()}
-              data-tooltip={tipAttr(t('preview.webStreamStopTitle'))}
-              aria-label={tipAttr(t('preview.webStreamStopTitle'))}
-              title={titleAttr(t('preview.webStreamStopTitle'))}
+              class="action-btn action-btn-primary"
+              onClick={props.handleCapture}
+              disabled={!isActive()}
+              data-tooltip={tipAttr(t('preview.captureTitle'))}
+              aria-label={tipAttr(t('preview.captureTitle'))}
+              title={titleAttr(t('preview.captureTitle'))}
             >
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <rect x="6" y="6" width="12" height="12" rx="2" />
+                <circle cx="12" cy="12" r="10" />
+                <circle cx="12" cy="12" r="4" />
               </svg>
-              <span>{t('preview.stopWeb')}</span>
+              <span>{t('preview.capture')}</span>
             </button>
-          ) : (
-            <button
-              type="button"
-              class="action-btn action-btn-success"
-              onClick={props.handleStartWebStream}
-              disabled={props.streamActionLoading() || !webStreamingEnabled()}
-              data-tooltip={tipAttr(t('preview.webStreamStartTitle'))}
-              aria-label={tipAttr(t('preview.webStreamStartTitle'))}
-              title={titleAttr(t('preview.webStreamStartTitle'))}
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <polygon points="5 3 19 12 5 21 5 3" />
-              </svg>
-              <span>{t('preview.webStream')}</span>
-            </button>
-          )}
 
-          {rtspActive() ? (
-            <button
-              type="button"
-              class="action-btn action-btn-warning"
-              onClick={props.handleStopRtspStream}
-              disabled={props.streamActionLoading()}
-              data-tooltip={tipAttr(t('preview.rtspStreamStopTitle'))}
-              aria-label={tipAttr(t('preview.rtspStreamStopTitle'))}
-              title={titleAttr(t('preview.rtspStreamStopTitle'))}
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <rect x="6" y="6" width="12" height="12" rx="2" />
-              </svg>
-              <span>{t('preview.stopRtsp')}</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              class="action-btn action-btn-success"
-              onClick={props.handleStartRtspStream}
-              disabled={props.streamActionLoading() || !rtspEnabled()}
-              data-tooltip={tipAttr(t('preview.rtspStreamStartTitle'))}
-              aria-label={tipAttr(t('preview.rtspStreamStartTitle'))}
-              title={titleAttr(t('preview.rtspStreamStartTitle'))}
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <polygon points="5 3 19 12 5 21 5 3" />
-              </svg>
-              <span>{t('preview.rtspStream')}</span>
-            </button>
-          )}
+            <span class="preview-actions-divider" aria-hidden="true" />
 
-          <span class="preview-actions-divider" aria-hidden="true" />
+            {webActive() ? (
+              <button
+                type="button"
+                class="action-btn action-btn-warning"
+                onClick={props.handleStopWebStream}
+                disabled={props.streamActionLoading()}
+                data-tooltip={tipAttr(t('preview.webStreamStopTitle'))}
+                aria-label={tipAttr(t('preview.webStreamStopTitle'))}
+                title={titleAttr(t('preview.webStreamStopTitle'))}
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <rect x="6" y="6" width="12" height="12" rx="2" />
+                </svg>
+                <span>{t('preview.stopWeb')}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                class="action-btn action-btn-success"
+                onClick={props.handleStartWebStream}
+                disabled={props.streamActionLoading() || !webStreamingEnabled()}
+                data-tooltip={tipAttr(t('preview.webStreamStartTitle'))}
+                aria-label={tipAttr(t('preview.webStreamStartTitle'))}
+                title={titleAttr(t('preview.webStreamStartTitle'))}
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <polygon points="5 3 19 12 5 21 5 3" />
+                </svg>
+                <span>{t('preview.webStream')}</span>
+              </button>
+            )}
+
+            {rtspActive() ? (
+              <button
+                type="button"
+                class="action-btn action-btn-warning"
+                onClick={props.handleStopRtspStream}
+                disabled={props.streamActionLoading()}
+                data-tooltip={tipAttr(t('preview.rtspStreamStopTitle'))}
+                aria-label={tipAttr(t('preview.rtspStreamStopTitle'))}
+                title={titleAttr(t('preview.rtspStreamStopTitle'))}
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <rect x="6" y="6" width="12" height="12" rx="2" />
+                </svg>
+                <span>{t('preview.stopRtsp')}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                class="action-btn action-btn-success"
+                onClick={props.handleStartRtspStream}
+                disabled={props.streamActionLoading() || !rtspEnabled()}
+                data-tooltip={tipAttr(t('preview.rtspStreamStartTitle'))}
+                aria-label={tipAttr(t('preview.rtspStreamStartTitle'))}
+                title={titleAttr(t('preview.rtspStreamStartTitle'))}
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <polygon points="5 3 19 12 5 21 5 3" />
+                </svg>
+                <span>{t('preview.rtspStream')}</span>
+              </button>
+            )}
+
+            <span class="preview-actions-divider" aria-hidden="true" />
+          </Show>
 
           <a
             id="snapshot-btn"
             class="action-btn action-btn-ghost action-btn-icon"
-            href="/snapshot?highres=1&save=1"
+            href={snapshotUrl(!monitor)}
             target="_blank"
             rel="noopener noreferrer"
             data-tooltip={tipAttr(t('preview.snapTitle'))}
@@ -882,7 +920,7 @@ export default function StreamPreview(props: Props) {
           <Show when={talkMsg()}>
             <span class="capture-msg">{talkMsg()}</span>
           </Show>
-          <Show when={props.compactActions}>
+          <Show when={!!props.compactActions && !monitor}>
             <span class="preview-actions-divider" aria-hidden="true" />
             <button
               type="button"
@@ -942,8 +980,9 @@ export default function StreamPreview(props: Props) {
         </div>
       </Show>
 
-      {/* Stream URL */}
-      <Show when={webActive() && st()?.streaming?.url}>
+      {/* Stream URL — the operator's hand-off to another player; the monitoring
+          deck is the viewer's player already, so its bars are not rendered. */}
+      <Show when={!monitor && webActive() && st()?.streaming?.url}>
         <div class="stream-url-bar">
           <code>{st()!.streaming.url}</code>
           <UrlCopyButton
@@ -956,7 +995,7 @@ export default function StreamPreview(props: Props) {
       </Show>
 
       {/* RTSP URL */}
-      <Show when={rtspActive() && st()?.streaming?.rtspUrl}>
+      <Show when={!monitor && rtspActive() && st()?.streaming?.rtspUrl}>
         <div class="stream-url-bar">
           <code>{st()!.streaming.rtspUrl}</code>
           <UrlCopyButton

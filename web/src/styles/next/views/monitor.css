@@ -1,0 +1,69 @@
+/* ══════════════════════════════════════════════════════════════════
+   NEXT UI — VIEWER SHELL (the read-only session's monitoring screen)
+   A viewer session gets the picture and the keys a viewer can use —
+   none of the operator console. Two skins live here: the monitoring
+   deck (StreamPreview's `monitor` mode: six labelled keys leading the
+   picture) and the shell that mounts it. Every selector is scoped under
+   [data-ui='next']; the preview-* names belong to the shared component,
+   the nx-* ones to the shell.
+   ══════════════════════════════════════════════════════════════════ */
+
+/* ── The monitoring deck ─────────────────────────────────────────────
+   StreamPreview with `monitor`: six labelled keys and the picture. The
+   section takes all the room its shell leaves, and the keys lead — the
+   bar paints above the picture. (The DOM keeps the container first, so
+   the flip is paint only.) */
+
+[data-ui='next'] .preview-section.preview-section-monitor {
+  flex: 1;
+  min-height: 0;
+  padding: var(--space-sm);
+  gap: var(--space-xs);
+}
+
+/* On phones the live view keeps a floor under its stage (the view scrolls
+   beneath it); here the picture is the page and takes what the keys leave. */
+[data-ui='next'] .preview-section.preview-section-monitor > .preview-container {
+  min-height: 0;
+  /* The stage takes every touch — a double tap is the full-screen toggle —
+     so the browser's own double-tap zoom and image callout stand down. */
+  touch-action: none;
+  -webkit-touch-callout: none;
+}
+
+/* The keys lead the picture. The ledge hugs its keys as ever (live.css)
+   and centres — a hugging plate on a wide stage, the full width with
+   centred rows once the bar wraps on a phone. */
+[data-ui='next'] .preview-section.preview-section-monitor > .preview-actions {
+  order: -1;
+  margin-inline: auto;
+  justify-content: center;
+}
+
+/* A row of keys centres when the bar wraps on a phone. */
+[data-ui='next'] .preview-actions.preview-actions-monitor .preview-actions-left {
+  flex: 1;
+  justify-content: center;
+}
+
+/* A touch-first surface: the keys take the tall control height (the
+   expanded 44px hit still rides them). */
+[data-ui='next'] .preview-actions.preview-actions-monitor .action-btn {
+  height: var(--control-h-tall);
+}
+
+/* The mini-player dock keeps its own say over the deck — pip.css pins the
+   window's geometry and hides the keys. */
+[data-ui='next'] .nx-pip .preview-section.preview-section-monitor {
+  padding: 0;
+  gap: 0;
+}
+
+/* ── Phones ────────────────────────────────────────────────────────── */
+
+@media (max-width: 480px) {
+  /* App.css strips every action label below 480px; the deck is its labels. */
+  [data-ui='next'] .preview-actions.preview-actions-monitor .action-btn span {
+    display: inline;
+  }
+}
