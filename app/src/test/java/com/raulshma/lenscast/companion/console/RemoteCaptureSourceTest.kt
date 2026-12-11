@@ -17,6 +17,9 @@ import com.raulshma.lenscast.companion.roster.DeviceRosterStore
 import com.raulshma.lenscast.core.AppJson
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +28,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okhttp3.mockwebserver.Dispatcher
@@ -55,7 +59,10 @@ import org.junit.Test
  *   verb (schedule-only — a live recording's stop stays on
  *   /api/recording/stop);
  * - gates: a read-only pairing's writes fire no request at all;
- * - the roster-lost device settles idle and no-ops every mutation.
+ * - the roster-lost device settles idle and no-ops every mutation;
+ * - the stale-read race: a poll response dialed before a recording command
+ *   completed never overwrites the command's refreshed truth when it lands
+ *   late (the lane-level pins live in RemoteCaptureLaneTest).
  *
  * Plain JUnit — the source touches no Android API; Robolectric would only
  * slow the suite down.
@@ -80,6 +87,17 @@ class RemoteCaptureSourceTest {
         """{"isRecording":false,"elapsedSeconds":0,"isScheduled":false,"scheduledStartTimeMs":null}""",
     )
 
+    /**
+     * The stale-read race gate: when armed, the NEXT recording-status GET
+     * captures its body, signals [heldRecordingStatusEntered], and blocks
+     * its server thread on [heldRecordingStatusRelease] — a genuinely
+     * in-flight pre-command poll the test releases at the exact moment the
+     * race needs. One-shot: the command's own refresh GET passes through.
+     */
+    private val holdNextRecordingStatus = AtomicBoolean(false)
+    private val heldRecordingStatusEntered = CountDownLatch(1)
+    private val heldRecordingStatusRelease = CountDownLatch(1)
+
     @Before
     fun setUp() {
         server = MockWebServer()
@@ -92,7 +110,17 @@ class RemoteCaptureSourceTest {
                     path == "/api/capture/interval/status" -> ok(intervalStatusJson.get())
                     path == "/api/capture/interval/start" -> ok("""{"success":true}""")
                     path == "/api/capture/interval/stop" -> ok("""{"success":true}""")
-                    path == "/api/recording/status" -> ok(recordingStatusJson.get())
+                    path == "/api/recording/status" -> {
+                        // Capture the body BEFORE any hold: the held poll's
+                        // payload is the pre-command truth it dialed for,
+                        // whatever the wire truth becomes meanwhile.
+                        val body = recordingStatusJson.get()
+                        if (holdNextRecordingStatus.compareAndSet(true, false)) {
+                            heldRecordingStatusEntered.countDown()
+                            runCatching { heldRecordingStatusRelease.await(10, TimeUnit.SECONDS) }
+                        }
+                        ok(body)
+                    }
                     path == "/api/recording/start" -> ok("""{"success":true}""")
                     path == "/api/recording/stop" -> ok("""{"success":true}""")
                     path == "/api/recording/cancel-schedule" -> ok("""{"success":true}""")
@@ -382,6 +410,82 @@ class RemoteCaptureSourceTest {
             parent.cancel()
         }
     }
+
+    @Test
+    fun `a delayed poll landing after a recording command does not overwrite the command truth`() =
+        runBlocking {
+            recordingStatusJson.set("""{"isRecording":true,"elapsedSeconds":9}""")
+            val parent = Job()
+            val src = source(parent)
+            val emissions = CopyOnWriteArrayList<RecordingSnapshot>()
+            val collectJob = launch { src.recordingSnapshot.collect { emissions.add(it) } }
+            try {
+                awaitRecordingState(src, "Recording") { it is RecordingState.Recording }
+                assertEquals(
+                    9_000L,
+                    withTimeout(5_000) { src.recordingElapsedMs.first { it == 9_000L } },
+                )
+
+                // Arm the one-shot hold: the next beat's poll enters the
+                // dispatcher, captures the live Recording body, and parks
+                // there — stamped at the pre-command generation. The beat
+                // is sequential, so while it parks no other poll dials.
+                holdNextRecordingStatus.set(true)
+                assertTrue(
+                    "held poll never entered the dispatcher",
+                    heldRecordingStatusEntered.await(5, TimeUnit.SECONDS),
+                )
+
+                // The device truth moves to the post-stop Idle, and the stop
+                // command runs to completion: its refresh GET (past the
+                // consumed one-shot hold) reads Idle and publishes it.
+                recordingStatusJson.set(
+                    """{"isRecording":false,"elapsedSeconds":0,"isScheduled":false,"scheduledStartTimeMs":null}""",
+                )
+                src.stopRecording()
+                assertEquals(
+                    RecordingState.Idle,
+                    awaitRecordingState(src, "idle from the stop refresh") { it == RecordingState.Idle },
+                )
+                // The collector rides this runBlocking thread, so poll the
+                // list (suspending between checks) rather than reading it
+                // the instant the await above resumed.
+                var idleIndex = emissions.indexOfLast {
+                    (it as? RecordingSnapshot.Confirmed)?.state == RecordingState.Idle
+                }
+                val idleDeadline = System.currentTimeMillis() + 5_000
+                while (idleIndex < 0 && System.currentTimeMillis() < idleDeadline) {
+                    delay(20)
+                    idleIndex = emissions.indexOfLast {
+                        (it as? RecordingSnapshot.Confirmed)?.state == RecordingState.Idle
+                    }
+                }
+                assertTrue("command Idle never emitted: $emissions", idleIndex >= 0)
+
+                // Release the stale poll: its pre-command Recording answer
+                // lands now, after the command completed. The generation
+                // stamp must reject it — no Recording emission may follow
+                // the command's Idle, however long the beats keep polling.
+                heldRecordingStatusRelease.countDown()
+                delay(600)
+
+                assertTrue(
+                    "stale poll overwrote the command truth: ${emissions.drop(idleIndex + 1)}",
+                    emissions.drop(idleIndex + 1).none {
+                        (it as? RecordingSnapshot.Confirmed)?.state is RecordingState.Recording
+                    },
+                )
+                assertEquals(
+                    RecordingState.Idle,
+                    awaitRecordingState(src, "idle after the stale landing") { it == RecordingState.Idle },
+                )
+                assertEquals(0L, src.recordingElapsedMs.first())
+            } finally {
+                heldRecordingStatusRelease.countDown()
+                collectJob.cancel()
+                parent.cancel()
+            }
+        }
 
     // ── photo ──
 

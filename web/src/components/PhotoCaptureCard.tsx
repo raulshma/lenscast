@@ -2,6 +2,7 @@ import { Show } from 'solid-js'
 import SettingsCard from './SettingsCard'
 import type { AllSettings, DeviceStatus, PhotoAspectRatio, PhotoResolution } from '../types'
 import { API_DEFAULTS } from '../api/defaults'
+import { PHOTO_ASPECT_KEYS, PHOTO_RESOLUTION_KEYS } from '../lib/labelKeys'
 import { fullSensorCropHint, rawCaptureHint } from '../lib/photoCapture'
 import { t } from '../lib/i18n'
 
@@ -43,8 +44,9 @@ export default function PhotoCaptureCard(props: Props) {
           value={resolution()}
           onChange={(e) => props.updateStreamingAndSave({ photoResolution: e.currentTarget.value as PhotoResolution })}
         >
-          <option value="MAX">{t('photoCapture.resolutionMax')}</option>
-          <option value="MATCH_STREAM">{t('photoCapture.resolutionMatchStream')}</option>
+          {Object.keys(PHOTO_RESOLUTION_KEYS).map((k) => (
+            <option value={k}>{t(PHOTO_RESOLUTION_KEYS[k as PhotoResolution])}</option>
+          ))}
         </select>
       </div>
 
@@ -59,8 +61,9 @@ export default function PhotoCaptureCard(props: Props) {
           value={aspectRatio()}
           onChange={(e) => props.updateStreamingAndSave({ photoAspectRatio: e.currentTarget.value as PhotoAspectRatio })}
         >
-          <option value="R16_9">{t('photoCapture.aspect16_9')}</option>
-          <option value="R4_3">{t('photoCapture.aspect4_3')}</option>
+          {Object.keys(PHOTO_ASPECT_KEYS).map((k) => (
+            <option value={k}>{t(PHOTO_ASPECT_KEYS[k as PhotoAspectRatio])}</option>
+          ))}
         </select>
         <Show when={aspectHint()}>
           <div class="field-hint">{aspectHint()}</div>

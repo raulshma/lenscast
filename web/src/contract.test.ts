@@ -4,12 +4,23 @@ import {
   type AuditEntry,
   type AuditLogResponse,
   type AuthConfig,
+  type AutomationActionDto,
+  type AutomationCatalogActionDto,
+  type AutomationCatalogConditionDto,
+  type AutomationCatalogParamDto,
+  type AutomationCatalogTriggerDto,
+  type AutomationConditionDto,
+  type AutomationLimitsDto,
+  type AutomationRuleDto,
   type AutomationStateDto,
   type AutomationTestResponseDto,
   type AutomationIconVocabulary,
   type CameraSettings,
   type CameraResetResponse,
+  type ClientConnectionDetail,
+  type DailyCount,
   type DetectionEvent,
+  type DetectionEventClip,
   type DetectionStats,
   type DetectionTestResponse,
   type DeviceStatus,
@@ -17,11 +28,17 @@ import {
   type GalleryItem,
   type GalleryResponse,
   type IntervalCaptureStatus,
+  type LabeledCount,
   type LensInfo,
   type LensesResponse,
+  type MotionBox,
   type MotionCaptureResponse,
+  type MotionCounters,
+  type MotionDetection,
   type MotionLive,
+  type RecordingFailure,
   type RecordingSession,
+  type RecordingStartResponse,
   type RecordingSessionsResponse,
   type RecordingStatus,
   type RtspClient,
@@ -31,8 +48,13 @@ import {
   type SuppressedSnapshotResponse,
   type StreamClients,
   type StreamingSettings,
+  type SuppressedEpisode,
   type SystemInfo,
+  type SystemRestartResponse,
+  type WebUiColumnDto,
   type WebUiLayoutDto,
+  type WebUiLayoutPresetDto,
+  type WebUiSectionPlacementDto,
   FRAME_RATE_OPTIONS,
 } from './types'
 import { API_DEFAULTS } from './api/defaults'
@@ -50,6 +72,11 @@ import intervalCaptureStatusFixture from '../contract/interval-capture-status.js
 import detectionEventsFixture from '../contract/detection-events.json'
 import detectionTestFixture from '../contract/detection-test.json'
 import commandResponseFixture from '../contract/command-response.json'
+import systemRestartResponseFixture from '../contract/system-restart-response.json'
+import cameraResetResponseFixture from '../contract/camera-reset-response.json'
+import recordingStartResponseFixture from '../contract/recording-start-response.json'
+import streamActionResponseFixture from '../contract/stream-action-response.json'
+import captureResponseFixture from '../contract/capture-response.json'
 import batchDeleteResponseFixture from '../contract/batch-delete-response.json'
 import auditLogFixture from '../contract/audit-log.json'
 import authConfigFixture from '../contract/auth-config.json'
@@ -58,6 +85,7 @@ import authSessionFixture from '../contract/auth-session.json'
 import authLoginFixture from '../contract/auth-login.json'
 import authSessionsFixture from '../contract/auth-sessions.json'
 import {
+  capturePhoto,
   deleteMedia,
   deleteMediaBatch,
   deletePushSubscription,
@@ -69,6 +97,7 @@ import {
   listUnifiedPushTargets,
   login,
   removeUnifiedPushTarget,
+  startWebStream,
   subscribePush,
   type AuthSessionInfo,
   type PushSubscriptionInfo,
@@ -134,13 +163,28 @@ import {
 // the fixture) where the fixture legitimately omits wire-optional fields
 // (MotionCaptureResponse, BatchDeleteResponse, LoginResponse,
 // AutomationStateDto's testArmedRuleId, AutomationTestResponseDto's
-// `error`) or serves a key the client type deliberately does not declare
-// (AuthSessionsResponse's `count`, excluded via Omit). Top-level keys,
-// the two settings sections, and the nested element types whose fixture
-// element is maximal (gallery item, recording session, lens, detection
-// event, audit entry — asserted against the `[number]` element types)
-// carry compile-time assertions; the remaining nested element shapes
-// remain pinned by the runtime key assertions.
+// `error`, SystemRestartResponse's `mode`/`step`, StreamActionResponse's
+// and CaptureResponse's `error`, the status streaming block's
+// rtmp/whip/srt `error`s, an automation rule's `lastFiredAt`, a catalog
+// param's mutually exclusive
+// min/max vs values) or serves a key the client type deliberately does
+// not declare (AuthSessionsResponse's `count`, excluded via Omit).
+// Top-level keys, the two settings sections, and the nested shapes whose
+// fixture section/element is maximal carry compile-time assertions: the
+// gallery item, recording session, lens, detection event and audit entry
+// `[number]` elements, the status inline blocks (battery,
+// adaptiveBitrate, connectionQuality + its client detail, watchdog,
+// encodedStream, whepStream), the system blocks (battery, storage,
+// crashRelaunch, heartbeat), the automation catalog entries, limits and
+// rule action/condition elements, the ui-layout column/section/preset,
+// the detection-stats motion/perDay/topZones/topLabels rows, the
+// motion-live detection + box, the suppressed entry, the stream-clients
+// rtspClients element, recording `lastFailure`, the settings-export
+// inner settings (camera/streaming included), and the detection-event
+// `clips[]` element. What remains runtime-only: the settings zones
+// (masking/motion zone + polygon/point elements), the status
+// ControlRange blocks, and the inline client.ts roster entries
+// (auth sessions, push subscriptions, unifiedpush targets).
 
 /**
  * Exact key-set equality, both directions: the object's keys and the
@@ -353,6 +397,31 @@ const COMMAND_RESPONSE_KEYS = ['error', 'success']
 const BATCH_DELETE_RESPONSE_KEYS = ['deleted', 'success']
 
 /**
+ * The remaining command envelopes: SystemRestartResponse /
+ * CameraResetResponse / RecordingStartResponse mirror as named types in
+ * types.ts; StreamActionResponse / CaptureResponse live only as inline
+ * return annotations in api/client.ts (startWebStream / capturePhoto),
+ * pinned through `ReturnType` like the batches above. Each fixture is a
+ * maximal WIRE-POSSIBLE variant (Moshi omits the nulls on the bare
+ * answers), pinned to the Kotlin DTOs by DtoContractFixtureTest:
+ * CameraResetResponse's and RecordingStartResponse's failure variants
+ * carry every key the device ever sends, so they stay exact; the other
+ * three have no variant carrying every field (a success never carries
+ * `error`; the device's deep-restart refusal carries neither `mode` nor
+ * the dashboard-synthesized `step`), so their compile-time form is the
+ * subset form below and the omitted branches are pinned by the bare-
+ * variant runtime assertions in the envelope test.
+ */
+type StreamActionResponse = Awaited<ReturnType<typeof startWebStream>>
+type CaptureResponse = Awaited<ReturnType<typeof capturePhoto>>
+
+const SYSTEM_RESTART_RESPONSE_KEYS = ['hint', 'reason', 'success']
+const CAMERA_RESET_RESPONSE_KEYS = ['hint', 'reason', 'success', 'verdict']
+const RECORDING_START_RESPONSE_KEYS = ['hint', 'reason', 'success']
+const STREAM_ACTION_RESPONSE_KEYS = ['isActive', 'success', 'url']
+const CAPTURE_RESPONSE_KEYS = ['fileName', 'success']
+
+/**
  * Compile-time key-set assertions for the `fixture as Type` casts (see the
  * header note): `AssertTrue<false>` fails typecheck, so a type that gains a
  * key the fixture lacks — or loses one the fixture carries — turns
@@ -391,6 +460,11 @@ type IntervalCaptureStatusFixtureKeys = AssertTrue<KeysExactlyEqual<IntervalCapt
 type DetectionEventsFixtureKeys = AssertTrue<KeysExactlyEqual<DetectionEventsResponse, typeof detectionEventsFixture>>
 type DetectionTestFixtureKeys = AssertTrue<KeysExactlyEqual<DetectionTestResponse, typeof detectionTestFixture>>
 type CommandResponseFixtureKeys = AssertTrue<KeysExactlyEqual<CommandResponse, typeof commandResponseFixture>>
+// CameraReset/RecordingStart stay exact: their failure fixtures are
+// wire-possible maximal variants (every key carried). The restart/
+// stream-action/capture fixtures are subset forms further below.
+type CameraResetResponseFixtureKeys = AssertTrue<KeysExactlyEqual<CameraResetResponse, typeof cameraResetResponseFixture>>
+type RecordingStartResponseFixtureKeys = AssertTrue<KeysExactlyEqual<RecordingStartResponse, typeof recordingStartResponseFixture>>
 type AuditLogFixtureKeys = AssertTrue<KeysExactlyEqual<AuditLogResponse, typeof auditLogFixture>>
 type AuthConfigFixtureKeys = AssertTrue<KeysExactlyEqual<AuthConfig, typeof authConfigFixture>>
 type AuthStatusFixtureKeys = AssertTrue<KeysExactlyEqual<AuthStatusResponse, typeof authStatusFixture>>
@@ -405,7 +479,8 @@ type SuppressedEpisodesFixtureKeys = AssertTrue<KeysExactlyEqual<SuppressedEpiso
 type SuppressedSnapshotFixtureKeys = AssertTrue<KeysExactlyEqual<SuppressedSnapshotResponse, typeof suppressedSnapshotFixture>>
 // Subset form: the fixture models one wire variant and omits wire-optional
 // fields the type declares (motion-capture file fields, batch `error`,
-// login `required`, automation `testArmedRuleId`). The automation-test
+// login `required`, automation `testArmedRuleId`, the deep-restart
+// refusal's `mode`/`step`, stream-action/capture `error`). The automation-test
 // fixture is the armed-success variant (`success` + `armedRuleId` only):
 // `error` is wire-optional (Moshi omits the null on success), the failure
 // variant swaps `armedRuleId` for `error`, and a restore answers bare
@@ -416,6 +491,9 @@ type BatchDeleteFixtureKeys = AssertTrue<FixtureKeysCovered<BatchDeleteResponse,
 type LoginFixtureKeys = AssertTrue<FixtureKeysCovered<LoginResponse, typeof authLoginFixture>>
 type AutomationFixtureKeys = AssertTrue<FixtureKeysCovered<AutomationStateDto, typeof automationFixture>>
 type AutomationTestFixtureKeys = AssertTrue<FixtureKeysCovered<AutomationTestResponseDto, typeof automationTestFixture>>
+type SystemRestartResponseFixtureKeys = AssertTrue<FixtureKeysCovered<SystemRestartResponse, typeof systemRestartResponseFixture>>
+type StreamActionResponseFixtureKeys = AssertTrue<FixtureKeysCovered<StreamActionResponse, typeof streamActionResponseFixture>>
+type CaptureResponseFixtureKeys = AssertTrue<FixtureKeysCovered<CaptureResponse, typeof captureResponseFixture>>
 // Nested element types whose fixture element is the maximal wire variant:
 // every gallery item, recording session, audit entry and the (single,
 // fully-diagnostiked) detection event carry every key, and the lens
@@ -426,6 +504,75 @@ type RecordingSessionFixtureKeys = AssertTrue<KeysExactlyEqual<RecordingSession,
 type LensInfoFixtureKeys = AssertTrue<KeysExactlyEqual<LensInfo, typeof lensesFixture.lenses[number]>>
 type DetectionEventFixtureKeys = AssertTrue<KeysExactlyEqual<DetectionEvent, typeof detectionEventsFixture.events[number]>>
 type AuditEntryFixtureKeys = AssertTrue<KeysExactlyEqual<AuditEntry, typeof auditLogFixture.entries[number]>>
+// Nested status sections (DeviceStatus inline blocks, via indexed access):
+// battery/adaptiveBitrate/connectionQuality/watchdog/encodedStream/
+// whepStream fixtures are maximal — every declared key present (whepStream
+// carries its optional codec/width/height; the client-detail element
+// likewise) — so exact. The streaming block is subset below.
+type DeviceStatusBatteryFixtureKeys = AssertTrue<KeysExactlyEqual<DeviceStatus['battery'], typeof statusFixture.battery>>
+type DeviceStatusAdaptiveBitrateFixtureKeys = AssertTrue<KeysExactlyEqual<NonNullable<DeviceStatus['adaptiveBitrate']>, typeof statusFixture.adaptiveBitrate>>
+type DeviceStatusConnectionQualityFixtureKeys = AssertTrue<KeysExactlyEqual<NonNullable<DeviceStatus['connectionQuality']>, typeof statusFixture.connectionQuality>>
+type ClientConnectionDetailFixtureKeys = AssertTrue<KeysExactlyEqual<ClientConnectionDetail, typeof statusFixture.connectionQuality.clientDetails[keyof typeof statusFixture.connectionQuality.clientDetails]>>
+type DeviceStatusWatchdogFixtureKeys = AssertTrue<KeysExactlyEqual<NonNullable<DeviceStatus['watchdog']>, typeof statusFixture.watchdog>>
+type DeviceStatusEncodedStreamFixtureKeys = AssertTrue<KeysExactlyEqual<NonNullable<DeviceStatus['encodedStream']>, typeof statusFixture.encodedStream>>
+type DeviceStatusWhepStreamFixtureKeys = AssertTrue<KeysExactlyEqual<NonNullable<DeviceStatus['whepStream']>, typeof statusFixture.whepStream>>
+// Nested system sections (SystemInfo inline blocks): the fixture is
+// maximal for each — battery carries every wire-optional telemetry field,
+// crashRelaunch and heartbeat (incl. its optional tier) are whole — exact.
+type SystemBatteryFixtureKeys = AssertTrue<KeysExactlyEqual<SystemInfo['battery'], typeof systemFixture.battery>>
+type SystemStorageFixtureKeys = AssertTrue<KeysExactlyEqual<SystemInfo['storage'], typeof systemFixture.storage>>
+type SystemCrashRelaunchFixtureKeys = AssertTrue<KeysExactlyEqual<NonNullable<SystemInfo['crashRelaunch']>, typeof systemFixture.crashRelaunch>>
+type SystemHeartbeatFixtureKeys = AssertTrue<KeysExactlyEqual<NonNullable<SystemInfo['heartbeat']>, typeof systemFixture.heartbeat>>
+// Automation nested shapes: catalog entries (action/trigger/condition),
+// the limits block and the rule action/condition elements are maximal —
+// exact. The rule and the catalog param are subset below.
+type AutomationCatalogActionFixtureKeys = AssertTrue<KeysExactlyEqual<AutomationCatalogActionDto, typeof automationFixture.catalog[number]>>
+type AutomationCatalogTriggerFixtureKeys = AssertTrue<KeysExactlyEqual<AutomationCatalogTriggerDto, typeof automationFixture.triggers[number]>>
+type AutomationCatalogConditionFixtureKeys = AssertTrue<KeysExactlyEqual<AutomationCatalogConditionDto, typeof automationFixture.conditions[number]>>
+type AutomationLimitsFixtureKeys = AssertTrue<KeysExactlyEqual<AutomationLimitsDto, typeof automationFixture.limits>>
+type AutomationActionFixtureKeys = AssertTrue<KeysExactlyEqual<AutomationActionDto, typeof automationFixture.rules[number]['actions'][number]>>
+type AutomationConditionFixtureKeys = AssertTrue<KeysExactlyEqual<AutomationConditionDto, typeof automationFixture.rules[number]['conditions'][number]>>
+// UI-layout nested shapes: column, section placements and presets are
+// maximal (presets carry their own column/sections, asserted too) — exact.
+type WebUiColumnFixtureKeys = AssertTrue<KeysExactlyEqual<WebUiColumnDto, typeof uiLayoutFixture.column>>
+type WebUiSectionFixtureKeys = AssertTrue<KeysExactlyEqual<WebUiSectionPlacementDto, typeof uiLayoutFixture.sections[number]>>
+type WebUiPresetFixtureKeys = AssertTrue<KeysExactlyEqual<WebUiLayoutPresetDto, typeof uiLayoutFixture.presets[number]>>
+type WebUiPresetColumnFixtureKeys = AssertTrue<KeysExactlyEqual<WebUiColumnDto, typeof uiLayoutFixture.presets[number]['column']>>
+type WebUiPresetSectionFixtureKeys = AssertTrue<KeysExactlyEqual<WebUiSectionPlacementDto, typeof uiLayoutFixture.presets[number]['sections'][number]>>
+// Detection-stats nested shapes: the motion block and every perDay /
+// topZones / topLabels row are maximal — exact.
+type DetectionStatsMotionFixtureKeys = AssertTrue<KeysExactlyEqual<MotionCounters, typeof detectionStatsFixture.motion>>
+type DetectionStatsPerDayFixtureKeys = AssertTrue<KeysExactlyEqual<DailyCount, typeof detectionStatsFixture.perDay[number]>>
+type DetectionStatsTopZonesFixtureKeys = AssertTrue<KeysExactlyEqual<LabeledCount, typeof detectionStatsFixture.topZones[number]>>
+type DetectionStatsTopLabelsFixtureKeys = AssertTrue<KeysExactlyEqual<LabeledCount, typeof detectionStatsFixture.topLabels[number]>>
+// Motion-live nested shapes: the (single, boxed) detection and its box
+// are maximal — exact.
+type MotionDetectionFixtureKeys = AssertTrue<KeysExactlyEqual<MotionDetection, typeof motionLiveFixture.detections[number]>>
+type MotionBoxFixtureKeys = AssertTrue<KeysExactlyEqual<MotionBox, typeof motionLiveFixture.detections[number]['box']>>
+// Suppressed entry: the `[number]` element type unifies the entries (the
+// first entry carries the wire-optional changedCells/threshold alongside
+// the common keys, the lens precedent above) — exact.
+type SuppressedEpisodeFixtureKeys = AssertTrue<KeysExactlyEqual<SuppressedEpisode, typeof suppressedEpisodesFixture.entries[number]>>
+// Stream-clients rtspClients element, recording lastFailure (detail
+// present), the settings-export inner settings document (camera/streaming
+// included), and the detection-event clips[] element are maximal — exact.
+type RtspClientFixtureKeys = AssertTrue<KeysExactlyEqual<RtspClient, typeof streamClientsFixture.rtspClients[number]>>
+type RecordingFailureFixtureKeys = AssertTrue<KeysExactlyEqual<RecordingFailure, typeof recordingStatusFixture.lastFailure>>
+type SettingsExportSettingsFixtureKeys = AssertTrue<KeysExactlyEqual<NonNullable<SettingsExport['settings']>, typeof settingsExportFixture.settings>>
+type SettingsExportCameraFixtureKeys = AssertTrue<KeysExactlyEqual<NonNullable<SettingsExport['settings']>['camera'], typeof settingsExportFixture.settings.camera>>
+type SettingsExportStreamingFixtureKeys = AssertTrue<KeysExactlyEqual<NonNullable<SettingsExport['settings']>['streaming'], typeof settingsExportFixture.settings.streaming>>
+type DetectionEventClipFixtureKeys = AssertTrue<KeysExactlyEqual<DetectionEventClip, typeof detectionEventsFixture.events[number]['clips'][number]>>
+// Nested subset forms, where no fixture element is maximal: the status
+// streaming block omits the wire-optional rtmp/whip/srt `error`s on the
+// connected fixture; the automation `[number]` rule element legitimately
+// omits `lastFiredAt` (the never-fired rule — the fixture models both
+// shapes, pinned at runtime below); and no catalog param carries every
+// key (min/max ride only the numerics, `values` only STRING params —
+// the per-kind optionality stays the runtime assertions' job; triggers/
+// conditions params share this one AutomationCatalogParamDto).
+type DeviceStatusStreamingFixtureKeys = AssertTrue<FixtureKeysCovered<DeviceStatus['streaming'], typeof statusFixture.streaming>>
+type AutomationRuleFixtureKeys = AssertTrue<FixtureKeysCovered<AutomationRuleDto, typeof automationFixture.rules[number]>>
+type AutomationCatalogParamFixtureKeys = AssertTrue<FixtureKeysCovered<AutomationCatalogParamDto, typeof automationFixture.catalog[number]['params'][number]>>
 // Subset form with the one documented exception: the roster answer serves
 // `count` beside the client type's declared `{sessions}` (see the auth
 // batch note above), so `count` is excluded from the fixture side.
@@ -682,6 +829,43 @@ describe('DTO contract fixtures', () => {
     // failure answers, the server's success fixture omits it.
     expectKeys(batch as unknown as Record<string, unknown>, BATCH_DELETE_RESPONSE_KEYS, ['error'])
     expect(Array.isArray(batch.deleted)).toBe(true)
+  })
+
+  it('command envelope fixtures assign to their client shapes', () => {
+    const restart: SystemRestartResponse = systemRestartResponseFixture as SystemRestartResponse
+    expectKeys(restart as unknown as Record<string, unknown>, SYSTEM_RESTART_RESPONSE_KEYS)
+    expect(restart.success).toBe(false)
+    expect(restart.reason).toBe('exact_alarm_not_granted')
+    expect(typeof restart.hint).toBe('string')
+    // The bare deep-restart success is the one-key shape (nulls omitted);
+    // the soft acknowledgment adds `mode` — neither carries `step`, which
+    // only the dashboard's locally synthesized failure names.
+    const bareRestart: SystemRestartResponse = { success: true }
+    expectKeys(bareRestart as unknown as Record<string, unknown>, ['success'])
+    const softRestart: SystemRestartResponse = { success: true, mode: 'soft' }
+    expectKeys(softRestart as unknown as Record<string, unknown>, ['mode', 'success'])
+
+    const reset: CameraResetResponse = cameraResetResponseFixture as CameraResetResponse
+    expectKeys(reset as unknown as Record<string, unknown>, CAMERA_RESET_RESPONSE_KEYS)
+    expect(reset.verdict).toBe('REBOOT_REQUIRED')
+
+    const recordingStart: RecordingStartResponse = recordingStartResponseFixture as RecordingStartResponse
+    expectKeys(recordingStart as unknown as Record<string, unknown>, RECORDING_START_RESPONSE_KEYS)
+    expect(recordingStart.success).toBe(false)
+
+    const streamAction: StreamActionResponse = streamActionResponseFixture as StreamActionResponse
+    expectKeys(streamAction as unknown as Record<string, unknown>, STREAM_ACTION_RESPONSE_KEYS)
+    expect(streamAction.isActive).toBe(true)
+    expect(typeof streamAction.url).toBe('string')
+    // The failure variant swaps `url` for `error` (success never carries it).
+    const failedStreamAction: StreamActionResponse = { success: false, isActive: false, error: 'stream disabled' }
+    expectKeys(failedStreamAction as unknown as Record<string, unknown>, ['error', 'isActive', 'success'])
+
+    const capture: CaptureResponse = captureResponseFixture as CaptureResponse
+    expectKeys(capture as unknown as Record<string, unknown>, CAPTURE_RESPONSE_KEYS)
+    expect(typeof capture.fileName).toBe('string')
+    const failedCapture: CaptureResponse = { success: false, error: 'capture failed' }
+    expectKeys(failedCapture as unknown as Record<string, unknown>, ['error', 'success'])
   })
 
   it('motion capture fixture assigns to MotionCaptureResponse', () => {

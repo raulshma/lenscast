@@ -13,6 +13,17 @@ export const RTMP_STATUS_LABELS_EN: PushStatusLabelSet = {
   pushFailed: 'RTMP push failed',
 }
 
+/** Localized RTMP status labels via `tr` (the i18n `t`). Skins call this inside their status accessor — per call, no memo — so locale stays reactive. */
+export function localizedRtmpLabels(tr: (key: string) => string): PushStatusLabelSet {
+  return {
+    idle: tr('status.idle'),
+    connecting: tr('status.connecting'),
+    connected: tr('status.connected'),
+    error: tr('status.error'),
+    pushFailed: tr('rtmp.pushFailed'),
+  }
+}
+
 /**
  * Maps the RTMP slice of the status snapshot onto the card's status line
  * via the shared `pushStatusView` ladder with RTMP's labels. The default
@@ -51,6 +62,16 @@ export const RTMP_HINTS_EN: RtmpHintSet = {
   scheme: 'Start with rtmp:// or rtmps:// — the server refuses any other scheme.',
   host: 'The URL needs a host — rtmp:///path is missing where to publish.',
   ok: 'Prefer rtmps:// when the server supports TLS — the stream key rides in the URL.',
+}
+
+/** Localized RTMP URL hints via `tr`. Skins call this inside their field accessor — per call, no memo — so locale stays reactive. */
+export function localizedRtmpHints(tr: (key: string) => string): RtmpHintSet {
+  return {
+    empty: tr('rtmp.hintEmpty'),
+    scheme: tr('rtmp.hintScheme'),
+    host: tr('rtmp.hintHost'),
+    ok: tr('rtmp.hintOk'),
+  }
 }
 
 /**

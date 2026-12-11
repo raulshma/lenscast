@@ -1,0 +1,5 @@
+{
+  "success": false,
+  "reason": "recording_active",
+  "hint": "A recording is already running"
+}

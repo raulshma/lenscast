@@ -13,18 +13,13 @@ import com.raulshma.lenscast.companion.client.dto.IntervalCaptureStatus
 import com.raulshma.lenscast.companion.client.dto.RecordingStatus
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The capture screen's REMOTE backend: [CaptureSource] over the paired
@@ -98,29 +93,23 @@ class RemoteCaptureSource(
     // refreshes and write answers re-render (a StateFlow would conflate the
     // tick's nulls — the increment keeps every beat visible).
     //
-    // Stale-read discipline (both lanes): every status read stamps the
-    // lane's write generation before dialing, and its answer publishes only
-    // if no command completed while it was in flight — a response that
-    // predates a settled command is rejected instead of overwriting the
-    // command's refreshed truth (the RemoteAutomationSource convention). A
-    // failed command bumps nothing. The command's own post-command refresh
-    // dials after the bump and publishes under the lane's mutex, so it
-    // lands immediately and cannot be reordered behind the older read.
+    // Both lanes' stale-read discipline — stamp-before-dial, publish-only-
+    // if-current under the lane mutex, and the command refresh dialing
+    // under that same mutex after the bump — lives in [Lane] (see its
+    // KDoc; the dial-under-mutex half is load-bearing). Each lane below
+    // only binds its wire read and its publish target(s).
 
     private val _intervalState =
         MutableStateFlow<IntervalCaptureState>(IntervalCaptureState.Unknown)
 
-    private val intervalWriteGeneration = AtomicInteger(0)
-    private val intervalPublishMutex = Mutex()
+    private val intervalLane = Lane<IntervalCaptureStatus> { status ->
+        _intervalState.value = status.toIntervalState()
+    }
 
-    private val intervalBeat: StateFlow<Long> = flow {
-        var tick = 0L
-        while (true) {
-            fetchIntervalStatus()
-            emit(++tick)
-            delay(timings.capturePollMs)
+    private val intervalBeat: StateFlow<Long> =
+        intervalLane.beat(scope, timings.capturePollMs, SUBSCRIBE_GRACE_MS) {
+            api?.intervalCaptureStatus()
         }
-    }.stateIn(scope, SharingStarted.WhileSubscribed(SUBSCRIBE_GRACE_MS), 0L)
 
     override val intervalState: StateFlow<IntervalCaptureState> =
         merge(intervalBeat, _intervalState)
@@ -141,17 +130,21 @@ class RemoteCaptureSource(
 
     private val _recordingElapsedMs = MutableStateFlow(0L)
 
-    private val recordingWriteGeneration = AtomicInteger(0)
-    private val recordingPublishMutex = Mutex()
+    // The lane's publish writes BOTH recording flows from one status: the
+    // first landed read confirms the device's state (the record
+    // affordances un-disable and the control's verdict starts trusting the
+    // snapshot's value), and the elapsed pair rides the same stamp.
+    private val recordingLane = Lane<RecordingStatus> { status ->
+        _recordingSnapshot.value = RecordingSnapshot.Confirmed(
+            status.toRecordingState(nowMs = System.currentTimeMillis()),
+        )
+        _recordingElapsedMs.value = status.elapsedSeconds * 1000L
+    }
 
-    private val recordingBeat: StateFlow<Long> = flow {
-        var tick = 0L
-        while (true) {
-            fetchRecordingStatus()
-            emit(++tick)
-            delay(timings.recordingPollMs)
+    private val recordingBeat: StateFlow<Long> =
+        recordingLane.beat(scope, timings.recordingPollMs, SUBSCRIBE_GRACE_MS) {
+            api?.recordingStatus()
         }
-    }.stateIn(scope, SharingStarted.WhileSubscribed(SUBSCRIBE_GRACE_MS), 0L)
 
     override val recordingSnapshot: StateFlow<RecordingSnapshot> =
         merge(recordingBeat, _recordingSnapshot)
@@ -170,79 +163,6 @@ class RemoteCaptureSource(
     override val autoTimelapseEnabled: StateFlow<Boolean> = MutableStateFlow(false)
     override val includeAudioDefault: StateFlow<Boolean?> = MutableStateFlow(null)
 
-    /**
-     * The command path's post-command refresh: dials AFTER the caller's
-     * generation bump (under the held publish mutex) and publishes
-     * unconditionally — no older read can pass its stamp check while the
-     * mutex is held, so this lands last with the command's truth.
-     */
-    private suspend fun publishIntervalStatus() {
-        val client = api ?: return
-        val status = try {
-            client.intervalCaptureStatus()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            return // transient read failure keeps the last truth rendered
-        }
-        _intervalState.value = status.toIntervalState()
-    }
-
-    private suspend fun publishRecordingStatus() {
-        val client = api ?: return
-        val status = try {
-            client.recordingStatus()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            return // transient read failure keeps the last truth rendered
-        }
-        _recordingSnapshot.value = RecordingSnapshot.Confirmed(
-            status.toRecordingState(nowMs = System.currentTimeMillis()),
-        )
-        _recordingElapsedMs.value = status.elapsedSeconds * 1000L
-    }
-
-    private suspend fun fetchIntervalStatus() {
-        val client = api ?: return
-        val startGeneration = intervalWriteGeneration.get()
-        val status = try {
-            client.intervalCaptureStatus()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            return // transient read failure keeps the last truth rendered
-        }
-        intervalPublishMutex.withLock {
-            if (intervalWriteGeneration.get() == startGeneration) {
-                _intervalState.value = status.toIntervalState()
-            }
-        }
-    }
-
-    private suspend fun fetchRecordingStatus() {
-        val client = api ?: return
-        val startGeneration = recordingWriteGeneration.get()
-        val status = try {
-            client.recordingStatus()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            return // transient read failure keeps the last truth rendered
-        }
-        recordingPublishMutex.withLock {
-            if (recordingWriteGeneration.get() == startGeneration) {
-                // The first landed read confirms the device's state — the
-                // record affordances un-disable and the control's verdict
-                // starts trusting the snapshot's value.
-                _recordingSnapshot.value = RecordingSnapshot.Confirmed(
-                    status.toRecordingState(nowMs = System.currentTimeMillis()),
-                )
-                _recordingElapsedMs.value = status.elapsedSeconds * 1000L
-            }
-        }
-    }
-
     // ── operations ──
 
     override fun capturePhoto() {
@@ -259,29 +179,26 @@ class RemoteCaptureSource(
         }
     }
 
+    // Every lane op below keeps its role guard synchronous at the op (the
+    // api/role check precedes the launch, exactly as before), then hands
+    // the wire call + status refresh to the lane's command: call outside
+    // the lock, bump-and-refresh sequenced by Lane.command. A failed
+    // command leaves the last truth; the next beat reconciles.
+
     override fun startIntervalCapture(config: IntervalCaptureConfig) {
         val client = api ?: return
         if (!canControlInterval) return
         scope.launch {
-            try {
-                client.intervalCaptureStart(
-                    intervalSeconds = config.intervalSeconds.toInt(),
-                    totalCaptures = config.totalCaptures,
-                    flashMode = config.flashMode.name,
-                )
-                // The command's effect, immediately: the next beat is a
-                // poll interval away. The bump under the publish mutex
-                // rejects any poll response still in flight from before
-                // the command.
-                intervalPublishMutex.withLock {
-                    intervalWriteGeneration.incrementAndGet()
-                    publishIntervalStatus()
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // A failed start leaves the last truth; the next beat reconciles.
-            }
+            intervalLane.command(
+                call = {
+                    client.intervalCaptureStart(
+                        intervalSeconds = config.intervalSeconds.toInt(),
+                        totalCaptures = config.totalCaptures,
+                        flashMode = config.flashMode.name,
+                    )
+                },
+                refresh = { client.intervalCaptureStatus() },
+            )
         }
     }
 
@@ -289,119 +206,71 @@ class RemoteCaptureSource(
         val client = api ?: return
         if (!canControlInterval) return
         scope.launch {
-            try {
-                client.intervalCaptureStop()
-                // Same reconciliation rule as the start.
-                intervalPublishMutex.withLock {
-                    intervalWriteGeneration.incrementAndGet()
-                    publishIntervalStatus()
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // Same reconciliation rule as the start.
-            }
+            intervalLane.command(
+                call = { client.intervalCaptureStop() },
+                refresh = { client.intervalCaptureStatus() },
+            )
         }
     }
 
-    override fun startRecording(draft: RecordingConfig) {
-        val client = api ?: return
-        if (!canControlRecording) return
-        scope.launch {
-            try {
-                // The control's intended start — it only sends this from its
-                // confirmed-Idle snapshot, so no verdict is asked here (the
-                // draft's includeAudio rides the wire start; the device
-                // guards its own mic, not this phone's). The same wire start
-                // as the schedule command: a future startTimeMs arms the
-                // device's Scheduled state, an immediate one starts now.
-                client.recordingStart(
-                    durationSeconds = draft.durationSeconds,
-                    repeatIntervalSeconds = draft.repeatIntervalSeconds,
-                    quality = draft.quality.name,
-                    includeAudio = draft.includeAudio,
-                    startTimeMs = draft.startTimeMs,
-                )
-                recordingPublishMutex.withLock {
-                    recordingWriteGeneration.incrementAndGet()
-                    publishRecordingStatus()
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // A failed command leaves the last truth; the next beat reconciles.
-            }
-        }
-    }
+    // The control's intended start — it only sends this from its
+    // confirmed-Idle snapshot, so no verdict is asked here (the draft's
+    // includeAudio rides the wire start; the device guards its own mic,
+    // not this phone's).
+    override fun startRecording(draft: RecordingConfig) = launchRecordingStart(draft)
 
     override fun stopRecording() {
         val client = api ?: return
         if (!canControlRecording) return
         scope.launch {
-            try {
-                client.recordingStop()
-                // Same reconciliation rule as the start.
-                recordingPublishMutex.withLock {
-                    recordingWriteGeneration.incrementAndGet()
-                    publishRecordingStatus()
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // Same reconciliation rule as the start.
-            }
+            recordingLane.command(
+                call = { client.recordingStop() },
+                refresh = { client.recordingStatus() },
+            )
         }
     }
 
-    override fun startScheduledRecording(draft: RecordingConfig) {
+    // A schedule command is a start, not a toggle: no stop verdict is asked.
+    // It rides the identical wire start as [startRecording] — a future
+    // startTimeMs arms the device's Scheduled state, an immediate one
+    // starts now — so both entry points share [launchRecordingStart]; the
+    // intent difference above is the caller's, not the wire's.
+    override fun startScheduledRecording(draft: RecordingConfig) = launchRecordingStart(draft)
+
+    /** The one wire recording-start behind both start entry points (identical calls, one home). */
+    private fun launchRecordingStart(draft: RecordingConfig) {
         val client = api ?: return
         if (!canControlRecording) return
         scope.launch {
-            try {
-                // The same wire start as the toggle's start branch: a future
-                // startTimeMs arms the device's Scheduled state, an
-                // immediate one starts now. No stop verdict is asked — a
-                // schedule command is a start, not a toggle.
-                client.recordingStart(
-                    durationSeconds = draft.durationSeconds,
-                    repeatIntervalSeconds = draft.repeatIntervalSeconds,
-                    quality = draft.quality.name,
-                    includeAudio = draft.includeAudio,
-                    startTimeMs = draft.startTimeMs,
-                )
-                recordingPublishMutex.withLock {
-                    recordingWriteGeneration.incrementAndGet()
-                    publishRecordingStatus()
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // Same reconciliation rule as the toggle.
-            }
+            recordingLane.command(
+                call = {
+                    client.recordingStart(
+                        durationSeconds = draft.durationSeconds,
+                        repeatIntervalSeconds = draft.repeatIntervalSeconds,
+                        quality = draft.quality.name,
+                        includeAudio = draft.includeAudio,
+                        startTimeMs = draft.startTimeMs,
+                    )
+                },
+                refresh = { client.recordingStatus() },
+            )
         }
     }
 
     override fun cancelScheduledRecording() {
         val client = api ?: return
         if (!canControlRecording) return
+        // The schedule-only cancel: the device's controller checks the
+        // pending schedule ATOMICALLY (under its own lock), so a recording
+        // that became due after this phone's last status poll is left
+        // untouched — the stale Scheduled snapshot this screen may hold
+        // cannot stop it. The old stop-verb path would have killed exactly
+        // that recording.
         scope.launch {
-            try {
-                // The schedule-only cancel: the device's controller checks
-                // the pending schedule ATOMICALLY (under its own lock), so a
-                // recording that became due after this phone's last status
-                // poll is left untouched — the stale Scheduled snapshot this
-                // screen may hold cannot stop it. The old stop-verb path
-                // would have killed exactly that recording.
-                client.recordingCancelSchedule()
-                recordingPublishMutex.withLock {
-                    recordingWriteGeneration.incrementAndGet()
-                    publishRecordingStatus()
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // Same reconciliation rule.
-            }
+            recordingLane.command(
+                call = { client.recordingCancelSchedule() },
+                refresh = { client.recordingStatus() },
+            )
         }
     }
 

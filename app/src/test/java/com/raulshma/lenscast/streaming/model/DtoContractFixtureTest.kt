@@ -678,6 +678,112 @@ class DtoContractFixtureTest {
     }
 
     @Test
+    fun `system restart response matches the system restart fixture`() {
+        // The maximal WIRE-POSSIBLE device instance: the deep restart's
+        // typed refusal (SystemWebHandler's exact-alarm branch). No device
+        // answer carries `mode`+`reason` together (the soft ack is always
+        // success+mode), and `step` is never device-sent (the dashboard
+        // synthesizes it locally) — those branches are pinned below / stay
+        // schema-only nullable properties, not fixture keys.
+        val refused = SystemRestartResponse(
+            success = false,
+            reason = "exact_alarm_not_granted",
+            hint = "Grant LensCast the Alarms & reminders permission in the device settings, then retry the restart.",
+        )
+        assertMatchesFixture(
+            "system-restart-response.json",
+            moshi.adapter(SystemRestartResponse::class.java).toJson(refused),
+        )
+        val adapter = moshi.adapter(SystemRestartResponse::class.java)
+        assertEquals("""{"success":true}""", adapter.toJson(SystemRestartResponse()))
+        assertEquals(mapOf("success" to true, "mode" to "soft"), stringAnyMapAdapter.fromJson(adapter.toJson(SystemRestartResponse(mode = "soft"))))
+    }
+
+    @Test
+    fun `camera reset response matches the camera reset fixture`() {
+        val refused = CameraResetResponse(
+            success = false,
+            verdict = "REBOOT_REQUIRED",
+            reason = "reboot_required",
+            hint = "Restart the phone to recover the camera",
+        )
+        assertMatchesFixture(
+            "camera-reset-response.json",
+            moshi.adapter(CameraResetResponse::class.java).toJson(refused),
+        )
+        val adapter = moshi.adapter(CameraResetResponse::class.java)
+        assertEquals(
+            mapOf("success" to true, "verdict" to "REBIND"),
+            stringAnyMapAdapter.fromJson(adapter.toJson(CameraResetResponse(verdict = "REBIND"))),
+        )
+    }
+
+    @Test
+    fun `recording start response matches the recording start fixture`() {
+        val refused = RecordingStartResponse(
+            success = false,
+            reason = "recording_active",
+            hint = "A recording is already running",
+        )
+        assertMatchesFixture(
+            "recording-start-response.json",
+            moshi.adapter(RecordingStartResponse::class.java).toJson(refused),
+        )
+        assertEquals(
+            """{"success":true}""",
+            moshi.adapter(RecordingStartResponse::class.java).toJson(RecordingStartResponse()),
+        )
+    }
+
+    @Test
+    fun `stream action response matches the stream action fixture`() {
+        // The success variant is the maximal wire-possible instance
+        // (StreamWebHandler's started branch): `error` never rides a
+        // success, so it stays a schema-only nullable — its failure
+        // variant is asserted below.
+        val started = StreamActionResponse(
+            success = true,
+            isActive = true,
+            url = "http://192.168.1.10:8080/stream",
+        )
+        assertMatchesFixture(
+            "stream-action-response.json",
+            moshi.adapter(StreamActionResponse::class.java).toJson(started),
+        )
+        assertEquals(
+            mapOf("success" to true, "isActive" to false),
+            stringAnyMapAdapter.fromJson(moshi.adapter(StreamActionResponse::class.java).toJson(StreamActionResponse())),
+        )
+        assertEquals(
+            mapOf("success" to false, "isActive" to false, "error" to "Failed to start streaming server"),
+            stringAnyMapAdapter.fromJson(
+                moshi.adapter(StreamActionResponse::class.java)
+                    .toJson(StreamActionResponse(success = false, error = "Failed to start streaming server")),
+            ),
+        )
+    }
+
+    @Test
+    fun `capture response matches the capture fixture`() {
+        // The success variant (CaptureWebHandler's success branch) is the
+        // maximal wire-possible instance: `error` never rides it, so it
+        // stays a schema-only nullable — its failure variant is asserted
+        // below.
+        assertMatchesFixture(
+            "capture-response.json",
+            moshi.adapter(CaptureResponse::class.java)
+                .toJson(CaptureResponse(fileName = "IMG_20260908_10153042.jpg")),
+        )
+        assertEquals(
+            mapOf("success" to false, "error" to "capture failed"),
+            stringAnyMapAdapter.fromJson(
+                moshi.adapter(CaptureResponse::class.java)
+                    .toJson(CaptureResponse(success = false, error = "capture failed")),
+            ),
+        )
+    }
+
+    @Test
     fun `batch delete response matches the batch delete fixture`() {
         val deleted = BatchDeleteResponse(
             deleted = listOf("IMG_20260908_10153042.jpg", "VID_20260908_10201518.mp4"),

@@ -830,7 +830,11 @@ object OpenApiSpec {
             "info" to mapOf(
                 "title" to "LensCast Web API",
                 "version" to "1",
-                "description" to "The JSON surface the phone serves at `/api/*`. Handler answers ride HTTP 200 " +
+                "description" to "The JSON surface this router serves at `/api/*` (ApiRouter's route table). " +
+                    "Routes answered outside the router are not described here: the auth filter's session routes " +
+                    "(`/api/auth/login|logout|status|session`), the SSE feeds (`/api/events`, " +
+                    "`/api/detection/events/stream`), the binary audio uplink (`/api/audio/uplink`), and the binary " +
+                    "media bypasses. Handler answers ride HTTP 200 " +
                     "with the outcome encoded in the payload (`success:false` + `error`); non-200 codes are " +
                     "reserved for routing and transport. Auth: a browser session cookie (`lenscast_session`, " +
                     "minted by POST /api/auth/login outside this router) or a read-mostly API token as a " +
@@ -882,24 +886,36 @@ object OpenApiSpec {
         ),
         "SystemRestartResponse" to schema(
             "success" to boolSchema("False only on the deep restart's typed refusal (exact-alarm ungranted — the device did NOT quit); the soft answer always acknowledges"),
-            "mode" to stringSchema("The mode actually run: `soft` on the soft ladder's answers; absent for the deep restart"),
-            "reason" to stringSchema("Machine-readable refusal reason (`exact_alarm_not_granted`); absent on success. `soft_restart_failed` is the dashboard's locally synthesized poll-window answer, never sent by the device"),
-            "step" to stringSchema("Always absent in device answers; the dashboard's synthesized soft-restart failure names the step locally (`rebindCamera`, `startServer`)"),
-            "hint" to stringSchema("Device-side fallback text for the refusal; the dashboard maps reason to its localized message"),
+            "mode" to (stringSchema("The mode actually run: `soft` on the soft ladder's answers; absent for the deep restart") +
+                mapOf("nullable" to true)),
+            "reason" to (stringSchema("Machine-readable refusal reason (`exact_alarm_not_granted`); absent on success. `soft_restart_failed` is the dashboard's locally synthesized poll-window answer, never sent by the device") +
+                mapOf("nullable" to true)),
+            "step" to (stringSchema("Always absent in device answers; the dashboard's synthesized soft-restart failure names the step locally (`rebindCamera`, `startServer`)") +
+                mapOf("nullable" to true)),
+            "hint" to (stringSchema("Device-side fallback text for the refusal; the dashboard maps reason to its localized message") +
+                mapOf("nullable" to true)),
             required = listOf("success"),
+            fixture = "system-restart-response.json",
         ),
         "CameraResetResponse" to schema(
             "success" to boolSchema("True only when the rebind lever fired and bound"),
-            "verdict" to stringSchema("The CameraErrorPolicy verdict that drove the answer: `REBIND` | `CAMERAX_HANDLES` | `REBOOT_REQUIRED` | `WAIT_CAMERA_ADDED`"),
-            "reason" to stringSchema("Machine-readable failure reason (`rebind_denied`, `rebind_budget_spent`, `reboot_required`, `camera_removed`); absent on success"),
-            "hint" to stringSchema("Device-side fallback text for the failure; the dashboard maps reason to its localized message"),
+            "verdict" to (stringSchema("The CameraErrorPolicy verdict that drove the answer: `REBIND` | `CAMERAX_HANDLES` | `REBOOT_REQUIRED` | `WAIT_CAMERA_ADDED`") +
+                mapOf("nullable" to true)),
+            "reason" to (stringSchema("Machine-readable failure reason (`rebind_denied`, `rebind_budget_spent`, `reboot_required`, `camera_removed`); absent on success") +
+                mapOf("nullable" to true)),
+            "hint" to (stringSchema("Device-side fallback text for the failure; the dashboard maps reason to its localized message") +
+                mapOf("nullable" to true)),
             required = listOf("success"),
+            fixture = "camera-reset-response.json",
         ),
         "RecordingStartResponse" to schema(
             "success" to boolSchema("False only on a refused start — nothing was launched, and the live recording is untouched"),
-            "reason" to stringSchema("Machine-readable refusal reason (`recording_active`, `recording_finalizing`, `start_denied`); absent on success"),
-            "hint" to stringSchema("Device-side fallback text for the refusal; the dashboard maps reason to its localized message"),
+            "reason" to (stringSchema("Machine-readable refusal reason (`recording_active`, `recording_finalizing`, `start_denied`); absent on success") +
+                mapOf("nullable" to true)),
+            "hint" to (stringSchema("Device-side fallback text for the refusal; the dashboard maps reason to its localized message") +
+                mapOf("nullable" to true)),
             required = listOf("success"),
+            fixture = "recording-start-response.json",
         ),
         "ErrorResponse" to schema(
             "success" to boolSchema("Always false"),
@@ -909,15 +925,17 @@ object OpenApiSpec {
         "StreamActionResponse" to schema(
             "success" to boolSchema(),
             "isActive" to boolSchema(),
-            "url" to stringSchema("The web stream URL where one applies"),
-            "error" to stringSchema("Set when success is false"),
+            "url" to (stringSchema("The web stream URL where one applies") + mapOf("nullable" to true)),
+            "error" to (stringSchema("Set when success is false") + mapOf("nullable" to true)),
             required = listOf("success"),
+            fixture = "stream-action-response.json",
         ),
         "CaptureResponse" to schema(
             "success" to boolSchema(),
-            "fileName" to stringSchema("The stored capture's file name"),
-            "error" to stringSchema(),
+            "fileName" to (stringSchema("The stored capture's file name") + mapOf("nullable" to true)),
+            "error" to (stringSchema() + mapOf("nullable" to true)),
             required = listOf("success"),
+            fixture = "capture-response.json",
         ),
         "DetectionTestResponseDto" to schema(
             "success" to boolSchema(),
@@ -1061,6 +1079,7 @@ object OpenApiSpec {
             required = listOf("id", "name", "enabled", "triggerType", "minuteOfDay", "daysMask",
                 "triggerParams", "conditions", "conditionMode", "cooldownSeconds", "missedRunPolicy",
                 "missedWindowMinutes", "actions"),
+            fixture = "automation.json#/rules/0",
             description = "The ONE automation rule declaration: the domain shape IS the wire and persistence shape " +
                 "(no separate DTO clone). Every field is sanitized through the schedule policy on save.",
         ),
@@ -1071,6 +1090,7 @@ object OpenApiSpec {
                 "additionalProperties" to stringSchema("All values serialized as strings; parsed and clamped to the catalog bounds on save"),
             ),
             required = listOf("type", "params"),
+            fixture = "automation.json#/rules/0/conditions/0",
         ),
         "AutomationActionSpec" to schema(
             "type" to stringSchema("Catalog id, e.g. `torch`; an id outside the catalog is dropped on save"),
@@ -1079,6 +1099,7 @@ object OpenApiSpec {
                 "additionalProperties" to stringSchema("All values serialized as strings; parsed and clamped to the catalog bounds on save"),
             ),
             required = listOf("type", "params"),
+            fixture = "automation.json#/rules/0/actions/0",
         ),
         "AutomationCatalogTriggerDto" to schema(
             "id" to stringSchema("The trigger id an AutomationRule.triggerType must name"),
@@ -1086,6 +1107,7 @@ object OpenApiSpec {
             "group" to stringSchema("The picker group this entry lists under: `schedule` | `device_events` | `power` | `stream_app` — device truth, so both editors group identically"),
             "icon" to stringSchema("The icon kind (AutomationIconVocabulary's closed set — e.g. `schedule`, `sensor`, `shield`); clients map kind → glyph"),
             required = listOf("id", "params", "group", "icon"),
+            fixture = "automation.json#/triggers/0",
         ),
         "AutomationCatalogConditionDto" to schema(
             "id" to stringSchema("The condition id an AutomationRule.conditions[].type must name"),
@@ -1093,6 +1115,7 @@ object OpenApiSpec {
             "group" to stringSchema("The picker group this entry lists under: `time` | `power` | `connectivity` | `device_state`"),
             "icon" to stringSchema("The icon kind (AutomationIconVocabulary's closed set)"),
             required = listOf("id", "params", "group", "icon"),
+            fixture = "automation.json#/conditions/0",
         ),
         "AutomationCatalogActionDto" to schema(
             "id" to stringSchema("The action id an AutomationRule.actions[].type must name"),
@@ -1104,6 +1127,7 @@ object OpenApiSpec {
             "group" to stringSchema("The picker group this entry lists under: `camera` | `light_sound` | `stream_capture` | `detection`"),
             "icon" to stringSchema("The icon kind (AutomationIconVocabulary's closed set)"),
             required = listOf("id", "params", "catchUp", "interruptsStream", "group", "icon"),
+            fixture = "automation.json#/catalog/0",
         ),
         "AutomationLimitsDto" to schema(
             "maxRules" to intSchema("The persisted rule list's cap (StreamDefaults.AUTOMATION_MAX_RULES)"),
@@ -1120,6 +1144,7 @@ object OpenApiSpec {
             required = listOf("maxRules", "maxActionsPerRule", "maxConditionsPerRule",
                 "cooldownMinSeconds", "cooldownMaxSeconds", "cooldownDefaultSeconds", "cooldownPresetSeconds",
                 "missedWindowMinMinutes", "missedWindowMaxMinutes", "missedWindowDefaultMinutes", "missedWindowPresetMinutes"),
+            fixture = "automation.json#/limits",
             description = "The editor contract's published bounds, defaults and preset chips — ONE Kotlin source " +
                 "(StreamDefaults' automation constants), read-only on the wire; clients pin their pre-fetch " +
                 "fallbacks to this block through the contract fixtures.",
@@ -1127,17 +1152,19 @@ object OpenApiSpec {
         "AutomationCatalogParamDto" to schema(
             "name" to stringSchema("The exact wire key inside a rule spec's params"),
             "kind" to stringSchema("How the string value is interpreted: `BOOL` | `INT` | `FLOAT` | `STRING`"),
-            "min" to mapOf("type" to "number", "description" to "Lower bound; null when unbounded"),
-            "max" to mapOf("type" to "number", "description" to "Upper bound; null when unbounded"),
+            "min" to mapOf("type" to "number", "nullable" to true, "description" to "Lower bound; null when unbounded"),
+            "max" to mapOf("type" to "number", "nullable" to true, "description" to "Upper bound; null when unbounded"),
             "optional" to boolSchema("When true, an absent parameter means leave the current setting unchanged"),
             "defaultValue" to stringSchema("The value an absent required or invalid value folds to; empty for optional params with no persisted default"),
             "autoAtZero" to boolSchema("'0' is the auto/unlimited sentinel — clients may render an Auto toggle; false = ordinary value"),
             "values" to mapOf(
                 "type" to "array",
+                "nullable" to true,
                 "items" to stringSchema("One closed value of a STRING param, canonical lowercase"),
                 "description" to "The closed value set of a STRING param; omitted for BOOL/INT/FLOAT params",
             ),
             required = listOf("name", "kind", "optional", "defaultValue", "autoAtZero"),
+            fixture = "automation.json#/catalog/0/params/0",
         ),
         "CameraSettingsDto" to schema(
             describedProperties(OpenApiDtoSchemaMapper.cameraSettingsProperties(), emptyMap()),
@@ -1212,31 +1239,110 @@ object OpenApiSpec {
             "zoomRange" to ref("RangeDto"),
             "exposureCompensationRange" to ref("RangeDto"),
             "isoRange" to ref("RangeDto"),
-            "adaptiveBitrate" to mapOf("type" to "object", "description" to "Present while the MJPEG adaptive bitrate is enabled"),
-            "connectionQuality" to mapOf("type" to "object", "description" to "Present while any stream is live"),
-            "watchdog" to mapOf("type" to "object"),
+            "adaptiveBitrate" to (ref("AdaptiveBitrateStatusDto") +
+                mapOf("nullable" to true, "description" to "Present while the MJPEG adaptive bitrate is enabled")),
+            "connectionQuality" to (ref("ConnectionQualityStatusDto") +
+                mapOf("nullable" to true, "description" to "Present while any stream is live")),
+            "watchdog" to (ref("WatchdogStatusDto") + mapOf("nullable" to true)),
             "encodedVideoBitrate" to intSchema("The encoded pipeline's live target bitrate in bps"),
-            "encodedStream" to mapOf(
-                "type" to "object",
-                "description" to "The encoded lane's measured stream status — the encoder output's real bitrate/fps over " +
-                    "a sliding window, plus the configured target and encode geometry; present while the encoded pipeline runs",
-            ),
-            "whepStream" to mapOf(
-                "type" to "object",
-                "description" to "The WHEP (WebRTC preview) lane's measured stream status — what libwebrtc actually sent " +
-                    "to the viewers, summed over the live viewer sessions: measuredBitrateKbps and fps over the same " +
-                    "sliding window, plus the negotiated codec (lowercase, e.g. `vp8`/`h264`) and the encoded frame " +
-                    "size; those three are omitted until a report resolved them. Independent of encodedStream (WHEP " +
-                    "never crosses the shared encoder, so both may be present). Present while at least one viewer " +
-                    "session has reported stats; absent on pre-issue-25 firmware",
-            ),
+            "encodedStream" to (ref("EncodedStreamStatusDto") + mapOf("nullable" to true)),
+            "whepStream" to (ref("WhepStreamStatusDto") + mapOf("nullable" to true)),
             required = listOf("streaming", "thermal", "camera", "battery"),
             fixture = "status.json",
+        ),
+        "AdaptiveBitrateStatusDto" to schema(
+            "enabled" to boolSchema(),
+            "qualityLevel" to stringSchema(),
+            "currentQuality" to intSchema(),
+            "targetQuality" to intSchema(),
+            "currentFps" to intSchema(),
+            "targetFps" to intSchema(),
+            "estimatedBandwidthKbps" to intSchema(),
+            "minClientThroughputKbps" to intSchema(),
+            "activeClients" to intSchema(),
+            "adjustmentCount" to intSchema(),
+            required = listOf(
+                "enabled", "qualityLevel", "currentQuality", "targetQuality", "currentFps", "targetFps",
+                "estimatedBandwidthKbps", "minClientThroughputKbps", "activeClients", "adjustmentCount",
+            ),
+            fixture = "status.json#/adaptiveBitrate",
+        ),
+        "ConnectionQualityStatusDto" to schema(
+            "qualityLevel" to stringSchema(),
+            "estimatedBandwidthKbps" to intSchema(),
+            "avgThroughputKbps" to intSchema(),
+            "minThroughputKbps" to intSchema(),
+            "worstLatencyMs" to intSchema(),
+            "avgFrameSizeBytes" to intSchema(),
+            "totalBytesSent" to intSchema(),
+            "activeClients" to intSchema(),
+            "framesPerSecond" to mapOf("type" to "number"),
+            "clientDetails" to mapOf(
+                "type" to "object",
+                "additionalProperties" to ref("ClientConnectionDetailDto"),
+            ),
+            required = listOf(
+                "qualityLevel", "estimatedBandwidthKbps", "avgThroughputKbps", "minThroughputKbps",
+                "worstLatencyMs", "avgFrameSizeBytes", "totalBytesSent", "activeClients",
+                "framesPerSecond", "clientDetails",
+            ),
+            fixture = "status.json#/connectionQuality",
+        ),
+        "ClientConnectionDetailDto" to schema(
+            "framesSent" to intSchema(),
+            "bytesSent" to intSchema(),
+            "avgThroughputKbps" to intSchema(),
+            "lastFrameSizeBytes" to intSchema(),
+            "lastSendDurationMs" to intSchema(),
+            required = listOf(
+                "framesSent", "bytesSent", "avgThroughputKbps", "lastFrameSizeBytes", "lastSendDurationMs",
+            ),
+            fixture = "status.json#/connectionQuality/clientDetails/192.168.1.50:51000",
+        ),
+        "WatchdogStatusDto" to schema(
+            "enabled" to boolSchema(),
+            "status" to stringSchema(),
+            "consecutiveFailures" to intSchema(),
+            "totalRecoveries" to intSchema(),
+            "lastRecoveryTimestamp" to intSchema(),
+            "lastFailureReason" to (stringSchema() + mapOf("nullable" to true)),
+            required = listOf(
+                "enabled", "status", "consecutiveFailures", "totalRecoveries", "lastRecoveryTimestamp",
+            ),
+            fixture = "status.json#/watchdog",
+        ),
+        "EncodedStreamStatusDto" to schema(
+            "measuredBitrateKbps" to intSchema(),
+            "fps" to mapOf("type" to "number"),
+            "targetBitrateKbps" to intSchema(),
+            "codec" to stringSchema(),
+            "width" to intSchema(),
+            "height" to intSchema(),
+            required = listOf("measuredBitrateKbps", "fps", "targetBitrateKbps", "codec", "width", "height"),
+            fixture = "status.json#/encodedStream",
+            description = "The encoded lane's measured stream status — the encoder output's real bitrate/fps over " +
+                "a sliding window, plus the configured target and encode geometry; present while the encoded pipeline runs",
+        ),
+        "WhepStreamStatusDto" to schema(
+            "measuredBitrateKbps" to intSchema(),
+            "fps" to mapOf("type" to "number"),
+            "codec" to (stringSchema() + mapOf("nullable" to true)),
+            "width" to (intSchema() + mapOf("nullable" to true)),
+            "height" to (intSchema() + mapOf("nullable" to true)),
+            required = listOf("measuredBitrateKbps", "fps"),
+            fixture = "status.json#/whepStream",
+            description = "The WHEP (WebRTC preview) lane's measured stream status — what libwebrtc actually sent " +
+                "to the viewers, summed over the live viewer sessions: measuredBitrateKbps and fps over the same " +
+                "sliding window, plus the negotiated codec (lowercase, e.g. `vp8`/`h264`) and the encoded frame " +
+                "size; those three are omitted until a report resolved them. Independent of encodedStream (WHEP " +
+                "never crosses the shared encoder, so both may be present). Present while at least one viewer " +
+                "session has reported stats; absent on pre-issue-25 firmware",
         ),
         "RangeDto" to schema(
             "min" to mapOf("type" to "number"),
             "max" to mapOf("type" to "number"),
             required = listOf("min", "max"),
+            fixture = "status.json#/zoomRange",
         ),
         "StreamingStatusDto" to schema(
             "isActive" to boolSchema(),
@@ -1383,6 +1489,10 @@ object OpenApiSpec {
             "quality" to stringSchema("`HIGH` | `MEDIUM` | `LOW`"),
             "includeAudio" to boolSchema(),
             "startTimeMs" to intSchema("Schedule: start at this wall-clock moment"),
+            "trigger" to stringSchema("Provenance stamp carried onto the finalized capture's history entry: " +
+                "`MANUAL` | `MOTION` | `SOUND` | `SCHEDULED` | `CONTINUOUS_LOOP` | `INTERVAL`"),
+            "preRollSeconds" to intSchema("Pre-event buffer seconds to prepend (0 for rollover or non-buffered takes)"),
+            "usePreRollMuxer" to boolSchema("Whether to route this take through the EncodedStreamHub + MediaMuxer backend"),
             required = listOf("durationSeconds", "repeatIntervalSeconds", "quality", "includeAudio"),
         ),
         "RecordingSessionsResponseDto" to schema(
@@ -1524,6 +1634,7 @@ object OpenApiSpec {
             "score" to mapOf("type" to "number"),
             "box" to (ref("MotionBoxDto") + mapOf("nullable" to true)),
             required = listOf("label", "score"),
+            fixture = "motion-live.json#/detections/0",
         ),
         "MotionBoxDto" to schema(
             "left" to mapOf("type" to "number"),
@@ -1531,6 +1642,7 @@ object OpenApiSpec {
             "right" to mapOf("type" to "number"),
             "bottom" to mapOf("type" to "number", "description" to "Each edge a 0..1 fraction of the upright picture, from its top-left"),
             required = listOf("left", "top", "right", "bottom"),
+            fixture = "motion-live.json#/detections/0/box",
         ),
         "SuppressedEpisodesResponseDto" to schema(
             "entries" to arrayOf(ref("SuppressedEpisodeDto")),
@@ -1551,6 +1663,7 @@ object OpenApiSpec {
             "threshold" to (mapOf("type" to "number", "nullable" to true, "description" to "The luma threshold the episode was judged by")),
             "snapshotUrl" to stringSchema("GET route of the snapshot: `/api/detection/suppressed/{id}/snapshot`"),
             required = listOf("id", "timestampMs", "labels", "zones", "snapshotUrl"),
+            fixture = "suppressed-episodes.json#/entries/0",
         ),
         "SuppressedSnapshotResponseDto" to schema(
             "snapshotJpegBase64" to (stringSchema("Downscaled frame at the time of the suppression") + mapOf("nullable" to true)),
@@ -1583,8 +1696,10 @@ object OpenApiSpec {
             "isIgnoringBatteryOptimizations" to boolSchema("The app is on the battery-optimization allowlist (the Unrestricted state)"),
             "isDeviceInDozeMode" to boolSchema("The device is in doze (device-idle) mode at snapshot time"),
             "batteryOptimizationState" to stringSchema("`UNRESTRICTED` | `OPTIMIZED` | `RESTRICTED` — the Settings > Battery per-app state"),
-            "crashRelaunch" to mapOf("type" to "object", "description" to "The crash-relaunch loop guard: crashCount + state (`ARM` | `BACKOFF` | `GIVE_UP`)"),
-            "heartbeat" to mapOf("type" to "object", "description" to "The alarm heartbeat: armed, misses, and the last escalation tier"),
+            "crashRelaunch" to (ref("CrashRelaunchTelemetryDto") +
+                mapOf("nullable" to true, "description" to "The crash-relaunch loop guard: crashCount + state (`ARM` | `BACKOFF` | `GIVE_UP`)")),
+            "heartbeat" to (ref("HeartbeatTelemetryDto") +
+                mapOf("nullable" to true, "description" to "The alarm heartbeat: armed, misses, and the last escalation tier")),
             required = listOf("appVersion", "deviceModel", "deviceManufacturer", "androidVersion", "sdkInt", "osUptimeMs", "processUptimeMs", "battery", "storage", "isIgnoringBatteryOptimizations", "isDeviceInDozeMode", "batteryOptimizationState"),
             fixture = "system.json",
         ),
@@ -1613,6 +1728,20 @@ object OpenApiSpec {
             "totalBytes" to intSchema(),
             required = listOf("usedBytes", "quotaBytes", "freeBytes", "totalBytes"),
             fixture = "system.json#/storage",
+        ),
+        "CrashRelaunchTelemetryDto" to schema(
+            "crashCount" to intSchema(),
+            "state" to stringSchema("`ARM` | `BACKOFF` | `GIVE_UP`"),
+            required = listOf("crashCount", "state"),
+            fixture = "system.json#/crashRelaunch",
+        ),
+        "HeartbeatTelemetryDto" to schema(
+            "armed" to boolSchema(),
+            "misses" to intSchema(),
+            "tier" to (stringSchema("The last escalation tier (`SOFT` | `MEDIUM` | `SOFT_RESTART` | `RELAUNCH`); omitted until a verdict exists") +
+                mapOf("nullable" to true)),
+            required = listOf("armed", "misses"),
+            fixture = "system.json#/heartbeat",
         ),
         "AuditLogResponseDto" to schema(
             "entries" to arrayOf(ref("AuditEntryDto")),
@@ -1707,7 +1836,7 @@ object OpenApiSpec {
         "UnifiedPushRegisterResponseDto" to schema(
             "success" to boolSchema(),
             "count" to intSchema("The receiver count after the attempt"),
-            "error" to stringSchema("The readable rejection reason when success is false"),
+            "error" to (stringSchema("The readable rejection reason when success is false") + mapOf("nullable" to true)),
             required = listOf("success"),
         ),
         "UnifiedPushRemoveRequest" to schema(

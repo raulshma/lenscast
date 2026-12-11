@@ -1,7 +1,7 @@
 import { For, Show } from 'solid-js'
 import type { NextState } from '../NextState'
 import type { GalleryFilter } from '../../../types'
-import { createGalleryPager } from '../../../hooks/useGalleryPager'
+import { createGalleryPager, GALLERY_FILTER_KEYS } from '../../../hooks/useGalleryPager'
 import { openMedia } from '../../../lib/viewerStore'
 import { dayGroupLabel, formatTime, t, tCount } from '../../../lib/i18n'
 import { formatFileSize, formatDuration } from '../../../lib/format'
@@ -34,11 +34,10 @@ export default function MediaView(props: { state: NextState }) {
         {/* Toolbar */}
         <div class="nx-media-toolbar">
           <Segmented
-            options={[
-              { value: 'ALL', label: t('gallery.filter.all') },
-              { value: 'PHOTO', label: t('gallery.filter.photos') },
-              { value: 'VIDEO', label: t('gallery.filter.videos') },
-            ]}
+            options={Object.keys(GALLERY_FILTER_KEYS).map((key) => ({
+              value: key,
+              label: t(GALLERY_FILTER_KEYS[key as GalleryFilter]),
+            }))}
             value={pager.filter()}
             onChange={(v) => pager.setFilter(v as GalleryFilter)}
             ariaLabel={t('gallery.jumpDay')}

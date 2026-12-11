@@ -1,7 +1,7 @@
 import { Show, createSignal } from 'solid-js'
 import type { AllSettings, DeviceStatus } from '../../../../../types'
 import { API_DEFAULTS } from '../../../../../api/defaults'
-import { rtmpStatusView, rtmpUrlField, RTMP_STATUS_LABELS_EN, RTMP_HINTS_EN } from '../../../../../lib/rtmp'
+import { rtmpStatusView, rtmpUrlField, localizedRtmpLabels, localizedRtmpHints } from '../../../../../lib/rtmp'
 import { statusTone } from '../../../../../lib/statusVariant'
 import { t } from '../../../../../lib/i18n'
 import { VARIANT_BANNER, VARIANT_LED } from './statusMaps'
@@ -47,21 +47,8 @@ export default function RtmpPanel(props: Props) {
       status: props.status()?.streaming?.rtmpStatus,
       active: rtmpActive(),
       error: props.status()?.streaming?.rtmpError,
-    }, {
-      ...RTMP_STATUS_LABELS_EN,
-      idle: t('status.idle'),
-      connecting: t('status.connecting'),
-      connected: t('status.connected'),
-      error: t('status.error'),
-      pushFailed: t('rtmp.pushFailed'),
-    })
-  const urlField = () => rtmpUrlField(urlDraft(), {
-    ...RTMP_HINTS_EN,
-    empty: t('rtmp.hintEmpty'),
-    scheme: t('rtmp.hintScheme'),
-    host: t('rtmp.hintHost'),
-    ok: t('rtmp.hintOk'),
-  })
+    }, localizedRtmpLabels(t))
+  const urlField = () => rtmpUrlField(urlDraft(), localizedRtmpHints(t))
   // Header chip: quiet while idle; anything else (connecting, live, error)
   // is a state worth seeing from across the page.
   const chipTone = (): BadgeTone | null => statusTone(statusView().variant)

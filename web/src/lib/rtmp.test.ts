@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { RTMP_STATUS_LABELS_EN, rtmpStatusView, rtmpUrlField } from './rtmp'
+import { RTMP_STATUS_LABELS_EN, localizedRtmpHints, localizedRtmpLabels, rtmpStatusView, rtmpUrlField } from './rtmp'
+
+// Tag-recording translator: each label/hint field must come from its exact key.
+const tag = (key: string) => `<${key}>`
 
 // The status→label/detail/variant ladder itself is pinned once, against
 // `pushStatusView` in statusVariant.test.ts; here only RTMP's label set
@@ -32,6 +35,16 @@ describe('rtmpStatusView', () => {
   it('reads any error as plain Error regardless of active', () => {
     expect(rtmpStatusView({ status: 'error', active: true, error: 'retrying' })).toEqual({
       label: 'Error', detail: 'retrying', variant: 'error',
+    })
+  })
+
+  it('localizedRtmpLabels maps every field to its i18n key', () => {
+    expect(localizedRtmpLabels(tag)).toEqual({
+      idle: '<status.idle>',
+      connecting: '<status.connecting>',
+      connected: '<status.connected>',
+      error: '<status.error>',
+      pushFailed: '<rtmp.pushFailed>',
     })
   })
 })
@@ -77,5 +90,14 @@ describe('rtmpUrlField', () => {
     expect(view.valid).toBe(false)
     expect(view.invalid).toBe(true)
     expect(view.hint).toContain('host')
+  })
+
+  it('localizedRtmpHints maps every field to its i18n key', () => {
+    expect(localizedRtmpHints(tag)).toEqual({
+      empty: '<rtmp.hintEmpty>',
+      scheme: '<rtmp.hintScheme>',
+      host: '<rtmp.hintHost>',
+      ok: '<rtmp.hintOk>',
+    })
   })
 })

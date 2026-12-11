@@ -4,7 +4,7 @@ import { API_DEFAULTS } from '../api/defaults'
 import SettingsCard from './SettingsCard'
 import StatusChip, { type StatusTone } from './StatusChip'
 import ToggleRow from './ToggleRow'
-import { whipStatusView, whipStunField, WHIP_STATUS_LABELS_EN, WHIP_STUN_HINTS_EN } from '../lib/whip'
+import { whipStatusView, whipStunField, localizedWhipLabels, localizedWhipHints } from '../lib/whip'
 import { statusTone } from '../lib/statusVariant'
 import { t } from '../lib/i18n'
 
@@ -43,20 +43,8 @@ export default function WhipCard(props: Props) {
       status: props.status()?.streaming?.whipStatus,
       active: whipActive(),
       error: props.status()?.streaming?.whipError,
-    }, {
-      ...WHIP_STATUS_LABELS_EN,
-      idle: t('status.idle'),
-      connecting: t('status.connecting'),
-      connected: t('status.connected'),
-      error: t('status.error'),
-      pushFailed: t('whip.pushFailed'),
-    })
-  const stunField = () => whipStunField(stream()?.whipStunServer ?? '', API_DEFAULTS.whipStunServer, {
-    ...WHIP_STUN_HINTS_EN,
-    invalid: t('whip.stunInvalid'),
-    present: t('whip.stunSet'),
-    empty: t('whip.stunEmpty'),
-  })
+    }, localizedWhipLabels(t))
+  const stunField = () => whipStunField(stream()?.whipStunServer ?? '', API_DEFAULTS.whipStunServer, localizedWhipHints(t))
   // Header chip: quiet while idle; anything else (connecting, live, error)
   // is a state worth seeing from across the page.
   const chipTone = (): StatusTone | null => statusTone(statusView().variant)

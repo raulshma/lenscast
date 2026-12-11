@@ -4,7 +4,7 @@ import { API_DEFAULTS } from '../api/defaults'
 import SettingsCard from './SettingsCard'
 import StatusChip, { type StatusTone } from './StatusChip'
 import ToggleRow from './ToggleRow'
-import { rtmpStatusView, rtmpUrlField, RTMP_STATUS_LABELS_EN, RTMP_HINTS_EN } from '../lib/rtmp'
+import { rtmpStatusView, rtmpUrlField, localizedRtmpLabels, localizedRtmpHints } from '../lib/rtmp'
 import { statusTone } from '../lib/statusVariant'
 import { t } from '../lib/i18n'
 
@@ -45,21 +45,8 @@ export default function RtmpCard(props: Props) {
       status: props.status()?.streaming?.rtmpStatus,
       active: rtmpActive(),
       error: props.status()?.streaming?.rtmpError,
-    }, {
-      ...RTMP_STATUS_LABELS_EN,
-      idle: t('status.idle'),
-      connecting: t('status.connecting'),
-      connected: t('status.connected'),
-      error: t('status.error'),
-      pushFailed: t('rtmp.pushFailed'),
-    })
-  const urlField = () => rtmpUrlField(urlDraft(), {
-    ...RTMP_HINTS_EN,
-    empty: t('rtmp.hintEmpty'),
-    scheme: t('rtmp.hintScheme'),
-    host: t('rtmp.hintHost'),
-    ok: t('rtmp.hintOk'),
-  })
+    }, localizedRtmpLabels(t))
+  const urlField = () => rtmpUrlField(urlDraft(), localizedRtmpHints(t))
   // Header chip: quiet while idle; anything else (connecting, live, error)
   // is a state worth seeing from across the page.
   const chipTone = (): StatusTone | null => statusTone(statusView().variant)

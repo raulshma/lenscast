@@ -2,7 +2,7 @@ import { createSignal, createEffect, For, Show, onCleanup } from 'solid-js'
 import type { GalleryItem, GalleryFilter } from './types'
 import { toViewerMedia } from './lib/viewerStore'
 import { MediaViewer } from './components/MediaViewer'
-import { createGalleryPager } from './hooks/useGalleryPager'
+import { createGalleryPager, GALLERY_FILTER_KEYS } from './hooks/useGalleryPager'
 import { dayGroupLabel, t, tCount } from './lib/i18n'
 import { formatDateLabel, formatFileSize, formatDuration } from './lib/format'
 
@@ -94,7 +94,7 @@ export default function Gallery(props: {
               </select>
             </Show>
             <div class="gallery-filters">
-              <For each={[['ALL', () => t('gallery.filter.all')], ['PHOTO', () => t('gallery.filter.photos')], ['VIDEO', () => t('gallery.filter.videos')]] as [GalleryFilter, () => string][]}>
+              <For each={(Object.keys(GALLERY_FILTER_KEYS) as GalleryFilter[]).map((key) => [key, () => t(GALLERY_FILTER_KEYS[key])] as [GalleryFilter, () => string])}>
                 {([key, label]) => (
                   <button
                     class="gallery-filter-btn"

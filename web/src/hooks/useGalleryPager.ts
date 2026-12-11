@@ -37,6 +37,20 @@ import { t } from '../lib/i18n'
 export const SEARCH_DEBOUNCE_MS = 300
 export const GALLERY_PAGE_SIZE = 50
 
+/**
+ * Wire value → i18n key for the gallery filter chips, homed beside the
+ * factory that owns the filter state (both skins enumerate this Record
+ * with Object.keys and call t() at render; the render-time t() timing
+ * follows the TYPE_FILTERS precedent in lib/eventPresentation — a thunk
+ * array whose label() defers t() to render, enumerated there by array
+ * map, not Object.keys).
+ */
+export const GALLERY_FILTER_KEYS: Record<GalleryFilter, string> = {
+  ALL: 'gallery.filter.all',
+  PHOTO: 'gallery.filter.photos',
+  VIDEO: 'gallery.filter.videos',
+}
+
 export interface GalleryPagerDeps {
   /** False for a viewer-role session: every delete verb is gated off in the factory too. */
   canDelete?: Accessor<boolean>

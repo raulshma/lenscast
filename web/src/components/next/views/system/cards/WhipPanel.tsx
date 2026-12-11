@@ -1,7 +1,7 @@
 import { Show, createSignal } from 'solid-js'
 import type { AllSettings, DeviceStatus } from '../../../../../types'
 import { API_DEFAULTS } from '../../../../../api/defaults'
-import { whipStatusView, whipStunField, WHIP_STATUS_LABELS_EN, WHIP_STUN_HINTS_EN } from '../../../../../lib/whip'
+import { whipStatusView, whipStunField, localizedWhipLabels, localizedWhipHints } from '../../../../../lib/whip'
 import { statusTone } from '../../../../../lib/statusVariant'
 import { t } from '../../../../../lib/i18n'
 import { VARIANT_BANNER, VARIANT_LED } from './statusMaps'
@@ -46,20 +46,8 @@ export default function WhipPanel(props: Props) {
       status: props.status()?.streaming?.whipStatus,
       active: whipActive(),
       error: props.status()?.streaming?.whipError,
-    }, {
-      ...WHIP_STATUS_LABELS_EN,
-      idle: t('status.idle'),
-      connecting: t('status.connecting'),
-      connected: t('status.connected'),
-      error: t('status.error'),
-      pushFailed: t('whip.pushFailed'),
-    })
-  const stunField = () => whipStunField(stream()?.whipStunServer ?? '', API_DEFAULTS.whipStunServer, {
-    ...WHIP_STUN_HINTS_EN,
-    invalid: t('whip.stunInvalid'),
-    present: t('whip.stunSet'),
-    empty: t('whip.stunEmpty'),
-  })
+    }, localizedWhipLabels(t))
+  const stunField = () => whipStunField(stream()?.whipStunServer ?? '', API_DEFAULTS.whipStunServer, localizedWhipHints(t))
   // Header chip: quiet while idle; anything else (connecting, live, error)
   // is a state worth seeing from across the page.
   const chipTone = (): BadgeTone | null => statusTone(statusView().variant)

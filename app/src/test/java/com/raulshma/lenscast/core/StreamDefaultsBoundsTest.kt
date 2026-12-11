@@ -69,4 +69,63 @@ class StreamDefaultsBoundsTest {
         assertEquals(365, StreamDefaults.RETENTION_DAYS_MAX)
         assertEquals(0, StreamDefaults.RETENTION_DAYS_DISABLED)
     }
+
+    // Literal pins for the detection/ML/continuous/MQTT bounds the web
+    // slider mirrors (web/src/api/defaults.ts, pinned in contract.test.ts)
+    // and the published spec re-derives from these constants — a bumped
+    // constant would otherwise self-correct the spec while the web copy
+    // went stale with CI still green.
+    @Test
+    fun `motion sensitivity bounds are the 1 to 100 percent range`() {
+        assertEquals(1, StreamDefaults.MOTION_SENSITIVITY_MIN)
+        assertEquals(100, StreamDefaults.MOTION_SENSITIVITY_MAX)
+    }
+
+    @Test
+    fun `motion pre-roll bounds are 0 to 15 seconds`() {
+        assertEquals(0, StreamDefaults.MOTION_PRE_ROLL_MIN_SECONDS)
+        assertEquals(15, StreamDefaults.MOTION_PRE_ROLL_MAX_SECONDS)
+    }
+
+    @Test
+    fun `motion post-roll bounds are 0 to 120 seconds`() {
+        assertEquals(0, StreamDefaults.MOTION_POST_ROLL_MIN_SECONDS)
+        assertEquals(120, StreamDefaults.MOTION_POST_ROLL_MAX_SECONDS)
+    }
+
+    @Test
+    fun `sound threshold bounds are the 1 to 100 percent range`() {
+        assertEquals(1, StreamDefaults.SOUND_THRESHOLD_MIN)
+        assertEquals(100, StreamDefaults.SOUND_THRESHOLD_MAX)
+    }
+
+    @Test
+    fun `motion cooldown bounds are 1 to 300 seconds`() {
+        assertEquals(1, StreamDefaults.MOTION_COOLDOWN_MIN_SECONDS)
+        assertEquals(300, StreamDefaults.MOTION_COOLDOWN_MAX_SECONDS)
+    }
+
+    @Test
+    fun `sound cooldown bounds are 1 to 300 seconds`() {
+        assertEquals(1, StreamDefaults.SOUND_COOLDOWN_MIN_SECONDS)
+        assertEquals(300, StreamDefaults.SOUND_COOLDOWN_MAX_SECONDS)
+    }
+
+    @Test
+    fun `ml score bounds are the 10 to 95 percent range`() {
+        assertEquals(10, StreamDefaults.ML_SCORE_MIN_PERCENT)
+        assertEquals(95, StreamDefaults.ML_SCORE_MAX_PERCENT)
+    }
+
+    @Test
+    fun `continuous segment bounds are 5 to 60 minutes`() {
+        assertEquals(5, StreamDefaults.CONTINUOUS_SEGMENT_MIN_MINUTES)
+        assertEquals(60, StreamDefaults.CONTINUOUS_SEGMENT_MAX_MINUTES)
+    }
+
+    @Test
+    fun `mqtt port bounds are the full 1 to 65535 range`() {
+        assertEquals(1, StreamDefaults.MQTT_PORT_MIN)
+        assertEquals(65535, StreamDefaults.MQTT_PORT_MAX)
+    }
 }

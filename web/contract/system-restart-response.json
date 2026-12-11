@@ -1,0 +1,5 @@
+{
+  "success": false,
+  "reason": "exact_alarm_not_granted",
+  "hint": "Grant LensCast the Alarms & reminders permission in the device settings, then retry the restart."
+}

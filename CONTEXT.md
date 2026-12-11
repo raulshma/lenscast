@@ -2288,9 +2288,14 @@ strip with a hint instead of silent 403s.
 **`web/src/lib/labelKeys.ts`** — the non-camera wire→i18n label-key maps
 every streaming/recording surface shares in both skins: `POS_KEYS`
 (`Record<OverlayPosition, string>`, the overlay-position options),
-`MASK_KEYS` (`Record<MaskingType, string>`, the masking-type options) and
+`MASK_KEYS` (`Record<MaskingType, string>`, the masking-type options),
 `QUALITY_KEYS` (`Record<RecordingQuality, string>`, the recording-quality
-options). Consumers span the classic cards (`OverlayCard`,
+options) and `PHOTO_RESOLUTION_KEYS` (`Record<PhotoResolution, string>`)
++ `PHOTO_ASPECT_KEYS` (`Record<PhotoAspectRatio, string>`), the
+still-photo resolution/aspect options both photo-capture surfaces
+enumerate (`PhotoCaptureCard`, and `PhotoResolutionField`/
+`PhotoAspectRatioField` in `cards/fields.tsx` behind
+`PhotoCapturePanel`). Consumers span the classic cards (`OverlayCard`,
 `PrivacyMaskingCard`, `RecordingCard`), the next panels
 (`OverlayPanel`, `PrivacyMaskingPanel`, `MaskZoneInspector`) and the
 recording-quality registry field in `cards/fields.tsx`, so a renamed wire
@@ -2298,8 +2303,18 @@ value or catalog key lands everywhere at once. The split from
 `web/src/lib/cameraLabels.ts` is the camera/non-camera boundary both
 files' headers state: the camera-capture maps (lens chips, focus/WB, and
 the scene/HDR/night-vision/flash maps consolidated there) stay in
-`cameraLabels.ts`; overlay position, masking type and recording quality
-are streaming/recording concerns, not camera capture, and live here.
+`cameraLabels.ts`; overlay position, masking type, recording quality and
+the still-photo options are streaming/recording concerns, not camera
+capture, and live here. The one gallery-shaped exception:
+`GALLERY_FILTER_KEYS` (`Record<GalleryFilter, string>`) is homed beside
+the factory that owns the filter state (`createGalleryPager` in
+`web/src/hooks/useGalleryPager.ts`), not here — both gallery skins
+(classic `Gallery`, next `MediaView`) enumerate that Record with
+`Object.keys` and call `t()` at render. The render-time `t()` timing
+follows the `TYPE_FILTERS` precedent (`web/src/lib/eventPresentation.ts`:
+a thunk array whose `label()` defers `t()` to render, enumerated there
+by array map, not `Object.keys`), so the classic skin's
+`[key, () => t(...)]` thunk timing is preserved.
 
 ### Twin-Surface Dedup Pilot (MultiCam + Gallery + Security + Auth + Automation/Clients/Timeline + Push/UnifiedPush/System)
 **`web/src/hooks/useMultiCam.ts`** (`createCameraTile` / `createMultiCamDeck`),
@@ -4618,6 +4633,34 @@ lanes stay on the ViewModel (mic gate + audio scope are its own);
 `ConsolePlaybackControllerTest` drives the chains against fake rung
 sessions.
 
+### Lane
+**`companion/console/Lane.kt`** (`Lane<S>`, internal) — one polled status
+lane's stale-read discipline, extracted from the two copies
+`RemoteCaptureSource` used to carry (interval + recording) so the machine
+exists exactly once; not `PollLadderPolicy.Lane`, the SSE poll ladder's
+enum. The lane owns the write generation and the publish mutex; the
+caller supplies only the `publishValue` lambda (construction-time,
+invoked under the mutex — the recording lane's writes its snapshot +
+elapsed pair together). `fetchStaleGuarded` stamps the generation BEFORE
+dialing outside the lock and publishes only if no command bumped while
+the poll was in flight; `publishNow` bumps FIRST, then dials its status
+refresh while still holding the mutex and publishes unconditionally —
+load-bearing, so a late pre-command poll can never land behind the
+command's refreshed truth; `command` runs the write call outside the
+lock (a successful return earns the bump) and then refreshes through
+`publishNow`. A failed read keeps the last truth, a failed command bumps
+nothing, and `CancellationException` always propagates. `beat` is the
+shared WhileSubscribed poll loop (fetch, monotonic tick, delay) whose
+tick callers merge with their value flow(s). `currentGeneration()` is a
+test seam only (production's sole reader is the stamp check itself).
+`RemoteAutomationSource.fetchDoc` deliberately does not ride a Lane: its
+whole-document PUT and test round trips dial inside its write mutex,
+bump after the in-lock dial, and merge against in-memory document state
+(with `needsReconcile` re-reads under the caller-held lock) — the
+call-outside-the-lock shape above would change that sequencing. The
+lane-level race pins are `RemoteCaptureLaneTest`'s; the MockWebServer
+pin through `RemoteCaptureSource` is `RemoteCaptureSourceTest`'s.
+
 ### Remote Source Family
 **`companion/console/Remote*Source.kt`** — the per-screen seams' REMOTE
 backends: `RemoteGallerySource` (`/api/gallery` paging + wire delete),
@@ -4635,6 +4678,8 @@ clock); every write is gated by the roster role (`canDelete`/`canEdit`/
 `canManage` — a viewer pairing hides the affordance instead of waiting for
 the device's 403), and `CompanionGraph` caches one instance per device so
 two routes over the same seam (gallery grid + viewer) read one item list.
+`RemoteCaptureSource`'s two polled lanes (interval + recording) run on
+`Lane` (see Lane).
 
 ### Screen Source Seams
 **`gallery/GallerySource.kt`, `capture/EventsSource.kt`,

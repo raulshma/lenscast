@@ -1,0 +1,6 @@
+{
+  "success": false,
+  "verdict": "REBOOT_REQUIRED",
+  "reason": "reboot_required",
+  "hint": "Restart the phone to recover the camera"
+}

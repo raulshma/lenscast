@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { WHIP_STATUS_LABELS_EN, whipStatusView, whipStunField } from './whip'
+import { WHIP_STATUS_LABELS_EN, localizedWhipHints, localizedWhipLabels, whipStatusView, whipStunField } from './whip'
+
+// Tag-recording translator: each label/hint field must come from its exact key.
+const tag = (key: string) => `<${key}>`
 
 const DEFAULT_STUN = 'stun.l.google.com:19302'
 
@@ -36,6 +39,16 @@ describe('whipStatusView', () => {
       label: 'Error', detail: 'retrying', variant: 'error',
     })
   })
+
+  it('localizedWhipLabels maps every field to its i18n key', () => {
+    expect(localizedWhipLabels(tag)).toEqual({
+      idle: '<status.idle>',
+      connecting: '<status.connecting>',
+      connected: '<status.connected>',
+      error: '<status.error>',
+      pushFailed: '<whip.pushFailed>',
+    })
+  })
 })
 
 describe('whipStunField', () => {
@@ -66,5 +79,13 @@ describe('whipStunField', () => {
       expect(view.invalid).toBe(true)
       expect(view.hint).toContain('bare host[:port]')
     }
+  })
+
+  it('localizedWhipHints maps every field to its i18n key', () => {
+    expect(localizedWhipHints(tag)).toEqual({
+      invalid: '<whip.stunInvalid>',
+      present: '<whip.stunSet>',
+      empty: '<whip.stunEmpty>',
+    })
   })
 })

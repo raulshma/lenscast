@@ -187,6 +187,21 @@ class RemoteAutomationSource(
         return AutomationIlluminance(lux = status.illuminanceLux, sensorAvailable = status.lightSensorAvailable)
     }
 
+    /**
+     * The poll half — deliberately NOT `Lane.fetchStaleGuarded`, despite the
+     * similar stamp-before-dial shape. This source's writes dial the PUT
+     * (and the test/restore round trips) INSIDE [writeMutex] and bump
+     * [writeGeneration] only after that in-lock dial returns, merging the
+     * patch's omitted half against the in-memory document under the same
+     * hold (with [needsReconcile]'s re-read via [fetchDocLocked], which
+     * itself runs only under a caller-held lock). `Lane.command`'s shape —
+     * call outside the lock, bump, then a separate refresh dial — would
+     * move the PUT/test dials out of the mutex and change that sequencing
+     * (concurrent whole-document PUTs could interleave, and the PUT's own
+     * answer, not a follow-up GET, is the new document here), so the
+     * automation lane keeps its own guarded fetch until a lane shape can
+     * carry in-lock writes.
+     */
     private suspend fun fetchDoc() {
         val client = api ?: return
         // Stamp before dialing: a response is only fresh if no write (or

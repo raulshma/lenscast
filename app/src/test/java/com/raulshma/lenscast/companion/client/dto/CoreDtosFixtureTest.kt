@@ -63,7 +63,13 @@ import org.junit.Test
  * the same way — the automation document through [AutomationRuleJson]'s
  * Moshi (the only instance that speaks the rule enums' wire ids), with
  * its read-only `catalog`/`triggers`/`conditions`/`limits` blocks as the
- * one declared exclusion (see [declaredFixtureExclusions]).
+ * one declared exclusion (see [declaredFixtureExclusions]). The lens,
+ * detection-event/stats, gallery, recording-session and audit-log
+ * response mirrors ([LensesResponse], [DetectionEventsResponse],
+ * [DetectionStats], [GalleryResponse], [RecordingsResponse],
+ * [AuditResponse]) joined them the same way — nested clips/labels,
+ * gallery items and audit entries included — each with empty declared
+ * exclusions.
  *
  * Request bodies have no served fixtures anywhere, so they are pinned
  * the other way round below: a populated SERVER DTO instance encodes,
@@ -87,14 +93,20 @@ class CoreDtosFixtureTest {
      * justified decision a reviewer can audit, never a silent subset.
      * Empty for every pinned fixture except `automation.json`:
      * [DeviceStatus], [SystemInfo], [RecordingStatus], [StreamClientsInfo],
-     * the auth DTOs and the ApiWrappers/AutomationDtos response mirrors
+     * the auth DTOs, the ApiWrappers/AutomationDtos response mirrors
      * ([CommandResponse], [DetectionTestResponse], [BatchDeleteResponse],
-     * [IntervalCaptureStatus], [RemoteAutomationTestResponse]) mirror the
+     * [IntervalCaptureStatus], [RemoteAutomationTestResponse]) and the
+     * lens/detection/gallery/recording-session/audit mirrors
+     * ([LensesResponse], [DetectionEventsResponse], [DetectionStats],
+     * [GalleryResponse], [RecordingsResponse], [AuditResponse]) mirror the
      * full server shape
      * (status `encodedStream`/`whepStream`, system battery-opt/torch/
      * crash/heartbeat telemetry, recording `lastFailure`, the
-     * stream-clients roster/`rtspClients`/lane counts, and the auth
-     * probe/config/roster fields included), so
+     * stream-clients roster/`rtspClients`/lane counts, the auth
+     * probe/config/roster fields, lens `kind`/`zoomRatio`, detection
+     * event `clips`/`labelScores` and the `motion` counters, gallery
+     * item thumbnail/download URLs, recording-session `mediaId`, and
+     * audit `detail`/`outcome` included), so
      * the wire-map assertions below compare against the unsubsetted
      * fixture documents. `automation.json`'s `catalog`/`triggers`/
      * `conditions`/`limits` blocks are the deliberate exclusion:
@@ -106,8 +118,14 @@ class CoreDtosFixtureTest {
     private val declaredFixtureExclusions: Map<String, Set<String>> = mapOf(
         "status.json" to emptySet(),
         "system.json" to emptySet(),
+        "lenses.json" to emptySet(),
         "recording-status.json" to emptySet(),
         "stream-clients.json" to emptySet(),
+        "detection-events.json" to emptySet(),
+        "detection-stats.json" to emptySet(),
+        "gallery.json" to emptySet(),
+        "recording-sessions.json" to emptySet(),
+        "audit-log.json" to emptySet(),
         "auth-status.json" to emptySet(),
         "auth-session.json" to emptySet(),
         "auth-login.json" to emptySet(),
@@ -307,6 +325,18 @@ class CoreDtosFixtureTest {
     }
 
     @Test
+    fun `lenses fixture re-encodes to the fixture map`() {
+        // Same fixture-map lockstep over GET /api/camera/lenses: every
+        // LensInfo key (`kind`/`zoomRatio` included; lenses without a
+        // zoom ratio omit the null member) must survive a companion
+        // decode→encode round trip (no declared exclusions).
+        val adapter = moshi.adapter(LensesResponse::class.java)
+        val lenses = adapter.fromJson(fixtureFile("lenses.json").readText())
+            ?: error("lenses.json decode failed")
+        assertWireMapMatchesFixture("lenses.json", adapter.toJson(lenses))
+    }
+
+    @Test
     fun `stream clients fixture decodes into StreamClientsInfo`() {
         val clients = decode<StreamClientsInfo>("stream-clients.json")
         assertEquals(listOf("mjpeg_1"), clients.httpClients)
@@ -376,6 +406,18 @@ class CoreDtosFixtureTest {
     }
 
     @Test
+    fun `detection events fixture re-encodes to the fixture map`() {
+        // Same fixture-map lockstep over GET /api/detection/events: the
+        // nested `clips` entries and `labelScores` map included, every
+        // event key must survive a companion decode→encode round trip
+        // (no declared exclusions).
+        val adapter = moshi.adapter(DetectionEventsResponse::class.java)
+        val response = adapter.fromJson(fixtureFile("detection-events.json").readText())
+            ?: error("detection-events.json decode failed")
+        assertWireMapMatchesFixture("detection-events.json", adapter.toJson(response))
+    }
+
+    @Test
     fun `detection stats fixture decodes into DetectionStats`() {
         val stats = decode<DetectionStats>("detection-stats.json")
         assertEquals(6, stats.last24h["motion"])
@@ -390,6 +432,17 @@ class CoreDtosFixtureTest {
         assertEquals(listOf("person", "car"), stats.topLabels.map { it.label })
         // The motion pipeline's own counters, beside the log's.
         assertEquals(MotionCounters(1_788_825_600_000L, 14, 6, 5, 1, 4, 2), stats.motion)
+    }
+
+    @Test
+    fun `detection stats fixture re-encodes to the fixture map`() {
+        // Same fixture-map lockstep over GET /api/detection/stats: the
+        // per-day/top-zone/top-label rows and the nested `motion`
+        // counters block included (no declared exclusions).
+        val adapter = moshi.adapter(DetectionStats::class.java)
+        val stats = adapter.fromJson(fixtureFile("detection-stats.json").readText())
+            ?: error("detection-stats.json decode failed")
+        assertWireMapMatchesFixture("detection-stats.json", adapter.toJson(stats))
     }
 
     @Test
@@ -411,6 +464,17 @@ class CoreDtosFixtureTest {
         val video = gallery.items[1]
         assertEquals("VIDEO", video.type)
         assertEquals(15_200L, video.durationMs)
+    }
+
+    @Test
+    fun `gallery fixture re-encodes to the fixture map`() {
+        // Same fixture-map lockstep over GET /api/gallery: every item
+        // key (thumbnail/download URLs included) must survive a
+        // companion decode→encode round trip (no declared exclusions).
+        val adapter = moshi.adapter(GalleryResponse::class.java)
+        val gallery = adapter.fromJson(fixtureFile("gallery.json").readText())
+            ?: error("gallery.json decode failed")
+        assertWireMapMatchesFixture("gallery.json", adapter.toJson(gallery))
     }
 
     @Test
@@ -457,6 +521,17 @@ class CoreDtosFixtureTest {
     }
 
     @Test
+    fun `recording sessions fixture re-encodes to the fixture map`() {
+        // Same fixture-map lockstep over GET /api/recordings/sessions:
+        // every session key (`mediaId` included) must survive a
+        // companion decode→encode round trip (no declared exclusions).
+        val adapter = moshi.adapter(RecordingsResponse::class.java)
+        val recordings = adapter.fromJson(fixtureFile("recording-sessions.json").readText())
+            ?: error("recording-sessions.json decode failed")
+        assertWireMapMatchesFixture("recording-sessions.json", adapter.toJson(recordings))
+    }
+
+    @Test
     fun `audit log fixture decodes into AuditResponse`() {
         val audit = decode<AuditResponse>("audit-log.json")
         assertEquals(2, audit.total)
@@ -469,6 +544,17 @@ class CoreDtosFixtureTest {
         assertEquals("192.168.1.20", failed.detail)
         assertEquals("error", failed.outcome)
         assertEquals(1_788_825_540_000L, failed.timestampMs)
+    }
+
+    @Test
+    fun `audit log fixture re-encodes to the fixture map`() {
+        // Same fixture-map lockstep over GET /api/audit: every entry key
+        // (the empty-string `detail` included) must survive a companion
+        // decode→encode round trip (no declared exclusions).
+        val adapter = moshi.adapter(AuditResponse::class.java)
+        val audit = adapter.fromJson(fixtureFile("audit-log.json").readText())
+            ?: error("audit-log.json decode failed")
+        assertWireMapMatchesFixture("audit-log.json", adapter.toJson(audit))
     }
 
     // ── the auth wire family ──

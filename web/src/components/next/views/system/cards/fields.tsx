@@ -26,7 +26,7 @@ import { API_DEFAULTS } from '../../../../../api/defaults'
 import { type Deterrence } from '../../../../../hooks/createDeterrence'
 import { t } from '../../../../../lib/i18n'
 import { FOCUS_MODE_I18N_KEYS, HDR_KEYS, NIGHT_VISION_KEYS, WB_MODE_I18N_KEYS } from '../../../../../lib/cameraLabels'
-import { QUALITY_KEYS } from '../../../../../lib/labelKeys'
+import { PHOTO_ASPECT_KEYS, PHOTO_RESOLUTION_KEYS, QUALITY_KEYS } from '../../../../../lib/labelKeys'
 import {
   clampExposureIndex,
   clampExposureTimeNs,
@@ -629,10 +629,10 @@ export function PhotoResolutionField(props: StreamingFieldProps) {
       label={t('photoCapture.resolution')}
       disabled={f.streamingDisabled()}
       value={f.streaming()?.photoResolution ?? API_DEFAULTS.photoResolution}
-      options={[
-        { value: 'MAX', label: t('photoCapture.resolutionMax') },
-        { value: 'MATCH_STREAM', label: t('photoCapture.resolutionMatchStream') },
-      ]}
+      options={() => Object.keys(PHOTO_RESOLUTION_KEYS).map((key) => ({
+        value: key,
+        label: t(PHOTO_RESOLUTION_KEYS[key as PhotoResolution]),
+      }))}
       ariaLabel={t('photoCapture.resolution')}
       onChange={(value) => f.saveStreaming({ photoResolution: value as PhotoResolution })}
     />
@@ -648,10 +648,10 @@ export function PhotoAspectRatioField(props: StreamingFieldProps) {
       hint={fullSensorCropHint(f.streaming() ?? undefined)}
       disabled={f.streamingDisabled()}
       value={f.streaming()?.photoAspectRatio ?? API_DEFAULTS.photoAspectRatio}
-      options={[
-        { value: 'R16_9', label: t('photoCapture.aspect16_9') },
-        { value: 'R4_3', label: t('photoCapture.aspect4_3') },
-      ]}
+      options={() => Object.keys(PHOTO_ASPECT_KEYS).map((key) => ({
+        value: key,
+        label: t(PHOTO_ASPECT_KEYS[key as PhotoAspectRatio]),
+      }))}
       ariaLabel={t('photoCapture.aspectRatio')}
       onChange={(value) => f.saveStreaming({ photoAspectRatio: value as PhotoAspectRatio })}
     />

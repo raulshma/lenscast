@@ -13,6 +13,17 @@ export const WHIP_STATUS_LABELS_EN: PushStatusLabelSet = {
   pushFailed: 'WHIP push failed',
 }
 
+/** Localized WHIP status labels via `tr` (the i18n `t`). Skins call this inside their status accessor — per call, no memo — so locale stays reactive. */
+export function localizedWhipLabels(tr: (key: string) => string): PushStatusLabelSet {
+  return {
+    idle: tr('status.idle'),
+    connecting: tr('status.connecting'),
+    connected: tr('status.connected'),
+    error: tr('status.error'),
+    pushFailed: tr('whip.pushFailed'),
+  }
+}
+
 /**
  * Maps the WHIP slice of the status snapshot onto the card's status line
  * via the shared `pushStatusView` ladder with WHIP's labels. The default
@@ -47,6 +58,15 @@ export const WHIP_STUN_HINTS_EN: WhipStunHintSet = {
   invalid: 'Enter a bare host[:port] — drop the scheme; the server assembles the stun: URI.',
   present: 'One STUN server for one-shot ICE gathering.',
   empty: 'Empty means host candidates only (LAN-only reachability); set a STUN server when pushing across the internet.',
+}
+
+/** Localized WHIP STUN hints via `tr`. Skins call this inside their field accessor — per call, no memo — so locale stays reactive. */
+export function localizedWhipHints(tr: (key: string) => string): WhipStunHintSet {
+  return {
+    invalid: tr('whip.stunInvalid'),
+    present: tr('whip.stunSet'),
+    empty: tr('whip.stunEmpty'),
+  }
 }
 
 /**
