@@ -60,7 +60,9 @@ class AuthSessionStore(context: Context) : WebAuthGate.SessionPersistence {
     @Synchronized
     override fun saveSessions(sessions: Map<String, WebAuthGate.StoredSession>) {
         // Losing the persisted copy only means a re-login after restart.
-        val wire = sessions.map { AuthStoredSession(it.key, it.value.expiresAtMs, it.value.role.wireName) }
+        val wire = sessions.map {
+            AuthStoredSession(t = it.key, e = it.value.expiresAtMs, r = it.value.role.wireName)
+        }
         file.writeAtomicallyOrWarn(
             listAdapter.toJson(wire),
             warn = "Failed to persist sessions",

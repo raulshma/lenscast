@@ -1,21 +1,39 @@
 package com.raulshma.lenscast.streaming
 
 import com.raulshma.lenscast.core.AppJson
+import com.raulshma.lenscast.core.StreamAuthCrypto
 import com.squareup.moshi.Types
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /**
  * The persisted-session role contract: records from before roles existed
  * (no `r` field — the legacy `{"t","e"}` wire) decode back-compatibly as
  * ADMIN, and the live gate treats them exactly like freshly-minted admin
- * sessions. The Moshi decode is the same production path AuthSessionStore
- * uses; the fake persistence stands in for the Android file layer, which the
- * JVM cannot host.
+ * sessions.
+ *
+ * The gate scenarios run over the REAL [AuthSessionStore] on a temp
+ * filesDir (the shared `authStoreIn` harness, AuthSessionStoreTestHarness.kt):
+ * [gateOverStore] seeds the production
+ * `auth/sessions.json` with raw wire text, so a drift in the store's own
+ * save/load mapping fails here instead of hiding behind a copy of that
+ * mapping in the test. Only the first test stays at the adapter level —
+ * it pins the generated Moshi adapter's default for a missing `r`
+ * directly, with no gate or store in between.
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class AuthSessionStoreRoleTest {
+
+    @get:Rule
+    val tmp = TemporaryFolder()
 
     private val listAdapter by lazy {
         AppJson.moshi.adapter<List<AuthStoredSession>>(
@@ -25,28 +43,12 @@ class AuthSessionStoreRoleTest {
 
     private var nowMs = 1_000_000L
 
-    /** A gate over an in-memory persistence seeded with [json] (the raw store file's contents). */
-    private fun gateOverStore(json: String): Pair<WebAuthGate, CapturingPersistence> {
-        val records = listAdapter.fromJson(json).orEmpty()
-        val persistence = CapturingPersistence().apply {
-            loaded = records.associate {
-                it.t to WebAuthGate.StoredSession(
-                    expiresAtMs = it.e,
-                    role = SessionRole.fromWireName(it.r) ?: SessionRole.ADMIN,
-                )
-            }
-        }
-        return WebAuthGate(clock = { nowMs }, sessionPersistence = persistence) to persistence
-    }
-
-    private class CapturingPersistence : WebAuthGate.SessionPersistence {
-        var loaded: Map<String, WebAuthGate.StoredSession> = emptyMap()
-        var saved: Map<String, WebAuthGate.StoredSession>? = null
-
-        override fun loadSessions(): Map<String, WebAuthGate.StoredSession> = loaded
-        override fun saveSessions(sessions: Map<String, WebAuthGate.StoredSession>) {
-            saved = sessions
-        }
+    /** A gate over the real store seeded with [json] (the raw store file's contents). */
+    private fun gateOverStore(json: String): WebAuthGate {
+        val file = authSessionsFileIn(tmp)
+        file.parentFile?.mkdirs()
+        file.writeText(json)
+        return WebAuthGate(clock = { nowMs }, sessionPersistence = authStoreIn(tmp))
     }
 
     @Test
@@ -60,23 +62,22 @@ class AuthSessionStoreRoleTest {
 
     @Test
     fun `a legacy restored session authenticates as admin in the live gate`() {
-        val (gate, _) = gateOverStore("""[{"t":"legacy-token","e":2000000}]""")
-        gate.setCredentials("admin", com.raulshma.lenscast.core.StreamAuthCrypto.hashPassword("pw"))
+        val gate = gateOverStore("""[{"t":"legacy-token","e":2000000}]""")
+        gate.setCredentials("admin", StreamAuthCrypto.hashPassword("pw"))
         val cookie = "${WebAuthGate.COOKIE_NAME}=legacy-token"
         assertTrue(gate.authenticate(cookie))
         assertEquals(SessionRole.ADMIN, gate.sessionRoleFor(cookie))
     }
 
     @Test
-    fun `a viewer record survives a round trip through the store`() {
-        val json = listAdapter.toJson(
-            listOf(
-                AuthStoredSession("viewer-token", 2_000_000L, SessionRole.VIEWER.wireName),
-                AuthStoredSession("admin-token", 2_000_000L, SessionRole.ADMIN.wireName),
-            ),
+    fun `raw-seeded viewer and admin records load through the store with their roles`() {
+        // Load-only: the raw wire is seeded directly (no save), so this pins
+        // that both roles decode from the store file as stored.
+        val gate = gateOverStore(
+            """[{"t":"viewer-token","e":2000000,"r":"viewer"},""" +
+                """{"t":"admin-token","e":2000000,"r":"admin"}]""",
         )
-        val (gate, _) = gateOverStore(json)
-        gate.setCredentials("admin", com.raulshma.lenscast.core.StreamAuthCrypto.hashPassword("pw"))
+        gate.setCredentials("admin", StreamAuthCrypto.hashPassword("pw"))
         assertEquals(
             SessionRole.VIEWER,
             gate.sessionRoleFor("${WebAuthGate.COOKIE_NAME}=viewer-token"),
@@ -89,22 +90,25 @@ class AuthSessionStoreRoleTest {
 
     @Test
     fun `an expired legacy record is dropped on restore`() {
-        val (gate, _) = gateOverStore("""[{"t":"dead-token","e":500}]""")
+        val gate = gateOverStore("""[{"t":"dead-token","e":500}]""")
         // authenticate is auth-off until credentials exist; arm the gate so
         // the session ladder (not the auth-off short-circuit) answers.
-        gate.setCredentials("admin", com.raulshma.lenscast.core.StreamAuthCrypto.hashPassword("pw"))
+        gate.setCredentials("admin", StreamAuthCrypto.hashPassword("pw"))
         assertFalse(gate.authenticate("${WebAuthGate.COOKIE_NAME}=dead-token"))
     }
 
     @Test
     fun `saving after restore persists roles alongside legacy entries`() {
-        val (gate, persistence) = gateOverStore("""[{"t":"legacy-token","e":2000000}]""")
+        val gate = gateOverStore("""[{"t":"legacy-token","e":2000000}]""")
         // A fresh viewer login mutates the map and mirrors it back.
         nowMs = 1_500_000L
-        gate.setCredentials("admin", com.raulshma.lenscast.core.StreamAuthCrypto.hashPassword("pw"))
-        gate.setViewerCredentials("door", com.raulshma.lenscast.core.StreamAuthCrypto.hashPassword("pw2"))
+        gate.setCredentials("admin", StreamAuthCrypto.hashPassword("pw"))
+        gate.setViewerCredentials("door", StreamAuthCrypto.hashPassword("pw2"))
         val viewerToken = gate.login("1.2.3.4", "door", "pw2").token!!
-        val saved = persistence.saved!!
+        // The gate mirrored the mutation to the real store file; a fresh
+        // store instance re-reads it — legacy ADMIN beside the new VIEWER.
+        val saved = authStoreIn(tmp).loadSessions()
+        assertEquals(setOf("legacy-token", viewerToken), saved.keys)
         assertEquals(
             SessionRole.ADMIN,
             saved.getValue("legacy-token").role,

@@ -4,10 +4,15 @@ import com.raulshma.lenscast.capture.DetectionEvent
 import com.raulshma.lenscast.capture.DetectionEventClip
 import com.raulshma.lenscast.capture.DetectionEventStore
 import com.raulshma.lenscast.capture.model.DetectionEventDeepLink
+import com.raulshma.lenscast.capture.motion.MotionCounters
 import com.raulshma.lenscast.core.AppJson
+import com.raulshma.lenscast.streaming.model.DailyCountDto
 import com.raulshma.lenscast.streaming.model.DetectionEventClipDto
 import com.raulshma.lenscast.streaming.model.DetectionEventDto
 import com.raulshma.lenscast.streaming.model.DetectionEventsResponseDto
+import com.raulshma.lenscast.streaming.model.DetectionStatsResponseDto
+import com.raulshma.lenscast.streaming.model.LabeledCountDto
+import com.raulshma.lenscast.streaming.model.MotionCountersDto
 import io.mockk.every
 import io.mockk.mockk
 import org.junit.Assert.assertEquals
@@ -24,6 +29,12 @@ import org.junit.Test
  * (its constructor is private and file-backed; the handler only reads
  * through `events(limit, type)` here), mirroring the mock-coordinator
  * pattern in `MotionDiagnosticsWebHandlerTest`.
+ *
+ * Further tests pin the two remaining maximal surfaces over the same
+ * harness: [DetectionEventsWebHandler.stats] (the `DetectionStatsPolicy`
+ * windows/per-day/tops plus every distinct motion counter, via the injected
+ * `nowMs`/`motionCounters` lambdas) and the CSV branch of
+ * [DetectionEventsWebHandler.export] (exact header/rows/CRLF bytes).
  */
 class DetectionEventsWebHandlerTest {
 
@@ -83,11 +94,46 @@ class DetectionEventsWebHandlerTest {
         labelScores = mapOf("person" to 0.91f, "dog" to 0.44f),
     )
 
-    private fun handlerFor(event: DetectionEvent): DetectionEventsWebHandler {
+    private fun handlerFor(event: DetectionEvent): DetectionEventsWebHandler =
+        handlerForEvents(listOf(event))
+
+    /**
+     * The multi-event harness: the same `events(limit = null, type = null)`
+     * stub the single-event helper used, now returning [events] in the given
+     * order (the export preserves store order; the real store is
+     * newest-first). [nowMs]/[motionCounters] are the handler's own injected
+     * lambdas, threaded through so `stats()` runs against a fixed clock and
+     * fixed counters instead of the system defaults.
+     */
+    private fun handlerForEvents(
+        events: List<DetectionEvent>,
+        nowMs: () -> Long = System::currentTimeMillis,
+        motionCounters: () -> MotionCounters? = { null },
+    ): DetectionEventsWebHandler {
         val store = mockk<DetectionEventStore>()
-        every { store.events(limit = null, type = null) } returns listOf(event)
-        return DetectionEventsWebHandler(eventStore = store)
+        every { store.events(limit = null, type = null) } returns events
+        return DetectionEventsWebHandler(
+            eventStore = store,
+            nowMs = nowMs,
+            motionCounters = motionCounters,
+        )
     }
+
+    /** A minimal stats-only event: `DetectionStatsPolicy` reads type/timestamp/zones/labels, nothing else. */
+    private fun statsEvent(
+        id: String,
+        type: String,
+        timestampMs: Long,
+        zones: List<String> = emptyList(),
+        labels: List<String> = emptyList(),
+    ) = DetectionEvent(
+        id = id,
+        type = type,
+        source = "stats-cam",
+        timestampMs = timestampMs,
+        zones = zones,
+        labels = labels,
+    )
 
     @Test
     fun `eventJson passes every populated field through to the wire, clips and diagnostics included`() {
@@ -158,5 +204,163 @@ class DetectionEventsWebHandlerTest {
 
         assertEquals(1, response.total)
         assertEquals(listOf(expectedDto()), response.events)
+    }
+
+    @Test
+    fun `stats maps the policy windows, per-day ladder, tops and every distinct motion counter`() {
+        // Fixed clock: 2026-09-10T12:00:00Z. Seven events lay down a ladder
+        // the policy must reproduce exactly: three today, two yesterday (one
+        // exactly at the inclusive 24 h boundary), one three days ago, and
+        // one ten days ago that only `allTime` can see.
+        val nowMs = 1_789_041_600_000L // 2026-09-10T12:00:00Z
+        val hourMs = 60 * 60 * 1000L
+        val dayMs = 24 * hourMs
+        val events = listOf(
+            statsEvent(
+                "evt-stats-1", "motion", nowMs,
+                zones = listOf("Porch", "Driveway"), labels = listOf("person", "dog"),
+            ),
+            statsEvent(
+                "evt-stats-2", "motion", nowMs - hourMs,
+                zones = listOf("Porch"), labels = listOf("person"),
+            ),
+            statsEvent(
+                "evt-stats-3", "motion", nowMs - 2 * hourMs,
+                zones = listOf("Porch"), labels = listOf("dog"),
+            ),
+            // Exactly now-24h: inside last24h (>= since) and on 2026-09-09.
+            statsEvent(
+                "evt-stats-4", "sound", nowMs - dayMs,
+                zones = listOf("Driveway"), labels = listOf("person"),
+            ),
+            statsEvent(
+                "evt-stats-5", "sound", nowMs - dayMs - hourMs,
+                labels = listOf("car"),
+            ),
+            statsEvent("evt-stats-6", "motion", nowMs - 3 * dayMs),
+            // Outside the 7-day window (and the per-day series): allTime only.
+            statsEvent("evt-stats-7", "tamper", nowMs - 10 * dayMs),
+        )
+        // The fixture-distinct ladder from RemoteSettingsMappingTest /
+        // DtoContractFixtureTest: sinceMs plus 14/6/5/1/4/2 — every value
+        // distinct, so any swapped field in the handler's MotionCountersDto
+        // mapping (episodes <-> gatePassed included) mismatches both the
+        // whole-object equality and the per-field assertions below.
+        val counters = MotionCounters(
+            sinceMs = 1_788_825_600_000L,
+            episodes = 14L,
+            gatePassed = 6L,
+            gateSuppressed = 5L,
+            gateNoVerdict = 1L,
+            sessions = 4L,
+            rebaselines = 2L,
+        )
+        val handler = handlerForEvents(
+            events,
+            nowMs = { nowMs },
+            motionCounters = { counters },
+        )
+
+        val decoded = decode<DetectionStatsResponseDto>(handler.stats())
+
+        val expected = DetectionStatsResponseDto(
+            last24h = mapOf("motion" to 3, "sound" to 1),
+            last7d = mapOf("motion" to 4, "sound" to 2),
+            allTime = mapOf("motion" to 4, "sound" to 2, "tamper" to 1),
+            // Seven UTC days ending today, oldest first, zeros included:
+            // the nonzero rungs 1 (09-07) / 2 (09-09) / 3 (09-10) are all
+            // distinct, so a day/count transposition cannot pass.
+            perDay = listOf(
+                DailyCountDto("2026-09-04", 0),
+                DailyCountDto("2026-09-05", 0),
+                DailyCountDto("2026-09-06", 0),
+                DailyCountDto("2026-09-07", 1),
+                DailyCountDto("2026-09-08", 0),
+                DailyCountDto("2026-09-09", 2),
+                DailyCountDto("2026-09-10", 3),
+            ),
+            totalEvents = 7,
+            // Porch fires on evt-stats-1/2/3, Driveway on 1/4: 3 vs 2.
+            topZones = listOf(
+                LabeledCountDto("Porch", 3),
+                LabeledCountDto("Driveway", 2),
+            ),
+            // person on 1/2/4, dog on 1/3, car on 5: 3 vs 2 vs 1.
+            topLabels = listOf(
+                LabeledCountDto("person", 3),
+                LabeledCountDto("dog", 2),
+                LabeledCountDto("car", 1),
+            ),
+            motion = MotionCountersDto(
+                sinceMs = 1_788_825_600_000L,
+                episodes = 14L,
+                gatePassed = 6L,
+                gateSuppressed = 5L,
+                gateNoVerdict = 1L,
+                sessions = 4L,
+                rebaselines = 2L,
+            ),
+        )
+        // Whole-object equality first: any dropped, swapped or mis-windowed
+        // mapping mismatches here.
+        assertEquals(expected, decoded)
+
+        // Per-field, so a failure names the surface it broke — the motion
+        // block above all: seven distinct Longs, episodes (14) told apart
+        // from gatePassed (6) by construction.
+        assertEquals(mapOf("motion" to 3, "sound" to 1), decoded.last24h)
+        assertEquals(mapOf("motion" to 4, "sound" to 2), decoded.last7d)
+        assertEquals(mapOf("motion" to 4, "sound" to 2, "tamper" to 1), decoded.allTime)
+        assertEquals(expected.perDay, decoded.perDay)
+        assertEquals(7, decoded.perDay.size)
+        assertEquals(7, decoded.totalEvents)
+        assertEquals(expected.topZones, decoded.topZones)
+        assertEquals(expected.topLabels, decoded.topLabels)
+        val motion = decoded.motion ?: error("stats() dropped the motion block: $decoded")
+        assertEquals(1_788_825_600_000L, motion.sinceMs)
+        assertEquals(14L, motion.episodes)
+        assertEquals(6L, motion.gatePassed)
+        assertEquals(5L, motion.gateSuppressed)
+        assertEquals(1L, motion.gateNoVerdict)
+        assertEquals(4L, motion.sessions)
+        assertEquals(2L, motion.rebaselines)
+    }
+
+    @Test
+    fun `export csv writes the exact header and rows, quoting the comma-carrying label`() {
+        // Row 1 is the maximal event: distinct id/type/source, both clips
+        // (the CSV clips column joins everyClip() file names), zones and
+        // labels in their own columns, three dispatched actions.
+        val maximal = fullyPopulatedEvent()
+        // Row 2 carries the one quoted-field case: a single label containing
+        // a comma must come out RFC-4180-quoted (DetectionEventCsv.escape,
+        // pinned on its own elsewhere), and its clipless shape pins the
+        // trailing empty clipFileName column.
+        val quoted = DetectionEvent(
+            id = "evt-max-002",
+            type = "sound",
+            source = "barn-mic",
+            timestampMs = 1_789_047_061_000L, // 2026-09-10T13:31:01Z
+            dispatchedActions = listOf("siren"),
+            zones = listOf("Barn"),
+            labels = listOf("owl, barn"),
+        )
+        val handler = handlerForEvents(listOf(maximal, quoted))
+
+        // format=null takes the CSV branch (anything but "json").
+        val response = handler.export(format = null, type = null)
+
+        assertEquals(200, response.httpStatus)
+        assertEquals("text/csv", response.contentType)
+        // Exact bytes: fixed header, CRLF between (never after the last)
+        // rows, ISO-8601 UTC seconds in the timestamp column next to the raw
+        // timestampMs, lists joined with "; ", no formula guard needed
+        // (nothing starts with =/+/-/@/TAB), the comma label quoted.
+        val expectedCsv = listOf(
+            "id,type,source,timestamp,timestampMs,zones,labels,dispatchedActions,clipFileName",
+            "evt-max-001,motion,porch-camera,2026-09-08T00:00:00Z,1788825600000,Porch; Driveway,person; dog,recording; webhook; notify,VID_91001.mp4; VID_91002.mp4",
+            "evt-max-002,sound,barn-mic,2026-09-10T13:31:01Z,1789047061000,Barn,\"owl, barn\",siren,",
+        ).joinToString("\r\n")
+        assertEquals(expectedCsv, response.body)
     }
 }

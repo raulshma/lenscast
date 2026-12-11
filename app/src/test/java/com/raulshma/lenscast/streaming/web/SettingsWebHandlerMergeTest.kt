@@ -114,6 +114,39 @@ class SettingsWebHandlerMergeTest {
         assertEquals(8555, doc?.streaming?.rtspPort)
     }
 
+    // The mlModel* wire fields are response-only copies from the model
+    // store's live state (streamingDtoFrom): stubbing NotDownloaded — the
+    // DTO defaults — would let deleting any of those copies pass silently.
+    // Downloading and Failed each carry a field the defaults don't.
+    @Test
+    fun `get carries a downloading model's state and progress`() = runBlocking {
+        every { detectionModelStore.state } returns
+            MutableStateFlow(DownloadedModelStore.State.Downloading(0.5f))
+
+        val streaming = responseAdapter.fromJson(handler.get())?.streaming
+            ?: throw AssertionError("GET returned no streaming section")
+
+        assertEquals("downloading", streaming.mlModelState)
+        assertEquals(0.5, streaming.mlModelProgress, 0.0)
+        assertEquals("", streaming.mlModelError)
+    }
+
+    @Test
+    fun `get carries a failed model's state, no-progress sentinel, and error`() = runBlocking {
+        every { detectionModelStore.state } returns
+            MutableStateFlow(DownloadedModelStore.State.Failed("boom"))
+
+        val streaming = responseAdapter.fromJson(handler.get())?.streaming
+            ?: throw AssertionError("GET returned no streaming section")
+
+        assertEquals("failed", streaming.mlModelState)
+        // Literal -1.0 on the wire (the const's own value is pinned in
+        // DownloadedModelStoreTest); asserting the symbolic const here
+        // would be tautological with the DTO default that carries it.
+        assertEquals(-1.0, streaming.mlModelProgress, 0.0)
+        assertEquals("boom", streaming.mlModelError)
+    }
+
     @Test
     fun `overlay blank fallbacks rebuild from the fresh snapshot right after a save`() = runBlocking {
         store.saveOverlaySettings(

@@ -48,7 +48,7 @@ class MotionDiagnosticsWebHandlerTest {
         Base64.getEncoder().encodeToString(bytes.map { it.toByte() }.toByteArray())
 
     /** The contract fixture's sample: an 8×4 grid with fourteen changed cells, in three runs. */
-    private fun sample(atMs: Long = 5_000L): MotionSampleView {
+    private fun sample(atMs: Long = 5_000L, hit: Boolean = true, active: Boolean = true): MotionSampleView {
         val changed = ByteArray(32)
         listOf(2, 3, 4, 5, 9, 10, 11, 12, 13, 14, 18, 19, 20, 21).forEach { changed[it] = 1 }
         return MotionSampleView(
@@ -60,8 +60,8 @@ class MotionDiagnosticsWebHandlerTest {
             totalChangedCells = 14,
             threshold = 13.5f,
             minAreaCells = 6,
-            hit = true,
-            active = true,
+            hit = hit,
+            active = active,
             episodePeakCells = 14,
         )
     }
@@ -104,6 +104,31 @@ class MotionDiagnosticsWebHandlerTest {
             ),
             read,
         )
+    }
+
+    // hit and active are adjacent Booleans on both the sample and the DTO:
+    // the fixture above sets both true, so a swapped copy would be invisible
+    // there. Both heterogeneous orientations pin each field separately.
+    @Test
+    fun `a hit but inactive sample reads hit true and active false`() {
+        live(ageMs = 120L, sample = sample(hit = true, active = false))
+
+        val read = decode<MotionLiveDto>(handler().live())
+
+        assertEquals(false, read.stale)
+        assertEquals(true, read.hit)
+        assertEquals(false, read.active)
+    }
+
+    @Test
+    fun `an active but non-hit sample reads hit false and active true`() {
+        live(ageMs = 120L, sample = sample(hit = false, active = true))
+
+        val read = decode<MotionLiveDto>(handler().live())
+
+        assertEquals(false, read.stale)
+        assertEquals(false, read.hit)
+        assertEquals(true, read.active)
     }
 
     @Test

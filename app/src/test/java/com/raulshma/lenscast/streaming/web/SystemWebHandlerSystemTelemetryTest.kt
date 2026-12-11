@@ -1,16 +1,27 @@
 package com.raulshma.lenscast.streaming.web
 
+import android.app.Application
+import android.content.Intent
+import android.os.BatteryManager
 import com.raulshma.lenscast.camera.model.CameraErrorPolicy
 import com.raulshma.lenscast.camera.model.CameraResetResult
+import com.raulshma.lenscast.core.AppJson
 import com.raulshma.lenscast.core.SoftRestartLadder
+import com.raulshma.lenscast.data.CaptureHistoryStore
 import com.raulshma.lenscast.streaming.model.CrashRelaunchTelemetryDto
 import com.raulshma.lenscast.streaming.model.HeartbeatTelemetryDto
+import com.raulshma.lenscast.streaming.model.SystemInfoResponseDto
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 
 /**
  * Wave 4's GET /api/system extensions and the new write:
@@ -19,13 +30,22 @@ import org.junit.Test
  *    half): `crashRelaunch` and `heartbeat` ride the snapshot when wired and
  *    stay OFF the wire when the seams are unwired (the torchStrengthMaxLevel
  *    precedent) — nulls are omitted, so the legacy consumers see no change;
+ *  - the GET snapshot's battery/storage/exact-alarm/torch fields, decoded
+ *    field by field with mutually distinct seam values so a source swap or
+ *    a deleted field cannot pass on shadow-degraded zeros/nulls;
  *  - POST /api/system/reset-camera (P1 item 10): the bounded camera rebind
  *    lever, fully typed — REBIND on a landed rebind, and every
  *    policy-driven non-rebind answer (REBOOT_REQUIRED, WAIT_CAMERA_ADDED,
  *    CAMERAX_HANDLES, a denied bind) surfaced with its machine-readable
  *    reason instead of a bare 200.
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = SystemWebHandlerSystemTelemetryTest.PlainApplication::class)
 class SystemWebHandlerSystemTelemetryTest {
+
+    class PlainApplication : Application()
+
+    private val systemAdapter = AppJson.moshi.adapter(SystemInfoResponseDto::class.java)
 
     /** The PowerManager facts get() reads, stubbed concretely (the battery flow must carry real Ints). */
     private val powerManager: com.raulshma.lenscast.core.PowerManager =
@@ -36,24 +56,56 @@ class SystemWebHandlerSystemTelemetryTest {
             every { pm.isDeviceInDozeMode() } returns false
         }
 
+    /** The capture-history facts storageInfo() reads — distinct from the volume stats, so a field swap cannot hide. */
+    private val captureHistoryStore: CaptureHistoryStore = mockk<CaptureHistoryStore> {
+        every { totalBytes() } returns 111_000L
+        every { quotaBytes() } returns 777_000_000L
+    }
+
     private fun handler(
         crashRelaunch: () -> CrashRelaunchTelemetryDto? = { null },
         heartbeat: () -> HeartbeatTelemetryDto? = { null },
         resetLever: suspend () -> CameraResetResult = {
             CameraResetResult(CameraErrorPolicy.Verdict.REBIND, bound = true)
         },
+        canScheduleExactAlarms: () -> Boolean? = { false },
+        torchStrengthMaxLevel: () -> Int? = { 3 },
+        batteryIntentProvider: () -> Intent? = { null },
+        batteryPropertyProvider: (Int) -> Int? = { null },
+        statFsProvider: (String) -> SystemWebHandler.VolumeStats = {
+            SystemWebHandler.VolumeStats(availableBytes = 0L, totalBytes = 0L)
+        },
     ) = SystemWebHandler(
-        // Relaxed: get() reads the PowerManager's battery facts and the
-        // context's hardware reads (all runCatching-degrading); only the
-        // telemetry shape is under test here. The battery flow is stubbed
-        // concretely — a relaxed StateFlow's value would not be an Int.
-        context = mockk(relaxed = true),
+        // The plain Robolectric application: the hardware reads get() still
+        // does through the context (filesDir, package info) degrade through
+        // runCatching as before, while the battery/storage facts ride the
+        // seams above so the snapshot values are pinned, not shadow-degraded.
+        // The battery flow is stubbed concretely — a relaxed StateFlow's
+        // value would not be an Int.
+        context = RuntimeEnvironment.getApplication(),
         powerManager = powerManager,
-        captureHistoryStore = mockk(relaxed = true),
+        captureHistoryStore = captureHistoryStore,
+        canScheduleExactAlarms = canScheduleExactAlarms,
+        torchStrengthMaxLevel = torchStrengthMaxLevel,
+        batteryIntentProvider = batteryIntentProvider,
+        batteryPropertyProvider = batteryPropertyProvider,
+        statFsProvider = statFsProvider,
         crashRelaunchTelemetry = crashRelaunch,
         heartbeatTelemetry = heartbeat,
         resetCameraLever = resetLever,
     )
+
+    private fun decode(body: String): SystemInfoResponseDto {
+        val dto = systemAdapter.fromJson(body)
+        assertNotNull(dto)
+        return dto!!
+    }
+
+    /** A real sticky battery intent (Robolectric android-all) carrying every extra batteryDetail() reads. */
+    private fun stickyBatteryIntent(): Intent = Intent(Intent.ACTION_BATTERY_CHANGED)
+        .putExtra(BatteryManager.EXTRA_TEMPERATURE, 331)
+        .putExtra(BatteryManager.EXTRA_VOLTAGE, 4123)
+        .putExtra(BatteryManager.EXTRA_HEALTH, BatteryManager.BATTERY_HEALTH_GOOD)
 
     // ── the deferred item-7 telemetry ──
 
@@ -89,6 +141,73 @@ class SystemWebHandlerSystemTelemetryTest {
         assertEquals("BACKOFF", SystemWebHandler.crashRelaunchStateName(2))
         assertEquals("BACKOFF", SystemWebHandler.crashRelaunchStateName(3))
         assertEquals("GIVE_UP", SystemWebHandler.crashRelaunchStateName(4))
+    }
+
+    // ── GET /api/system snapshot pins ──
+
+    @Test
+    fun `snapshot carries every battery and storage field with distinct values`() {
+        val dto = decode(
+            handler(
+                batteryIntentProvider = { stickyBatteryIntent() },
+                batteryPropertyProvider = { property ->
+                    when (property) {
+                        // 2_501_781 µAh reads back as 2_501 mAh: pins the /1_000 conversion.
+                        BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER -> 2_501_781
+                        BatteryManager.BATTERY_PROPERTY_CURRENT_NOW -> -123_456
+                        // The cycle-count property id is hidden from the public SDK jar (API 34+).
+                        5 -> 187
+                        else -> null
+                    }
+                },
+                statFsProvider = {
+                    SystemWebHandler.VolumeStats(availableBytes = 250_000L, totalBytes = 1_000_000L)
+                },
+            ).get(),
+        )
+
+        // Every batteryDetail field, field by field: temp (331) and voltage
+        // (4123) are far apart, so a source swap cannot pass; the health name
+        // proves the GOOD extra (not a temp/voltage value) drove the mapping.
+        assertEquals(50, dto.battery.level)
+        assertEquals(false, dto.battery.isCharging)
+        assertEquals(331, dto.battery.temperatureTenthsC)
+        assertEquals(4123, dto.battery.voltageMillivolts)
+        assertEquals("good", dto.battery.health)
+        assertEquals(2501, dto.battery.batteryChargeCounterMah)
+        assertEquals(-123_456, dto.battery.batteryCurrentMicroAmps)
+        assertEquals(187, dto.battery.batteryCycleCount)
+
+        // Every storageInfo field, all four values mutually distinct (free != total).
+        assertEquals(111_000L, dto.storage.usedBytes)
+        assertEquals(777_000_000L, dto.storage.quotaBytes)
+        assertEquals(250_000L, dto.storage.freeBytes)
+        assertEquals(1_000_000L, dto.storage.totalBytes)
+
+        // The existing seams ride the snapshot present and non-null: the
+        // helper's exact-alarm refusal (false — not the DTO's default-null
+        // omission) and the distinct torch ceiling of 3.
+        assertNotNull(dto.canScheduleExactAlarms)
+        assertEquals(false, dto.canScheduleExactAlarms)
+        assertEquals(3, dto.torchStrengthMaxLevel)
+    }
+
+    @Test
+    fun `snapshot carries a granted exact-alarm answer when the seam grants it`() {
+        val dto = decode(handler(canScheduleExactAlarms = { true }).get())
+        assertNotNull(dto.canScheduleExactAlarms)
+        assertEquals(true, dto.canScheduleExactAlarms)
+        assertEquals(3, dto.torchStrengthMaxLevel)
+    }
+
+    @Test
+    fun `snapshot carries a zero torch ceiling when the seam reports zero`() {
+        // The pass-through is pinned at a second, distinct value: a zero
+        // ceiling must ride the wire as 0, not fold to the field's null
+        // (absent) form or to the default fixture's 3.
+        val dto = decode(handler(torchStrengthMaxLevel = { 0 }).get())
+        assertNotNull(dto.torchStrengthMaxLevel)
+        assertEquals(0, dto.torchStrengthMaxLevel)
     }
 
     // ── POST /api/system/reset-camera ──

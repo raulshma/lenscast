@@ -116,7 +116,40 @@ class SystemWebHandler(
      * the field off the wire.
      */
     private val heartbeatTelemetry: () -> HeartbeatTelemetryDto? = { null },
+    /**
+     * The BATTERY_CHANGED sticky intent source: the platform's one source for
+     * temperature, voltage, and health. The default is the platform read
+     * verbatim (a missing sticky intent degrades to null, never a 500).
+     */
+    private val batteryIntentProvider: () -> Intent? = {
+        runCatching {
+            context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        }.getOrNull()
+    },
+    /**
+     * One BatteryManager property read (charge counter, current now, cycle
+     * count): the former batteryProperty() body unchanged — null when the
+     * service is missing/unsupported (the platform's MIN_VALUE answer).
+     */
+    private val batteryPropertyProvider: (Int) -> Int? = { property ->
+        val manager = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+        manager?.let {
+            runCatching { it.getIntProperty(property) }.getOrNull()?.takeIf { value -> value != Integer.MIN_VALUE }
+        }
+    },
+    /**
+     * The app-volume stat for [storageInfo]: the default constructs the
+     * platform StatFs for the path (the app files dir at the call site) and
+     * carries exactly the two facts the snapshot reads.
+     */
+    private val statFsProvider: (String) -> VolumeStats = { path ->
+        val stat = StatFs(path)
+        VolumeStats(availableBytes = stat.availableBytes, totalBytes = stat.totalBytes)
+    },
 ) {
+
+    /** The two StatFs facts [storageInfo] reads: free and total bytes of the app volume. */
+    data class VolumeStats(val availableBytes: Long, val totalBytes: Long)
 
     private val responseAdapter by lazy { AppJson.moshi.adapter(SystemInfoResponseDto::class.java) }
     private val restartAdapter by lazy { AppJson.moshi.adapter(SystemRestartResponse::class.java) }
@@ -277,9 +310,7 @@ class SystemWebHandler(
      * when the hardware does not report them.
      */
     private fun batteryDetail(): BatteryDetailDto {
-        val intent: Intent? = runCatching {
-            context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        }.getOrNull()
+        val intent: Intent? = batteryIntentProvider()
         fun intExtra(name: String): Int? = intent?.takeIf { it.hasExtra(name) }?.getIntExtra(name, Int.MIN_VALUE)
             ?.takeIf { it != Int.MIN_VALUE }
         return BatteryDetailDto(
@@ -288,25 +319,17 @@ class SystemWebHandler(
             temperatureTenthsC = intExtra(BatteryManager.EXTRA_TEMPERATURE),
             voltageMillivolts = intExtra(BatteryManager.EXTRA_VOLTAGE),
             health = batteryHealthName(intExtra(BatteryManager.EXTRA_HEALTH)),
-            batteryChargeCounterMah = batteryProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER)
+            batteryChargeCounterMah = batteryPropertyProvider(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER)
                 ?.let { it / 1_000 }, // The platform reports microampere-hours; the wire unit is mAh.
-            batteryCurrentMicroAmps = batteryProperty(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW),
+            batteryCurrentMicroAmps = batteryPropertyProvider(BatteryManager.BATTERY_PROPERTY_CURRENT_NOW),
             batteryCycleCount = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 // The cycle-count property constant is hidden from the public
                 // SDK jar (BatteryManager, API 34+); the value is stable.
-                batteryProperty(5)
+                batteryPropertyProvider(5)
             } else {
                 null
             },
         )
-    }
-
-    /** One BatteryManager property; null when unsupported (the platform's MIN_VALUE answer). */
-    private fun batteryProperty(property: Int): Int? {
-        val manager = context.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager ?: return null
-        return runCatching { manager.getIntProperty(property) }
-            .getOrNull()
-            ?.takeIf { it != Integer.MIN_VALUE }
     }
 
     private fun batteryHealthName(health: Int?): String? = when (health) {
@@ -322,7 +345,7 @@ class SystemWebHandler(
 
     /** App-volume stats through StatFs; a failed stat reports zeros, not an error. */
     private fun storageInfo(): StorageInfoDto = runCatching {
-        val stat = StatFs(context.filesDir.absolutePath)
+        val stat = statFsProvider(context.filesDir.absolutePath)
         StorageInfoDto(
             usedBytes = captureHistoryStore.totalBytes(),
             quotaBytes = captureHistoryStore.quotaBytes(),

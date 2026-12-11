@@ -1,9 +1,15 @@
 package com.raulshma.lenscast.streaming.web
 
 import android.app.Application
+import androidx.camera.core.CameraSelector
 import com.raulshma.lenscast.camera.CameraService
+import com.raulshma.lenscast.camera.model.CameraLensInfo
 import com.raulshma.lenscast.camera.model.CameraSettings
+import com.raulshma.lenscast.camera.model.LensLabelKind
+import com.raulshma.lenscast.core.AppJson
 import com.raulshma.lenscast.data.SettingsDataStore
+import com.raulshma.lenscast.streaming.model.LensDto
+import com.raulshma.lenscast.streaming.model.LensesResponseDto
 import com.raulshma.lenscast.data.parkedDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import io.mockk.every
@@ -18,6 +24,8 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Before
@@ -63,6 +71,148 @@ class LensWebHandlerTest {
     @After
     fun tearDown() {
         Dispatchers.resetMain()
+    }
+
+    // ── getLenses: every DTO field mapped from its own lens fact ──
+    //
+    // Three heterogeneous lenses with every mapped value distinct — ids,
+    // labels, kinds, focals, zoom ratios, facing and selection never
+    // coincide — so any field swap (label↔kind, id↔label), a dropped
+    // `zoomRatio`, an inverted `selected`, or a negated `isFront` changes
+    // the decoded payload. Focals/ratios are binary-exact Floats (4.5,
+    // 11.25, 2.75, 2.5) so the Float→Double widening survives the JSON
+    // round-trip with delta 0.0. The wide and front lenses carry a null
+    // zoomRatio to pin the null pass-through beside the telephoto's 2.5.
+
+    @Test
+    fun `getLenses maps id label kind focal zoom facing and selection per lens`() {
+        val lenses = listOf(
+            CameraLensInfo(
+                id = "back-wide",
+                labelKind = LensLabelKind.WIDE,
+                lensFacing = CameraSelector.LENS_FACING_BACK,
+                focalLength = 4.5f,
+                cameraSelector = CameraSelector.DEFAULT_BACK_CAMERA,
+                zoomRatio = null,
+            ),
+            CameraLensInfo(
+                id = "back-tele",
+                labelKind = LensLabelKind.ZOOM,
+                lensFacing = CameraSelector.LENS_FACING_BACK,
+                focalLength = 11.25f,
+                cameraSelector = CameraSelector.DEFAULT_BACK_CAMERA,
+                zoomRatio = 2.5f,
+            ),
+            CameraLensInfo(
+                id = "front-main",
+                labelKind = LensLabelKind.FRONT,
+                lensFacing = CameraSelector.LENS_FACING_FRONT,
+                focalLength = 2.75f,
+                cameraSelector = CameraSelector.DEFAULT_FRONT_CAMERA,
+                zoomRatio = null,
+            ),
+        )
+        every { cameraService.availableLenses } returns MutableStateFlow(lenses)
+        every { cameraService.selectedLensIndex } returns MutableStateFlow(1)
+
+        val decoded = AppJson.moshi.adapter(LensesResponseDto::class.java)
+            .fromJson(handler.getLenses())!!
+
+        // Whole-object equality first…
+        assertEquals(
+            LensesResponseDto(
+                lenses = listOf(
+                    LensDto(
+                        index = 0,
+                        id = "back-wide",
+                        label = "Wide",
+                        kind = "WIDE",
+                        focalLength = 4.5,
+                        zoomRatio = null,
+                        isFront = false,
+                        selected = false,
+                    ),
+                    LensDto(
+                        index = 1,
+                        id = "back-tele",
+                        label = "2.5x",
+                        kind = "ZOOM",
+                        focalLength = 11.25,
+                        zoomRatio = 2.5,
+                        isFront = false,
+                        selected = true,
+                    ),
+                    LensDto(
+                        index = 2,
+                        id = "front-main",
+                        label = "Front",
+                        kind = "FRONT",
+                        focalLength = 2.75,
+                        zoomRatio = null,
+                        isFront = true,
+                        selected = false,
+                    ),
+                ),
+                selectedIndex = 1,
+            ),
+            decoded,
+        )
+
+        // …then per-field, so a failure names the exact swapped source.
+        assertEquals(1, decoded.selectedIndex)
+        assertEquals(3, decoded.lenses.size)
+
+        val wide = decoded.lenses[0]
+        assertEquals(0, wide.index)
+        assertEquals("back-wide", wide.id)
+        assertEquals("Wide", wide.label)
+        assertEquals("WIDE", wide.kind)
+        assertEquals(4.5, wide.focalLength, 0.0)
+        assertNull(wide.zoomRatio)
+        assertFalse(wide.isFront)
+        assertFalse(wide.selected)
+
+        val tele = decoded.lenses[1]
+        assertEquals(1, tele.index)
+        assertEquals("back-tele", tele.id)
+        assertEquals("2.5x", tele.label)
+        assertEquals("ZOOM", tele.kind)
+        assertEquals(11.25, tele.focalLength, 0.0)
+        assertEquals(2.5, tele.zoomRatio!!, 0.0)
+        assertFalse(tele.isFront)
+        assertTrue(tele.selected)
+
+        val front = decoded.lenses[2]
+        assertEquals(2, front.index)
+        assertEquals("front-main", front.id)
+        assertEquals("Front", front.label)
+        assertEquals("FRONT", front.kind)
+        assertEquals(2.75, front.focalLength, 0.0)
+        assertNull(front.zoomRatio)
+        assertTrue(front.isFront)
+        assertFalse(front.selected)
+    }
+
+    // ── tapFocus: x and y reach the camera seam unswapped, clamped to 0..1 ──
+
+    @Test
+    fun `tapFocus forwards distinct x and y to the camera in order`() = runBlocking {
+        every { cameraService.tapToFocus(any(), any()) } returns Unit
+
+        val response = handler.tapFocus("""{"x":0.25,"y":0.75}""")
+
+        assertTrue(response.contains("\"success\":true"))
+        // x≠y on purpose: an x/y swap in the handler fails this verify.
+        verify(exactly = 1) { cameraService.tapToFocus(0.25f, 0.75f) }
+    }
+
+    @Test
+    fun `tapFocus clamps out-of-range coordinates into the unit square`() = runBlocking {
+        every { cameraService.tapToFocus(any(), any()) } returns Unit
+
+        handler.tapFocus("""{"x":1.5,"y":-0.25}""")
+
+        verify(exactly = 1) { cameraService.tapToFocus(1f, 0f) }
     }
 
     @Test

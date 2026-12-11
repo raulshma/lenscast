@@ -1,6 +1,7 @@
 package com.raulshma.lenscast.streaming.web
 
 import com.raulshma.lenscast.streaming.PushPhase
+import com.raulshma.lenscast.streaming.model.StatusResponseDto
 import com.raulshma.lenscast.streaming.web.StatusSnapshotBuilder.AdaptiveInputs
 import com.raulshma.lenscast.streaming.web.StatusSnapshotBuilder.BatteryInputs
 import com.raulshma.lenscast.streaming.web.StatusSnapshotBuilder.CameraInputs
@@ -52,16 +53,21 @@ class StatusSnapshotBuilderTest {
         lastFailureReason = "boom",
     )
 
+    // Every numeric (and level) value below is distinct — within each block
+    // and across the adaptive/connection blocks — so a swapped source field
+    // (current↔target, estimated↔min-client, avg↔min throughput,
+    // lastFrameSize↔lastSendDuration, adaptive↔network estimates/levels)
+    // reads as a wrong value instead of coinciding with the right one.
     private fun adaptive(enabled: Boolean = true) = AdaptiveInputs(
         enabled = enabled,
         qualityLevelName = "GOOD",
-        currentQuality = 70,
-        targetQuality = 70,
-        currentFps = 24,
-        targetFps = 24,
-        estimatedBandwidthKbps = 3000,
-        minClientThroughputKbps = 2500,
-        activeClients = 2,
+        currentQuality = 55,
+        targetQuality = 83,
+        currentFps = 19,
+        targetFps = 29,
+        estimatedBandwidthKbps = 3400,
+        minClientThroughputKbps = 1400,
+        activeClients = 4,
         adjustmentCount = 3,
     )
 
@@ -70,32 +76,77 @@ class StatusSnapshotBuilderTest {
         firstClientFps: Double = 23.5,
         clientDetails: Map<String, ClientDetailInputs> = mapOf(
             "client-a" to ClientDetailInputs(
-                framesSent = 100,
-                bytesSent = 2000,
-                avgThroughputKbps = 2500,
-                lastFrameSizeBytes = 20,
-                lastSendDurationMs = 5,
+                framesSent = 111,
+                bytesSent = 2222,
+                avgThroughputKbps = 1750,
+                lastFrameSizeBytes = 33,
+                lastSendDurationMs = 14,
             ),
             "client-b" to ClientDetailInputs(
-                framesSent = 50,
-                bytesSent = 1000,
-                avgThroughputKbps = 1500,
-                lastFrameSizeBytes = 10,
-                lastSendDurationMs = 7,
+                framesSent = 62,
+                bytesSent = 1350,
+                avgThroughputKbps = 1250,
+                lastFrameSizeBytes = 21,
+                lastSendDurationMs = 9,
             ),
         ),
     ) = NetworkInputs(
-        qualityLevelName = "GOOD",
-        estimatedBandwidthKbps = 3000,
-        avgThroughputKbps = 2000,
-        minThroughputKbps = 1500,
-        worstLatencyMs = 7,
-        avgFrameSizeBytes = 15,
-        totalBytesSent = 3000,
+        qualityLevelName = "FAIR",
+        estimatedBandwidthKbps = 5200,
+        avgThroughputKbps = 2600,
+        minThroughputKbps = 900,
+        worstLatencyMs = 37,
+        avgFrameSizeBytes = 18,
+        totalBytesSent = 123456,
         activeClients = activeClients,
         firstClientFps = firstClientFps,
         clientDetails = clientDetails,
     )
+
+    /**
+     * The shared adaptive/connection assertions for the [adaptive]/[network]
+     * fixtures: both blocks field by field, every fixture value distinct
+     * (see the fixture comment above), so a swapped source cannot coincide.
+     */
+    private fun assertAdaptiveAndConnection(dto: StatusResponseDto) {
+        val adaptiveDto = dto.adaptiveBitrate
+        assertNotNull(adaptiveDto)
+        assertEquals(true, adaptiveDto!!.enabled)
+        assertEquals("GOOD", adaptiveDto.qualityLevel)
+        assertEquals(55, adaptiveDto.currentQuality)
+        assertEquals(83, adaptiveDto.targetQuality)
+        assertEquals(19, adaptiveDto.currentFps)
+        assertEquals(29, adaptiveDto.targetFps)
+        assertEquals(3400, adaptiveDto.estimatedBandwidthKbps)
+        assertEquals(1400, adaptiveDto.minClientThroughputKbps)
+        assertEquals(4, adaptiveDto.activeClients)
+        assertEquals(3, adaptiveDto.adjustmentCount)
+
+        val quality = dto.connectionQuality
+        assertNotNull(quality)
+        assertEquals("FAIR", quality!!.qualityLevel)
+        assertEquals(5200, quality.estimatedBandwidthKbps)
+        assertEquals(2600, quality.avgThroughputKbps)
+        assertEquals(900, quality.minThroughputKbps)
+        assertEquals(37L, quality.worstLatencyMs)
+        assertEquals(18, quality.avgFrameSizeBytes)
+        assertEquals(123456L, quality.totalBytesSent)
+        assertEquals(2, quality.activeClients)
+        assertEquals(23.5, quality.framesPerSecond, 0.0)
+        assertEquals(2, quality.clientDetails.size)
+        val clientA = quality.clientDetails.getValue("client-a")
+        assertEquals(111L, clientA.framesSent)
+        assertEquals(2222L, clientA.bytesSent)
+        assertEquals(1750, clientA.avgThroughputKbps)
+        assertEquals(33, clientA.lastFrameSizeBytes)
+        assertEquals(14L, clientA.lastSendDurationMs)
+        val clientB = quality.clientDetails.getValue("client-b")
+        assertEquals(62L, clientB.framesSent)
+        assertEquals(1350L, clientB.bytesSent)
+        assertEquals(1250, clientB.avgThroughputKbps)
+        assertEquals(21, clientB.lastFrameSizeBytes)
+        assertEquals(9L, clientB.lastSendDurationMs)
+    }
 
     @Test
     fun `live with adaptive on maps fps from first client`() {
@@ -108,22 +159,7 @@ class StatusSnapshotBuilderTest {
             network = network(firstClientFps = 23.5),
         )
 
-        val adaptiveDto = response.adaptiveBitrate
-        assertNotNull(adaptiveDto)
-        assertEquals(true, adaptiveDto!!.enabled)
-        assertEquals("GOOD", adaptiveDto.qualityLevel)
-        assertEquals(70, adaptiveDto.currentQuality)
-        assertEquals(24, adaptiveDto.currentFps)
-        assertEquals(3, adaptiveDto.adjustmentCount)
-
-        val quality = response.connectionQuality
-        assertNotNull(quality)
-        assertEquals(23.5, quality!!.framesPerSecond, 0.0)
-        assertEquals(2, quality.clientDetails.size)
-        assertEquals(100L, quality.clientDetails.getValue("client-a").framesSent)
-        assertEquals(2000L, quality.clientDetails.getValue("client-a").bytesSent)
-        assertEquals(2500, quality.clientDetails.getValue("client-a").avgThroughputKbps)
-        assertEquals(50L, quality.clientDetails.getValue("client-b").framesSent)
+        assertAdaptiveAndConnection(response)
     }
 
     @Test
@@ -746,8 +782,11 @@ class StatusSnapshotBuilderTest {
         assertEquals(2, response.watchdog!!.totalRecoveries)
         assertEquals(12345L, response.watchdog!!.lastRecoveryTimestamp)
         assertEquals("boom", response.watchdog!!.lastFailureReason)
-        assertNotNull(response.adaptiveBitrate)
-        assertNotNull(response.connectionQuality)
+
+        // The adaptive/connection sub-blocks ride along unchanged from the
+        // shared fixtures (see assertAdaptiveAndConnection).
+        assertAdaptiveAndConnection(response)
+
         assertNull(response.encodedStream)
         assertNull(response.whepStream)
     }

@@ -51,6 +51,23 @@ export const GALLERY_FILTER_KEYS: Record<GalleryFilter, string> = {
   VIDEO: 'gallery.filter.videos',
 }
 
+/**
+ * Div role=button tile keyboard activation, shared by both gallery skins:
+ * Enter/Space press the tile itself. The target guard runs FIRST — a keydown
+ * aimed at an inner control (the delete <button>, the download link) keeps
+ * its native activation and never bubble-activates the tile (and Space there
+ * keeps its native default — no preventDefault before the guard). Space
+ * preventDefault on the tile itself stops the page scroll a focused tile
+ * would otherwise trigger.
+ */
+export function galleryTileKeyDown(e: KeyboardEvent, activate: () => void) {
+  if (e.target !== e.currentTarget) return
+  if (e.key === 'Enter' || e.key === ' ') {
+    if (e.key === ' ') e.preventDefault()
+    activate()
+  }
+}
+
 export interface GalleryPagerDeps {
   /** False for a viewer-role session: every delete verb is gated off in the factory too. */
   canDelete?: Accessor<boolean>

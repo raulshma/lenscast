@@ -2,7 +2,7 @@ import { createSignal, createEffect, For, Show, onCleanup } from 'solid-js'
 import type { GalleryItem, GalleryFilter } from './types'
 import { toViewerMedia } from './lib/viewerStore'
 import { MediaViewer } from './components/MediaViewer'
-import { createGalleryPager, GALLERY_FILTER_KEYS } from './hooks/useGalleryPager'
+import { createGalleryPager, GALLERY_FILTER_KEYS, galleryTileKeyDown } from './hooks/useGalleryPager'
 import { dayGroupLabel, t, tCount } from './lib/i18n'
 import { formatDateLabel, formatFileSize, formatDuration } from './lib/format'
 
@@ -262,6 +262,7 @@ export default function Gallery(props: {
                           class="gallery-item"
                           classList={{ 'gallery-item-selected': pager.selectedIds().has(item.id) }}
                           onClick={() => pager.openItem(item)}
+                          onKeyDown={(e) => galleryTileKeyDown(e, () => pager.openItem(item))}
                           role="button"
                           tabindex="0"
                         >

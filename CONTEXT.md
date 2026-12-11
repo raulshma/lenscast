@@ -2450,11 +2450,17 @@ wins, with two recorded exceptions:
   classic's local viewer closes via the pager's `onItemDeleted`. The
   classic-only extras (day jump, select-all, batch download) live in
   the factory too; MediaView simply never reads them.
-  `useMultiCam.test.tsx` pins tile dispose/src-clear, rung/badge and
-  deck hydrate/persist/capture; `useGalleryPager.test.tsx` pins the
+  Tile keyboard activation converged the same way: both skins route a
+  tile's keydown through the shared `galleryTileKeyDown` helper beside
+  the factory (Enter/Space press the tile itself, the
+  `target === currentTarget` guard runs first so inner controls keep
+  their native activation, and Space `preventDefault`s to stop the
+  page scroll). `useMultiCam.test.tsx` pins tile dispose/src-clear,
+  rung/badge and deck hydrate/persist/capture;
+  `useGalleryPager.test.tsx` pins the
   generation guard (out-of-order and stale-failure drops), the batch
   fallback and the delete total; `MultiCamPanel.test.tsx` /
-  `MediaView.test.tsx` are the skin smokes.
+  `Gallery.test.tsx` / `MediaView.test.tsx` are the skin smokes.
 - Security (one known divergence, unified on the next approach): zone
   creation. Classic hand-built the added zone (`rectPolygonOf` +
   `nextZoneColor` + `newId`); the next panel called

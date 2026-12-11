@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@solidjs/testing-library'
+import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
 import type { GalleryItem } from '../../../types'
 import { en } from '../../../i18n/en'
+import { closeMedia, viewerTarget } from '../../../lib/viewerStore'
 import type { NextState } from '../NextState'
 import MediaView from './MediaView'
 
@@ -33,6 +34,7 @@ const ITEM: GalleryItem = {
 const stateAs = (viewer: boolean) => ({ isViewer: () => viewer }) as unknown as NextState
 
 beforeEach(() => {
+  closeMedia()
   apiMock.getGallery.mockResolvedValue({ items: [ITEM], total: 1, page: 0, pageSize: 50, hasMore: false })
   apiMock.deleteMedia.mockResolvedValue({ success: true })
   apiMock.deleteMediaBatch.mockResolvedValue({ success: true })
@@ -40,6 +42,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  closeMedia()
   vi.clearAllMocks()
 })
 
@@ -56,5 +59,39 @@ describe('MediaView', () => {
     expect(await screen.findByText('porch.jpg')).toBeTruthy()
     expect(screen.queryByRole('button', { name: en['common.delete'] })).toBeNull()
     expect(screen.queryByText(en['gallery.selectMultiple'])).toBeNull()
+  })
+
+  // div role=button keyboard parity with the classic tile: Enter/Space on
+  // the focused tile press it (openItem -> the shared viewer store).
+  it('Enter on the tile opens the item in the viewer', async () => {
+    render(() => <MediaView state={stateAs(false)} />)
+    await screen.findByText('porch.jpg')
+    fireEvent.keyDown(document.querySelector('.nx-tile') as HTMLElement, { key: 'Enter' })
+    expect(viewerTarget()?.id).toBe('m-1')
+  })
+
+  it('Space on the tile opens the item and prevents the default scroll', async () => {
+    render(() => <MediaView state={stateAs(false)} />)
+    await screen.findByText('porch.jpg')
+    const ev = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })
+    ;(document.querySelector('.nx-tile') as HTMLElement).dispatchEvent(ev)
+    expect(ev.defaultPrevented).toBe(true)
+    expect(viewerTarget()?.id).toBe('m-1')
+  })
+
+  // A keydown aimed at the inner delete <button> must not bubble-activate
+  // the tile (in a browser it natively clicks the button instead), and
+  // Space there keeps its native default (the guard runs before
+  // preventDefault).
+  it('Enter/Space on the inner delete button do not activate the tile', async () => {
+    render(() => <MediaView state={stateAs(false)} />)
+    await screen.findByText('porch.jpg')
+    const del = screen.getByRole('button', { name: en['common.delete'] })
+    fireEvent.keyDown(del, { key: 'Enter' })
+    expect(viewerTarget()).toBeNull()
+    const ev = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })
+    del.dispatchEvent(ev)
+    expect(ev.defaultPrevented).toBe(false)
+    expect(viewerTarget()).toBeNull()
   })
 })

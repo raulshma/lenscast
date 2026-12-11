@@ -1,7 +1,7 @@
 import { For, Show } from 'solid-js'
 import type { NextState } from '../NextState'
 import type { GalleryFilter } from '../../../types'
-import { createGalleryPager, GALLERY_FILTER_KEYS } from '../../../hooks/useGalleryPager'
+import { createGalleryPager, GALLERY_FILTER_KEYS, galleryTileKeyDown } from '../../../hooks/useGalleryPager'
 import { openMedia } from '../../../lib/viewerStore'
 import { dayGroupLabel, formatTime, t, tCount } from '../../../lib/i18n'
 import { formatFileSize, formatDuration } from '../../../lib/format'
@@ -122,7 +122,7 @@ export default function MediaView(props: { state: NextState }) {
                           role="button"
                           tabindex={0}
                           onClick={() => pager.openItem(item)}
-                          onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') pager.openItem(item) }}
+                          onKeyDown={(e) => galleryTileKeyDown(e, () => pager.openItem(item))}
                         >
                           <div class="nx-tile-media">
                             <img
