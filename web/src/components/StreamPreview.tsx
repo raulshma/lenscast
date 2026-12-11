@@ -193,8 +193,9 @@ export default function StreamPreview(props: Props) {
   // its label-mode toggle stand down for it; it keeps the styled tooltips
   // (they say more than a label fits) and, like the compact skin, no native title.
   const isCompactActions = () => !!props.compactActions && !monitor && actionsMode.mode() === 'compact'
-  const tipAttr = (text: string) => (props.compactActions || monitor ? text : undefined)
-  const titleAttr = (text: string) => (props.compactActions || monitor ? undefined : text)
+  const speaksTooltips = () => !!props.compactActions || monitor
+  const tipAttr = (text: string) => (speaksTooltips() ? text : undefined)
+  const titleAttr = (text: string) => (speaksTooltips() ? undefined : text)
 
   // Double tap or double-click on the monitoring deck: full screen, the
   // gesture a viewer reaches for on a phone — zoom comes back to the full
@@ -392,6 +393,15 @@ export default function StreamPreview(props: Props) {
   // and the container class lifts the bottom-corner overlays (digital-zoom
   // pill, fullscreen hint) clear of it.
   const stripVisible = () => !!props.stripOverlay && props.previewVisible() && webActive() && !!st() && !blockedByLock()
+
+  // The deck's Snap downloads, as the key's tooltip says. The device sends
+  // the capture inline, so the link itself names the file — stamped like a
+  // shared snapshot, at the moment the key is pressed — and a browser
+  // honours `download` on a same-origin link. One that does not opens the
+  // capture in a new tab, as the operator's key does.
+  function nameSnap(e: MouseEvent & { currentTarget: HTMLAnchorElement }) {
+    e.currentTarget.download = snapshotFileName(new Date())
+  }
 
   return (
     <section class="preview-section" id="preview-section" classList={{ 'preview-section-monitor': monitor }}>
@@ -816,6 +826,7 @@ export default function StreamPreview(props: Props) {
             href={snapshotUrl(!monitor)}
             target="_blank"
             rel="noopener noreferrer"
+            onClick={monitor ? nameSnap : undefined}
             data-tooltip={tipAttr(t('preview.snapTitle'))}
             aria-label={tipAttr(t('preview.snapTitle'))}
             title={titleAttr(t('preview.snapTitle'))}

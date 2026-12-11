@@ -105,11 +105,22 @@ describe('ViewerShell — the way out and the warnings', () => {
   it('offers Logout only when a sign-in is required, and it is the state\'s own handler', () => {
     const { state, handleLogout } = shellState({ authRequired: true })
     render(() => <ViewerShell state={state} />)
-    const logout = document.querySelector<HTMLButtonElement>('.nx-monitor-bar .nx-util-btn')!
-    expect(logout.getAttribute('aria-label')).toBe('Logout')
-    expect(logout.getAttribute('data-tooltip')).toBe('Logout')
-    fireEvent.click(logout)
+    fireEvent.click(document.querySelector<HTMLButtonElement>('.nx-monitor-bar .nx-util-btn')!)
     expect(handleLogout).toHaveBeenCalledTimes(1)
+  })
+
+  // The console's utility keys are icons under a hover bubble; a viewer's
+  // screen is used on touch, where no bubble shows (issue #40).
+  it('labels the way out — the icon with its text, and named by that text', () => {
+    const { state } = shellState({ authRequired: true })
+    render(() => <ViewerShell state={state} />)
+    const logout = document.querySelector<HTMLButtonElement>('.nx-monitor-bar .nx-util-btn')!
+    expect(logout.querySelector('svg')).not.toBeNull()
+    expect(logout.textContent?.trim()).toBe('Logout')
+    // Nothing repeats the visible text back as a name or a bubble.
+    expect(logout.hasAttribute('aria-label')).toBe(false)
+    expect(logout.hasAttribute('data-tooltip')).toBe(false)
+    expect(logout.hasAttribute('title')).toBe(false)
   })
 
   it('has no way out when nobody had to sign in', () => {
@@ -221,6 +232,22 @@ describe('ViewerShell — what it hands its children', () => {
 
 describe('the shell, as written in monitor.css', () => {
   const css = readFileSync(resolve(process.cwd(), 'src/styles/next/views/monitor.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+  // The tab and utility vocabularies' base rules are global, so what the
+  // console's own stylesheet does to them reaches the shell's row too.
+  const layout = readFileSync(resolve(process.cwd(), 'src/styles/next/layout.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+  /** One media range's own block: its rules, and nothing after it. */
+  const range = (source: string, header: string) => {
+    const start = source.indexOf(header)
+    expect(start, `${header} is gone from the stylesheet`).toBeGreaterThan(-1)
+    // To the brace that closes the range itself, not to the next at-rule:
+    // a top-level rule after the block is outside it.
+    let depth = 0
+    for (let i = source.indexOf('{', start); i > -1 && i < source.length; i++) {
+      if (source[i] === '{') depth++
+      else if (source[i] === '}' && --depth === 0) return source.slice(start, i + 1)
+    }
+    return source.slice(start)
+  }
 
   it('is a full-height column, like the console', () => {
     expect(css).toMatch(/\[data-ui='next'\] \.nx-monitor \{[^}]*flex-direction:\s*column/)
@@ -245,26 +272,47 @@ describe('the shell, as written in monitor.css', () => {
   })
 
   it('keeps the tabs\' labels where the console narrows its sidebar to an icon rail', () => {
-    // The tab vocabulary's base rules are global: in the console's rail range
-    // layout.css hides .nx-side-item-label and pins each item to 40px. The
-    // shell's tabs are its row's whole content, so they undo that — over the
-    // console's own range, which is why the header is read from layout.css.
-    const layout = readFileSync(resolve(process.cwd(), 'src/styles/next/layout.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
-    const range = '@media (max-width: 1023px) and (min-width: 768px)'
-    const rail = layout.indexOf(range)
-    expect(rail, 'layout.css no longer has its rail range').toBeGreaterThan(-1)
-    const next = layout.indexOf('@media', rail + 1)
-    const sidebar = layout.slice(rail, next === -1 ? undefined : next)
+    // In the console's rail range layout.css hides .nx-side-item-label and
+    // pins each item to 40px. The shell's tabs are its row's whole content,
+    // so they undo that — over the console's own range.
+    const rail = '@media (max-width: 1023px) and (min-width: 768px)'
+    const sidebar = range(layout, rail)
     expect(sidebar).toMatch(/\.nx-side-item-label[\s\S]*?\{\s*display:\s*none/)
     expect(sidebar).toMatch(/\.nx-side-item \{[^}]*width:\s*40px/)
 
-    const start = css.indexOf(range)
-    expect(start, `no rail range for the shell's tabs in monitor.css`).toBeGreaterThan(-1)
-    const block = css.slice(start)
-    // The range's rules, and nothing after it that would escape the range.
-    expect(block.match(/@media/g)).toHaveLength(1)
+    const block = range(css, rail)
     expect(block).toMatch(/\[data-ui='next'\] \.nx-monitor-tabs \.nx-side-item \{[^}]*width:\s*auto/)
     expect(block).toMatch(/\[data-ui='next'\] \.nx-monitor-tabs \.nx-side-item \{[^}]*justify-content:\s*flex-start/)
     expect(block).toMatch(/\[data-ui='next'\] \.nx-monitor-tabs \.nx-side-item-label \{[^}]*display:\s*block/)
+  })
+
+  it('names the way out: the console\'s square utility key, widened for its label', () => {
+    expect(layout).toMatch(/\.nx-util-btn \{[^}]*width:\s*32px/)
+    const out = /\[data-ui='next'\] \.nx-monitor-bar \.nx-util-btn \{([^}]*)\}/.exec(css)
+    expect(out, 'no rule for the shell\'s way out in monitor.css').not.toBeNull()
+    expect(out![1]).toMatch(/width:\s*auto/)
+    expect(out![1]).toMatch(/font-family:\s*var\(--font-body\)/)
+  })
+
+  it('lets the row break rather than squeeze the tabs', () => {
+    // A line breaks on its items' natural widths — so the tabs grow from
+    // theirs, never from zero — and the way out holds the end of whichever
+    // line it lands on.
+    expect(css).toMatch(/\[data-ui='next'\] \.nx-monitor-bar \{[^}]*flex-wrap:\s*wrap/)
+    expect(css).toMatch(/\[data-ui='next'\] \.nx-monitor-tabs \{[^}]*flex:\s*1 1 auto/)
+    const out = /\[data-ui='next'\] \.nx-monitor-bar \.nx-util-btn \{([^}]*)\}/.exec(css)
+    expect(out![1]).toMatch(/margin-inline-start:\s*auto/)
+  })
+
+  it('keeps every tab as wide as its label where the console splits a row evenly', () => {
+    // In the console's tab-bar range (≤767px) layout.css gives the tabs an
+    // equal share of the row each; beside the way out a share can be
+    // narrower than a label ("Detection" beside "Logout").
+    const bar = '@media (max-width: 767px)'
+    expect(range(layout, bar)).toMatch(/\.nx-side-item \{[^}]*flex:\s*1\b/)
+    const block = range(css, bar)
+    expect(block).toMatch(/\[data-ui='next'\] \.nx-monitor-tabs \.nx-side-item \{[^}]*min-width:\s*max-content/)
+    // The way out's label takes the size of the labels beside it.
+    expect(block).toMatch(/\[data-ui='next'\] \.nx-monitor-bar \.nx-util-btn \{[^}]*font-size:\s*var\(--text-2xs\)/)
   })
 })

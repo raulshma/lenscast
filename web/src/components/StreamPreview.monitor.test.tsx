@@ -124,6 +124,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   delete (Element.prototype as any).requestFullscreen
@@ -193,16 +194,29 @@ describe('the keys a viewer can use', () => {
 
 describe('a viewer writes nothing', () => {
   it('Snap downloads the high-res frame and never asks the device to save it', () => {
+    vi.useFakeTimers({ now: new Date(2026, 11, 11, 23, 3, 17) })
     renderDeck({ live: true, monitor: true })
     const snap = document.querySelector('#snapshot-btn') as HTMLAnchorElement
     expect(snap.getAttribute('href')).toBe('/snapshot?highres=1')
     expect(snap.getAttribute('target')).toBe('_blank')
     expect(snap.getAttribute('rel')).toBe('noopener noreferrer')
+    // A download, not a tab with a picture in it: the device sends the
+    // capture inline, so a link without the attribute only opens it. The
+    // name is stamped as the key is pressed, like a shared snapshot's.
+    expect(snap.hasAttribute('download')).toBe(false)
+    fireEvent.click(snap)
+    expect(snap.getAttribute('download')).toBe('SNAP_20261211_230317.jpg')
+    vi.setSystemTime(new Date(2026, 11, 11, 23, 4, 59))
+    fireEvent.click(snap)
+    expect(snap.getAttribute('download')).toBe('SNAP_20261211_230459.jpg')
   })
 
-  it('the operator Snap still saves to the gallery', () => {
+  it('the operator Snap still saves to the gallery, and opens the capture', () => {
     renderDeck({ live: true })
-    expect(document.querySelector('#snapshot-btn')!.getAttribute('href')).toBe('/snapshot?highres=1&save=1')
+    const snap = document.querySelector('#snapshot-btn') as HTMLAnchorElement
+    expect(snap.getAttribute('href')).toBe('/snapshot?highres=1&save=1')
+    fireEvent.click(snap)
+    expect(snap.hasAttribute('download')).toBe(false)
   })
 
   it('Share fetches the same no-save route', async () => {

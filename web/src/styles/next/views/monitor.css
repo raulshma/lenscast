@@ -90,8 +90,13 @@
   overscroll-behavior: none;
 }
 
+/* The row breaks only where it must: a way out that cannot share the tabs'
+   line (a long catalog on a very narrow phone) takes a line of its own
+   instead of squeezing the tabs. A line breaks on its items' natural
+   widths, so the tabs below grow from theirs, not from zero. */
 [data-ui='next'] .nx-monitor-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   flex: none;
   gap: var(--space-xs);
@@ -104,13 +109,28 @@
 [data-ui='next'] .nx-monitor-tabs {
   display: flex;
   align-items: center;
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
   gap: var(--space-3xs);
 }
 
 [data-ui='next'] .nx-monitor-role {
   flex: none;
+}
+
+/* The way out says its name (ViewerShell). The console's utility keys are
+   icons with a hover bubble, and its base rule pins them to a square 32px;
+   here the icon stands beside its text label, as on the deck. The key keeps
+   the end of whichever line it lands on. */
+[data-ui='next'] .nx-monitor-bar .nx-util-btn {
+  width: auto;
+  gap: var(--space-2xs);
+  padding-inline: var(--space-sm);
+  margin-inline-start: auto;
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  white-space: nowrap;
 }
 
 /* The outlet. The views carry their own scroll and padding (.nx-view), as
@@ -166,6 +186,22 @@
   /* The tabs and the way out take a phone's row; the role waits for room. */
   [data-ui='next'] .nx-monitor-role {
     display: none;
+  }
+}
+
+/* ── The console's tab-bar range (≤767px, as in layout.css) ─────────────
+   There the tabs take the bottom bar's form: the icon over its label, both
+   smaller, and an equal share of the row each. The way out holds this row's
+   end too, and a share of what is left can be narrower than a label
+   ("Detection" beside "Logout") — so a tab never shrinks below its own
+   width, and the way out's label follows the labels beside it. */
+@media (max-width: 767px) {
+  [data-ui='next'] .nx-monitor-tabs .nx-side-item {
+    min-width: max-content;
+  }
+
+  [data-ui='next'] .nx-monitor-bar .nx-util-btn {
+    font-size: var(--text-2xs);
   }
 }
 

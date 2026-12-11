@@ -3895,11 +3895,15 @@ with its text label beside the icon whatever the stored label mode or the
 phone-width label strip says, and none of the operator's (no shutter, no
 stream lanes, no motion switch, no URL bars, no tap-to-focus); the keys paint
 above the picture (`order: -1` — the DOM keeps the container first) and the
-section takes all the room its shell leaves. Snap links
-`snapshotUrl(false)`: the deck downloads, it never asks the device to keep
-the capture in its gallery — a write. The host takes none of what rides an
-operator's picture: no camera strip, no motion overlay (and so no detector
-poll), no zone-editor gesture lock; the mini-player dock drops the stop key.
+section takes all the room its shell leaves. Snap is a link to
+`snapshotUrl(false)` that downloads: the device sends the capture inline, so
+the link names the file as it is pressed (`snapshotFileName`, the stamp a
+shared snapshot gets) and a browser honours `download` on a same-origin
+link; one that does not opens the capture in a tab, as the operator's key
+does. The deck never asks the device to keep the capture in its gallery — a
+write. The host takes none of what rides an operator's picture: no camera
+strip, no motion overlay (and so no detector poll), no zone-editor gesture
+lock; the mini-player dock drops the stop key.
 `monitor` outranks `compactActions` when a host passes both. The keys sit in
 full rows — the row is a grid with content-sized columns, six on a wide
 stage, three up to 959px, two up to 599px, so no row ends in a lonely key —
@@ -3943,10 +3947,13 @@ snippet keys `data-ui` on the stored mode, because the role only arrives
 with the session probe — a viewer on a browser that stores `'classic'` sees
 the classic loading screen until the dispatcher flips the skin. The shell is
 one chrome row — the tabs, a quiet tag naming the role (`auth.viewer`, never
-the read-only warning band), Logout when a sign-in was required — over the
-Monitoring Deck. It holds three routes: `#/live` (the picture) and the
-console's own `#/media[/<id>]` and `#/detection`, already read-only for the
-role. Every other hash folds onto a tab one hop after it arrives:
+the read-only warning band), a labelled Logout when a sign-in was required —
+over the Monitoring Deck. The way out says its name because the console's
+utility keys are icons under a hover bubble and a viewer's screen is used on
+touch, where no bubble shows; its visible text is its accessible name. It
+holds three routes: `#/live` (the picture) and the console's own
+`#/media[/<id>]` and `#/detection`, already read-only for the role. Every
+other hash folds onto a tab one hop after it arrives:
 `toViewerRoute` goes through the next-UI mapping first, so an operator's old
 bookmark lands where it would for an operator, and the System settings fold
 onto the picture. The global write shortcuts sit the session out (capture,
@@ -3957,8 +3964,16 @@ delete key. The row reuses the console's own vocabulary (`.nx-side-item`,
 `.nx-util-btn`, `.nx-banner-bar`) — whose base rules are global, so the
 shell undoes what the console's responsive rules do to its tabs: between
 768 and 1023px layout.css narrows the sidebar to an icon rail, and there the
-shell's tabs keep their labels (the range is pinned to layout.css's own).
-The row's geometry is in monitor.css under `.nx-monitor*`.
+shell's tabs keep their labels (the range is pinned to layout.css's own); up
+to 767px it gives them the bottom tab bar's form (the icon over its label, an
+equal share of the row each), and there no tab shrinks below its own label,
+since a share of what is left beside the way out can be narrower than one.
+The row breaks rather than squeezing the tabs: a line is decided on their
+natural widths, so the way out takes a line of its own only where it cannot
+share theirs (the seven catalogs as rendered stay on one line from 320px up)
+and holds the end of whichever line it lands on. The row's geometry is in
+monitor.css under `.nx-monitor*`. Action failures toast through
+`toastFailures` (`ui/toast.ts`), the one effect both shells share.
 
 ### Web UI Mode
 **`web/src/lib/uiMode.ts`** — the one persisted switch between the two dashboard shells: `'next'` (the operator console, the shipped default) and `'classic'` (the legacy dashboard, still switchable). Stored `lenscast.ui` values are honored — `'classic'` opts out, `'next'` is already home, no stored value takes the default — so promoting the console needed no migration marker: `DEFAULT_UI_MODE` and the `parseUiMode` predicate ("anything but `'classic'` is the default") flipped together. The pre-paint snippet in `web/index.html` mirrors that predicate so `data-ui`/`data-theme` land before first paint; `uiMode.boot.test.ts` pins both halves against a future half-flip. Each shell offers a switch into the other (`nav.newUi` = "Default UI" in the classic navbar, `nav.exitNewUi` = "Classic UI" in the console's utility row) on the same storage key; theme storage stays disjoint (`lenscast.theme` vs `lenscast.nextTheme`), and App's dispatcher applies only the active shell's theme while keeping the browser's `theme-color` in step. The mode is a preference and the session's role outranks it: `Shell` is the two modes plus `'viewer'`, and `shellFor` is the dispatcher's whole decision (see Viewer Shell).

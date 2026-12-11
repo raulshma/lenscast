@@ -4,7 +4,7 @@ import { VIEWER_ROUTE_NAMES, hashRouter, isViewerRoute, toViewerRoute, type Rout
 import { registerStageSlot } from '../../lib/pipStore'
 import { t } from '../../lib/i18n'
 import { IconLive, IconMedia, IconShield, IconLogout, IconWarning } from '../icons'
-import { Badge, Toaster, pushToast } from './ui'
+import { Badge, Toaster, toastFailures } from './ui'
 import { MediaViewerOverlay } from '../MediaViewer'
 import DetectionView from './views/DetectionView'
 import MediaView from './views/MediaView'
@@ -49,10 +49,7 @@ export default function ViewerShell(props: { state: NextState }) {
 
   // Action failures surface as toasts, as in the console: the shell never
   // fails silently.
-  createEffect(() => {
-    const report = state.errorReport()
-    if (report) pushToast('danger', report.message)
-  })
+  toastFailures(state.errorReport)
 
   // The live stage is a slot: the persistent host's player is re-parented
   // into it (and into the mini-player dock away from Live), never unmounted.
@@ -90,15 +87,14 @@ export default function ViewerShell(props: { state: NextState }) {
           <Badge tone="neutral">{t('auth.viewer')}</Badge>
         </span>
 
+        {/* The way out says its name. The console's utility keys are icons
+            with a hover bubble; this screen is used on touch, where no
+            bubble shows, so the label stands beside the icon like the deck's
+            keys. The text names it — no aria-label, no tooltip to repeat it. */}
         <Show when={state.authRequired()}>
-          <button
-            type="button"
-            class="nx-util-btn"
-            onClick={state.handleLogout}
-            data-tooltip={t('nav.logout')}
-            aria-label={t('nav.logout')}
-          >
+          <button type="button" class="nx-util-btn" onClick={state.handleLogout}>
             <IconLogout size={17} />
+            <span>{t('nav.logout')}</span>
           </button>
         </Show>
       </header>

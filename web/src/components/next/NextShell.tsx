@@ -27,7 +27,7 @@ import {
   IconChevronLeft,
   IconChevronRight,
 } from '../icons'
-import { Led, Badge, Toaster, pushToast } from './ui'
+import { Led, Badge, Toaster, pushToast, toastFailures } from './ui'
 import {
   channelStates,
   channelLed,
@@ -132,11 +132,8 @@ export default function NextShell(props: Props) {
 
   // Action failures and capture confirmations surface as toasts — the
   // console never fails silently (classic shows these in a banner). The
-  // toast keys on the report, not the text: the same failure twice is two.
-  createEffect(() => {
-    const report = state.errorReport()
-    if (report) pushToast('danger', report.message)
-  })
+  // viewer shell answers the same reports the same way (toastFailures).
+  toastFailures(state.errorReport)
 
   createEffect(() => {
     const msg = state.captureMsg()
