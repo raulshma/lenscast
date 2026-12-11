@@ -210,6 +210,132 @@ describe('useInspectorLayout saves', () => {
     await result.flush()
     expect(api.saveUiLayout).toHaveBeenCalledTimes(2)
   })
+
+  it('does not automatically retry a failed PUT when nothing was queued during it', async () => {
+    api.saveUiLayout.mockRejectedValueOnce(new Error('disk full'))
+    const { result } = mount()
+    await settle()
+    result.mutate((layout) => setColumnWidth(layout, 420, 'wide'))
+    await vi.advanceTimersByTimeAsync(350)
+    expect(result.error()).toBe('disk full')
+    expect(api.saveUiLayout).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(api.saveUiLayout).toHaveBeenCalledTimes(1)
+    await result.flush()
+    expect(api.saveUiLayout).toHaveBeenCalledTimes(2)
+  })
+
+  it('consumes queued on the flush drain so a second failed PUT does not auto-retry', async () => {
+    // finishWrite divergence, flush side (clearQueuedOnDrain=true): queue
+    // during PUT1, reject PUT1 — the drain consumes `queued` and schedules
+    // PUT2. Reject PUT2: with `queued` consumed, no PUT3 may auto-schedule
+    // even though the layout is still dirty; only a manual flush retries.
+    // A leftover `queued` would schedule PUT3 here and fail the count.
+    const first = deferred<WebUiLayoutDto>()
+    const second = deferred<WebUiLayoutDto>()
+    api.saveUiLayout.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    const { result } = mount()
+    await settle()
+    result.mutate((layout) => setColumnWidth(layout, 340, 'custom'))
+    await vi.advanceTimersByTimeAsync(350)
+    expect(api.saveUiLayout).toHaveBeenCalledTimes(1)
+    expect(result.saving()).toBe(true)
+    // Edit during PUT1: the debounce timer fires flush(), which queues.
+    result.mutate((layout) => setColumnWidth(layout, 460, 'custom'))
+    await vi.advanceTimersByTimeAsync(350)
+    expect(api.saveUiLayout).toHaveBeenCalledTimes(1)
+    first.reject(new Error('disk full'))
+    await settle()
+    expect(result.error()).toBe('disk full')
+    expect(result.saving()).toBe(false)
+    expect(api.saveUiLayout).toHaveBeenCalledTimes(1)
+    // The drain from PUT1's failure consumed `queued` and scheduled PUT2.
+    await vi.advanceTimersByTimeAsync(350)
+    expect(api.saveUiLayout).toHaveBeenCalledTimes(2)
+    expect(api.saveUiLayout.mock.calls[1][0].column.widthPx).toBe(460)
+    second.reject(new Error('disk full again'))
+    await settle()
+    expect(result.error()).toBe('disk full again')
+    expect(result.saving()).toBe(false)
+    expect(result.layout().column.widthPx).toBe(460)
+    // No auto-retry: the consumed queue must not schedule PUT3.
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(api.saveUiLayout).toHaveBeenCalledTimes(2)
+    // A manual flush still retries the dirty layout.
+    await result.flush()
+    expect(api.saveUiLayout).toHaveBeenCalledTimes(3)
+    expect(api.saveUiLayout.mock.calls[2][0].column.widthPx).toBe(460)
+    expect(result.error()).toBe('')
+  })
+
+  it('keeps queued through a failed DELETE so the trailing PUT failure auto-retries once', async () => {
+    // finishWrite divergence, reset side (clearQueuedOnDrain=false): the
+    // failed DELETE's drain schedules a trailing PUT because the layout is
+    // dirty, but it does NOT consume `queued` (set by the edit during
+    // DELETE). That retained queue is what lets the trailing PUT1's
+    // failure drain into exactly one auto-retry PUT2; had the reset drain
+    // cleared it, PUT1's failure would leave the layout dirty with no
+    // auto-retry. (The nothing-queued failed-DELETE case above pins the
+    // drain's dirty-only condition from the other side.)
+    const pendingReset = deferred<WebUiLayoutDto>()
+    const firstSave = deferred<WebUiLayoutDto>()
+    const secondSave = deferred<WebUiLayoutDto>()
+    api.resetUiLayout.mockReturnValueOnce(pendingReset.promise)
+    api.saveUiLayout.mockReturnValueOnce(firstSave.promise).mockReturnValueOnce(secondSave.promise)
+    const { result } = mount()
+    await settle()
+    void result.reset()
+    expect(api.resetUiLayout).toHaveBeenCalledTimes(1)
+    expect(result.layout()).toEqual(defaultInspectorLayout())
+    // Edit during DELETE: the debounce timer fires flush(), which queues
+    // behind the in-flight reset instead of PUTting.
+    result.mutate((layout) => setColumnWidth(layout, 460, 'custom'))
+    await vi.advanceTimersByTimeAsync(350)
+    expect(api.saveUiLayout).not.toHaveBeenCalled()
+    pendingReset.reject(new Error('disk full'))
+    await settle()
+    expect(result.error()).toBe('disk full')
+    expect(result.saving()).toBe(false)
+    expect(api.saveUiLayout).not.toHaveBeenCalled()
+    // Failed DELETE drains into a trailing PUT of the during-DELETE edit,
+    // with `queued` retained (not consumed by the reset drain).
+    await vi.advanceTimersByTimeAsync(350)
+    expect(api.saveUiLayout).toHaveBeenCalledTimes(1)
+    expect(api.saveUiLayout.mock.calls[0][0].column.widthPx).toBe(460)
+    firstSave.reject(new Error('disk full again'))
+    await settle()
+    expect(result.error()).toBe('disk full again')
+    expect(result.saving()).toBe(false)
+    // The retained queue drains here: exactly one auto-retry PUT2.
+    await vi.advanceTimersByTimeAsync(350)
+    expect(api.saveUiLayout).toHaveBeenCalledTimes(2)
+    expect(api.saveUiLayout.mock.calls[1][0].column.widthPx).toBe(460)
+    secondSave.resolve({ ...setColumnWidth(defaultInspectorLayout(), 460, 'custom'), updatedAtMs: 1 })
+    await settle()
+    expect(result.saving()).toBe(false)
+    expect(result.error()).toBe('')
+    expect(result.layout().column.widthPx).toBe(460)
+    expect(result.layout().updatedAtMs).toBe(1)
+    // The retry consumed the queue: nothing further auto-schedules.
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(api.saveUiLayout).toHaveBeenCalledTimes(2)
+  })
+
+  it('schedules a trailing PUT after a failed DELETE even when nothing was queued', async () => {
+    api.resetUiLayout.mockRejectedValueOnce(new Error('disk full'))
+    const { result } = mount()
+    await settle()
+    result.mutate((layout) => setColumnWidth(layout, 440, 'custom'))
+    await result.reset()
+    expect(api.resetUiLayout).toHaveBeenCalledTimes(1)
+    expect(result.error()).toBe('disk full')
+    expect(result.saving()).toBe(false)
+    expect(api.saveUiLayout).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(350)
+    expect(api.saveUiLayout).toHaveBeenCalledTimes(1)
+    expect(api.saveUiLayout.mock.calls[0][0]).toEqual(defaultInspectorLayout())
+    expect(result.error()).toBe('')
+  })
 })
 
 describe('useInspectorLayout refresh and roles', () => {

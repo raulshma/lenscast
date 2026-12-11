@@ -1,20 +1,29 @@
 package com.raulshma.lenscast.camera
 
 import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.params.ColorSpaceTransform
+import android.hardware.camera2.params.RggbChannelVector
 import android.os.Looper
 import android.util.Log
 import android.util.Range
+import android.util.Rational
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraControl
 import androidx.camera.core.CameraState
+import androidx.camera.core.ExposureState
 import androidx.camera.core.impl.Config as CameraXConfig
 import com.raulshma.lenscast.camera.model.CameraControlPlan
 import com.raulshma.lenscast.camera.model.CameraSettings
 import com.raulshma.lenscast.camera.model.CaptureSupport
 import com.raulshma.lenscast.camera.model.FocusMode
+import com.raulshma.lenscast.camera.model.KelvinGainsPolicy
 import com.raulshma.lenscast.camera.model.NightVisionMode
 import com.raulshma.lenscast.camera.model.WhiteBalance
+import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkObject
+import io.mockk.unmockkObject
+import io.mockk.verify
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -52,6 +61,19 @@ class CameraServiceCaptureBundleTest {
     private val meterings get() = fixture.meteringActions
 
     private fun setCaptureSupport(support: CaptureSupport) = fixture.setCaptureSupport(support)
+
+    /**
+     * Replaces the fixture's symmetric -12..12 exposure state with [range] —
+     * the asymmetric device range the lower/upper argument order is pinned
+     * against (a swapped pair makes the plan's `coerceIn` throw, and the
+     * swallowed catch would leave the camera control untouched).
+     */
+    private fun setExposureState(range: Range<Int>, currentIndex: Int) {
+        val state = mockk<ExposureState>(relaxed = true)
+        every { state.exposureCompensationRange } returns range
+        every { state.exposureCompensationIndex } returns currentIndex
+        every { fixture.cameraInfo.exposureState } returns state
+    }
 
     private fun apply(settings: CameraSettings) = fixture.apply(settings)
 
@@ -139,6 +161,22 @@ class CameraServiceCaptureBundleTest {
     }
 
     @Test
+    fun `night vision without a manual shutter keeps its asymmetric fps range in order`() {
+        // Night ON derives lower=10 and upper=frameRate.coerceAtMost(15)=15
+        // from the default 24 fps; with no manual shutter the coherent-fps
+        // cap does not collapse the pair the way the 100 ms case above does,
+        // so a swapped Range(plan.fpsUpper, plan.fpsLower) is observable here
+        // (Range itself rejects lower > upper, which would drop the bundle).
+        apply(CameraSettings(nightVisionMode = NightVisionMode.ON))
+
+        assertEquals(1, submitted.size)
+        val fpsRange = submitted.single().getCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE)!!
+        assertEquals(Range(10, 15), fpsRange)
+        assertEquals(10, fpsRange.lower)
+        assertEquals(15, fpsRange.upper)
+    }
+
+    @Test
     fun `returning to defaults submits one bundle without the sensor keys`() {
         apply(CameraSettings(iso = 3200, exposureTime = 100_000_000L, nightVisionMode = NightVisionMode.ON))
 
@@ -192,6 +230,119 @@ class CameraServiceCaptureBundleTest {
             CaptureRequest.COLOR_CORRECTION_MODE_TRANSFORM_MATRIX,
             bundle.getCaptureRequestOption(CaptureRequest.COLOR_CORRECTION_MODE),
         )
+    }
+
+    @Test
+    fun `manual white balance gains ride in channel order under an identity transform`() {
+        val kelvin = 3200
+        val expectedGains = KelvinGainsPolicy.gainsFor(kelvin)
+        // The order is observable at this temperature: the policy clamps the
+        // red gain to GAIN_MIN (0.5) while blue sits near 3.06, so R and B
+        // differ. (The policy pins both greens to unity, so this real-policy
+        // test alone cannot tell a Gr/Gb swap apart — that swap is an
+        // equivalent mutant here. The stubbed-policy sibling below returns
+        // four distinct channels, pinning the full R/Gr/Gb/B order, greens
+        // included; this test keeps the real policy's values in the bundle.)
+        assertTrue(expectedGains[0] != expectedGains[3])
+        assertEquals(1.0f, expectedGains[1])
+        assertEquals(1.0f, expectedGains[2])
+
+        apply(CameraSettings(whiteBalance = WhiteBalance.MANUAL, colorTemperature = kelvin))
+
+        val bundle = submitted.single()
+        assertEquals(CaptureRequest.CONTROL_AWB_MODE_OFF, bundle.getCaptureRequestOption(CaptureRequest.CONTROL_AWB_MODE))
+        assertEquals(
+            CaptureRequest.COLOR_CORRECTION_MODE_TRANSFORM_MATRIX,
+            bundle.getCaptureRequestOption(CaptureRequest.COLOR_CORRECTION_MODE),
+        )
+
+        val gains = bundle.getCaptureRequestOption(CaptureRequest.COLOR_CORRECTION_GAINS)!!
+        assertEquals(
+            RggbChannelVector(expectedGains[0], expectedGains[1], expectedGains[2], expectedGains[3]),
+            gains,
+        )
+        assertEquals(expectedGains[0].toDouble(), gains.red.toDouble(), 0.0)
+        assertEquals(expectedGains[1].toDouble(), gains.greenEven.toDouble(), 0.0)
+        assertEquals(expectedGains[2].toDouble(), gains.greenOdd.toDouble(), 0.0)
+        assertEquals(expectedGains[3].toDouble(), gains.blue.toDouble(), 0.0)
+        assertEquals(expectedGains[0].toDouble(), gains.getComponent(RggbChannelVector.RED).toDouble(), 0.0)
+        assertEquals(expectedGains[1].toDouble(), gains.getComponent(RggbChannelVector.GREEN_EVEN).toDouble(), 0.0)
+        assertEquals(expectedGains[2].toDouble(), gains.getComponent(RggbChannelVector.GREEN_ODD).toDouble(), 0.0)
+        assertEquals(expectedGains[3].toDouble(), gains.getComponent(RggbChannelVector.BLUE).toDouble(), 0.0)
+
+        // The transform is the identity matrix, element by element — the
+        // gains, not a matrix tweak, do the correction.
+        val transform = bundle.getCaptureRequestOption(CaptureRequest.COLOR_CORRECTION_TRANSFORM)!!
+        assertEquals(Rational(1, 1), transform.getElement(0, 0))
+        assertEquals(Rational(0, 1), transform.getElement(0, 1))
+        assertEquals(Rational(0, 1), transform.getElement(0, 2))
+        assertEquals(Rational(0, 1), transform.getElement(1, 0))
+        assertEquals(Rational(1, 1), transform.getElement(1, 1))
+        assertEquals(Rational(0, 1), transform.getElement(1, 2))
+        assertEquals(Rational(0, 1), transform.getElement(2, 0))
+        assertEquals(Rational(0, 1), transform.getElement(2, 1))
+        assertEquals(Rational(1, 1), transform.getElement(2, 2))
+        assertEquals(
+            ColorSpaceTransform(
+                arrayOf(
+                    Rational(1, 1), Rational(0, 1), Rational(0, 1),
+                    Rational(0, 1), Rational(1, 1), Rational(0, 1),
+                    Rational(0, 1), Rational(0, 1), Rational(1, 1),
+                ),
+            ),
+            transform,
+        )
+    }
+
+    @Test
+    fun `manual white balance gains ride in full channel order when all four channels differ`() {
+        // The real KelvinGainsPolicy pins both greens to 1.0f, so a Gr/Gb
+        // swap at the RggbChannelVector call site (CameraService gains[1]/
+        // gains[2]) is an equivalent mutant there. Stubbing the policy
+        // object (the RecordingSessionsWebHandlerTest precedent) with four
+        // mutually distinct channels makes every swap observable, greens
+        // included — the order is fully pinned by this test plus the
+        // real-policy one above.
+        mockkObject(KelvinGainsPolicy)
+        try {
+            every { KelvinGainsPolicy.gainsFor(3200) } returns floatArrayOf(0.5f, 2.0f, 3.0f, 4.0f)
+
+            apply(CameraSettings(whiteBalance = WhiteBalance.MANUAL, colorTemperature = 3200))
+
+            assertEquals(1, submitted.size)
+            val gains = submitted.single().getCaptureRequestOption(CaptureRequest.COLOR_CORRECTION_GAINS)!!
+            assertEquals(RggbChannelVector(0.5f, 2.0f, 3.0f, 4.0f), gains)
+            assertEquals(0.5, gains.red.toDouble(), 0.0)
+            assertEquals(2.0, gains.greenEven.toDouble(), 0.0)
+            assertEquals(3.0, gains.greenOdd.toDouble(), 0.0)
+            assertEquals(4.0, gains.blue.toDouble(), 0.0)
+            assertEquals(0.5, gains.getComponent(RggbChannelVector.RED).toDouble(), 0.0)
+            assertEquals(2.0, gains.getComponent(RggbChannelVector.GREEN_EVEN).toDouble(), 0.0)
+            assertEquals(3.0, gains.getComponent(RggbChannelVector.GREEN_ODD).toDouble(), 0.0)
+            assertEquals(4.0, gains.getComponent(RggbChannelVector.BLUE).toDouble(), 0.0)
+        } finally {
+            unmockkObject(KelvinGainsPolicy)
+        }
+    }
+
+    @Test
+    fun `exposure compensation reaches the camera clamped to the asymmetric device range`() {
+        // The fixture's own range is symmetric (-12..12), so re-stub the
+        // camera's exposure state with the asymmetric -3..5 device range.
+        // A swapped lower/upper at the exposureIndex call site makes its
+        // coerceIn(5, -3) throw, the apply's catch swallows it, and the
+        // index would never reach the camera control at all.
+        setExposureState(Range(-3, 5), currentIndex = 0)
+
+        // Past the ceiling: clamps to the upper bound, 5.
+        apply(CameraSettings(exposureCompensation = 12))
+        verify(exactly = 1) { fixture.cameraControl.setExposureCompensationIndex(5) }
+
+        // Past the floor: clamps to the lower bound, -3.
+        apply(CameraSettings(exposureCompensation = -12))
+        verify(exactly = 1) { fixture.cameraControl.setExposureCompensationIndex(5) }
+        verify(exactly = 1) { fixture.cameraControl.setExposureCompensationIndex(-3) }
+        verify(exactly = 2) { fixture.cameraControl.setExposureCompensationIndex(any()) }
     }
 
     @Test

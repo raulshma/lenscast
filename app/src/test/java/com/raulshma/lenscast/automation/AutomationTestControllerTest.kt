@@ -9,9 +9,12 @@ import com.raulshma.lenscast.camera.CameraService
 import com.raulshma.lenscast.camera.model.CameraSettings
 import com.raulshma.lenscast.camera.model.NightVisionMode
 import com.raulshma.lenscast.camera.model.SelectedLens
+import com.raulshma.lenscast.camera.model.StreamToggle
 import com.raulshma.lenscast.capture.RecordingController
+import com.raulshma.lenscast.capture.RecordingStart
 import com.raulshma.lenscast.data.SettingsDataStore
 import com.raulshma.lenscast.settings.SettingsApplier
+import com.raulshma.lenscast.streaming.StreamStateJournal
 import com.raulshma.lenscast.streaming.StreamingManager
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -19,6 +22,7 @@ import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
+import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -49,6 +53,8 @@ class AutomationTestControllerTest {
     private val streamingManager: StreamingManager = mockk()
     private val recordingController: RecordingController = mockk()
     private val applier: SettingsApplier = mockk()
+    private val streamToggle: StreamToggle = mockk(relaxed = true)
+    private val streamStateJournal: StreamStateJournal = mockk()
 
     /** The store's shared flow — deliberately stale-able, like the real share-in. */
     private val settings = MutableStateFlow(CameraSettings())
@@ -73,6 +79,8 @@ class AutomationTestControllerTest {
         every { app.streamingManager } returns streamingManager
         every { app.recordingController } returns recordingController
         every { app.settingsApplier } returns applier
+        every { app.streamToggle } returns streamToggle
+        every { app.streamStateJournal } returns streamStateJournal
 
         every { settingsDataStore.settings } returns settings
         coEvery { settingsDataStore.automationRulesFromDisk() } returns listOf(rule)
@@ -87,6 +95,12 @@ class AutomationTestControllerTest {
         coEvery { settingsDataStore.settingsFromDisk() } answers { diskWorld }
         coEvery { settingsDataStore.motionDetectionEnabledFromDisk() } returns false
         coEvery { settingsDataStore.soundDetectionEnabledFromDisk() } returns true
+        // The detection executor's save seam and the recording start's audio
+        // read — stubbed here so the live-axis tests below only restub the
+        // four capture sources themselves.
+        coEvery { settingsDataStore.saveMotionDetectionEnabled(any()) } returns Unit
+        coEvery { settingsDataStore.saveSoundDetectionEnabled(any()) } returns Unit
+        every { settingsDataStore.recordingAudioEnabled } returns MutableStateFlow(false)
 
         every { cameraService.selectedLens } returns MutableStateFlow(
             SelectedLens(CameraSelector.DEFAULT_BACK_CAMERA, isFront = false, index = 0),
@@ -97,6 +111,10 @@ class AutomationTestControllerTest {
         every { cameraService.isTorchOn() } returns false
         every { streamingManager.isServerRunning } returns MutableStateFlow(false)
         every { recordingController.state } returns MutableStateFlow(RecordingState.Idle)
+        every { recordingController.start(any()) } returns RecordingStart.Accepted
+        every { recordingController.stop() } returns Unit
+        // tileStart over the never-lived journal defaults to the WEB output.
+        coEvery { streamStateJournal.load() } returns StreamStateJournal.State()
 
         coEvery { applier.flushCameraApply() } returns Unit
         coEvery { applier.applyCameraSettingsNow(any()) } returns Unit
@@ -109,6 +127,19 @@ class AutomationTestControllerTest {
     }
 
     private fun controller() = AutomationTestController(app)
+
+    /**
+     * Sets all four live sources behind the controller's snapshot assembly
+     * (motion/sound disk reads, server-running flow, recording state) to an
+     * explicit vector, so a test never inherits a paired value from `setUp`
+     * by accident.
+     */
+    private fun stubLiveAxes(motion: Boolean, sound: Boolean, stream: Boolean, recording: RecordingState) {
+        coEvery { settingsDataStore.motionDetectionEnabledFromDisk() } returns motion
+        coEvery { settingsDataStore.soundDetectionEnabledFromDisk() } returns sound
+        every { streamingManager.isServerRunning } returns MutableStateFlow(stream)
+        every { recordingController.state } returns MutableStateFlow(recording)
+    }
 
     // ── restore: join the pending apply, then drive the live camera ──
 
@@ -337,5 +368,225 @@ class AutomationTestControllerTest {
         // DISK truth — the persisted value the applier will re-assert.
         assertNull(applied.captured.iso)
         assertEquals(15, applied.captured.frameRate)
+    }
+
+    // ── live-state wiring: each snapshot axis restores its OWN pre value ──
+    // The controller's snapshot assembly (motion/sound disk reads, stream
+    // running, recording idle) is private and only observable through what
+    // restore writes back, so every test below arms a rule that READS the
+    // axis, with all four sources set to a heterogeneous vector (paired
+    // axes differ) plus its inverse. Swapping any two source lines in the
+    // assembly rewires a restore to the other axis's pre value — motion↔
+    // sound rewinds the wrong toggle, stream↔idle starts/stops the wrong
+    // thing, and a swapped idle gate stops the user's own recording.
+
+    @Test
+    fun `detection rule restores motion and sound to their own heterogeneous pre-test values`() = runBlocking {
+        // Pre-test: motion on, sound off; the rule flips both.
+        stubLiveAxes(motion = true, sound = false, stream = false, recording = RecordingState.Idle)
+        val detectionRule = AutomationRule(
+            id = "r-det",
+            name = "flip detection",
+            actions = listOf(
+                AutomationActionSpec("detection", mapOf("motion_enabled" to "false", "sound_enabled" to "true")),
+            ),
+        )
+        coEvery { settingsDataStore.automationRulesFromDisk() } returns listOf(detectionRule)
+
+        val controller = controller()
+        assertTrue(controller.arm("r-det"))
+        controller.restore()
+
+        // Fire wrote motion=false / sound=true; restore rewinds each axis to
+        // ITS OWN pre-test value (motion=true, sound=false) — a swapped
+        // snapshot would rewrite the fired values instead.
+        coVerify(exactly = 1) { settingsDataStore.saveMotionDetectionEnabled(false) }
+        coVerify(exactly = 1) { settingsDataStore.saveMotionDetectionEnabled(true) }
+        coVerify(exactly = 1) { settingsDataStore.saveSoundDetectionEnabled(true) }
+        coVerify(exactly = 1) { settingsDataStore.saveSoundDetectionEnabled(false) }
+        assertNull(controller.armedRuleId.value)
+    }
+
+    @Test
+    fun `detection rule restores the inverse heterogeneous vector to its own axes`() = runBlocking {
+        // Inverse pre-test: motion off, sound on (and stream on, recording
+        // busy); the rule flips both detection toggles the other way.
+        stubLiveAxes(
+            motion = false,
+            sound = true,
+            stream = true,
+            recording = RecordingState.Recording(startedAtMs = 1_000L, config = null),
+        )
+        val detectionRule = AutomationRule(
+            id = "r-det2",
+            name = "flip detection inverse",
+            actions = listOf(
+                AutomationActionSpec("detection", mapOf("motion_enabled" to "true", "sound_enabled" to "false")),
+            ),
+        )
+        coEvery { settingsDataStore.automationRulesFromDisk() } returns listOf(detectionRule)
+
+        val controller = controller()
+        assertTrue(controller.arm("r-det2"))
+        controller.restore()
+
+        coVerify(exactly = 1) { settingsDataStore.saveMotionDetectionEnabled(true) }
+        coVerify(exactly = 1) { settingsDataStore.saveMotionDetectionEnabled(false) }
+        coVerify(exactly = 1) { settingsDataStore.saveSoundDetectionEnabled(false) }
+        coVerify(exactly = 1) { settingsDataStore.saveSoundDetectionEnabled(true) }
+        assertNull(controller.armedRuleId.value)
+    }
+
+    @Test
+    fun `a detection rule touching only motion restores only motion, from its own axis`() = runBlocking {
+        // Pre-test motion on / sound off; the rule touches motion only, so
+        // restore must rewrite motion=true and never touch sound at all.
+        stubLiveAxes(motion = true, sound = false, stream = true, recording = RecordingState.Idle)
+        val detectionRule = AutomationRule(
+            id = "r-det3",
+            name = "motion off only",
+            actions = listOf(AutomationActionSpec("detection", mapOf("motion_enabled" to "false"))),
+        )
+        coEvery { settingsDataStore.automationRulesFromDisk() } returns listOf(detectionRule)
+
+        val controller = controller()
+        assertTrue(controller.arm("r-det3"))
+        controller.restore()
+
+        coVerify(exactly = 1) { settingsDataStore.saveMotionDetectionEnabled(false) }
+        coVerify(exactly = 1) { settingsDataStore.saveMotionDetectionEnabled(true) }
+        coVerify(exactly = 0) { settingsDataStore.saveSoundDetectionEnabled(any()) }
+        assertNull(controller.armedRuleId.value)
+    }
+
+    @Test
+    fun `a detection rule touching only sound restores only sound, from its own axis`() = runBlocking {
+        // Mirror of the motion-only test with the axes swapped: pre-test
+        // sound on / motion off (paired axes differ, so a motion↔sound
+        // snapshot swap would restore sound=false instead of true); the
+        // rule touches sound only, so restore must rewrite sound=true and
+        // never touch motion at all.
+        stubLiveAxes(motion = false, sound = true, stream = true, recording = RecordingState.Idle)
+        val detectionRule = AutomationRule(
+            id = "r-det4",
+            name = "sound off only",
+            actions = listOf(AutomationActionSpec("detection", mapOf("sound_enabled" to "false"))),
+        )
+        coEvery { settingsDataStore.automationRulesFromDisk() } returns listOf(detectionRule)
+
+        val controller = controller()
+        assertTrue(controller.arm("r-det4"))
+        controller.restore()
+
+        coVerify(exactly = 1) { settingsDataStore.saveSoundDetectionEnabled(false) }
+        coVerify(exactly = 1) { settingsDataStore.saveSoundDetectionEnabled(true) }
+        coVerify(exactly = 0) { settingsDataStore.saveMotionDetectionEnabled(any()) }
+        assertNull(controller.armedRuleId.value)
+    }
+
+    @Test
+    fun `stream rule restores a stopped pre-test stream by stopping the test-started stream`() = runBlocking {
+        // Pre-test: server stopped, recording idle (stream ≠ idle, so a
+        // stream↔idle swap in the snapshot would restore "enabled=true").
+        stubLiveAxes(motion = true, sound = false, stream = false, recording = RecordingState.Idle)
+        val streamRule = AutomationRule(
+            id = "r-stream",
+            name = "start stream",
+            actions = listOf(AutomationActionSpec("stream", mapOf("enabled" to "true"))),
+        )
+        coEvery { settingsDataStore.automationRulesFromDisk() } returns listOf(streamRule)
+
+        val controller = controller()
+        assertTrue(controller.arm("r-stream"))
+        controller.restore()
+
+        // Fire started the web output once; restore stops the whole server
+        // exactly once and does not re-start anything.
+        coVerify(exactly = 1) { streamToggle.startWeb() }
+        coVerify(exactly = 1) { streamToggle.stopServer() }
+        assertNull(controller.armedRuleId.value)
+    }
+
+    @Test
+    fun `stream rule restores a running pre-test stream by restarting what the test stopped`() = runBlocking {
+        // Inverse vector: server running, recording busy (stream ≠ idle).
+        // The rule stops the stream; restore must bring it back to ITS OWN
+        // pre-test bit (running) instead of stopping it again.
+        stubLiveAxes(
+            motion = false,
+            sound = true,
+            stream = true,
+            recording = RecordingState.Recording(startedAtMs = 1_000L, config = null),
+        )
+        val streamRule = AutomationRule(
+            id = "r-stream2",
+            name = "stop stream",
+            actions = listOf(AutomationActionSpec("stream", mapOf("enabled" to "false"))),
+        )
+        coEvery { settingsDataStore.automationRulesFromDisk() } returns listOf(streamRule)
+
+        val controller = controller()
+        assertTrue(controller.arm("r-stream2"))
+        controller.restore()
+
+        // Fire stopped the server once; restore starts the web output once
+        // and does not stop it again.
+        coVerify(exactly = 1) { streamToggle.stopServer() }
+        coVerify(exactly = 1) { streamToggle.startWeb() }
+        assertNull(controller.armedRuleId.value)
+    }
+
+    @Test
+    fun `recording rule stops the test recording on restore when the controller was idle`() = runBlocking {
+        // Pre-test: no recording live (idle), stream stopped (idle ≠ stream,
+        // so a stream↔idle swap would read "not idle" and skip the stop).
+        stubLiveAxes(motion = true, sound = false, stream = false, recording = RecordingState.Idle)
+        val recordingRule = AutomationRule(
+            id = "r-rec",
+            name = "record",
+            actions = listOf(
+                AutomationActionSpec("recording", mapOf("enabled" to "true", "duration_seconds" to "60")),
+            ),
+        )
+        coEvery { settingsDataStore.automationRulesFromDisk() } returns listOf(recordingRule)
+
+        val controller = controller()
+        assertTrue(controller.arm("r-rec"))
+        controller.restore()
+
+        verify(exactly = 1) { recordingController.start(any()) }
+        verify(exactly = 1) { recordingController.stop() }
+        assertNull(controller.armedRuleId.value)
+    }
+
+    @Test
+    fun `recording rule restore leaves the user's live recording alone when not idle at arm`() = runBlocking {
+        // Inverse vector: a recording is already live at arm time (not idle)
+        // while the stream is running (idle ≠ stream, so a stream↔idle swap
+        // would read "idle" and stop the user's recording on restore).
+        stubLiveAxes(
+            motion = false,
+            sound = true,
+            stream = true,
+            recording = RecordingState.Recording(startedAtMs = 1_000L, config = null),
+        )
+        val recordingRule = AutomationRule(
+            id = "r-rec2",
+            name = "record over live",
+            actions = listOf(
+                AutomationActionSpec("recording", mapOf("enabled" to "true", "duration_seconds" to "60")),
+            ),
+        )
+        coEvery { settingsDataStore.automationRulesFromDisk() } returns listOf(recordingRule)
+
+        val controller = controller()
+        assertTrue(controller.arm("r-rec2"))
+        controller.restore()
+
+        // The test fire issued its (mock-accepted) start, but restore must
+        // NOT stop anything: the live recording is the user's, not the test's.
+        verify(exactly = 1) { recordingController.start(any()) }
+        verify(exactly = 0) { recordingController.stop() }
+        assertNull(controller.armedRuleId.value)
     }
 }

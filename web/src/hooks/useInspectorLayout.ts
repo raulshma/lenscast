@@ -91,6 +91,63 @@ export function useInspectorLayout(state: NextState): InspectorLayoutController 
     if (!localOnly()) scheduleSave()
   }
 
+  // Shared success ladder for flush() and performReset(): returns false when
+  // the op's epoch is stale, so callers keep their early `return` (finally
+  // still runs, where the epoch gate makes it a no-op).
+  function adoptSaved(saved: WebUiLayoutDto, opEpoch: number, opRevision: number): boolean {
+    if (opEpoch !== epoch) return false
+    hasServerSnapshot = true
+    if (opRevision === revision) {
+      dirty = false
+      queued = false
+      setLayout(preserveInspectorLayoutIdentity(layout(), saved))
+      writeCachedLayout(saved)
+    } else if (saved.updatedAtMs > layout().updatedAtMs) {
+      const rebased = preserveInspectorLayoutIdentity(layout(), { ...layout(), updatedAtMs: saved.updatedAtMs })
+      setLayout(rebased)
+      writeCachedLayout(rebased)
+    }
+    setError('')
+    return true
+  }
+
+  // Shared failure ladder: same stale-epoch contract as adoptSaved().
+  function saveFailed(cause: unknown, opEpoch: number): boolean {
+    if (opEpoch !== epoch) return false
+    if ((cause as { status?: number })?.status === 404) {
+      localOnlySet()
+      dirty = false
+      queued = false
+    } else {
+      setError(errorMessage(cause))
+    }
+    return true
+  }
+
+  // Shared finally skeleton for a write op. The per-op divergences stay at
+  // the call sites: which in-flight flag to clear, when to drain into a
+  // trailing save, and whether that drain consumes `queued` (flush does,
+  // reset intentionally does not).
+  function finishWrite(
+    opEpoch: number,
+    clearInFlight: () => void,
+    shouldDrain: () => boolean,
+    clearQueuedOnDrain: boolean,
+  ): void {
+    if (opEpoch !== epoch) return
+    clearInFlight()
+    setSaving(false)
+    if (queuedResetRevision !== null) {
+      const nextResetRevision = queuedResetRevision
+      queuedResetRevision = null
+      queued = false
+      void performReset(nextResetRevision)
+    } else if (shouldDrain()) {
+      if (clearQueuedOnDrain) queued = false
+      scheduleSave()
+    }
+  }
+
   async function flush(): Promise<void> {
     cancelSave()
     if (state.isViewer() || localOnly() || !ready() || !dirty) return
@@ -106,42 +163,16 @@ export function useInspectorLayout(state: NextState): InspectorLayoutController 
     setSaving(true)
     try {
       const saved = sanitizeInspectorLayout(await api.saveUiLayout(snapshot))
-      if (flushEpoch !== epoch) return
-      hasServerSnapshot = true
-      if (flushRevision === revision) {
-        dirty = false
-        queued = false
-        setLayout(preserveInspectorLayoutIdentity(layout(), saved))
-        writeCachedLayout(saved)
-      } else if (saved.updatedAtMs > layout().updatedAtMs) {
-        const rebased = preserveInspectorLayoutIdentity(layout(), { ...layout(), updatedAtMs: saved.updatedAtMs })
-        setLayout(rebased)
-        writeCachedLayout(rebased)
-      }
-      setError('')
+      if (!adoptSaved(saved, flushEpoch, flushRevision)) return
     } catch (cause) {
-      if (flushEpoch !== epoch) return
-      if ((cause as { status?: number })?.status === 404) {
-        localOnlySet()
-        dirty = false
-        queued = false
-      } else {
-        setError(errorMessage(cause))
-      }
+      if (!saveFailed(cause, flushEpoch)) return
     } finally {
-      if (flushEpoch === epoch) {
-        inFlight = false
-        setSaving(false)
-        if (queuedResetRevision !== null) {
-          const resetRevision = queuedResetRevision
-          queuedResetRevision = null
-          queued = false
-          void performReset(resetRevision)
-        } else if (queued && dirty && !localOnly()) {
-          queued = false
-          scheduleSave()
-        }
-      }
+      finishWrite(
+        flushEpoch,
+        () => { inFlight = false },
+        () => queued && dirty && !localOnly(),
+        true,
+      )
     }
   }
 
@@ -151,41 +182,16 @@ export function useInspectorLayout(state: NextState): InspectorLayoutController 
     setSaving(true)
     try {
       const saved = sanitizeInspectorLayout(await api.resetUiLayout())
-      if (resetEpoch !== epoch) return
-      hasServerSnapshot = true
-      if (resetRevision === revision) {
-        dirty = false
-        queued = false
-        setLayout(preserveInspectorLayoutIdentity(layout(), saved))
-        writeCachedLayout(saved)
-      } else if (saved.updatedAtMs > layout().updatedAtMs) {
-        const rebased = preserveInspectorLayoutIdentity(layout(), { ...layout(), updatedAtMs: saved.updatedAtMs })
-        setLayout(rebased)
-        writeCachedLayout(rebased)
-      }
-      setError('')
+      if (!adoptSaved(saved, resetEpoch, resetRevision)) return
     } catch (cause) {
-      if (resetEpoch !== epoch) return
-      if ((cause as { status?: number })?.status === 404) {
-        localOnlySet()
-        dirty = false
-        queued = false
-      } else {
-        setError(errorMessage(cause))
-      }
+      if (!saveFailed(cause, resetEpoch)) return
     } finally {
-      if (resetEpoch === epoch) {
-        resetInFlight = false
-        setSaving(false)
-        if (queuedResetRevision !== null) {
-          const nextResetRevision = queuedResetRevision
-          queuedResetRevision = null
-          queued = false
-          void performReset(nextResetRevision)
-        } else if (dirty && !localOnly()) {
-          scheduleSave()
-        }
-      }
+      finishWrite(
+        resetEpoch,
+        () => { resetInFlight = false },
+        () => dirty && !localOnly(),
+        false,
+      )
     }
   }
 

@@ -1,6 +1,8 @@
 package com.raulshma.lenscast.streaming.web
 
+import android.app.ActivityManager
 import android.app.Application
+import android.content.Context
 import android.content.Intent
 import android.os.BatteryManager
 import com.raulshma.lenscast.camera.model.CameraErrorPolicy
@@ -21,6 +23,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 
 /**
@@ -190,6 +193,57 @@ class SystemWebHandlerSystemTelemetryTest {
         assertNotNull(dto.canScheduleExactAlarms)
         assertEquals(false, dto.canScheduleExactAlarms)
         assertEquals(3, dto.torchStrengthMaxLevel)
+
+        // The battery-policy facts ride the same PowerManager stubs with
+        // mutually distinct values (ignoring=true above, doze=false), so a
+        // producer swap between them — or a wrong battery-state fold —
+        // cannot pass: allowlist-true is the UNRESTRICTED state by the
+        // handler's allowlist-first reading.
+        assertEquals(true, dto.isIgnoringBatteryOptimizations)
+        assertEquals(false, dto.isDeviceInDozeMode)
+        assertEquals("UNRESTRICTED", dto.batteryOptimizationState)
+    }
+
+    @Test
+    fun `snapshot reports OPTIMIZED when the app is not on the battery allowlist`() {
+        // Re-stub the one seam the fold reads first: not ignoring battery
+        // optimizations, and the ActivityManager shadow answers
+        // not-background-restricted (set explicitly, not inherited), so the
+        // fold's else arm (OPTIMIZED, the platform default) is the verdict.
+        // The RESTRICTED middle arm is reachable through the same shadow —
+        // pinned by the sibling test below.
+        every { powerManager.isIgnoringBatteryOptimizations() } returns false
+        val activityManager = RuntimeEnvironment.getApplication()
+            .getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        Shadows.shadowOf(activityManager).setBackgroundRestricted(false)
+
+        val dto = decode(handler().get())
+
+        assertEquals(false, dto.isIgnoringBatteryOptimizations)
+        assertEquals("OPTIMIZED", dto.batteryOptimizationState)
+    }
+
+    @Test
+    fun `snapshot reports RESTRICTED when background is restricted and not on the battery allowlist`() {
+        // The fold's middle arm reads ActivityManager.isBackgroundRestricted
+        // through the application context (SystemWebHandler.kt:394-396) —
+        // the same ActivityManager instance this test fetches from the
+        // Robolectric application, so Robolectric 4.18's
+        // ShadowActivityManager.setBackgroundRestricted(true) drives the
+        // real read. Not allowlisted first (ignoring=false), restricted
+        // second: a swapped or dropped middle arm folds to OPTIMIZED here.
+        every { powerManager.isIgnoringBatteryOptimizations() } returns false
+        val activityManager = RuntimeEnvironment.getApplication()
+            .getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        Shadows.shadowOf(activityManager).setBackgroundRestricted(true)
+        try {
+            val dto = decode(handler().get())
+
+            assertEquals(false, dto.isIgnoringBatteryOptimizations)
+            assertEquals("RESTRICTED", dto.batteryOptimizationState)
+        } finally {
+            Shadows.shadowOf(activityManager).setBackgroundRestricted(false)
+        }
     }
 
     @Test

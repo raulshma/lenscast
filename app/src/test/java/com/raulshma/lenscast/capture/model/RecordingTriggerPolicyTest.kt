@@ -41,6 +41,14 @@ class RecordingTriggerPolicyTest {
     }
 
     @Test
+    fun `wire names are exactly the dashboard timeline literals in declaration order`() {
+        assertEquals(
+            listOf("manual", "motion", "sound", "scheduled", "continuous", "interval"),
+            RecordingTrigger.entries.map { it.wireName },
+        )
+    }
+
+    @Test
     fun `a null config is manual`() {
         assertEquals(RecordingTrigger.MANUAL, RecordingTriggerPolicy.forStart(null, scheduledStart = true))
     }

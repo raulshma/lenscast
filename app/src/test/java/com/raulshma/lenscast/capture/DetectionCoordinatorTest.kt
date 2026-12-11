@@ -11,6 +11,7 @@ import com.raulshma.lenscast.capture.ml.ObjectClassifier
 import com.raulshma.lenscast.capture.ml.ObjectDetectionEngine
 import com.raulshma.lenscast.capture.ml.SoundClassifier
 import com.raulshma.lenscast.capture.model.DetectionClassPolicy
+import com.raulshma.lenscast.capture.model.DetectionEventDeepLink
 import com.raulshma.lenscast.capture.model.RecordingConfig
 import com.raulshma.lenscast.capture.model.RecordingTrigger
 import com.raulshma.lenscast.camera.CameraService
@@ -25,11 +26,14 @@ import com.raulshma.lenscast.core.SirenAutoStop
 import com.raulshma.lenscast.core.StreamDefaults
 import com.raulshma.lenscast.core.WebhookNotifier
 import com.raulshma.lenscast.core.mqtt.MqttAlertPublisher
+import com.raulshma.lenscast.core.push.WebPushSender
 import com.raulshma.lenscast.data.CaptureHistoryStore
 import com.raulshma.lenscast.data.SettingsDataStore
 import com.raulshma.lenscast.streaming.StreamingManager
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.slot
+import io.mockk.verify
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -1271,6 +1275,48 @@ class DetectionCoordinatorTest {
         assertEquals(0, eventStore.count())
     }
 
+    @Test
+    fun `the dashboard test alert passes a null eventId and the events deep link to Web Push without swapping them`() = runBlocking {
+        val sender = mockk<WebPushSender>(relaxed = true)
+        val alertSlot = slot<DetectionAlert>()
+        val clipAvailableSlot = slot<Boolean>()
+        val deepLinkSlot = slot<String>()
+        // A null eventId cannot ride a capture slot (capture requires a
+        // non-null type), so it is read out of the invocation directly.
+        var capturedEventId: String? = null
+        var pushCalled = false
+        every {
+            sender.notifyEvent(capture(alertSlot), any(), capture(clipAvailableSlot), capture(deepLinkSlot))
+        } answers {
+            pushCalled = true
+            capturedEventId = secondArg<String?>()
+            true
+        }
+        val coordinator = coordinator(sinks = emptyList(), webPushSender = sender)
+
+        // The push sender is the only live dependency (webhook inert, MQTT and
+        // the local notifier null), so only its claim is reported.
+        assertEquals(listOf("push"), coordinator.dispatchTestAlert())
+
+        assertEquals(EventKind.TEST, alertSlot.captured.kind)
+        // Distinctness pin: the synthetic test alert has no event id, and its
+        // click target is the events feed. A swap would deliver
+        // eventId="#/events" and a null click url (and still compile: both
+        // parameters are String/String?).
+        assertTrue(pushCalled)
+        assertNull(capturedEventId)
+        assertEquals(false, clipAvailableSlot.captured)
+        assertEquals("#/events", deepLinkSlot.captured)
+        assertEquals(DetectionEventDeepLink.EVENTS, deepLinkSlot.captured)
+        verify(exactly = 1) {
+            sender.notifyEvent(any(), eventId = null, clipAvailable = false, deepLink = "#/events")
+        }
+        verify(exactly = 0) {
+            sender.notifyEvent(any(), eventId = "#/events", clipAvailable = false, deepLink = null)
+        }
+        assertEquals(0, eventStore.count())
+    }
+
     // ── the sound-classification seam ──
 
     @Test
@@ -1687,6 +1733,7 @@ class DetectionCoordinatorTest {
         recorder: ClipRecorder? = null,
         motionPostRollMs: (() -> Long)? = null,
         mqtt: MqttAlertPublisher? = null,
+        webPushSender: WebPushSender? = null,
         suppressedStore: SuppressedEpisodeStore? = null,
         motionOverlay: (() -> MotionLiveView)? = null,
         streamingManager: StreamingManager? = null,
@@ -1722,6 +1769,7 @@ class DetectionCoordinatorTest {
             ),
             streamingManager = { streamingManager },
             mqttPublisher = { mqtt },
+            webPushSender = { webPushSender },
             cameraService = { null },
             batteryPercent = { null },
             sirenAutoStop = SirenAutoStop(CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)),

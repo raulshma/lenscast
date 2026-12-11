@@ -591,6 +591,7 @@ class HttpAuthFilterTest {
         // passes its own authenticate+CSRF ladder.
         val result = filter.handleBodylessAuthRoute("POST", "/api/auth/logout", covered)!!
         assertEquals(200, result.statusCode)
+        assertEquals("""{"success":true}""", bodyText(result))
     }
 
     @Test
