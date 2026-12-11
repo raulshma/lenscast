@@ -2022,6 +2022,18 @@ until the next action clears it, while the console's toast (`NextShell`) keys
 on the report — the same failure twice is two toasts, so a start the device
 refuses again after the hint said "try again" is never silent.
 
+### Modal Focus Trap
+**`web/src/components/next/ui/useModalTrap.ts`** — the one focus-trap/scroll-lock
+hook behind the next-skin `Drawer` and `ConfirmDialog`: while active it locks
+body overflow (restoring the previous inline value after), focuses the
+container's first focusable element, wraps Tab/Shift+Tab at the ends, routes
+Escape, and refocuses the element captured on activation when it tears down.
+The two callers' preserved divergences are options, not copies: `Drawer`
+(deferring every key to a `.nx-modal-scrim` above it, `preventDefault`ing its
+Escape, `document` listener) vs `ConfirmDialog` (Escape blocked while `busy`,
+no preventDefault, `window` listener). Behaviour is locked by
+`useModalTrap.test.tsx`, `Drawer.test.tsx` and `ConfirmDialog.test.tsx`.
+
 ### Event Presentation
 **`web/src/lib/eventPresentation.ts`** — the i18n-aware presentation helpers
 the two detection-event journals share: `TYPE_FILTERS`, `eventTypeLabel`,
@@ -2163,6 +2175,52 @@ has to be non-empty and unique enough within a list. The ids.test.ts source
 scan keeps the UUID-mint token in exactly one production file — it walks all
 of `web/`, the TypeScript and the files Vite ships verbatim alike — so a new
 bare call is a recorded decision, not a silent regression.
+
+### Web Busy Guard
+**`web/src/lib/runGuarded.ts`** — the one busy-guard choreography behind every
+guarded dashboard verb (the deterrence siren/torch toggles and test alert in
+`createDeterrence`, the security model download in `useSecurityForm`, the push
+enable/disable pair in `usePushSubscription`): refuse while `readOnly?.()` or
+`busy()` (read in that order, short-circuiting — a refused call touches
+neither the latch setter, the start hook, nor the action), latch
+`setBusy(true)`, run `onStart`, await the action, route any failure to
+`onError`, and release the latch in `finally`. It is deliberately
+wording-free: callers that surface failures pass hooks (push pre-clears its
+message slot in `onStart` and maps the error onto it in `onError`; the test
+alert clears its verdict in `onStart` and sets the failed verdict in
+`onError`, its success mapping riding the action as data rather than a
+failure), while callers whose failure verdict arrives elsewhere pass no
+`onError` and the failure swallows (the siren/torch toggles leave their
+mirrors to the next status snapshot; the model download's verdict is the
+polled `mlModelState`). The helper is a superset of the hand-rolled
+`.then(...).catch(...).finally(...)` ladder the test alert carried before its
+migration in one respect: the action is invoked inside the `try`, so a
+SYNCHRONOUS throw from the seam is routed to `onError` (or swallowed) and
+still releases the latch, where a chain built on the seam's returned promise
+let that throw escape to the click handler and stranded the latch busy
+forever. `runGuarded.test.ts` pins the latch order, the refusal
+short-circuits, and the swallow-vs-`onError` routing (including non-Error
+and synchronous failures).
+
+### Web Row Cache
+**`web/src/lib/cachedByKey.ts`** — the per-row accessor behind a `<For>` row
+whose key was minted from a changing list (`NextShell`'s channels, the event
+log rows, `ChannelMatrix`, the inspector sections, the auth sessions): the
+`For` key snapshot and the list can disagree for one update pass (a removal
+transition, a filter swapping the list under a still-mounted row), and a plain
+`list().find(...)` then misses and the row's next dereference throws. Called
+once per row inside the `<For>` children function, the accessor closes over
+that row's key and its own last-seen-entry cache, compares keys with strict
+`===` on `keyOf(entry)` (no coercion between key types), and reads `list()`
+inside the getter so a memo reading the row still tracks the list signal. It
+returns `undefined` only until the key has been seen once (an initial miss —
+the pre-helper sites resolved that case identically at runtime); callers
+whose contract already assumes the row is present assert that once where they
+create the accessor, with the one `as Accessor<T>` pattern every site shares
+(`cachedByKey(...) as Accessor<ChannelState>` and kin) — the assertion is at
+creation, not per read. `cachedByKey.test.ts` pins the hit, the
+initial-undefined, retention after removal, per-accessor caches, strict-key
+matching and the in-getter list read.
 
 ### Web Test Support
 **`web/src/testing/`** — the one home for vitest support code shared

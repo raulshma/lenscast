@@ -25,6 +25,7 @@ import {
 import { API_DEFAULTS } from '../../../../../api/defaults'
 import { type Deterrence } from '../../../../../hooks/createDeterrence'
 import { t } from '../../../../../lib/i18n'
+import { cachedByKey } from '../../../../../lib/cachedByKey'
 import { FOCUS_MODE_I18N_KEYS, HDR_KEYS, NIGHT_VISION_KEYS, WB_MODE_I18N_KEYS } from '../../../../../lib/cameraLabels'
 import { PHOTO_ASPECT_KEYS, PHOTO_RESOLUTION_KEYS, QUALITY_KEYS } from '../../../../../lib/labelKeys'
 import {
@@ -754,12 +755,7 @@ export function ChannelsStatusField(props: StreamingFieldProps) {
   return (
     <For each={channelCodes()}>
       {(code) => {
-        let cached: ChannelState | undefined
-        const channel = () => {
-          const found = channels().find((entry) => entry.code === code)
-          if (found) cached = found
-          return found ?? cached!
-        }
+        const channel = cachedByKey(channels, (entry) => entry.code, code) as Accessor<ChannelState>
         return <ChannelRow channel={channel} />
       }}
     </For>

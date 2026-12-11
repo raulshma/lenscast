@@ -4,6 +4,7 @@ import { createDeterrence, type Deterrence } from './createDeterrence'
 import { API_DEFAULTS } from '../api/defaults'
 import { isDayArmed, toggleArmDayMask } from '../armDays'
 import type { MlGate } from '../lib/motionSuggestion'
+import { runGuarded } from '../lib/runGuarded'
 import { t } from '../lib/i18n'
 import { motionZoneEditKind } from '../lib/zoneEditKind'
 import type { AllSettings, DeviceStatus, MotionZone } from '../types'
@@ -188,16 +189,6 @@ export function createSecurityForm(deps: SecurityFormDeps): SecurityForm {
 
   const stream = () => deps.settings()?.streaming
 
-  // The busy-guard choreography the model download shares: a re-entrancy
-  // guard, the call, and a finally that always releases.
-  function runGuarded(busy: () => boolean, setBusy: (v: boolean) => void, action: () => Promise<unknown>) {
-    if (isReadOnly() || busy()) return
-    setBusy(true)
-    action()
-      .catch(() => {})
-      .finally(() => setBusy(false))
-  }
-
   const zones = () => stream()?.motionZones ?? []
   // One reader per toggled setting: the row's `checked`, its flip, and any
   // dependent <Show> all read the same server-or-default value.
@@ -269,7 +260,7 @@ export function createSecurityForm(deps: SecurityFormDeps): SecurityForm {
   const [modelBusy, setModelBusy] = createSignal(false)
 
   function downloadModel() {
-    runGuarded(modelBusy, setModelBusy, () => downloadModelApi())
+    runGuarded({ busy: modelBusy, setBusy: setModelBusy, readOnly: isReadOnly }, () => downloadModelApi())
   }
 
   /**

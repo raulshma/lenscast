@@ -1,7 +1,8 @@
-import { createMemo, For, onCleanup, Show } from 'solid-js'
+import { createMemo, For, onCleanup, Show, type Accessor } from 'solid-js'
 import type { AuthSessionInfo } from '../../../../../api/client'
 import { createAuthForm } from '../../../../../hooks/useAuthForm'
 import { formatTime, t } from '../../../../../lib/i18n'
+import { cachedByKey } from '../../../../../lib/cachedByKey'
 import { observeChildTransitions } from '../../../lib/animateList'
 import { Panel, FieldRow, ToggleField, TextInput, Button, Empty } from '../../../ui'
 import { SettingItem, useInspectorReadOnly } from '../../../ui/SettingItem'
@@ -186,12 +187,7 @@ export default function AuthPanel() {
         >
           <For each={sessionPrefixes()}>
             {(prefix) => {
-              let cached: AuthSessionInfo | undefined
-              const session = () => {
-                const found = form.sessions().find((entry) => entry.tokenPrefix === prefix)
-                if (found) cached = found
-                return found ?? cached!
-              }
+              const session = cachedByKey(form.sessions, (entry) => entry.tokenPrefix, prefix) as Accessor<AuthSessionInfo>
               return (
                 <li class="nx-clients-row">
                   <span class="nx-clients-id nx-mono" title={prefix}>

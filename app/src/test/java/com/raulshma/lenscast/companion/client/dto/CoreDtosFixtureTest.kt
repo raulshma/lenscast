@@ -69,7 +69,13 @@ import org.junit.Test
  * [DetectionStats], [GalleryResponse], [RecordingsResponse],
  * [AuditResponse]) joined them the same way — nested clips/labels,
  * gallery items and audit entries included — each with empty declared
- * exclusions.
+ * exclusions. The five command-envelope fixtures (camera-reset-response,
+ * system-restart-response, recording-start-response, stream-action-response,
+ * capture-response) decode through the same [CommandResponse] superset
+ * minus its declared drops (see [declaredFixtureExclusions]):
+ * `verdict`/`mode`/`step` are deliberately not modelled companion-side,
+ * while the consumed `reason`/`hint`/`url`/`isActive`/`fileName` fields
+ * round-trip.
  *
  * Request bodies have no served fixtures anywhere, so they are pinned
  * the other way round below: a populated SERVER DTO instance encodes,
@@ -91,7 +97,8 @@ class CoreDtosFixtureTest {
      * each with its reason — the declared-exclusion discipline (mirroring
      * `CameraFieldCatalog.excludedDomainFields`): an exclusion is a named,
      * justified decision a reviewer can audit, never a silent subset.
-     * Empty for every pinned fixture except `automation.json`:
+     * Empty for every pinned fixture except `automation.json` and the
+     * command-envelope fixtures:
      * [DeviceStatus], [SystemInfo], [RecordingStatus], [StreamClientsInfo],
      * the auth DTOs, the ApiWrappers/AutomationDtos response mirrors
      * ([CommandResponse], [DetectionTestResponse], [BatchDeleteResponse],
@@ -113,7 +120,14 @@ class CoreDtosFixtureTest {
      * [RemoteAutomationState] does not mirror the device-published
      * read-only catalogs/limits (AutomationDtos KDoc — the companion
      * editor renders from the app's own catalogs and never sends them
-     * back), so Moshi ignores those four members on decode.
+     * back), so Moshi ignores those four members on decode. The envelope
+     * drops are [CommandResponse]'s deliberate subset: `camera-reset-
+     * response.json`'s `verdict` and `system-restart-response.json`'s
+     * `mode`/`step` are not modelled companion-side (the companion
+     * consumes only `success`/`error`/`reason`/`hint`/`url`/`isActive`/
+     * `fileName` — the restart fixture's refusal variant carries neither
+     * `mode` nor `step`, but both are declared here so a serving variant
+     * that carries them is a named drop, never a silent subset).
      */
     private val declaredFixtureExclusions: Map<String, Set<String>> = mapOf(
         "status.json" to emptySet(),
@@ -134,6 +148,11 @@ class CoreDtosFixtureTest {
         "interval-capture-status.json" to emptySet(),
         "detection-test.json" to emptySet(),
         "command-response.json" to emptySet(),
+        "camera-reset-response.json" to setOf("verdict"),
+        "system-restart-response.json" to setOf("mode", "step"),
+        "recording-start-response.json" to emptySet(),
+        "stream-action-response.json" to emptySet(),
+        "capture-response.json" to emptySet(),
         "batch-delete-response.json" to emptySet(),
         "automation-test.json" to emptySet(),
         "automation.json" to setOf("catalog", "triggers", "conditions", "limits"),
@@ -708,6 +727,54 @@ class CoreDtosFixtureTest {
         val bare = adapter.fromJson("""{"success":true}""")!!
         assertTrue(bare.success)
         assertNull(bare.error)
+    }
+
+    @Test
+    fun `command envelope fixtures decode and re-encode to the fixture maps minus the declared drops`() {
+        // The five command envelopes all ride the CommandResponse superset:
+        // the consumed fields (reason/hint/url/isActive/fileName) must
+        // round-trip, while verdict (camera-reset) and mode/step
+        // (system-restart) are the declared drops in
+        // declaredFixtureExclusions — deliberately not modelled
+        // companion-side, so Moshi ignores them on decode.
+        val adapter = moshi.adapter(CommandResponse::class.java)
+
+        val reset = adapter.fromJson(fixtureFile("camera-reset-response.json").readText())
+            ?: error("camera-reset-response.json decode failed")
+        assertEquals(false, reset.success)
+        assertEquals("reboot_required", reset.reason)
+        assertEquals("Restart the phone to recover the camera", reset.hint)
+        assertWireMapMatchesFixture("camera-reset-response.json", adapter.toJson(reset))
+
+        val restart = adapter.fromJson(fixtureFile("system-restart-response.json").readText())
+            ?: error("system-restart-response.json decode failed")
+        assertEquals(false, restart.success)
+        assertEquals("exact_alarm_not_granted", restart.reason)
+        assertEquals(
+            "Grant LensCast the Alarms & reminders permission in the device settings, then retry the restart.",
+            restart.hint,
+        )
+        assertWireMapMatchesFixture("system-restart-response.json", adapter.toJson(restart))
+
+        val recordingStart = adapter.fromJson(fixtureFile("recording-start-response.json").readText())
+            ?: error("recording-start-response.json decode failed")
+        assertEquals(false, recordingStart.success)
+        assertEquals("recording_active", recordingStart.reason)
+        assertEquals("A recording is already running", recordingStart.hint)
+        assertWireMapMatchesFixture("recording-start-response.json", adapter.toJson(recordingStart))
+
+        val streamAction = adapter.fromJson(fixtureFile("stream-action-response.json").readText())
+            ?: error("stream-action-response.json decode failed")
+        assertTrue(streamAction.success)
+        assertEquals(true, streamAction.isActive)
+        assertEquals("http://192.168.1.10:8080/stream", streamAction.url)
+        assertWireMapMatchesFixture("stream-action-response.json", adapter.toJson(streamAction))
+
+        val capture = adapter.fromJson(fixtureFile("capture-response.json").readText())
+            ?: error("capture-response.json decode failed")
+        assertTrue(capture.success)
+        assertEquals("IMG_20260908_10153042.jpg", capture.fileName)
+        assertWireMapMatchesFixture("capture-response.json", adapter.toJson(capture))
     }
 
     @Test

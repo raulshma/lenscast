@@ -6,6 +6,7 @@ import {
   BUILTIN_PRESETS,
   defaultInspectorLayout,
   filterSectionsForRole,
+  inspectorPresetLabel,
   inspectorWidthMax,
   INSPECTOR_LAYOUT_LIMITS,
   setColumnWidth,
@@ -347,16 +348,9 @@ export default function LiveView(props: {
   const widthMax = () => inspectorWidthMax(window.innerWidth)
   const inspectorStyle = () => ({ '--nx-inspector-w': `${inspectorWidth()}px` }) as JSX.CSSProperties
   const activePresetLabel = () => {
-    const active = inspectorLayout().layout().activePresetId
-    const custom = inspectorLayout().layout().presets.find((preset) => preset.id === active)
-    if (custom) return custom.name
-    switch (active) {
-      case 'camera-operator': return t('next.inspector.preset.cameraOperator')
-      case 'security-monitor': return t('next.inspector.preset.securityMonitor')
-      case 'streaming-links': return t('next.inspector.preset.streamingLinks')
-      case 'minimal': return t('next.inspector.preset.minimal')
-      default: return t('next.inspector.preset.default')
-    }
+    const layout = inspectorLayout().layout()
+    const label = inspectorPresetLabel(layout.activePresetId, layout.presets)
+    return label.kind === 'key' ? t(label.key) : label.name
   }
   const presetKnown = () => BUILTIN_PRESETS.some((preset) => preset.id === inspectorLayout().layout().activePresetId)
     || inspectorLayout().layout().presets.some((preset) => preset.id === inspectorLayout().layout().activePresetId)
@@ -429,19 +423,7 @@ export default function LiveView(props: {
           onChange={(event) => inspectorLayout().mutate((current) => applyPreset(current, event.currentTarget.value))}
         >
           <For each={BUILTIN_PRESETS}>
-            {(preset) => (
-              <option value={preset.id}>
-                {preset.id === 'default'
-                  ? t('next.inspector.preset.default')
-                  : preset.id === 'camera-operator'
-                    ? t('next.inspector.preset.cameraOperator')
-                    : preset.id === 'security-monitor'
-                      ? t('next.inspector.preset.securityMonitor')
-                      : preset.id === 'streaming-links'
-                        ? t('next.inspector.preset.streamingLinks')
-                        : t('next.inspector.preset.minimal')}
-              </option>
-            )}
+            {(preset) => <option value={preset.id}>{t(preset.nameKey)}</option>}
           </For>
           <Show when={!presetKnown()}>
             <option value={inspectorLayout().layout().activePresetId}>{activePresetLabel()}</option>

@@ -1,7 +1,8 @@
-import { For, Show, createEffect, createMemo, createSignal } from 'solid-js'
+import { For, Show, createEffect, createMemo, createSignal, type Accessor } from 'solid-js'
 import type { NextState } from './NextState'
 import type { NextThemeMode } from '../../hooks/useNextTheme'
 import { uiModeStore } from '../../lib/uiMode'
+import { cachedByKey } from '../../lib/cachedByKey'
 import { useInspectorLayout } from '../../hooks/useInspectorLayout'
 import { pickStreamStatsChips, streamStatsOverlayStore } from '../../lib/streamStatsOverlay'
 import { hashRouter, isNextRoute, toNextRoute, type RouteName } from '../../lib/router'
@@ -355,12 +356,7 @@ export default function NextShell(props: Props) {
             {/* Channel LEDs — tap to jump to the streaming rack. */}
             <For each={channelCodes()}>
               {(code) => {
-                let cached: ChannelState | undefined
-                const channel = () => {
-                  const found = channels().find((entry) => entry.code === code)
-                  if (found) cached = found
-                  return found ?? cached!
-                }
+                const channel = cachedByKey(channels, (entry) => entry.code, code) as Accessor<ChannelState>
                 return (
                   <button
                     type="button"

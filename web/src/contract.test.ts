@@ -13,30 +13,38 @@ import {
   type AutomationLimitsDto,
   type AutomationRuleDto,
   type AutomationStateDto,
+  type AutomationTestArmRequestDto,
   type AutomationTestResponseDto,
   type AutomationIconVocabulary,
   type CameraSettings,
   type CameraResetResponse,
   type ClientConnectionDetail,
+  type ControlRange,
   type DailyCount,
   type DetectionEvent,
   type DetectionEventClip,
   type DetectionStats,
   type DetectionTestResponse,
   type DeviceStatus,
+  type FlashMode,
   type DetectionEventsResponse,
   type GalleryItem,
   type GalleryResponse,
+  type IntervalCaptureConfig,
   type IntervalCaptureStatus,
   type LabeledCount,
   type LensInfo,
   type LensesResponse,
+  type MaskingZone,
   type MotionBox,
   type MotionCaptureResponse,
   type MotionCounters,
   type MotionDetection,
   type MotionLive,
+  type MotionZone,
+  type RecordingConfig,
   type RecordingFailure,
+  type RecordingQuality,
   type RecordingSession,
   type RecordingStartResponse,
   type RecordingSessionsResponse,
@@ -55,6 +63,8 @@ import {
   type WebUiLayoutDto,
   type WebUiLayoutPresetDto,
   type WebUiSectionPlacementDto,
+  type ZonePoint,
+  type ZonePolygon,
   FRAME_RATE_OPTIONS,
 } from './types'
 import { API_DEFAULTS } from './api/defaults'
@@ -180,11 +190,16 @@ import {
 // the detection-stats motion/perDay/topZones/topLabels rows, the
 // motion-live detection + box, the suppressed entry, the stream-clients
 // rtspClients element, recording `lastFailure`, the settings-export
-// inner settings (camera/streaming included), and the detection-event
-// `clips[]` element. What remains runtime-only: the settings zones
-// (masking/motion zone + polygon/point elements), the status
-// ControlRange blocks, and the inline client.ts roster entries
-// (auth sessions, push subscriptions, unifiedpush targets).
+// inner settings (camera/streaming included), the detection-event
+// `clips[]` element, the settings zone elements (masking/motion zone +
+// polygon/point — the fixture carries one maximal zone per list), and
+// the status ControlRange blocks (zoom/iso/exposureCompensation ranges).
+// The inline client.ts roster entries (auth sessions, push subscriptions,
+// unifiedpush targets) carry compile-time element assertions below too, so
+// no roster shape is runtime-only any more. Request bodies have no served
+// fixture: their wire keys are pinned at runtime by fetch-mock body captures
+// (api/clientRequestBodies.test.ts) and, for the three typed config bodies,
+// by the dual-literal compile-time pins below.
 
 /**
  * Exact key-set equality, both directions: the object's keys and the
@@ -562,6 +577,19 @@ type SettingsExportSettingsFixtureKeys = AssertTrue<KeysExactlyEqual<NonNullable
 type SettingsExportCameraFixtureKeys = AssertTrue<KeysExactlyEqual<NonNullable<SettingsExport['settings']>['camera'], typeof settingsExportFixture.settings.camera>>
 type SettingsExportStreamingFixtureKeys = AssertTrue<KeysExactlyEqual<NonNullable<SettingsExport['settings']>['streaming'], typeof settingsExportFixture.settings.streaming>>
 type DetectionEventClipFixtureKeys = AssertTrue<KeysExactlyEqual<DetectionEventClip, typeof detectionEventsFixture.events[number]['clips'][number]>>
+// Settings zone elements: the fixture carries one maximal zone per list
+// (every field populated, one polygon ring with points), so the zone,
+// polygon and point types are exact against the fixture elements — the
+// masking zone's polygon/point stand for both lists' shared shapes.
+type MaskingZoneFixtureKeys = AssertTrue<KeysExactlyEqual<MaskingZone, typeof settingsFixture.streaming.maskingZones[number]>>
+type MotionZoneFixtureKeys = AssertTrue<KeysExactlyEqual<MotionZone, typeof settingsFixture.streaming.motionZones[number]>>
+type ZonePolygonFixtureKeys = AssertTrue<KeysExactlyEqual<ZonePolygon, typeof settingsFixture.streaming.maskingZones[number]['polygons'][number]>>
+type ZonePointFixtureKeys = AssertTrue<KeysExactlyEqual<ZonePoint, typeof settingsFixture.streaming.maskingZones[number]['polygons'][number]['points'][number]>>
+// Status ControlRange blocks: every range the fixture carries is the whole
+// {min, max} shape — exact against ControlRange for all three ranges.
+type ZoomRangeFixtureKeys = AssertTrue<KeysExactlyEqual<ControlRange, typeof statusFixture.zoomRange>>
+type IsoRangeFixtureKeys = AssertTrue<KeysExactlyEqual<ControlRange, typeof statusFixture.isoRange>>
+type ExposureCompensationRangeFixtureKeys = AssertTrue<KeysExactlyEqual<ControlRange, typeof statusFixture.exposureCompensationRange>>
 // Nested subset forms, where no fixture element is maximal: the status
 // streaming block omits the wire-optional rtmp/whip/srt `error`s on the
 // connected fixture; the automation `[number]` rule element legitimately
@@ -579,6 +607,44 @@ type AutomationCatalogParamFixtureKeys = AssertTrue<FixtureKeysCovered<Automatio
 type AuthSessionsFixtureKeys = AssertTrue<
   FixtureKeysCovered<AuthSessionsResponse, Omit<typeof authSessionsFixture, 'count'>>
 >
+// Roster entry elements (the inline client.ts types): every fixture entry
+// is maximal for its keys — both auth sessions carry `role`, both push
+// subscriptions carry exactly endpoint/createdAtMs, and the unifiedpush
+// `[number]` element unifies the labelled + bare target variants
+// (label/distributor ride the first target only — the LensInfo precedent
+// above), so all three are exact.
+type AuthSessionInfoFixtureKeys = AssertTrue<KeysExactlyEqual<AuthSessionInfo, typeof authSessionsFixture.sessions[number]>>
+type PushSubscriptionInfoFixtureKeys = AssertTrue<KeysExactlyEqual<PushSubscriptionInfo, typeof pushSubscriptionsFixture.subscriptions[number]>>
+type UnifiedPushTargetInfoFixtureKeys = AssertTrue<KeysExactlyEqual<UnifiedPushTargetInfo, typeof unifiedPushTargetsFixture.targets[number]>>
+// The typed REQUEST bodies (no served fixture exists for a request shape):
+// dual-literal pins of the WEB types' declared keys — a drift guard for the
+// web type itself, mirroring the server DTO fields the dashboard sends.
+// The domain RecordingConfig (capture/model/CaptureHistory.kt) carries 8
+// fields; the web type is the deliberate 5-field subset the
+// recording-start route consumes (the server-only trigger/preRollSeconds/
+// usePreRollMuxer are provenance/buffer internals the dashboard never
+// sends — the same subset the companion's RecordingStartRequest mirrors).
+// IntervalCaptureConfig matches its server DTO key-for-key, and
+// AutomationTestArmRequestDto's ruleId is nullable server-side (absent =
+// arm nothing usable) while the dashboard always sends it.
+type ExpectedRecordingConfig = {
+  durationSeconds: number
+  repeatIntervalSeconds: number
+  quality: RecordingQuality
+  includeAudio: boolean
+  startTimeMs?: number | null
+}
+type ExpectedIntervalCaptureConfig = {
+  intervalSeconds: number
+  totalCaptures: number
+  flashMode: FlashMode
+}
+type ExpectedAutomationTestArmRequestDto = {
+  ruleId: string
+}
+type RecordingConfigBodyKeys = AssertTrue<KeysExactlyEqual<RecordingConfig, ExpectedRecordingConfig>>
+type IntervalCaptureConfigBodyKeys = AssertTrue<KeysExactlyEqual<IntervalCaptureConfig, ExpectedIntervalCaptureConfig>>
+type AutomationTestArmRequestBodyKeys = AssertTrue<KeysExactlyEqual<AutomationTestArmRequestDto, ExpectedAutomationTestArmRequestDto>>
 
 /** The exact /api/stream/clients wire keys (types.ts StreamClients/RtspClient). */
 const STREAM_CLIENTS_KEYS = [
@@ -612,6 +678,20 @@ describe('DTO contract fixtures', () => {
     expectKeys(settings.camera as unknown as Record<string, unknown>, CAMERA_KEYS)
     expectKeys(settings.streaming as unknown as Record<string, unknown>, STREAMING_KEYS)
     expect(Array.isArray(settings.streaming.maskingZones)).toBe(true)
+    // The zone elements are fixture-pinned shapes, not just arrays: every
+    // zone/polygon/point carries exactly the fixture element's keys.
+    for (const zone of settings.streaming.maskingZones) {
+      const maskingZone: MaskingZone = zone
+      expectKeys(maskingZone as unknown as Record<string, unknown>, keysOf(settingsFixture.streaming.maskingZones[0]))
+      for (const polygon of maskingZone.polygons ?? []) {
+        const zonePolygon: ZonePolygon = polygon
+        expectKeys(zonePolygon as unknown as Record<string, unknown>, keysOf(settingsFixture.streaming.maskingZones[0].polygons[0]))
+        for (const point of zonePolygon.points) {
+          const zonePoint: ZonePoint = point
+          expectKeys(zonePoint as unknown as Record<string, unknown>, keysOf(settingsFixture.streaming.maskingZones[0].polygons[0].points[0]))
+        }
+      }
+    }
     expect(settings.streaming.showIlluminance).toBe(false)
     expect(API_DEFAULTS.showIlluminance).toBe(false)
   })
@@ -681,6 +761,11 @@ describe('DTO contract fixtures', () => {
     expectKeys(status.watchdog as unknown as Record<string, unknown>, keysOf(statusFixture.watchdog))
     expectKeys(status.encodedStream as unknown as Record<string, unknown>, keysOf(statusFixture.encodedStream))
     expectKeys(status.whepStream as unknown as Record<string, unknown>, keysOf(statusFixture.whepStream))
+    // The three control ranges carry exactly the fixture's {min, max} keys.
+    for (const range of [status.zoomRange, status.isoRange, status.exposureCompensationRange]) {
+      const controlRange: ControlRange = range!
+      expectKeys(controlRange as unknown as Record<string, unknown>, keysOf(statusFixture.zoomRange))
+    }
     expect(status.streaming.srtRttMs).toBe(42)
     expect(status.streaming.srtStatus).toBe('connected')
     expect(status.illuminanceLux).toBe(320)
@@ -1284,6 +1369,20 @@ describe('API_DEFAULTS lockstep with the fixtures', () => {
     expect(streaming.motionDetectionEnabled).toBe(API_DEFAULTS.motionDetectionEnabled)
     expect(streaming.motionSensitivityPercent).toBe(API_DEFAULTS.motionSensitivityPercent)
     expect(Array.isArray(streaming.motionZones)).toBe(true)
+    // Motion zone elements carry the exact fixture key sets (zone, polygon,
+    // point), polygon/point shapes shared with the masking list above.
+    for (const zone of streaming.motionZones) {
+      const motionZone: MotionZone = zone
+      expectKeys(motionZone as unknown as Record<string, unknown>, keysOf(settingsFixture.streaming.motionZones[0]))
+      for (const polygon of motionZone.polygons ?? []) {
+        const zonePolygon: ZonePolygon = polygon
+        expectKeys(zonePolygon as unknown as Record<string, unknown>, keysOf(settingsFixture.streaming.motionZones[0].polygons[0]))
+        for (const point of zonePolygon.points) {
+          const zonePoint: ZonePoint = point
+          expectKeys(zonePoint as unknown as Record<string, unknown>, keysOf(settingsFixture.streaming.motionZones[0].polygons[0].points[0]))
+        }
+      }
+    }
     expect(streaming.motionRecordingEnabled).toBe(API_DEFAULTS.motionRecordingEnabled)
     expect(streaming.motionPreRollSeconds).toBe(API_DEFAULTS.motionPreRollSeconds)
     expect(streaming.motionPostRollSeconds).toBe(API_DEFAULTS.motionPostRollSeconds)

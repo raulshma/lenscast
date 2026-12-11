@@ -1,7 +1,8 @@
-import { createEffect, onCleanup, Show } from 'solid-js'
+import { Show } from 'solid-js'
 import type { JSX } from 'solid-js'
 import { t } from '../../../lib/i18n'
 import Button from './Button'
+import { useModalTrap } from './useModalTrap'
 
 interface Props {
   open: boolean
@@ -44,40 +45,11 @@ interface Props {
 export default function ConfirmDialog(props: Props) {
   let dialog: HTMLDivElement | undefined
 
-  createEffect(() => {
-    if (!props.open) return
-    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null
-    const previousOverflow = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    const focusable = () => Array.from(dialog?.querySelectorAll<HTMLElement>(
-      'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-    ) ?? [])
-    queueMicrotask(() => focusable()[0]?.focus())
-
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !props.busy) {
-        props.onClose()
-        return
-      }
-      if (e.key !== 'Tab') return
-      const items = focusable()
-      const first = items[0]
-      const last = items[items.length - 1]
-      if (!first || !last) return
-      if (e.shiftKey && document.activeElement === first) {
-        e.preventDefault()
-        last.focus()
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault()
-        first.focus()
-      }
-    }
-    window.addEventListener('keydown', onKey)
-    onCleanup(() => {
-      window.removeEventListener('keydown', onKey)
-      document.body.style.overflow = previousOverflow
-      if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true })
-    })
+  useModalTrap(() => dialog, {
+    active: () => props.open,
+    onEscape: () => props.onClose(),
+    escapeBlocked: () => props.busy === true,
+    target: 'window',
   })
 
   return (

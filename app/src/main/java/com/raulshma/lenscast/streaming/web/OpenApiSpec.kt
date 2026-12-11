@@ -26,6 +26,9 @@ package com.raulshma.lenscast.streaming.web
  * bounds or enum) fails document construction loudly. What stays
  * hand-written: the `description` strings (merged over the generated
  * entries; hand text wins), the `required` cores, and every non-DTO schema.
+ * The zone schemas are generated from maximal instances instead (their DTO
+ * defaults omit the nullable `polygons` key) and are `x-fixture`-pinned to
+ * the settings fixture's zone elements like every other DTO schema.
  * Schemas describe the wire surface at the level the contract fixtures pin
  * (field names + the required core), not every nullable nuance — the
  * fixtures remain the exact shape source; this document is the
@@ -1177,24 +1180,40 @@ object OpenApiSpec {
         ),
         "MaskingZoneDto" to schema(
             describedProperties(OpenApiDtoSchemaMapper.maskingZoneProperties(), emptyMap()),
+            // `polygons` stays out of the required core: the DTO field is
+            // nullable (null/absent = the legacy rectangle fields describe
+            // the one sub-region) and its generated entry is nullable.
+            required = listOf(
+                "id", "label", "enabled", "type", "x", "y", "width", "height",
+                "pixelateSize", "blurRadius", "color",
+            ),
+            fixture = "settings.json#/streaming/maskingZones/0",
             description = "One privacy-masking main zone (StreamingSettingsDto.maskingZones items): one treatment over disconnected sub-region polygons — " +
-                "generated from the zone DTO's defaults tree.",
+                "generated from the maximal zone instance the settings fixture pins.",
         ),
         "MotionZoneDto" to schema(
             describedProperties(OpenApiDtoSchemaMapper.motionZoneProperties(), emptyMap()),
+            // `polygons` stays out of the required core for the same
+            // nullable-legacy-rectangle reason as MaskingZoneDto.
+            required = listOf("id", "label", "enabled", "x", "y", "width", "height", "color"),
+            fixture = "settings.json#/streaming/motionZones/0",
             description = "One motion-analysis main zone (StreamingSettingsDto.motionZones items): a label " +
                 "and an enabled flag over one or more disconnected sub-region polygons — " +
-                "generated from the zone DTO's defaults tree.",
+                "generated from the maximal zone instance the settings fixture pins.",
         ),
         "ZonePolygonDto" to schema(
             describedProperties(OpenApiDtoSchemaMapper.zonePolygonProperties(), emptyMap()),
+            required = listOf("id", "points"),
+            fixture = "settings.json#/streaming/maskingZones/0/polygons/0",
             description = "One disconnected sub-region ring of a main zone, as an ordered polygon of " +
-                "normalized picture points — generated from the DTO's defaults tree.",
+                "normalized picture points — generated from the maximal ring the settings fixture pins.",
         ),
         "ZonePointDto" to schema(
             describedProperties(OpenApiDtoSchemaMapper.zonePointProperties(), emptyMap()),
+            required = listOf("x", "y"),
+            fixture = "settings.json#/streaming/maskingZones/0/polygons/0/points/0",
             description = "One vertex of a sub-region ring, normalized 0..1 from the picture's top-left " +
-                "corner — generated from the DTO's defaults tree.",
+                "corner — generated from the maximal point the settings fixture pins.",
         ),
         "StreamingSettingsDto" to schema(
             describedProperties(

@@ -62,7 +62,32 @@
     "overlayPadding": 8,
     "overlayLineHeight": 4,
     "maskingEnabled": false,
-    "maskingZones": [],
+    "maskingZones": [
+      {
+        "id": "zone-1",
+        "label": "Doorway",
+        "enabled": true,
+        "type": "PIXELATE",
+        "x": 0.1,
+        "y": 0.2,
+        "width": 0.3,
+        "height": 0.4,
+        "pixelateSize": 24,
+        "blurRadius": 12.5,
+        "polygons": [
+          {
+            "id": "zone-1#0",
+            "points": [
+              {"x": 0.1, "y": 0.2},
+              {"x": 0.4, "y": 0.2},
+              {"x": 0.4, "y": 0.6},
+              {"x": 0.1, "y": 0.6}
+            ]
+          }
+        ],
+        "color": "#e11d48"
+      }
+    ],
     "watchdogEnabled": false,
     "mjpegStaleReapEnabled": false,
     "watchdogMaxRetries": 5,
@@ -71,7 +96,29 @@
     "mdnsEnabled": true,
     "motionDetectionEnabled": false,
     "motionSensitivityPercent": 50,
-    "motionZones": [],
+    "motionZones": [
+      {
+        "id": "mz-1",
+        "label": "Driveway",
+        "enabled": true,
+        "x": 0.0,
+        "y": 0.5,
+        "width": 0.5,
+        "height": 0.5,
+        "polygons": [
+          {
+            "id": "mz-1#0",
+            "points": [
+              {"x": 0.0, "y": 0.5},
+              {"x": 0.5, "y": 0.5},
+              {"x": 0.5, "y": 1.0},
+              {"x": 0.0, "y": 1.0}
+            ]
+          }
+        ],
+        "color": "#2563eb"
+      }
+    ],
     "motionRecordingEnabled": false,
     "motionPreRollSeconds": 0,
     "motionPostRollSeconds": 10,

@@ -1,6 +1,7 @@
-import { createMemo, For, Show } from 'solid-js'
+import { createMemo, For, Show, type Accessor } from 'solid-js'
 import type { NextState } from '../../NextState'
 import { t } from '../../../../lib/i18n'
+import { cachedByKey } from '../../../../lib/cachedByKey'
 import { Led, Panel } from '../../ui'
 import { SettingItem } from '../../ui/SettingItem'
 import { channelStates, type ChannelState } from '../../lib/telemetry'
@@ -47,12 +48,7 @@ export default function ChannelMatrix(props: { state: NextState }) {
       <SettingItem id="channels.status">
         <For each={channelCodes()}>
           {(code) => {
-            let cached: ChannelState | undefined
-            const channel = () => {
-              const found = channels().find((entry) => entry.code === code)
-              if (found) cached = found
-              return found ?? cached!
-            }
+            const channel = cachedByKey(channels, (entry) => entry.code, code) as Accessor<ChannelState>
             return (
               <ChannelRow
                 channel={channel}

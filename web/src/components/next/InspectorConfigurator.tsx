@@ -1,8 +1,9 @@
-import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
+import { createMemo, createSignal, For, onCleanup, Show, type Accessor } from 'solid-js'
 import type { NextState } from './NextState'
 import type { InspectorLayoutController } from '../../hooks/useInspectorLayout'
 import { observeChildTransitions } from './lib/animateList'
 import { t } from '../../lib/i18n'
+import { cachedByKey } from '../../lib/cachedByKey'
 import {
   addBuiltinSection,
   addCustomSection,
@@ -209,7 +210,7 @@ export default function InspectorConfigurator(props: Props) {
                 onChange={(event) => props.layout.mutate((current) => applyPreset(current, event.currentTarget.value))}
               >
                 <For each={BUILTIN_PRESETS}>
-                  {(preset) => <option value={preset.id}>{builtinPresetName(preset.id)}</option>}
+                  {(preset) => <option value={preset.id}>{t(preset.nameKey)}</option>}
                 </For>
                 <Show when={customPresetMissing()}>
                   <option value={props.layout.layout().activePresetId}>{t('next.inspector.preset.custom')}</option>
@@ -303,12 +304,11 @@ export default function InspectorConfigurator(props: Props) {
               >
                 <For each={sectionOrderIds()}>
                   {(placementId, index) => {
-                    let cached: WebUiSectionPlacementDto | undefined
-                    const section = () => {
-                      const found = props.layout.layout().sections.find((entry) => entry.id === placementId)
-                      if (found) cached = found
-                      return found ?? cached!
-                    }
+                    const section = cachedByKey(
+                      () => props.layout.layout().sections,
+                      (entry) => entry.id,
+                      placementId,
+                    ) as Accessor<WebUiSectionPlacementDto>
                     return (
                     <div
                       class="nx-inspector-order-row"
@@ -645,16 +645,6 @@ export default function InspectorConfigurator(props: Props) {
       />
     </>
   )
-}
-
-function builtinPresetName(id: string): string {
-  switch (id) {
-    case 'camera-operator': return t('next.inspector.preset.cameraOperator')
-    case 'security-monitor': return t('next.inspector.preset.securityMonitor')
-    case 'streaming-links': return t('next.inspector.preset.streamingLinks')
-    case 'minimal': return t('next.inspector.preset.minimal')
-    default: return t('next.inspector.preset.default')
-  }
 }
 
 function controlCategory(item: ControlItemDefinition): InspectorCategory {

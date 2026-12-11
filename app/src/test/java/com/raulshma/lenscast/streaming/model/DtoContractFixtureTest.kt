@@ -17,6 +17,7 @@ import com.raulshma.lenscast.capture.model.DetectionEventDeepLink
 import com.raulshma.lenscast.core.push.PushSubscriptionPolicy
 import com.raulshma.lenscast.streaming.web.AutomationWebHandler
 import com.raulshma.lenscast.streaming.web.AuthWebHandler
+import com.raulshma.lenscast.streaming.web.OpenApiDtoSchemaMapper
 import com.raulshma.lenscast.streaming.web.WebUiLayoutPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -37,7 +38,12 @@ import java.util.TimeZone
  * The settings fixture is intentionally the DTO defaults instance (with the
  * nullable camera fields populated at their UI fallback values): that is what
  * makes a StreamDefaults / DTO default change fail here first, forcing the
- * fixture — and with it the web side — to move in lockstep.
+ * fixture — and with it the web side — to move in lockstep. The one
+ * exception to the pure-defaults construction is the zone lists: each
+ * carries ONE maximal zone (every field populated, one polygon ring with
+ * points), because an empty list would demonstrate no zone element shape
+ * at all — the masking/motion zone, polygon and point key sets are pinned
+ * from these fixture elements on the web and OpenAPI surfaces.
  */
 class DtoContractFixtureTest {
 
@@ -62,6 +68,16 @@ class DtoContractFixtureTest {
             ),
             streaming = StreamingSettingsDto().copy(
                 rtspInputFormat = "AUTO",
+                // The documented exception to the pure-defaults construction
+                // (see the class KDoc): one maximal zone per list, matching
+                // web/contract/settings.json exactly, so the zone element
+                // shapes (masking/motion zone, polygon, point) are pinned
+                // here rather than only demonstrated by an empty list.
+                // The shared maximal-zone construction (homed with the
+                // schema mapper so the literal exists once in Kotlin); this
+                // test pins it against settings.json.
+                maskingZones = listOf(OpenApiDtoSchemaMapper.zoneSchemaExamples.maskingZone),
+                motionZones = listOf(OpenApiDtoSchemaMapper.zoneSchemaExamples.motionZone),
             ),
         )
         assertMatchesFixture(

@@ -38,15 +38,33 @@ class OverlaySettingsNormalizeTest {
     }
 
     @Test
+    fun `font size bound constants are 8 to 120`() {
+        assertEquals(8, OverlaySettings.FONT_SIZE_MIN)
+        assertEquals(120, OverlaySettings.FONT_SIZE_MAX)
+    }
+
+    @Test
     fun `padding clamps to 0 to 48`() {
         assertEquals(0, OverlaySettings.normalized(OverlaySettings(padding = -5)).padding)
         assertEquals(48, OverlaySettings.normalized(OverlaySettings(padding = 100)).padding)
     }
 
     @Test
+    fun `padding bound constants are 0 to 48`() {
+        assertEquals(0, OverlaySettings.PADDING_MIN)
+        assertEquals(48, OverlaySettings.PADDING_MAX)
+    }
+
+    @Test
     fun `line height clamps to 0 to 32`() {
         assertEquals(0, OverlaySettings.normalized(OverlaySettings(lineHeight = -1)).lineHeight)
         assertEquals(32, OverlaySettings.normalized(OverlaySettings(lineHeight = 64)).lineHeight)
+    }
+
+    @Test
+    fun `line height bound constants are 0 to 32`() {
+        assertEquals(0, OverlaySettings.LINE_HEIGHT_MIN)
+        assertEquals(32, OverlaySettings.LINE_HEIGHT_MAX)
     }
 
     @Test
@@ -95,9 +113,21 @@ class OverlaySettingsNormalizeTest {
     }
 
     @Test
+    fun `pixelate size bound constants are 4 to 64`() {
+        assertEquals(4, MaskingZone.PIXELATE_SIZE_MIN)
+        assertEquals(64, MaskingZone.PIXELATE_SIZE_MAX)
+    }
+
+    @Test
     fun `blur radius clamps to 1 to 50`() {
         assertEquals(1f, MaskingZone.normalized(zone(blurRadius = -3f)).blurRadius)
         assertEquals(50f, MaskingZone.normalized(zone(blurRadius = 99f)).blurRadius)
+    }
+
+    @Test
+    fun `blur radius bound constants are 1 to 50`() {
+        assertEquals(1f, MaskingZone.BLUR_RADIUS_MIN)
+        assertEquals(50f, MaskingZone.BLUR_RADIUS_MAX)
     }
 
     @Test

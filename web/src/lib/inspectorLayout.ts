@@ -29,7 +29,8 @@ export const INSPECTOR_LAYOUT_LIMITS = {
 
 export interface BuiltinInspectorPreset {
   id: string
-  name: string
+  /** i18n key for the preset's label; this module stays i18n-free, skins translate it with t(). */
+  nameKey: string
   widthPx: number
   sections: Array<{ sectionId: string; collapsed?: boolean }>
 }
@@ -41,38 +42,63 @@ export const DEFAULT_SECTION_IDS = ['channels', 'storage', 'clients', 'masking-q
 export const BUILTIN_PRESETS: readonly BuiltinInspectorPreset[] = [
   {
     id: 'default',
-    name: 'Default',
+    nameKey: 'next.inspector.preset.default',
     widthPx: 320,
     sections: DEFAULT_SECTION_IDS.map((sectionId) => ({ sectionId })),
   },
   {
     id: 'camera-operator',
-    name: 'Camera Operator',
+    nameKey: 'next.inspector.preset.cameraOperator',
     widthPx: 340,
     sections: ['channels', 'lens', 'exposure', 'focus', 'white-balance', 'zoom-frame', 'effects', 'night-vision', 'overlay']
       .map((sectionId) => ({ sectionId })),
   },
   {
     id: 'security-monitor',
-    name: 'Security Monitor',
+    nameKey: 'next.inspector.preset.securityMonitor',
     widthPx: 380,
     sections: ['channels', 'event-log', 'detection-stats', 'security', 'recording', 'clients', 'masking-quick']
       .map((sectionId) => ({ sectionId })),
   },
   {
     id: 'streaming-links',
-    name: 'Streaming & Links',
+    nameKey: 'next.inspector.preset.streamingLinks',
     widthPx: 340,
     sections: ['channels', 'web-stream', 'audio', 'rtsp', 'whip', 'rtmp', 'clients', 'share']
       .map((sectionId) => ({ sectionId })),
   },
   {
     id: 'minimal',
-    name: 'Minimal',
+    nameKey: 'next.inspector.preset.minimal',
     widthPx: 280,
     sections: [{ sectionId: 'channels' }, { sectionId: 'clients', collapsed: true }],
   },
 ] as const
+
+/** The default preset every unknown id falls back to — looked up once, by id, never re-spelled. */
+const DEFAULT_BUILTIN_PRESET = BUILTIN_PRESETS.find((preset) => preset.id === 'default')
+
+/**
+ * How an active preset id's label renders: a built-in (or the default
+ * fallback) carries an i18n key the skin passes to t(); a custom preset's
+ * name is the user's own text and renders verbatim. Custom wins over a
+ * built-in on an id collision, matching the label site this replaces.
+ */
+export type InspectorPresetLabel =
+  | { kind: 'key'; key: string }
+  | { kind: 'name'; name: string }
+
+export function inspectorPresetLabel(
+  activePresetId: string,
+  customPresets: readonly Pick<WebUiLayoutPresetDto, 'id' | 'name'>[],
+): InspectorPresetLabel {
+  const custom = customPresets.find((preset) => preset.id === activePresetId)
+  if (custom) return { kind: 'name', name: custom.name }
+  const builtin = BUILTIN_PRESETS.find((preset) => preset.id === activePresetId) ?? DEFAULT_BUILTIN_PRESET
+  // Total even if the built-in list ever loses its default entry: the literal
+  // key is the last-resort fallback, unreachable while `default` exists above.
+  return { kind: 'key', key: builtin?.nameKey ?? 'next.inspector.preset.default' }
+}
 
 const WIDTH_PRESETS: ReadonlyArray<{ preset: WebUiColumnDto['widthPreset']; widthPx: number }> = [
   { preset: 'compact', widthPx: 280 },

@@ -120,9 +120,11 @@ val testWebUi = npmScriptTask(
     val webSrc = file("${rootProject.projectDir}/web/src")
     val webContract = file("${rootProject.projectDir}/web/contract")
     val webVitest = file("${rootProject.projectDir}/web/vitest.config.ts")
+    val webTsConfig = file("${rootProject.projectDir}/web/tsconfig.json")
     inputs.dir(webSrc)
     inputs.dir(webContract)
     inputs.file(webVitest)
+    inputs.file(webTsConfig)
     inputs.file(file("${rootProject.projectDir}/web/package.json"))
     // package-lock.json too (see checkWebUiTypes): a lockfile-only dep bump
     // must re-run the suite, not leave the test stamp UP-TO-DATE.
@@ -145,6 +147,7 @@ val buildWebUi = npmScriptTask(
     val webVite = file("${rootProject.projectDir}/web/vite.config.ts")
     val webIndexHtml = file("${rootProject.projectDir}/web/index.html")
     val webPublic = file("${rootProject.projectDir}/web/public")
+    val webTsConfig = file("${rootProject.projectDir}/web/tsconfig.json")
     inputs.dir(webSrc)
     // Runtime code imports contract JSON (lib/automation.ts,
     // lib/motionSuggestion.ts), so web/contract is a build input like it
@@ -161,6 +164,7 @@ val buildWebUi = npmScriptTask(
     inputs.file(webPackageLock)
     inputs.file(webVite)
     inputs.file(webIndexHtml)
+    inputs.file(webTsConfig)
     inputs.dir(webPublic)
     outputs.dir(file("src/main/assets/webui"))
 }
@@ -297,6 +301,18 @@ android {
         baseline = file("lint-baseline.xml")
         abortOnError = true
     }
+}
+
+// Tests read companion contract fixtures via fixtureFile()
+// (contracttest/ContractFixtures.kt → web/contract, outside this module)
+// and SettingsDtosTest's fixtureText (the companion fixtures dir under
+// src/test/java). Neither is a test resource/classpath input, so without
+// declaring them a fixture-only edit leaves :app:test*UnitTest UP-TO-DATE
+// locally / a cache hit in CI. (Motion .lcmf and hls fixtures under
+// src/test/resources are already covered via the test classpath.)
+tasks.withType<Test>().configureEach {
+    inputs.dir(file("${rootProject.projectDir}/web/contract"))
+    inputs.dir(file("src/test/java/com/raulshma/lenscast/companion/client/dto/fixtures"))
 }
 
 tasks.matching {

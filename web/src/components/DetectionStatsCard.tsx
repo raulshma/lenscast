@@ -3,6 +3,7 @@ import type { DailyCount } from '../types'
 import { getDetectionStats } from '../api/client'
 import { STATS_WINDOWS, sevenDaySeries, weekdayLabel, windowCounts, windowTotal, type StatsWindow } from '../lib/detectionStats'
 import { todayKey } from '../lib/timeline'
+import { eventTypeLabel } from '../lib/eventPresentation'
 import SettingsCard from './SettingsCard'
 import { t, tCount } from '../lib/i18n'
 
@@ -65,7 +66,7 @@ export default function DetectionStatsCard() {
           <For each={counts()}>
             {(row) => (
               <div class="field-row">
-                <span class={`event-badge event-badge-${row.type}`}>{row.type}</span>
+                <span class={`event-badge event-badge-${row.type}`}>{eventTypeLabel(row.type)}</span>
                 <span class="field-value">{tCount('stats.eventCount', row.count)}</span>
               </div>
             )}

@@ -1,5 +1,6 @@
 import { createEffect, createSignal, type Accessor } from 'solid-js'
 import * as api from '../api/client'
+import { runGuarded } from '../lib/runGuarded'
 import { t } from '../lib/i18n'
 import type { DeviceStatus } from '../types'
 
@@ -58,32 +59,36 @@ export function createDeterrence(deps: DeterrenceDeps): Deterrence {
     }
   })
 
-  // The busy-guard choreography every action here shares: a re-entrancy
-  // guard, the call, and a finally that always releases.
-  function runGuarded(busy: () => boolean, setBusy: (v: boolean) => void, action: () => Promise<unknown>) {
-    if (isReadOnly() || busy()) return
-    setBusy(true)
-    action()
-      .catch(() => {})
-      .finally(() => setBusy(false))
-  }
-
   function toggleSiren() {
     const next = !sirenOn()
-    runGuarded(sirenBusy, setSirenBusy, () => (deps.setSiren ?? api.setSiren)(next).then(() => setSirenOn(next)))
+    runGuarded(
+      { busy: sirenBusy, setBusy: setSirenBusy, readOnly: isReadOnly },
+      () => (deps.setSiren ?? api.setSiren)(next).then(() => setSirenOn(next)),
+    )
   }
 
   function toggleTorch() {
     const next = !torchOn()
-    runGuarded(torchBusy, setTorchBusy, () => (deps.setTorch ?? api.setTorch)(next).then(() => setTorchOn(next)))
+    runGuarded(
+      { busy: torchBusy, setBusy: setTorchBusy, readOnly: isReadOnly },
+      () => (deps.setTorch ?? api.setTorch)(next).then(() => setTorchOn(next)),
+    )
   }
 
   function sendTestAlertNow() {
-    if (isReadOnly() || testAlertBusy()) return
-    setTestAlertBusy(true)
-    setTestAlertResult('')
-    ;(deps.sendTestAlert ?? api.sendTestAlert)()
-      .then((result) => {
+    // The verdict mapping rides the action (a success answer is data, not a
+    // failure); `onStart` clears the previous verdict at send and `onError`
+    // owns the rejection wording, exactly as the hand-rolled ladder did.
+    runGuarded(
+      {
+        busy: testAlertBusy,
+        setBusy: setTestAlertBusy,
+        readOnly: isReadOnly,
+        onStart: () => setTestAlertResult(''),
+        onError: () => setTestAlertResult(t('security.testAlertFailed')),
+      },
+      async () => {
+        const result = await (deps.sendTestAlert ?? api.sendTestAlert)()
         setTestAlertResult(
           result.success
             ? result.dispatchedActions.length > 0
@@ -91,9 +96,8 @@ export function createDeterrence(deps: DeterrenceDeps): Deterrence {
               : t('security.testAlertNoChannel')
             : t('security.testAlertUnavailable'),
         )
-      })
-      .catch(() => setTestAlertResult(t('security.testAlertFailed')))
-      .finally(() => setTestAlertBusy(false))
+      },
+    )
   }
 
   return {

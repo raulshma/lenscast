@@ -1,5 +1,6 @@
 package com.raulshma.lenscast.core
 
+import com.raulshma.lenscast.camera.model.CameraSettings
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -118,6 +119,12 @@ class StreamDefaultsBoundsTest {
     }
 
     @Test
+    fun `sound classification bounds are the 10 to 95 percent range`() {
+        assertEquals(10, StreamDefaults.SOUND_CLASSIFICATION_MIN_PERCENT)
+        assertEquals(95, StreamDefaults.SOUND_CLASSIFICATION_MAX_PERCENT)
+    }
+
+    @Test
     fun `continuous segment bounds are 5 to 60 minutes`() {
         assertEquals(5, StreamDefaults.CONTINUOUS_SEGMENT_MIN_MINUTES)
         assertEquals(60, StreamDefaults.CONTINUOUS_SEGMENT_MAX_MINUTES)
@@ -127,5 +134,39 @@ class StreamDefaultsBoundsTest {
     fun `mqtt port bounds are the full 1 to 65535 range`() {
         assertEquals(1, StreamDefaults.MQTT_PORT_MIN)
         assertEquals(65535, StreamDefaults.MQTT_PORT_MAX)
+    }
+
+    // Literal pins for the CameraSettings bounds the web mirrors
+    // (web/src/api/defaults.ts cameraIsoMin/cameraZoomMaxRatio and
+    // cameraControlsPolicy.ts DEFAULT_EV_RANGE, pinned in
+    // contract.test.ts) — the Kotlin side was the blind side: existing
+    // tests only referenced the constants identity-style. No general
+    // CameraSettings bounds test home exists (CameraSettingsZoomRangeTest
+    // is zoom-scoped), so they live here with the other bound pins.
+    @Test
+    fun `iso range min is 100`() {
+        assertEquals(100, CameraSettings.ISO_RANGE_MIN)
+    }
+
+    @Test
+    fun `zoom ratio max is 10`() {
+        assertEquals(10f, CameraSettings.ZOOM_RATIO_MAX)
+    }
+
+    @Test
+    fun `focus distance max is 20`() {
+        assertEquals(20f, CameraSettings.FOCUS_DISTANCE_MAX)
+    }
+
+    @Test
+    fun `color temperature bounds are 1000 to 15000 kelvin`() {
+        assertEquals(1000, CameraSettings.COLOR_TEMPERATURE_MIN)
+        assertEquals(15000, CameraSettings.COLOR_TEMPERATURE_MAX)
+    }
+
+    @Test
+    fun `exposure compensation bounds are -12 to 12`() {
+        assertEquals(-12, CameraSettings.EXPOSURE_COMPENSATION_MIN)
+        assertEquals(12, CameraSettings.EXPOSURE_COMPENSATION_MAX)
     }
 }

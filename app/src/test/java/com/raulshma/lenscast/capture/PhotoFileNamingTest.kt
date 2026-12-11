@@ -3,7 +3,10 @@ package com.raulshma.lenscast.capture
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Collections
 import java.util.Date
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 
 class PhotoFileNamingTest {
 
@@ -63,6 +66,37 @@ class PhotoFileNamingTest {
             MediaFileNaming.videoName(now).removePrefix("VID_").removeSuffix(".mp4"),
             name.removePrefix("TIMELAPSE_").removeSuffix(".mp4"),
         )
+    }
+
+    @Test
+    fun `concurrent naming from many threads never garbles the stamp`() {
+        val now = Date(1_700_000_000_000L)
+        val expectedPhoto = MediaFileNaming.photoName(now)
+        val expectedVideo = MediaFileNaming.videoName(now)
+        val expectedTimelapse = MediaFileNaming.timelapseName(now)
+        val mismatches = Collections.synchronizedList(mutableListOf<String>())
+        val pool = Executors.newFixedThreadPool(8)
+        try {
+            val start = CountDownLatch(1)
+            val futures = (1..8).map {
+                pool.submit {
+                    start.await()
+                    repeat(250) {
+                        val photo = MediaFileNaming.photoName(now)
+                        if (photo != expectedPhoto) mismatches.add(photo)
+                        val video = MediaFileNaming.videoName(now)
+                        if (video != expectedVideo) mismatches.add(video)
+                        val timelapse = MediaFileNaming.timelapseName(now)
+                        if (timelapse != expectedTimelapse) mismatches.add(timelapse)
+                    }
+                }
+            }
+            start.countDown()
+            futures.forEach { it.get() }
+        } finally {
+            pool.shutdownNow()
+        }
+        assertTrue("garbled names under concurrency: $mismatches", mismatches.isEmpty())
     }
 
     @Test

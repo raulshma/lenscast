@@ -3,6 +3,7 @@ import type { MaskingType, MaskingZone } from '../../../../../types'
 import { API_DEFAULTS } from '../../../../../api/defaults'
 import { t } from '../../../../../lib/i18n'
 import { MASK_KEYS } from '../../../../../lib/labelKeys'
+import { MASKING_DEFAULT_BLUR_RADIUS, MASKING_DEFAULT_PIXELATE_SIZE } from '../../../../../lib/zoneEditKind'
 import { Badge, FieldRow, Select, SliderField } from '../../../ui'
 import { useInspectorReadOnly } from '../../../ui/SettingItem'
 import type { ZoneEditSession } from './zoneEditSession'
@@ -49,11 +50,11 @@ function MaskDetails(props: ZoneDetailsProps<MaskingZone>) {
   const readOnly = useInspectorReadOnly()
   const zone = props.zone
   const pixelSize = lateField(
-    () => zone()?.pixelateSize ?? 16,
+    () => zone()?.pixelateSize ?? MASKING_DEFAULT_PIXELATE_SIZE,
     (value) => props.updateZone({ pixelateSize: value }),
   )
   const blurRadius = lateField(
-    () => zone()?.blurRadius ?? 10,
+    () => zone()?.blurRadius ?? MASKING_DEFAULT_BLUR_RADIUS,
     (value) => props.updateZone({ blurRadius: Math.round(value) }),
   )
 

@@ -7,6 +7,7 @@ import {
   type PushSupportInput,
   type PushSupportReason,
 } from '../lib/push'
+import { runGuarded } from '../lib/runGuarded'
 import { t } from '../lib/i18n'
 
 /**
@@ -159,18 +160,19 @@ export function createPushSubscription(deps: PushSubscriptionDeps = {}): PushSub
     }
   }
 
-  function runGuarded(action: () => Promise<unknown>) {
-    if (readOnly() || busy()) return
-    setBusy(true)
-    setMessage('')
-    action()
-      .catch((err) => setMessage(err instanceof Error ? err.message : t('push.actionFailed')))
-      .finally(() => setBusy(false))
+  // Push surfaces failures on its message slot instead of swallowing them:
+  // onStart pre-clears the slot, onError maps the failure onto it.
+  const guardOptions = {
+    busy,
+    setBusy,
+    readOnly,
+    onStart: () => setMessage(''),
+    onError: (err: unknown) => setMessage(err instanceof Error ? err.message : t('push.actionFailed')),
   }
 
   /** Enable: permission → SW register → subscribe under the phone's VAPID key → POST. */
   function enable() {
-    runGuarded(async () => {
+    runGuarded(guardOptions, async () => {
       const permissionResult = await notification!.requestPermission()
       setPermission(permissionResult)
       if (permissionResult !== 'granted') {
@@ -197,7 +199,7 @@ export function createPushSubscription(deps: PushSubscriptionDeps = {}): PushSub
 
   /** Disable: unsubscribe the browser, then drop the endpoint on the device. */
   function disable() {
-    runGuarded(async () => {
+    runGuarded(guardOptions, async () => {
       const registration = await serviceWorker!.getRegistration('/push-sw.js')
       const existing = await registration?.pushManager.getSubscription()
       if (existing) {

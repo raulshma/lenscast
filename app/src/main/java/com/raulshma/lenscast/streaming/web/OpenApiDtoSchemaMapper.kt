@@ -43,6 +43,18 @@ import com.squareup.moshi.Types
  * here rather than silently weakening the document. What stays hand-written
  * in [OpenApiSpec]: the `description` strings (merged over these entries),
  * the `required` cores, and every non-DTO schema.
+ *
+ * The zone schemas are the one exception to the defaults-instance rule for
+ * KEY DISCOVERY: their DTO defaults carry a null `polygons` that Moshi
+ * omits, so the property keys are generated from the maximal zone instances
+ * homed in [zoneSchemaExamples] (the `web/contract/settings.json`
+ * construction `DtoContractFixtureTest` pins, shared so the literal exists
+ * once in Kotlin). The emitted `default` values are NOT the maximal
+ * instances': every zone property's default comes from the DTO's own
+ * default-constructed instance (see `propertiesWithDtoDefaults`), so the
+ * served spec claims e.g. `MaskingZoneDto.type` defaults `BLACKOUT`, not
+ * the fixture zone's `PIXELATE` — while the nullable `polygons` entry shape
+ * stays (see `withNullablePolygons`).
  */
 internal object OpenApiDtoSchemaMapper {
 
@@ -83,21 +95,152 @@ internal object OpenApiDtoSchemaMapper {
             ),
         )
 
-    /** The privacy-masking zone items (StreamingSettingsDto.maskingZones). */
+    /**
+     * The one maximal-zone construction every consumer shares: the mapper's
+     * key discovery below, `DtoContractFixtureTest`'s settings pin and
+     * `OpenApiSpecParityTest`'s `SettingsUpdateRequestDto` pin (the JSON twin
+     * in `web/contract/settings.json` stays the pinned fixture the fixture
+     * test serializes these instances against). The masking polygon doubles
+     * as the `ZonePolygonDto` maximal instance and its first point as the
+     * `ZonePointDto` one. These instances discover schema KEYS only — the
+     * emitted defaults are the DTOs' own (see `propertiesWithDtoDefaults`).
+     */
+    internal object zoneSchemaExamples {
+        val maskingPolygon = ZonePolygonDto(
+            id = "zone-1#0",
+            points = listOf(
+                ZonePointDto(x = 0.1, y = 0.2),
+                ZonePointDto(x = 0.4, y = 0.2),
+                ZonePointDto(x = 0.4, y = 0.6),
+                ZonePointDto(x = 0.1, y = 0.6),
+            ),
+        )
+
+        val motionPolygon = ZonePolygonDto(
+            id = "mz-1#0",
+            points = listOf(
+                ZonePointDto(x = 0.0, y = 0.5),
+                ZonePointDto(x = 0.5, y = 0.5),
+                ZonePointDto(x = 0.5, y = 1.0),
+                ZonePointDto(x = 0.0, y = 1.0),
+            ),
+        )
+
+        val maskingZone = MaskingZoneDto(
+            id = "zone-1",
+            label = "Doorway",
+            enabled = true,
+            type = "PIXELATE",
+            x = 0.1,
+            y = 0.2,
+            width = 0.3,
+            height = 0.4,
+            pixelateSize = 24,
+            blurRadius = 12.5,
+            polygons = listOf(maskingPolygon),
+            color = "#e11d48",
+        )
+
+        val motionZone = MotionZoneDto(
+            id = "mz-1",
+            label = "Driveway",
+            enabled = true,
+            x = 0.0,
+            y = 0.5,
+            width = 0.5,
+            height = 0.5,
+            polygons = listOf(motionPolygon),
+            color = "#2563eb",
+        )
+
+        /** The fixture polygon's first vertex — the maximal `ZonePointDto` instance. */
+        val zonePoint = maskingPolygon.points.first()
+    }
+
+    /**
+     * The privacy-masking zone items (StreamingSettingsDto.maskingZones).
+     * Key-discovered from the maximal zone instance the settings contract
+     * fixture pins (`settings.json#/streaming/maskingZones/0`) — NOT from
+     * the DTO defaults instance alone, whose null `polygons` Moshi omits
+     * from the wire tree, so the defaults generation never emitted the
+     * `polygons` key at all. Emitted defaults are the DTO's own.
+     */
     fun maskingZoneProperties(): Map<String, Map<String, Any?>> =
-        properties(AppJson.moshi.adapter(MaskingZoneDto::class.java), MaskingZoneDto())
+        withNullablePolygons(
+            propertiesWithDtoDefaults(
+                AppJson.moshi.adapter(MaskingZoneDto::class.java),
+                maximal = zoneSchemaExamples.maskingZone,
+                dtoDefaults = MaskingZoneDto(),
+            ),
+        )
 
-    /** The motion-analysis zone items (StreamingSettingsDto.motionZones). */
+    /** The motion-analysis zone items (StreamingSettingsDto.motionZones); same maximal-instance rule as masking. */
     fun motionZoneProperties(): Map<String, Map<String, Any?>> =
-        properties(AppJson.moshi.adapter(MotionZoneDto::class.java), MotionZoneDto())
+        withNullablePolygons(
+            propertiesWithDtoDefaults(
+                AppJson.moshi.adapter(MotionZoneDto::class.java),
+                maximal = zoneSchemaExamples.motionZone,
+                dtoDefaults = MotionZoneDto(),
+            ),
+        )
 
-    /** One sub-region ring of a main zone (ZonePolygonDto.polygons items). */
+    /** One sub-region ring of a main zone (ZonePolygonDto.polygons items): the fixture polygon, maximal. */
     fun zonePolygonProperties(): Map<String, Map<String, Any?>> =
-        properties(AppJson.moshi.adapter(ZonePolygonDto::class.java), ZonePolygonDto())
+        propertiesWithDtoDefaults(
+            AppJson.moshi.adapter(ZonePolygonDto::class.java),
+            maximal = zoneSchemaExamples.maskingPolygon,
+            dtoDefaults = ZonePolygonDto(),
+        )
 
-    /** One vertex of a sub-region ring (ZonePolygonDto.points items). */
+    /** One vertex of a sub-region ring (ZonePolygonDto.points items): the fixture's first point, maximal. */
     fun zonePointProperties(): Map<String, Map<String, Any?>> =
-        properties(AppJson.moshi.adapter(ZonePointDto::class.java), ZonePointDto())
+        propertiesWithDtoDefaults(
+            AppJson.moshi.adapter(ZonePointDto::class.java),
+            maximal = zoneSchemaExamples.zonePoint,
+            dtoDefaults = ZonePointDto(),
+        )
+
+    /**
+     * Generates the property set from the maximal instance (key discovery —
+     * the DTO defaults omit the null `polygons` on the wire, so they alone
+     * would never emit that key) and then replaces every emitted `default`
+     * with the DTO's own default from the default-constructed instance: the
+     * served spec must claim the DTO defaults (`type` BLACKOUT,
+     * `pixelateSize` 16, `points` the empty list, ...), not the fixture
+     * zone's values. A field the defaults instance omits (the null
+     * `polygons`) keeps the generated entry untouched, so
+     * [withNullablePolygons] still marks it nullable with no default; a list
+     * default replaces wholesale. Bounds/enum validation runs over both
+     * generations inside [propertyEntry], so neither instance's values can
+     * stray outside the generated domains unnoticed.
+     */
+    private fun <T : Any> propertiesWithDtoDefaults(
+        adapter: JsonAdapter<T>,
+        maximal: T,
+        dtoDefaults: T,
+    ): Map<String, Map<String, Any?>> {
+        val generated = properties(adapter, maximal)
+        val defaults = properties(adapter, dtoDefaults)
+        return generated.mapValues { (name, entry) ->
+            val default = defaults[name]?.get("default") ?: return@mapValues entry
+            entry + ("default" to default)
+        }
+    }
+
+    /**
+     * Restores the `polygons` entry's nullable shape over a maximal-instance
+     * generation: the DTO field is `List<ZonePolygonDto>?` (null = a legacy
+     * rectangle payload, omitted on the wire), so the schema marks it
+     * nullable and pins no default — exactly the entry the null case in
+     * [propertyEntry] emitted before the maximal instance made the key
+     * discoverable at all.
+     */
+    private fun withNullablePolygons(
+        generated: Map<String, Map<String, Any?>>,
+    ): Map<String, Map<String, Any?>> =
+        generated.mapValues { (name, entry) ->
+            if (name == "polygons") (entry - "default") + ("nullable" to true) else entry
+        }
 
     // ── the walker ──
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { en } from '../i18n/en'
 import {
   addBuiltinSection,
   addCustomSection,
@@ -8,6 +9,7 @@ import {
   deleteCustomPreset,
   filterSectionsForRole,
   INSPECTOR_LAYOUT_LIMITS,
+  inspectorPresetLabel,
   inspectorWidthMax,
   preserveInspectorLayoutIdentity,
   reorderSections,
@@ -61,6 +63,56 @@ describe('inspector layout defaults and presets', () => {
   it('ignores an unknown preset', () => {
     const layout = defaultInspectorLayout()
     expect(applyPreset(layout, 'missing')).toBe(layout)
+  })
+})
+
+describe('built-in preset labels', () => {
+  const NAME_KEYS: Record<string, string> = {
+    'default': 'next.inspector.preset.default',
+    'camera-operator': 'next.inspector.preset.cameraOperator',
+    'security-monitor': 'next.inspector.preset.securityMonitor',
+    'streaming-links': 'next.inspector.preset.streamingLinks',
+    'minimal': 'next.inspector.preset.minimal',
+  }
+
+  it('carries an i18n nameKey per built-in preset and no English name', () => {
+    expect(BUILTIN_PRESETS.map((preset) => [preset.id, preset.nameKey])).toEqual(
+      Object.entries(NAME_KEYS),
+    )
+    for (const preset of BUILTIN_PRESETS) {
+      expect(preset).not.toHaveProperty('name')
+      expect(en[preset.nameKey]).toBeTypeOf('string')
+    }
+    expect(new Set(BUILTIN_PRESETS.map((preset) => preset.nameKey)).size).toBe(BUILTIN_PRESETS.length)
+  })
+
+  it('resolves each built-in id to its nameKey and the default id to the default key', () => {
+    for (const [id, key] of Object.entries(NAME_KEYS)) {
+      expect(inspectorPresetLabel(id, [])).toEqual({ kind: 'key', key })
+    }
+  })
+
+  it('resolves a custom preset to its verbatim name, winning an id collision', () => {
+    const layout = saveCustomPreset(defaultInspectorLayout(), 'Night watch')
+    expect(inspectorPresetLabel(layout.activePresetId, layout.presets)).toEqual({
+      kind: 'name', name: 'Night watch',
+    })
+    expect(inspectorPresetLabel('default', [{ id: 'default', name: 'Mine' }])).toEqual({
+      kind: 'name', name: 'Mine',
+    })
+  })
+
+  it('falls back to the default key for unknown ids', () => {
+    // The fallback key is the default preset's own nameKey, looked up by id —
+    // never a second spelling of the literal.
+    const defaultKey = BUILTIN_PRESETS.find((preset) => preset.id === 'default')!.nameKey
+    expect(defaultKey).toBe(NAME_KEYS['default'])
+    for (const id of ['missing', 'custom', '']) {
+      expect(inspectorPresetLabel(id, [])).toEqual({ kind: 'key', key: defaultKey })
+      expect(inspectorPresetLabel(id, [{ id: 'other', name: 'Other' }])).toEqual({
+        kind: 'key', key: defaultKey,
+      })
+    }
   })
 })
 

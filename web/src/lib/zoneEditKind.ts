@@ -130,6 +130,11 @@ function withFields<Z extends AnyEditableZone>(zone: Z, patch: Partial<Omit<Z, '
 
 // ── Masking ──────────────────────────────────────────────────────────
 
+/** The pixelate size a freshly drawn masking zone starts with — also the masking inspector's slider fallback when no zone is selected. */
+export const MASKING_DEFAULT_PIXELATE_SIZE = 16
+/** The blur radius a freshly drawn masking zone starts with — also the masking inspector's slider fallback when no zone is selected. */
+export const MASKING_DEFAULT_BLUR_RADIUS = 10
+
 export const maskingZoneEditKind: ZoneEditKind<MaskingZone> = {
   id: 'masking',
   listKey: 'maskingZones',
@@ -156,8 +161,8 @@ export const maskingZoneEditKind: ZoneEditKind<MaskingZone> = {
       y: rect.y,
       width: rect.width,
       height: rect.height,
-      pixelateSize: 16,
-      blurRadius: 10,
+      pixelateSize: MASKING_DEFAULT_PIXELATE_SIZE,
+      blurRadius: MASKING_DEFAULT_BLUR_RADIUS,
       polygons: [ring],
       color: nextZoneColor(list),
     }

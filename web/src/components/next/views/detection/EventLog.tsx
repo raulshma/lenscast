@@ -1,10 +1,11 @@
-import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
+import { createMemo, createSignal, For, onCleanup, Show, type Accessor } from 'solid-js'
 import type { DetectionEvent } from '../../../../types'
 import { useEventStream } from '../../../../hooks/useEventStream'
 import { detectionEventsExportUrl } from '../../../../api/client'
 import { collectLabels, eventClips, eventKey, filterEvents, type EventFilter } from '../../../../hooks/eventStreamCore'
 import { TYPE_FILTERS, actionLabel, eventLabels, exportFilter, openClip, timeLabel } from '../../../../lib/eventPresentation'
 import { t, tCount } from '../../../../lib/i18n'
+import { cachedByKey } from '../../../../lib/cachedByKey'
 import { observeChildTransitions } from '../../lib/animateList'
 import { Panel, Led, Badge, Segmented, Empty, Button } from '../../ui'
 import { SettingItem, useInspectorReadOnly } from '../../ui/SettingItem'
@@ -108,12 +109,7 @@ export default function EventLog(props: { readOnly?: () => boolean } = {}) {
         >
           <For each={filteredEventKeys()}>
             {(key) => {
-              let cached: DetectionEvent | undefined
-              const event = () => {
-                const found = filteredEvents().find((entry) => eventKey(entry) === key)
-                if (found) cached = found
-                return found ?? cached!
-              }
+              const event = cachedByKey(filteredEvents, (entry) => eventKey(entry), key) as Accessor<DetectionEvent>
               // A session that keeps going records several clips; each gets
               // its own button, numbered only when there is more than one.
               const clips = createMemo(() => eventClips(event()))

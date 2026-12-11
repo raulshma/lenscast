@@ -1111,24 +1111,6 @@ export interface SettingsExport {
   settings: AllSettings | null
 }
 
-export const DEFAULT_OVERLAY_SETTINGS: Partial<StreamingSettings> = {
-  overlayEnabled: false,
-  showTimestamp: true,
-  timestampFormat: 'yyyy-MM-dd HH:mm:ss',
-  showBranding: false,
-  brandingText: 'LensCast',
-  showStatus: false,
-  showIlluminance: false,
-  showCustomText: false,
-  customText: '',
-  overlayPosition: 'TOP_LEFT',
-  overlayFontSize: 28,
-  overlayTextColor: '#FFFFFF',
-  overlayBackgroundColor: '#80000000',
-  overlayPadding: 8,
-  overlayLineHeight: 4,
-}
-
 // ── Automation (time-of-day rules; GET/PUT /api/automation) ──
 // Mirrors the app's automation wire shape (AutomationWebHandler/WebApiDtos.kt
 // + the domain AutomationRule — the ONE declaration: the domain shape IS the
