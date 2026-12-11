@@ -1,20 +1,27 @@
 import { describe, expect, it } from 'vitest'
 import {
   type AllSettings,
+  type AuditEntry,
   type AuditLogResponse,
   type AuthConfig,
   type AutomationStateDto,
+  type AutomationTestResponseDto,
   type AutomationIconVocabulary,
+  type CameraSettings,
   type CameraResetResponse,
+  type DetectionEvent,
   type DetectionStats,
   type DetectionTestResponse,
   type DeviceStatus,
   type DetectionEventsResponse,
+  type GalleryItem,
   type GalleryResponse,
   type IntervalCaptureStatus,
+  type LensInfo,
   type LensesResponse,
   type MotionCaptureResponse,
   type MotionLive,
+  type RecordingSession,
   type RecordingSessionsResponse,
   type RecordingStatus,
   type RtspClient,
@@ -23,6 +30,7 @@ import {
   type SuppressedEpisodesResponse,
   type SuppressedSnapshotResponse,
   type StreamClients,
+  type StreamingSettings,
   type SystemInfo,
   type WebUiLayoutDto,
   FRAME_RATE_OPTIONS,
@@ -41,13 +49,41 @@ import motionLiveFixture from '../contract/motion-live.json'
 import intervalCaptureStatusFixture from '../contract/interval-capture-status.json'
 import detectionEventsFixture from '../contract/detection-events.json'
 import detectionTestFixture from '../contract/detection-test.json'
+import commandResponseFixture from '../contract/command-response.json'
+import batchDeleteResponseFixture from '../contract/batch-delete-response.json'
 import auditLogFixture from '../contract/audit-log.json'
 import authConfigFixture from '../contract/auth-config.json'
+import authStatusFixture from '../contract/auth-status.json'
+import authSessionFixture from '../contract/auth-session.json'
+import authLoginFixture from '../contract/auth-login.json'
+import authSessionsFixture from '../contract/auth-sessions.json'
+import {
+  deleteMedia,
+  deleteMediaBatch,
+  deletePushSubscription,
+  getAuthSessions,
+  getAuthStatus,
+  getSessionStatus,
+  getVapidPublicKey,
+  listPushSubscriptions,
+  listUnifiedPushTargets,
+  login,
+  removeUnifiedPushTarget,
+  subscribePush,
+  type AuthSessionInfo,
+  type PushSubscriptionInfo,
+  type UnifiedPushTargetInfo,
+} from './api/client'
+import vapidPublicFixture from '../contract/vapid-public.json'
+import pushSubscriptionsFixture from '../contract/push-subscriptions.json'
+import unifiedPushTargetsFixture from '../contract/unifiedpush-targets.json'
+import unifiedPushRemoveFixture from '../contract/unifiedpush-remove.json'
 import systemFixture from '../contract/system.json'
 import detectionStatsFixture from '../contract/detection-stats.json'
 import suppressedEpisodesFixture from '../contract/suppressed-episodes.json'
 import suppressedSnapshotFixture from '../contract/suppressed-snapshot.json'
 import automationFixture from '../contract/automation.json'
+import automationTestFixture from '../contract/automation-test.json'
 import uiLayoutFixture from '../contract/ui-layout.json'
 import { AUTOMATION_ACTION_TYPES } from './lib/automation'
 import {
@@ -81,6 +117,30 @@ import {
 // the contract. Every key assertion is exact (both directions) — a hand list
 // could only rot by matching a drifted fixture, and the fixtures are pinned to
 // the real DTOs by DtoContractFixtureTest. See CONTEXT.md "Web API Handlers".
+//
+// The `fixture as Type` casts below are NOT self-checking: `as` permits the
+// assertion whenever either side is assignable to the other, and the runtime
+// expectKeys calls read the fixture object, so a types.ts/client.ts shape
+// drift is invisible to both tsc and this suite (mutation-verified on
+// LensesResponse: adding a bogus required key, and removing the fixture's
+// `selectedIndex`, each passed typecheck + all tests; the hand-listed key
+// sets do not help either — they never mention the TS type, as a bogus-key
+// mutation on the hand-listed StreamClients also passed every runtime test,
+// caught only incidentally by unrelated typed mock literals). The
+// compile-time key-set assertions after the alias block below tie
+// `keyof Type` to `keyof typeof fixture` so that drift fails typecheck:
+// exact equality where the fixture is the maximal wire variant, and the
+// subset form (every fixture key declared, every required key present in
+// the fixture) where the fixture legitimately omits wire-optional fields
+// (MotionCaptureResponse, BatchDeleteResponse, LoginResponse,
+// AutomationStateDto's testArmedRuleId, AutomationTestResponseDto's
+// `error`) or serves a key the client type deliberately does not declare
+// (AuthSessionsResponse's `count`, excluded via Omit). Top-level keys,
+// the two settings sections, and the nested element types whose fixture
+// element is maximal (gallery item, recording session, lens, detection
+// event, audit entry — asserted against the `[number]` element types)
+// carry compile-time assertions; the remaining nested element shapes
+// remain pinned by the runtime key assertions.
 
 /**
  * Exact key-set equality, both directions: the object's keys and the
@@ -222,6 +282,157 @@ const WEB_UI_SECTION_KEYS = [
 ]
 const WEB_UI_PRESET_KEYS = ['id', 'name', 'column', 'sections']
 
+/**
+ * The inline auth wire shapes: the response types live as return
+ * annotations in api/client.ts (getAuthStatus/login/getSessionStatus/
+ * getAuthSessions), so the fixture cases below pin them through
+ * `ReturnType` — a client.ts shape change that the auth-*.json fixtures
+ * (byte-exact server captures, pinned by HttpAuthFilterTest) do not move
+ * with fails typecheck here. The roster answer's `count` is served but
+ * undeclared in client.ts's `{sessions}` return type; the entry key set
+ * is exact either way.
+ */
+type AuthStatusResponse = Awaited<ReturnType<typeof getAuthStatus>>
+type LoginResponse = Awaited<ReturnType<typeof login>>
+type SessionStatusResponse = Awaited<ReturnType<typeof getSessionStatus>>
+type AuthSessionsResponse = Awaited<ReturnType<typeof getAuthSessions>>
+
+const AUTH_STATUS_KEYS = ['required']
+const AUTH_SESSION_KEYS = ['authenticated', 'role']
+const AUTH_LOGIN_KEYS = ['success', 'role']
+const AUTH_SESSIONS_KEYS = ['count', 'sessions']
+const AUTH_SESSION_ENTRY_KEYS = ['expiresAtMs', 'role', 'tokenPrefix']
+
+/**
+ * The inline push wire shapes: the response types live as return annotations
+ * in api/client.ts (getVapidPublicKey/listPushSubscriptions/subscribePush/
+ * deletePushSubscription/listUnifiedPushTargets/removeUnifiedPushTarget), so
+ * the fixture cases below pin them through `ReturnType` exactly like the
+ * auth batch above — a client.ts shape change that the push fixtures (pinned
+ * to the Kotlin DTOs by DtoContractFixtureTest) do not move with fails
+ * typecheck here. The browser subscribe/unsubscribe answers are the bare
+ * `{success}` shape on the wire (the server's SuccessResponse error is null
+ * there and Moshi omits it), and the subscribe request is the flat
+ * endpoint/p256dh/auth body the dashboard sends. The UnifiedPush register
+ * answer is receiver-facing only (no dashboard client function), so it has
+ * no web-side pin.
+ */
+type VapidPublicKeyResponse = Awaited<ReturnType<typeof getVapidPublicKey>>
+type PushSubscriptionsListResponse = Awaited<ReturnType<typeof listPushSubscriptions>>
+type PushSubscribeResponse = Awaited<ReturnType<typeof subscribePush>>
+type PushDeleteResponse = Awaited<ReturnType<typeof deletePushSubscription>>
+type UnifiedPushTargetsListResponse = Awaited<ReturnType<typeof listUnifiedPushTargets>>
+type UnifiedPushRemoveResponse = Awaited<ReturnType<typeof removeUnifiedPushTarget>>
+type PushSubscribeRequestBody = Parameters<typeof subscribePush>[0]
+
+const VAPID_PUBLIC_KEY_KEYS = ['publicKey']
+const PUSH_SUBSCRIPTIONS_KEYS = ['count', 'subscriptions']
+const PUSH_SUBSCRIPTION_KEYS = ['createdAtMs', 'endpoint']
+const PUSH_SUCCESS_KEYS = ['success']
+const PUSH_SUBSCRIBE_REQUEST_KEYS = ['auth', 'endpoint', 'p256dh']
+const UNIFIEDPUSH_TARGETS_KEYS = ['count', 'maxTargets', 'targets', 'vapidPublicKey']
+const UNIFIEDPUSH_TARGET_KEYS = ['createdAtMs', 'endpoint', 'instance']
+const UNIFIEDPUSH_TARGET_OPTIONAL_KEYS = ['distributor', 'label']
+const UNIFIEDPUSH_REMOVE_KEYS = ['removed', 'success']
+
+/**
+ * The command-envelope wire shapes: the generic `{success, error?}` answer
+ * the write routes ride lives as return annotations in api/client.ts
+ * (deleteMedia et al.), and the batch-delete answer as deleteMediaBatch's
+ * `{success, error?, deleted?}` — pinned through `ReturnType` exactly like
+ * the auth/push batches above, against the command-response.json /
+ * batch-delete-response.json fixtures (pinned to the server's
+ * SuccessResponse/BatchDeleteResponse DTOs by DtoContractFixtureTest).
+ * `deleted` is optional in the client type because a bare success answer
+ * may omit it; the fixture carries it (the server always sends it).
+ */
+type CommandResponse = Awaited<ReturnType<typeof deleteMedia>>
+type BatchDeleteResponse = Awaited<ReturnType<typeof deleteMediaBatch>>
+
+const COMMAND_RESPONSE_KEYS = ['error', 'success']
+const BATCH_DELETE_RESPONSE_KEYS = ['deleted', 'success']
+
+/**
+ * Compile-time key-set assertions for the `fixture as Type` casts (see the
+ * header note): `AssertTrue<false>` fails typecheck, so a type that gains a
+ * key the fixture lacks — or loses one the fixture carries — turns
+ * `npm run typecheck` red instead of passing silently behind the cast.
+ * `RequiredKeys` is the set of T's non-optional keys.
+ */
+type RequiredKeys<T> = { [K in keyof T]-?: {} extends Pick<T, K> ? never : K }[keyof T]
+type AssertTrue<T extends true> = T
+/** Exact key-set equality, both directions (the fixture is the maximal variant). */
+type KeysExactlyEqual<T, F> = [keyof T] extends [keyof F]
+  ? ([keyof F] extends [keyof T] ? true : false)
+  : false
+/**
+ * Subset form for fixtures that legitimately omit wire-optional fields:
+ * every fixture key must be declared on T, and every required key of T must
+ * be present in the fixture. Catches a gained required key and a lost
+ * fixture-carried key; optional-key drift stays the runtime assertions' job.
+ */
+type FixtureKeysCovered<T, F> = [keyof F] extends [keyof T]
+  ? ([RequiredKeys<T>] extends [keyof F] ? true : false)
+  : false
+
+type AllSettingsFixtureKeys = AssertTrue<KeysExactlyEqual<AllSettings, typeof settingsFixture>>
+type CameraSettingsFixtureKeys = AssertTrue<KeysExactlyEqual<CameraSettings, typeof settingsFixture.camera>>
+type StreamingSettingsFixtureKeys = AssertTrue<KeysExactlyEqual<StreamingSettings, typeof settingsFixture.streaming>>
+type SettingsExportFixtureKeys = AssertTrue<KeysExactlyEqual<SettingsExport, typeof settingsExportFixture>>
+type WebUiLayoutFixtureKeys = AssertTrue<KeysExactlyEqual<WebUiLayoutDto, typeof uiLayoutFixture>>
+type DeviceStatusFixtureKeys = AssertTrue<KeysExactlyEqual<DeviceStatus, typeof statusFixture>>
+type GalleryFixtureKeys = AssertTrue<KeysExactlyEqual<GalleryResponse, typeof galleryFixture>>
+type RecordingStatusFixtureKeys = AssertTrue<KeysExactlyEqual<RecordingStatus, typeof recordingStatusFixture>>
+type RecordingSessionsFixtureKeys = AssertTrue<KeysExactlyEqual<RecordingSessionsResponse, typeof recordingSessionsFixture>>
+type LensesFixtureKeys = AssertTrue<KeysExactlyEqual<LensesResponse, typeof lensesFixture>>
+type StreamClientsFixtureKeys = AssertTrue<KeysExactlyEqual<StreamClients, typeof streamClientsFixture>>
+type MotionLiveFixtureKeys = AssertTrue<KeysExactlyEqual<MotionLive, typeof motionLiveFixture>>
+type IntervalCaptureStatusFixtureKeys = AssertTrue<KeysExactlyEqual<IntervalCaptureStatus, typeof intervalCaptureStatusFixture>>
+type DetectionEventsFixtureKeys = AssertTrue<KeysExactlyEqual<DetectionEventsResponse, typeof detectionEventsFixture>>
+type DetectionTestFixtureKeys = AssertTrue<KeysExactlyEqual<DetectionTestResponse, typeof detectionTestFixture>>
+type CommandResponseFixtureKeys = AssertTrue<KeysExactlyEqual<CommandResponse, typeof commandResponseFixture>>
+type AuditLogFixtureKeys = AssertTrue<KeysExactlyEqual<AuditLogResponse, typeof auditLogFixture>>
+type AuthConfigFixtureKeys = AssertTrue<KeysExactlyEqual<AuthConfig, typeof authConfigFixture>>
+type AuthStatusFixtureKeys = AssertTrue<KeysExactlyEqual<AuthStatusResponse, typeof authStatusFixture>>
+type SessionStatusFixtureKeys = AssertTrue<KeysExactlyEqual<SessionStatusResponse, typeof authSessionFixture>>
+type VapidPublicKeyFixtureKeys = AssertTrue<KeysExactlyEqual<VapidPublicKeyResponse, typeof vapidPublicFixture>>
+type PushSubscriptionsFixtureKeys = AssertTrue<KeysExactlyEqual<PushSubscriptionsListResponse, typeof pushSubscriptionsFixture>>
+type UnifiedPushTargetsFixtureKeys = AssertTrue<KeysExactlyEqual<UnifiedPushTargetsListResponse, typeof unifiedPushTargetsFixture>>
+type UnifiedPushRemoveFixtureKeys = AssertTrue<KeysExactlyEqual<UnifiedPushRemoveResponse, typeof unifiedPushRemoveFixture>>
+type SystemInfoFixtureKeys = AssertTrue<KeysExactlyEqual<SystemInfo, typeof systemFixture>>
+type DetectionStatsFixtureKeys = AssertTrue<KeysExactlyEqual<DetectionStats, typeof detectionStatsFixture>>
+type SuppressedEpisodesFixtureKeys = AssertTrue<KeysExactlyEqual<SuppressedEpisodesResponse, typeof suppressedEpisodesFixture>>
+type SuppressedSnapshotFixtureKeys = AssertTrue<KeysExactlyEqual<SuppressedSnapshotResponse, typeof suppressedSnapshotFixture>>
+// Subset form: the fixture models one wire variant and omits wire-optional
+// fields the type declares (motion-capture file fields, batch `error`,
+// login `required`, automation `testArmedRuleId`). The automation-test
+// fixture is the armed-success variant (`success` + `armedRuleId` only):
+// `error` is wire-optional (Moshi omits the null on success), the failure
+// variant swaps `armedRuleId` for `error`, and a restore answers bare
+// `{success:true}` — so no wire variant carries every served field and
+// the exact form would be false.
+type MotionCaptureFixtureKeys = AssertTrue<FixtureKeysCovered<MotionCaptureResponse, typeof motionCaptureFixture>>
+type BatchDeleteFixtureKeys = AssertTrue<FixtureKeysCovered<BatchDeleteResponse, typeof batchDeleteResponseFixture>>
+type LoginFixtureKeys = AssertTrue<FixtureKeysCovered<LoginResponse, typeof authLoginFixture>>
+type AutomationFixtureKeys = AssertTrue<FixtureKeysCovered<AutomationStateDto, typeof automationFixture>>
+type AutomationTestFixtureKeys = AssertTrue<FixtureKeysCovered<AutomationTestResponseDto, typeof automationTestFixture>>
+// Nested element types whose fixture element is the maximal wire variant:
+// every gallery item, recording session, audit entry and the (single,
+// fully-diagnostiked) detection event carry every key, and the lens
+// `[number]` element type unifies the fixture's lenses (the ZOOM lens's
+// wire-optional `zoomRatio` rides alongside the common keys).
+type GalleryItemFixtureKeys = AssertTrue<KeysExactlyEqual<GalleryItem, typeof galleryFixture.items[number]>>
+type RecordingSessionFixtureKeys = AssertTrue<KeysExactlyEqual<RecordingSession, typeof recordingSessionsFixture.sessions[number]>>
+type LensInfoFixtureKeys = AssertTrue<KeysExactlyEqual<LensInfo, typeof lensesFixture.lenses[number]>>
+type DetectionEventFixtureKeys = AssertTrue<KeysExactlyEqual<DetectionEvent, typeof detectionEventsFixture.events[number]>>
+type AuditEntryFixtureKeys = AssertTrue<KeysExactlyEqual<AuditEntry, typeof auditLogFixture.entries[number]>>
+// Subset form with the one documented exception: the roster answer serves
+// `count` beside the client type's declared `{sessions}` (see the auth
+// batch note above), so `count` is excluded from the fixture side.
+type AuthSessionsFixtureKeys = AssertTrue<
+  FixtureKeysCovered<AuthSessionsResponse, Omit<typeof authSessionsFixture, 'count'>>
+>
+
 /** The exact /api/stream/clients wire keys (types.ts StreamClients/RtspClient). */
 const STREAM_CLIENTS_KEYS = [
   'httpClients',
@@ -323,6 +534,8 @@ describe('DTO contract fixtures', () => {
     expectKeys(status.watchdog as unknown as Record<string, unknown>, keysOf(statusFixture.watchdog))
     expectKeys(status.encodedStream as unknown as Record<string, unknown>, keysOf(statusFixture.encodedStream))
     expectKeys(status.whepStream as unknown as Record<string, unknown>, keysOf(statusFixture.whepStream))
+    expect(status.streaming.srtRttMs).toBe(42)
+    expect(status.streaming.srtStatus).toBe('connected')
     expect(status.illuminanceLux).toBe(320)
     expect(status.lightSensorAvailable).toBe(true)
     expect(status.rawCaptureSupported).toBe(true)
@@ -453,6 +666,24 @@ describe('DTO contract fixtures', () => {
     expect(Array.isArray(test.dispatchedActions)).toBe(true)
   })
 
+  it('command response fixture assigns to the deleteMedia return type', () => {
+    const command: CommandResponse = commandResponseFixture as CommandResponse
+    expectKeys(command as unknown as Record<string, unknown>, COMMAND_RESPONSE_KEYS)
+    expect(command.success).toBe(false)
+    expect(typeof command.error).toBe('string')
+    // The bare success variant is the same one-key shape (error omitted).
+    const bare: CommandResponse = { success: true }
+    expectKeys(bare as unknown as Record<string, unknown>, ['success'])
+  })
+
+  it('batch delete response fixture assigns to the deleteMediaBatch return type', () => {
+    const batch: BatchDeleteResponse = batchDeleteResponseFixture as BatchDeleteResponse
+    // `error` stays the one allowed extra: the client type carries it for
+    // failure answers, the server's success fixture omits it.
+    expectKeys(batch as unknown as Record<string, unknown>, BATCH_DELETE_RESPONSE_KEYS, ['error'])
+    expect(Array.isArray(batch.deleted)).toBe(true)
+  })
+
   it('motion capture fixture assigns to MotionCaptureResponse', () => {
     const capture: MotionCaptureResponse = motionCaptureFixture as MotionCaptureResponse
     expectKeys(capture as unknown as Record<string, unknown>, keysOf(motionCaptureFixture))
@@ -475,6 +706,49 @@ describe('DTO contract fixtures', () => {
     expect(config.viewerPassword).toBe('')
     const role: SessionRole = 'admin'
     expect(['admin', 'viewer']).toContain(role)
+  })
+
+  it('auth status fixture assigns to the getAuthStatus return type', () => {
+    const status: AuthStatusResponse = authStatusFixture as AuthStatusResponse
+    expectKeys(status as unknown as Record<string, unknown>, AUTH_STATUS_KEYS)
+    expect(status.required).toBe(true)
+    // The auth-off variant is the same one-key shape.
+    const off: AuthStatusResponse = { required: false }
+    expectKeys(off as unknown as Record<string, unknown>, AUTH_STATUS_KEYS)
+  })
+
+  it('auth session fixture assigns to the getSessionStatus return type', () => {
+    const session: SessionStatusResponse = authSessionFixture as SessionStatusResponse
+    expectKeys(session as unknown as Record<string, unknown>, AUTH_SESSION_KEYS)
+    expect(session.authenticated).toBe(true)
+    expect(['admin', 'viewer']).toContain(session.role)
+    // The unauthenticated variant omits the role (pre-role tolerance).
+    const anonymous: SessionStatusResponse = { authenticated: false }
+    expectKeys(anonymous as unknown as Record<string, unknown>, ['authenticated'])
+  })
+
+  it('auth login fixture assigns to the login return type', () => {
+    const result: LoginResponse = authLoginFixture as LoginResponse
+    expectKeys(result as unknown as Record<string, unknown>, AUTH_LOGIN_KEYS)
+    expect(result.success).toBe(true)
+    expect(['admin', 'viewer']).toContain(result.role)
+  })
+
+  it('auth sessions fixture assigns to the getAuthSessions return type', () => {
+    const roster: AuthSessionsResponse = authSessionsFixture as AuthSessionsResponse
+    // The served document carries `count` beside the declared `sessions`.
+    expectKeys(roster as unknown as Record<string, unknown>, AUTH_SESSIONS_KEYS)
+    expect(authSessionsFixture.count).toBe(authSessionsFixture.sessions.length)
+    expect(roster.sessions.length).toBeGreaterThan(0)
+    for (const entry of roster.sessions) {
+      const session: AuthSessionInfo = entry
+      expectKeys(session as unknown as Record<string, unknown>, AUTH_SESSION_ENTRY_KEYS)
+      expect(['admin', 'viewer']).toContain(session.role)
+      expect(typeof session.tokenPrefix).toBe('string')
+      expect(session.expiresAtMs).toBeGreaterThan(0)
+    }
+    // One entry per role: the fixture demonstrates both wire spellings.
+    expect(roster.sessions.map((session) => session.role)).toEqual(['admin', 'viewer'])
   })
 
   it('audit log fixture assigns to AuditLogResponse', () => {
@@ -634,6 +908,21 @@ describe('DTO contract fixtures', () => {
       { name: 'min_lux', kind: 'INT', min: 0, max: 100_000, optional: true, defaultValue: '', autoAtZero: false },
       { name: 'max_lux', kind: 'INT', min: 0, max: 100_000, optional: true, defaultValue: '', autoAtZero: false },
     ])
+  })
+
+  it('automation test fixture assigns to AutomationTestResponseDto', () => {
+    const test: AutomationTestResponseDto = automationTestFixture as AutomationTestResponseDto
+    // Exact for this armed-success variant: `success` + `armedRuleId`. Both
+    // remaining fields are wire-optional (Moshi omits the nulls): a failure
+    // swaps `armedRuleId` for `error`, and a restore answers bare
+    // `{success:true}` — hence the subset compile-time form above.
+    expectKeys(test as unknown as Record<string, unknown>, keysOf(automationTestFixture))
+    expect(test.success).toBe(true)
+    expect(typeof test.armedRuleId).toBe('string')
+    const failed: AutomationTestResponseDto = { success: false, error: 'ruleId required' }
+    expectKeys(failed as unknown as Record<string, unknown>, ['error', 'success'])
+    const restored: AutomationTestResponseDto = { success: true }
+    expectKeys(restored as unknown as Record<string, unknown>, ['success'])
   })
 })
 
@@ -883,6 +1172,9 @@ describe('API_DEFAULTS lockstep with the fixtures', () => {
     expect(streaming.mlModelState).toBe(API_DEFAULTS.mlModelState)
     expect(streaming.mlModelProgress).toBe(API_DEFAULTS.mlModelProgress)
     expect(streaming.mlModelError).toBe(API_DEFAULTS.mlModelError)
+    // The model size label matches DetectionModelSpec.displaySizeMb
+    // (capture/ml/DownloadedModelStore.kt).
+    expect(API_DEFAULTS.mlModelSizeLabel).toBe('4.4 MB')
     expect(streaming.continuousRecording).toBe(API_DEFAULTS.continuousRecording)
     expect(streaming.continuousSegmentMinutes).toBe(API_DEFAULTS.continuousSegmentMinutes)
     expect(streaming.onvifEnabled).toBe(API_DEFAULTS.onvifEnabled)
@@ -894,6 +1186,11 @@ describe('API_DEFAULTS lockstep with the fixtures', () => {
     expect(streaming.photoResolution).toBe(API_DEFAULTS.photoResolution)
     expect(streaming.photoAspectRatio).toBe(API_DEFAULTS.photoAspectRatio)
     expect(streaming.photoJpegQuality).toBe(API_DEFAULTS.photoJpegQuality)
+    // Photo JPEG bounds match PhotoCapturePlan PHOTO_JPEG_QUALITY_MIN/MAX.
+    expect(API_DEFAULTS.photoJpegQualityMin).toBe(60)
+    expect(API_DEFAULTS.photoJpegQualityMax).toBe(100)
+    expect(streaming.photoJpegQuality).toBeGreaterThanOrEqual(API_DEFAULTS.photoJpegQualityMin)
+    expect(streaming.photoJpegQuality).toBeLessThanOrEqual(API_DEFAULTS.photoJpegQualityMax)
     expect(streaming.photoMaximizeQuality).toBe(API_DEFAULTS.photoMaximizeQuality)
     expect(streaming.rawCaptureEnabled).toBe(API_DEFAULTS.rawCaptureEnabled)
   })
@@ -974,6 +1271,91 @@ describe('API_DEFAULTS lockstep with the fixtures', () => {
     const snapshot: SuppressedSnapshotResponse = suppressedSnapshotFixture as SuppressedSnapshotResponse
     expectKeys(snapshot as unknown as Record<string, unknown>, keysOf(suppressedSnapshotFixture))
     expect(snapshot.snapshotJpegBase64?.startsWith('/9j/')).toBe(true)
+    // The none snapshot is the empty object: the key is absent, not null.
+    const none: SuppressedSnapshotResponse = {}
+    expectKeys(none as unknown as Record<string, unknown>, [])
+  })
+
+  it('vapid public fixture assigns to the getVapidPublicKey return type', () => {
+    const vapid: VapidPublicKeyResponse = vapidPublicFixture as VapidPublicKeyResponse
+    expectKeys(vapid as unknown as Record<string, unknown>, VAPID_PUBLIC_KEY_KEYS)
+    // The 65-byte uncompressed P-256 point, base64url without padding: 87
+    // chars from the URL-safe alphabet, leading 'B' (the 0x04 prefix).
+    expect(vapid.publicKey).toMatch(/^[A-Za-z0-9_-]{87}$/)
+    expect(vapid.publicKey.startsWith('B')).toBe(true)
+  })
+
+  it('push subscriptions fixture assigns to the listPushSubscriptions return type', () => {
+    const list: PushSubscriptionsListResponse = pushSubscriptionsFixture as PushSubscriptionsListResponse
+    expectKeys(list as unknown as Record<string, unknown>, PUSH_SUBSCRIPTIONS_KEYS)
+    expect(list.subscriptions.length).toBeGreaterThan(0)
+    expect(list.count).toBe(list.subscriptions.length)
+    for (const subscription of list.subscriptions) {
+      const info: PushSubscriptionInfo = subscription
+      // Redacted listing: endpoint and timestamp only, never key material.
+      expectKeys(info as unknown as Record<string, unknown>, PUSH_SUBSCRIPTION_KEYS)
+      expect(info.endpoint.startsWith('https://')).toBe(true)
+      expect(info.createdAtMs).toBeGreaterThan(0)
+    }
+  })
+
+  it('push subscribe and unsubscribe answers are the bare success shape', () => {
+    const subscribed: PushSubscribeResponse = { success: true }
+    expectKeys(subscribed as unknown as Record<string, unknown>, PUSH_SUCCESS_KEYS)
+    const refused: PushSubscribeResponse = { success: false }
+    expectKeys(refused as unknown as Record<string, unknown>, PUSH_SUCCESS_KEYS)
+    const deleted: PushDeleteResponse = { success: true }
+    expectKeys(deleted as unknown as Record<string, unknown>, PUSH_SUCCESS_KEYS)
+    const missed: PushDeleteResponse = { success: false }
+    expectKeys(missed as unknown as Record<string, unknown>, PUSH_SUCCESS_KEYS)
+    // The request the dashboard sends is the flat endpoint/key-material body.
+    const body: PushSubscribeRequestBody = {
+      endpoint: 'https://push.example.com/send/a1b2c3d4',
+      p256dh: 'BAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-P0A',
+      auth: 'AAECAwQFBgcICQoLDA0ODw',
+    }
+    expectKeys(body as unknown as Record<string, unknown>, PUSH_SUBSCRIBE_REQUEST_KEYS)
+  })
+
+  it('unifiedpush targets fixture assigns to the listUnifiedPushTargets return type', () => {
+    const targets: UnifiedPushTargetsListResponse = unifiedPushTargetsFixture as UnifiedPushTargetsListResponse
+    expectKeys(targets as unknown as Record<string, unknown>, UNIFIEDPUSH_TARGETS_KEYS)
+    expect(targets.count).toBe(targets.targets.length)
+    // The server's receiver cap (PushSubscriptionPolicy.MAX_UNIFIEDPUSH_TARGETS).
+    expect(targets.maxTargets).toBe(16)
+    // The paired key is the same VAPID point the browser route serves.
+    expect(targets.vapidPublicKey).toBe(vapidPublicFixture.publicKey)
+    expect(targets.vapidPublicKey).toMatch(/^[A-Za-z0-9_-]{87}$/)
+    for (const target of targets.targets) {
+      const info: UnifiedPushTargetInfo = target
+      // label/distributor are wire-optional (Moshi omits the nulls).
+      expectKeys(
+        info as unknown as Record<string, unknown>,
+        UNIFIEDPUSH_TARGET_KEYS,
+        UNIFIEDPUSH_TARGET_OPTIONAL_KEYS,
+      )
+      expect(info.endpoint.startsWith('https://')).toBe(true)
+      expect(info.createdAtMs).toBeGreaterThan(0)
+    }
+    // The fixture models both target shapes: one fully labelled, one bare.
+    expect(targets.targets[0].label).toBeDefined()
+    expect(targets.targets[0].distributor).toBeDefined()
+    expect(targets.targets[1].label).toBeUndefined()
+    expect(targets.targets[1].distributor).toBeUndefined()
+  })
+
+  it('unifiedpush remove fixture assigns to the removeUnifiedPushTarget return type', () => {
+    const result: UnifiedPushRemoveResponse = unifiedPushRemoveFixture as UnifiedPushRemoveResponse
+    expectKeys(result as unknown as Record<string, unknown>, UNIFIEDPUSH_REMOVE_KEYS)
+    expect(result.success).toBe(true)
+    expect(result.removed).toBe(true)
+    // Removal is idempotent: a retry succeeds without claiming a removal,
+    // and a malformed body refuses with the same two keys.
+    const retry: UnifiedPushRemoveResponse = { success: true, removed: false }
+    expectKeys(retry as unknown as Record<string, unknown>, UNIFIEDPUSH_REMOVE_KEYS)
+    expect(retry.removed).toBe(false)
+    const malformed: UnifiedPushRemoveResponse = { success: false, removed: false }
+    expectKeys(malformed as unknown as Record<string, unknown>, UNIFIEDPUSH_REMOVE_KEYS)
   })
 
   it('retention inputs share the 0–365 bound and contain their defaults', () => {
@@ -1103,6 +1485,14 @@ describe('API_DEFAULTS lockstep with the fixtures', () => {
     expect(camera.nightVisionMode).toBe(API_DEFAULTS.cameraNightVisionMode)
     expect(camera.outputRotation).toBe(API_DEFAULTS.cameraOutputRotation)
     expect(camera.orientationLocked).toBe(API_DEFAULTS.cameraOrientationLocked)
+    // ISO floor matches CameraSettings.ISO_RANGE_MIN. cameraIsoMax is NOT
+    // pinned to ISO_RANGE_MAX (3200): 32_000 is the declared pre-publish
+    // fallback (see defaults.ts) — the device range wins when it lands.
+    expect(API_DEFAULTS.cameraIsoMin).toBe(100)
+    expect(camera.iso).toBeGreaterThanOrEqual(API_DEFAULTS.cameraIsoMin)
+    // Zoom ceiling matches CameraSettings.ZOOM_RATIO_MAX (10f).
+    expect(API_DEFAULTS.cameraZoomMaxRatio).toBe(10)
+    expect(camera.zoomRatio).toBeLessThanOrEqual(API_DEFAULTS.cameraZoomMaxRatio)
     // Known divergence, kept intentionally: the Kotlin DTO default follows
     // StreamDefaults.STREAM_FPS (24) while the web select falls back to 30.
     // Locked loosely instead of by equality — the fixture fps must stay a

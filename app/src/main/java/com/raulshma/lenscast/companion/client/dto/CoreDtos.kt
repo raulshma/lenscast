@@ -550,10 +550,14 @@ data class AuthSessionInfo(
     val role: String? = null,
 )
 
-/** POST /api/auth/login — the probe/sign-in answer, carrying the minted session's role. */
+/**
+ * POST /api/auth/login — the probe/sign-in answer, carrying the minted
+ * session's role. The auth-off answer (`{"required":false}`) carries no
+ * `success`, so it defaults to false rather than failing the decode.
+ */
 @JsonClass(generateAdapter = true)
 data class LoginResponse(
-    val success: Boolean,
+    val success: Boolean = false,
     val required: Boolean? = null,
     /** `"admin"` | `"viewer"`, so the UI can gate immediately after sign-in. */
     val role: String? = null,

@@ -37,18 +37,38 @@ internal interface VideoPacketizer {
 }
 
 /**
- * RTP packetizer for H.264 NAL units (RFC 6184 FU-A + single NAL). Instance
- * state — sequence number, SSRC, counters — lives in the per-session
- * [RtpStreamState]; a fresh instance per start replaces the old global
- * reset() ritual.
+ * The one RTP fragmentation skeleton behind [RtpPacketizer] (H.264, RFC 6184
+ * FU-A) and [H265RtpPacketizer] (H.265, RFC 7798 FU): the per-session
+ * [RtpStreamState] and its four delegations, the single-NAL/fragmentation
+ * dispatch, the single-NAL packet body, the 12-byte header writer, and the
+ * fragmentation loop (chunk sizing, marker on the last fragment only,
+ * payload copy).
+ *
+ * A subclass supplies exactly the codec's fragmentation-header knowledge:
+ * [nalHeaderSize] — the bytes of the original NAL header skipped as fragment
+ * payload (1 for H.264, 2 for H.265) — and [fragmentHeader], the codec's FU
+ * header bytes for one fragment. Every other fragmentation overhead derives
+ * from [nalHeaderSize]: both FU layouts carry a payload header the size of
+ * the original NAL header (the H.264 FU indicator / the H.265 PayloadHdr)
+ * plus one FU header byte, so a fragment header is `nalHeaderSize + 1` bytes.
  */
-class RtpPacketizer : VideoPacketizer {
+abstract class AbstractVideoRtpPacketizer : VideoPacketizer {
+
+    /** Bytes of the original NAL header the fragment payload starts after. */
+    protected abstract val nalHeaderSize: Int
+
+    /**
+     * The codec's fragmentation header bytes for one fragment of [nalUnit]:
+     * the H.264 FU indicator + FU header, or the H.265 PayloadHdr + FU
+     * header. [first]/[last] drive the S/E bits. A pure function of its
+     * inputs whose size is constant across the fragments of one NAL unit.
+     */
+    protected abstract fun fragmentHeader(nalUnit: ByteArray, first: Boolean, last: Boolean): ByteArray
 
     private companion object {
         const val RTP_HEADER_SIZE = 12
         const val MAX_PACKET_SIZE = 1400
         const val PAYLOAD_TYPE = 96
-
     }
 
     private val streamState = RtpStreamState()
@@ -79,31 +99,28 @@ class RtpPacketizer : VideoPacketizer {
 
     private fun createFragmentedPackets(nalUnit: ByteArray, timestamp: Long, marker: Boolean): List<ByteArray> {
         val packets = mutableListOf<ByteArray>()
-        val nalHeader = nalUnit[0]
-        val fBit = nalHeader.toInt() and 0x80
-        val nri = nalHeader.toInt() and 0x60
-        val type = nalHeader.toInt() and 0x1F
-
-        val maxPayload = MAX_PACKET_SIZE - RTP_HEADER_SIZE - 2
-        var offset = 1
+        // FU indicator/PayloadHdr (nalHeaderSize bytes) + FU header (1 byte).
+        val fragmentHeaderSize = nalHeaderSize + 1
+        val maxPayload = MAX_PACKET_SIZE - RTP_HEADER_SIZE - fragmentHeaderSize
+        var offset = nalHeaderSize
 
         var first = true
         while (offset < nalUnit.size) {
             val chunkSize = minOf(maxPayload, nalUnit.size - offset)
             val isLast = offset + chunkSize >= nalUnit.size
 
-            val packet = ByteArray(RTP_HEADER_SIZE + 2 + chunkSize)
+            val fragHeaderBytes = fragmentHeader(nalUnit, first, isLast)
+            require(fragHeaderBytes.size == fragmentHeaderSize) {
+                "fragmentHeader must return nalHeaderSize + 1 ($fragmentHeaderSize) bytes, got ${fragHeaderBytes.size}"
+            }
 
-            writeRtpHeader(packet, timestamp, marker = isLast && marker, payloadSize = 2 + chunkSize)
+            val packet = ByteArray(RTP_HEADER_SIZE + fragmentHeaderSize + chunkSize)
 
-            packet[RTP_HEADER_SIZE] = (fBit or nri or 0x1C).toByte()
+            writeRtpHeader(packet, timestamp, marker = isLast && marker, payloadSize = fragmentHeaderSize + chunkSize)
 
-            var fuHeader = type
-            if (first) fuHeader = fuHeader or 0x80
-            if (isLast) fuHeader = fuHeader or 0x40
-            packet[RTP_HEADER_SIZE + 1] = fuHeader.toByte()
+            System.arraycopy(fragHeaderBytes, 0, packet, RTP_HEADER_SIZE, fragHeaderBytes.size)
 
-            System.arraycopy(nalUnit, offset, packet, RTP_HEADER_SIZE + 2, chunkSize)
+            System.arraycopy(nalUnit, offset, packet, RTP_HEADER_SIZE + fragmentHeaderSize, chunkSize)
 
             packets.add(packet)
 
@@ -122,5 +139,31 @@ class RtpPacketizer : VideoPacketizer {
             payloadSize = payloadSize,
         )
         System.arraycopy(header, 0, packet, 0, RTP_HEADER_SIZE)
+    }
+}
+
+/**
+ * RTP packetizer for H.264 NAL units (RFC 6184 FU-A + single NAL). Instance
+ * state — sequence number, SSRC, counters — lives in the per-session
+ * [RtpStreamState]; a fresh instance per start replaces the old global
+ * reset() ritual. The shared skeleton is [AbstractVideoRtpPacketizer]; this
+ * class supplies only the H.264 codec knowledge: the 1-byte NAL header and
+ * the 2-byte FU-A header (FU indicator + FU header).
+ */
+class RtpPacketizer : AbstractVideoRtpPacketizer() {
+
+    override val nalHeaderSize: Int = 1
+
+    override fun fragmentHeader(nalUnit: ByteArray, first: Boolean, last: Boolean): ByteArray {
+        val nalHeader = nalUnit[0]
+        val fBit = nalHeader.toInt() and 0x80
+        val nri = nalHeader.toInt() and 0x60
+        val type = nalHeader.toInt() and 0x1F
+
+        var fuHeader = type
+        if (first) fuHeader = fuHeader or 0x80
+        if (last) fuHeader = fuHeader or 0x40
+
+        return byteArrayOf((fBit or nri or 0x1C).toByte(), fuHeader.toByte())
     }
 }

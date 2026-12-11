@@ -1,6 +1,5 @@
 import SettingsCard from './SettingsCard'
 import type { AllSettings, CameraSettings, FocusMode } from '../types'
-import { FOCUS_MODE_LABELS } from '../types'
 import { API_DEFAULTS } from '../api/defaults'
 import { FOCUS_MODE_I18N_KEYS } from '../lib/cameraLabels'
 import { t } from '../lib/i18n'
@@ -37,7 +36,7 @@ export default function FocusCard(props: Props) {
           value={s()?.camera?.focusMode ?? API_DEFAULTS.cameraFocusMode}
           onChange={(e) => props.updateCamera({ focusMode: e.currentTarget.value as FocusMode })}
         >
-          {Object.keys(FOCUS_MODE_LABELS).map((k) => (
+          {Object.keys(FOCUS_MODE_I18N_KEYS).map((k) => (
             <option value={k}>{t(FOCUS_MODE_I18N_KEYS[k as FocusMode])}</option>
           ))}
         </select>

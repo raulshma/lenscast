@@ -3,7 +3,7 @@ import type { NextState } from '../../NextState'
 import { createCameraControls } from '../../../../hooks/useCameraControls'
 import { zoomReadout } from '../../../../lib/cameraControlsPolicy'
 import { FOCUS_MODE_I18N_KEYS, STRIP_WB_PRESETS, WB_MODE_I18N_KEYS, lensLabel } from '../../../../lib/cameraLabels'
-import { FOCUS_MODE_LABELS, type FocusMode, type WhiteBalance } from '../../../../types'
+import { type FocusMode, type WhiteBalance } from '../../../../types'
 import { t } from '../../../../lib/i18n'
 import { IconButton, Select, Slider } from '../../ui'
 import { IconChevronDown, IconMinus, IconPlus, IconTorch } from '../../../icons'
@@ -143,7 +143,7 @@ export default function CameraStrip(props: { state: NextState }) {
             value={cam.focusMode()!}
             disabled={locked()}
             onChange={(v) => cam.setFocusMode(v as FocusMode)}
-            options={() => Object.keys(FOCUS_MODE_LABELS).map((k) => ({ value: k, label: t(FOCUS_MODE_I18N_KEYS[k as FocusMode]) }))}
+            options={() => Object.keys(FOCUS_MODE_I18N_KEYS).map((k) => ({ value: k, label: t(FOCUS_MODE_I18N_KEYS[k as FocusMode]) }))}
           />
         </Show>
         <Show when={cam.whiteBalance()}>

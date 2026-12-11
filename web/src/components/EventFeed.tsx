@@ -1,53 +1,10 @@
 import { createSignal, For, Show } from 'solid-js'
-import type { DetectionEvent, DetectionEventClip, DetectionEventType } from '../types'
 import { useEventStream } from '../hooks/useEventStream'
 import { detectionEventsExportUrl } from '../api/client'
 import { collectLabels, eventClips, filterEvents, type EventFilter } from '../hooks/eventStreamCore'
-import { openMedia } from '../lib/viewerStore'
+import { TYPE_FILTERS, actionLabel, eventLabels, exportFilter, openClip, timeLabel } from '../lib/eventPresentation'
 import SettingsCard from './SettingsCard'
-import { formatDateTime, t, tCount } from '../lib/i18n'
-
-const TYPE_FILTERS: { value: EventFilter['type']; label: () => string }[] = [
-  { value: 'all', label: () => t('events.filter.all') },
-  { value: 'motion', label: () => t('events.filter.motion') },
-  { value: 'sound', label: () => t('events.filter.sound') },
-  { value: 'tamper', label: () => t('events.filter.tamper') },
-]
-
-/**
- * Open one of the event's clips in the shared in-dashboard viewer (the
- * overlay the gallery and the timeline use) instead of a raw new tab — the
- * clip plays right here, with download/copy-link in the viewer bar.
- * clipMediaId is the server's numeric media id (a different id space than
- * the gallery's filename ids), so it is stringified and the viewer renders
- * it directly from the /api/media route.
- */
-function openClip(clip: DetectionEventClip) {
-  openMedia(String(clip.clipMediaId), { type: 'VIDEO', fileName: clip.clipFileName })
-}
-
-function eventLabels(event: DetectionEvent): string[] {
-  return event.labels ?? []
-}
-
-function timeLabel(timestampMs: number): string {
-  return formatDateTime(timestampMs, {
-    month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit',
-  })
-}
-
-function actionLabel(action: string): string {
-  switch (action) {
-    case 'recording': return t('events.action.recording')
-    case 'photo': return t('events.action.photo')
-    case 'webhook': return t('events.action.webhook')
-    case 'siren': return t('events.action.siren')
-    case 'torch': return t('events.action.torch')
-    case 'mqtt': return t('events.action.mqtt')
-    case 'notify': return t('events.action.notify')
-    default: return action
-  }
-}
+import { t, tCount } from '../lib/i18n'
 
 function modeLabel(mode: 'connecting' | 'live' | 'polling'): string {
   switch (mode) {
@@ -72,10 +29,6 @@ export default function EventFeed(props: { readOnly?: () => boolean } = {}) {
   const { events, mode, clear } = useEventStream()
   const [typeFilter, setTypeFilter] = createSignal<EventFilter['type']>('all')
   const [labelFilter, setLabelFilter] = createSignal<string | null>(null)
-
-  // The export route's `type` param mirrors the feed's type chips ('all' sends none).
-  const exportFilter = (): DetectionEventType | undefined =>
-    typeFilter() === 'all' ? undefined : (typeFilter() as DetectionEventType)
 
   const filteredEvents = () => filterEvents(events(), { type: typeFilter(), label: labelFilter() })
   const knownLabels = () => collectLabels(events())
@@ -107,14 +60,14 @@ export default function EventFeed(props: { readOnly?: () => boolean } = {}) {
           </span>
           <a
             class="action-btn action-btn-ghost"
-            href={detectionEventsExportUrl('csv', exportFilter())}
+            href={detectionEventsExportUrl('csv', exportFilter(typeFilter()))}
             download="lenscast-events.csv"
           >
             <span>CSV</span>
           </a>
           <a
             class="action-btn action-btn-ghost"
-            href={detectionEventsExportUrl('json', exportFilter())}
+            href={detectionEventsExportUrl('json', exportFilter(typeFilter()))}
             download="lenscast-events.json"
           >
             <span>JSON</span>

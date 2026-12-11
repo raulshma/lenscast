@@ -1,6 +1,5 @@
 import { Show, For, createSignal } from 'solid-js'
 import type { MaskingType, MaskingZone, StreamingSettings } from '../../../../../types'
-import { MASKING_TYPE_LABELS } from '../../../../../types'
 import { API_DEFAULTS } from '../../../../../api/defaults'
 import { t } from '../../../../../lib/i18n'
 import { hashRouter } from '../../../../../lib/router'
@@ -186,7 +185,7 @@ export default function PrivacyMaskingPanel(props: Props) {
                       disabled={readOnly()}
                       small
                       value={zone.type}
-                      options={Object.keys(MASKING_TYPE_LABELS).map((value) => ({ value, label: t(MASK_KEYS[value as MaskingType]) }))}
+                      options={Object.keys(MASK_KEYS).map((value) => ({ value, label: t(MASK_KEYS[value as MaskingType]) }))}
                       onChange={(v) => updateZone(zone.id, { type: v as MaskingType })}
                       ariaLabel={t('privacy.maskType')}
                     />

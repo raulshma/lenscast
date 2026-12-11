@@ -30,6 +30,10 @@ export const API_DEFAULTS = {
   rtspBasicAuthCompat: false,
   rtspSubStreamEnabled: false,
   rtspPort: 8554,
+  // Pre-/api/status fallbacks for DeviceStatus.streaming's actives (with
+  // clientCount among the status fallbacks below): "not answered yet" reads
+  // inactive — a UI placeholder, never a claim about the device, and not a
+  // Kotlin default to pin to.
   rtspStreamingActive: false,
   webStreamingActive: false,
   // The DTO default on the Kotlin side is '' (unset); 'AUTO' is the neutral
@@ -303,7 +307,14 @@ export const API_DEFAULTS = {
   // the exposure-time bounds (ms) both panels always declared — the single
   // home for the camera field bounds (`cameraControlsPolicy.ts`'s
   // `ISO_FALLBACK_RANGE` / `EXPOSURE_TIME_MIN_MS` / `_MAX_MS` read from here,
-  // and `fields.tsx` re-exports them).
+  // and `fields.tsx` re-exports them). cameraIsoMin matches Kotlin
+  // CameraSettings.ISO_RANGE_MIN (100, contract-pinned); cameraIsoMax
+  // deliberately diverges from ISO_RANGE_MAX (3200) — 32_000 is the declared
+  // pre-publish fallback, so the slider does not clamp short before the
+  // device range lands; the published range always wins once it does, and
+  // the contract test intentionally does not pin it to the Kotlin bound.
+  // The exposure-time bounds are likewise web-declared fallbacks: there is
+  // no Kotlin const for them to pin to.
   cameraIsoMin: 100,
   cameraIsoMax: 32_000,
   cameraExposureTime: 10_000_000,

@@ -1,55 +1,13 @@
 import { createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
-import type { DetectionEvent, DetectionEventClip, DetectionEventType } from '../../../../types'
+import type { DetectionEvent } from '../../../../types'
 import { useEventStream } from '../../../../hooks/useEventStream'
 import { detectionEventsExportUrl } from '../../../../api/client'
 import { collectLabels, eventClips, eventKey, filterEvents, type EventFilter } from '../../../../hooks/eventStreamCore'
-import { openMedia } from '../../../../lib/viewerStore'
-import { formatDateTime, t, tCount } from '../../../../lib/i18n'
+import { TYPE_FILTERS, actionLabel, eventLabels, exportFilter, openClip, timeLabel } from '../../../../lib/eventPresentation'
+import { t, tCount } from '../../../../lib/i18n'
 import { observeChildTransitions } from '../../lib/animateList'
 import { Panel, Led, Badge, Segmented, Empty, Button } from '../../ui'
 import { SettingItem, useInspectorReadOnly } from '../../ui/SettingItem'
-
-const TYPE_FILTERS: { value: EventFilter['type']; label: () => string }[] = [
-  { value: 'all', label: () => t('events.filter.all') },
-  { value: 'motion', label: () => t('events.filter.motion') },
-  { value: 'sound', label: () => t('events.filter.sound') },
-  { value: 'tamper', label: () => t('events.filter.tamper') },
-]
-
-/**
- * Open one of the event's clips in the shared in-dashboard viewer (the
- * overlay the gallery and the timeline use) instead of a raw new tab — the
- * clip plays right here, with download/copy-link in the viewer bar.
- * clipMediaId is the server's numeric media id (a different id space than
- * the gallery's filename ids), so it is stringified and the viewer renders
- * it directly from the /api/media route.
- */
-function openClip(clip: DetectionEventClip) {
-  openMedia(String(clip.clipMediaId), { type: 'VIDEO', fileName: clip.clipFileName })
-}
-
-function eventLabels(event: DetectionEvent): string[] {
-  return event.labels ?? []
-}
-
-function timeLabel(timestampMs: number): string {
-  return formatDateTime(timestampMs, {
-    month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit',
-  })
-}
-
-function actionLabel(action: string): string {
-  switch (action) {
-    case 'recording': return t('events.action.recording')
-    case 'photo': return t('events.action.photo')
-    case 'webhook': return t('events.action.webhook')
-    case 'siren': return t('events.action.siren')
-    case 'torch': return t('events.action.torch')
-    case 'mqtt': return t('events.action.mqtt')
-    case 'notify': return t('events.action.notify')
-    default: return action
-  }
-}
 
 const MODE_LEDS = { live: 'ok', polling: 'warn', connecting: 'off' } as const
 
@@ -67,10 +25,6 @@ export default function EventLog(props: { readOnly?: () => boolean } = {}) {
   const [typeFilter, setTypeFilter] = createSignal<EventFilter['type']>('all')
   const [labelFilter, setLabelFilter] = createSignal<string | null>(null)
 
-  // The export route's `type` param mirrors the feed's type chips ('all' sends none).
-  const exportFilter = (): DetectionEventType | undefined =>
-    typeFilter() === 'all' ? undefined : (typeFilter() as DetectionEventType)
-
   const filteredEvents = createMemo(() => filterEvents(events(), { type: typeFilter(), label: labelFilter() }))
   const filteredEventKeys = createMemo(() => filteredEvents().map((event) => eventKey(event)))
   const knownLabels = () => collectLabels(events())
@@ -86,10 +40,10 @@ export default function EventLog(props: { readOnly?: () => boolean } = {}) {
       }
       actions={
         <>
-          <a class="nx-btn nx-btn-ghost nx-btn-sm" href={detectionEventsExportUrl('csv', exportFilter())} download="lenscast-events.csv">
+          <a class="nx-btn nx-btn-ghost nx-btn-sm" href={detectionEventsExportUrl('csv', exportFilter(typeFilter()))} download="lenscast-events.csv">
             CSV
           </a>
-          <a class="nx-btn nx-btn-ghost nx-btn-sm" href={detectionEventsExportUrl('json', exportFilter())} download="lenscast-events.json">
+          <a class="nx-btn nx-btn-ghost nx-btn-sm" href={detectionEventsExportUrl('json', exportFilter(typeFilter()))} download="lenscast-events.json">
             JSON
           </a>
           <Show when={!readOnly()}>

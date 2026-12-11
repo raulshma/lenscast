@@ -1,0 +1,95 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { en } from '../i18n/en'
+import type { DetectionEvent } from '../types'
+import { formatDateTime, setLocale } from './i18n'
+import { closeMedia, viewerTarget } from './viewerStore'
+import { TYPE_FILTERS, actionLabel, eventLabels, eventTypeLabel, exportFilter, openClip, timeLabel } from './eventPresentation'
+
+beforeEach(() => {
+  setLocale('en')
+})
+
+afterEach(() => {
+  setLocale('en')
+  closeMedia()
+})
+
+describe('TYPE_FILTERS', () => {
+  it('pins the four wire values in chip order against the en filter strings', () => {
+    expect(TYPE_FILTERS.map((filter) => filter.value)).toEqual(['all', 'motion', 'sound', 'tamper'])
+    expect(TYPE_FILTERS.map((filter) => filter.label())).toEqual([
+      en['events.filter.all'],
+      en['events.filter.motion'],
+      en['events.filter.sound'],
+      en['events.filter.tamper'],
+    ])
+  })
+})
+
+describe('eventTypeLabel', () => {
+  it('reuses the filter strings for the known types', () => {
+    expect(eventTypeLabel('motion')).toBe(en['events.filter.motion'])
+    expect(eventTypeLabel('sound')).toBe(en['events.filter.sound'])
+    expect(eventTypeLabel('tamper')).toBe(en['events.filter.tamper'])
+  })
+
+  it('passes through "all" and unknown types verbatim', () => {
+    expect(eventTypeLabel('all')).toBe('all')
+    expect(eventTypeLabel('vibration')).toBe('vibration')
+    expect(eventTypeLabel('')).toBe('')
+  })
+})
+
+describe('actionLabel', () => {
+  it('maps every known wire action onto its en string', () => {
+    expect(actionLabel('recording')).toBe(en['events.action.recording'])
+    expect(actionLabel('photo')).toBe(en['events.action.photo'])
+    expect(actionLabel('webhook')).toBe(en['events.action.webhook'])
+    expect(actionLabel('siren')).toBe(en['events.action.siren'])
+    expect(actionLabel('torch')).toBe(en['events.action.torch'])
+    expect(actionLabel('mqtt')).toBe(en['events.action.mqtt'])
+    expect(actionLabel('notify')).toBe(en['events.action.notify'])
+  })
+
+  it('passes unknown actions through verbatim', () => {
+    expect(actionLabel('futureAction')).toBe('futureAction')
+    expect(actionLabel('')).toBe('')
+  })
+})
+
+describe('timeLabel', () => {
+  it('renders with the short-month/day + two-digit time options', () => {
+    const ts = Date.parse('2026-09-09T12:34:56Z')
+    expect(timeLabel(ts)).toBe(
+      formatDateTime(ts, {
+        month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit',
+      }),
+    )
+    expect(timeLabel(ts)).not.toBe('')
+  })
+})
+
+describe('exportFilter', () => {
+  it('sends no type for "all" and the type itself otherwise', () => {
+    expect(exportFilter('all')).toBeUndefined()
+    expect(exportFilter('motion')).toBe('motion')
+    expect(exportFilter('sound')).toBe('sound')
+    expect(exportFilter('tamper')).toBe('tamper')
+  })
+})
+
+describe('eventLabels', () => {
+  it('returns the ML labels, or an empty list when the event carries none', () => {
+    const labelled = { labels: ['person', 'car'] } as DetectionEvent
+    const unlabelled = {} as DetectionEvent
+    expect(eventLabels(labelled)).toEqual(['person', 'car'])
+    expect(eventLabels(unlabelled)).toEqual([])
+  })
+})
+
+describe('openClip', () => {
+  it('opens the stringified numeric media id in the shared viewer as a video', () => {
+    openClip({ clipMediaId: 42, clipFileName: 'motion-42.mp4' })
+    expect(viewerTarget()).toEqual({ id: '42', type: 'VIDEO', fileName: 'motion-42.mp4' })
+  })
+})

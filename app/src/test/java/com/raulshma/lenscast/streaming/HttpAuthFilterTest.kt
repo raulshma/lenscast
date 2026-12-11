@@ -1,11 +1,21 @@
 package com.raulshma.lenscast.streaming
 
+import com.raulshma.lenscast.contracttest.fixtureFile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HttpAuthFilterTest {
+
+    // The auth probe fixtures are byte-exact captures of the filter's
+    // deterministic hand-built strings (web/contract/auth-*.json), so a
+    // probe shape change fails here first and must move the fixture — and
+    // with it the web/companion pins — in lockstep.
+    private fun fixtureText(name: String): String = fixtureFile(name).readText().trim()
+
+    private fun bodyText(result: HttpResult): String =
+        (result.body as HttpResult.ResponseBody.Text).text
 
     private fun disabledGate() = WebAuthGate()
 
@@ -56,6 +66,14 @@ class HttpAuthFilterTest {
         val result = filter.handleBodylessAuthRoute("GET", "/api/auth/status", emptyMap())!!
         assertEquals(200, result.statusCode)
         assertEquals("""{"required":false}""", (result.body as HttpResult.ResponseBody.Text).text)
+    }
+
+    @Test
+    fun `status reports required and matches the auth-status fixture text`() {
+        val filter = HttpAuthFilter(enabledGate(), port = 8080)
+        val result = filter.handleBodylessAuthRoute("GET", "/api/auth/status", emptyMap())!!
+        assertEquals(200, result.statusCode)
+        assertEquals(fixtureText("auth-status.json"), bodyText(result))
     }
 
     @Test
@@ -486,7 +504,7 @@ class HttpAuthFilterTest {
         val filter = HttpAuthFilter(adminGate(), port = 8080)
         val body = """{"username":"admin","password":"admin-pw"}""".toByteArray()
         val result = filter.handleLogin("1.2.3.4", body.size, body)
-        assertEquals("""{"success":true,"role":"admin"}""", (result.body as HttpResult.ResponseBody.Text).text)
+        assertEquals(fixtureText("auth-login.json"), bodyText(result))
     }
 
     @Test
@@ -509,8 +527,8 @@ class HttpAuthFilterTest {
         val filter = HttpAuthFilter(gate, port = 8080)
         val adminCookie = cookieFor(gate.login("1.2.3.4", "admin", "admin-pw").token!!)
         assertEquals(
-            """{"authenticated":true,"role":"admin"}""",
-            (filter.handleBodylessAuthRoute("GET", "/api/auth/session", mapOf(adminCookie))!!.body as HttpResult.ResponseBody.Text).text,
+            fixtureText("auth-session.json"),
+            bodyText(filter.handleBodylessAuthRoute("GET", "/api/auth/session", mapOf(adminCookie))!!),
         )
         val viewerCookie = cookieFor(gate.login("1.2.3.4", "door", "viewer-pw").token!!)
         assertEquals(

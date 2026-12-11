@@ -1,6 +1,5 @@
 import SettingsCard from './SettingsCard'
 import type { AllSettings, CameraSettings, WhiteBalance } from '../types'
-import { WB_LABELS } from '../types'
 import { API_DEFAULTS } from '../api/defaults'
 import { WB_MODE_I18N_KEYS } from '../lib/cameraLabels'
 import { t } from '../lib/i18n'
@@ -33,7 +32,7 @@ export default function WhiteBalanceCard(props: Props) {
           value={s()?.camera?.whiteBalance ?? API_DEFAULTS.cameraWhiteBalance}
           onChange={(e) => props.updateCamera({ whiteBalance: e.currentTarget.value as WhiteBalance })}
         >
-          {Object.keys(WB_LABELS).map((k) => (
+          {Object.keys(WB_MODE_I18N_KEYS).map((k) => (
             <option value={k}>{t(WB_MODE_I18N_KEYS[k as WhiteBalance])}</option>
           ))}
         </select>

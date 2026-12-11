@@ -18,13 +18,9 @@ import type {
   WhiteBalance,
 } from '../../../../../types'
 import {
-  FOCUS_MODE_LABELS,
   FRAME_RATE_OPTIONS,
-  HDR_LABELS,
   OUTPUT_ROTATION_OPTIONS,
-  RECORDING_QUALITY_LABELS,
   RESOLUTION_LABELS,
-  WB_LABELS,
 } from '../../../../../types'
 import { API_DEFAULTS } from '../../../../../api/defaults'
 import { type Deterrence } from '../../../../../hooks/createDeterrence'
@@ -394,7 +390,7 @@ export function FocusModeField(props: CameraFieldProps) {
       label={t('focus.mode')}
       disabled={f.cameraDisabled()}
       value={f.camera()?.focusMode ?? API_DEFAULTS.cameraFocusMode}
-      options={() => Object.keys(FOCUS_MODE_LABELS).map((key) => ({
+      options={() => Object.keys(FOCUS_MODE_I18N_KEYS).map((key) => ({
         value: key,
         label: t(FOCUS_MODE_I18N_KEYS[key as FocusMode]),
       }))}
@@ -439,7 +435,7 @@ export function WhiteBalancePresetField(props: CameraFieldProps) {
       label={t('common.mode')}
       disabled={f.cameraDisabled()}
       value={f.camera()?.whiteBalance ?? API_DEFAULTS.cameraWhiteBalance}
-      options={() => Object.keys(WB_LABELS).map((key) => ({
+      options={() => Object.keys(WB_MODE_I18N_KEYS).map((key) => ({
         value: key,
         label: t(WB_MODE_I18N_KEYS[key as WhiteBalance]),
       }))}
@@ -569,7 +565,7 @@ export function HdrField(props: CameraFieldProps) {
       label={t('effects.hdr')}
       disabled={f.cameraDisabled()}
       value={f.camera()?.hdrMode ?? API_DEFAULTS.cameraHdrMode}
-      options={() => Object.keys(HDR_LABELS).map((key) => ({
+      options={() => Object.keys(HDR_KEYS).map((key) => ({
         value: key,
         label: t(HDR_KEYS[key as HdrMode]),
       }))}
@@ -601,7 +597,7 @@ export function NightVisionField(props: NonDeterrenceActionFieldProps & CameraFi
         label={t('nightvision.title')}
         disabled={disabled()}
         value={mode()}
-        options={() => (['OFF', 'AUTO', 'ON'] as NightVisionMode[]).map((value) => ({
+        options={() => (Object.keys(NIGHT_VISION_KEYS) as NightVisionMode[]).map((value) => ({
           value,
           label: t(NIGHT_VISION_KEYS[value]),
         }))}
@@ -614,7 +610,7 @@ export function NightVisionField(props: NonDeterrenceActionFieldProps & CameraFi
         <Segmented
           ariaLabel={t('nightvision.title')}
           value={mode()}
-          options={(['OFF', 'AUTO', 'ON'] as NightVisionMode[]).map((value) => ({ value, label: t(NIGHT_VISION_KEYS[value]) }))}
+          options={(Object.keys(NIGHT_VISION_KEYS) as NightVisionMode[]).map((value) => ({ value, label: t(NIGHT_VISION_KEYS[value]) }))}
           onChange={(value) => write(value as NightVisionMode)}
           disabled={disabled()}
         />
@@ -1086,7 +1082,7 @@ export function RecordingQualityField(props: NonDeterrenceActionFieldProps) {
       label={t('recording.quality')}
       disabled={frozen()}
       value={cfg().quality}
-      options={() => Object.keys(RECORDING_QUALITY_LABELS).map((key) => ({
+      options={() => Object.keys(QUALITY_KEYS).map((key) => ({
         value: key,
         label: t(QUALITY_KEYS[key as RecordingQuality]),
       }))}

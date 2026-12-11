@@ -1257,14 +1257,18 @@ behind the shared `MediaCodecVideoEncoder`, which rides this harness;
 ### Video Packetizers
 **`streaming/rtsp/RtpPacketizer.kt`** (RFC 6184),
 **`streaming/rtsp/H265RtpPacketizer.kt`** (RFC 7798 single NAL + FU) — the
-codec-neutral `VideoPacketizer` seam `RtspServer` fans access units through:
-per-start instances over the shared `RtpStreamState` header writer, with
-`packetizeAccessUnit` stamping every NAL unit of one frame with the same RTP
-timestamp and setting the marker bit on exactly the last packet of the
-access unit (per-NAL markers announce frame ends mid-AU, which strict
-depacketizers surface as corrupted frame boundaries). The server picks the
-implementation at start from the configured codec, so the fan-out and the
-RTCP counters stay codec-blind.
+codec-neutral `VideoPacketizer` seam `RtspServer` fans access units through,
+over a shared `AbstractVideoRtpPacketizer` skeleton in `RtpPacketizer.kt`:
+per-start instances over the shared `RtpStreamState` header writer, the
+single-NAL/fragmentation dispatch and loop, and `packetizeAccessUnit`
+stamping every NAL unit of one frame with the same RTP timestamp and setting
+the marker bit on exactly the last packet of the access unit (per-NAL
+markers announce frame ends mid-AU, which strict depacketizers surface as
+corrupted frame boundaries). Each subclass supplies only its NAL header
+size and its FU header bytes (H.264 FU indicator/header; H.265
+PayloadHdr/FU header) — the fragmentation overhead derives from the header
+size. The server picks the implementation at start from the configured
+codec, so the fan-out and the RTCP counters stay codec-blind.
 
 ### Transport Responders
 **`streaming/HttpAuthFilter.kt`**, **`streaming/StaticAssetStore.kt`**,
@@ -1980,8 +1984,15 @@ home for the Kotlin-default fallbacks every component used to re-type (a
 shipped `?? 80` vs the real JPEG default 70 was the drift class this
 deletes); the dead `StreamingCard.tsx` is deleted. The detection feed rides
 `web/src/hooks/eventStreamCore.ts` (the SSE-with-polling-fallback reducer
-the EventFeed and the connection-lost banner consume, vitest-tested), and
-the trend sparklines ride `web/src/hooks/useSignalHistory.ts` (a bounded
+the EventFeed and the connection-lost banner consume, vitest-tested), with
+its presentation helpers — `TYPE_FILTERS`, `openClip`, `eventLabels`,
+`timeLabel`, `actionLabel`, `exportFilter` (plus `eventTypeLabel`, the
+`TYPE_FILTERS` lookup the stats rows reuse) — homed in
+`web/src/lib/eventPresentation.ts` for both skins' journals (and
+MotionDiagnostics' timestamps), separate from the pure core above; the
+stream-mode wording deliberately stays per-skin (classic `modeLabel` text
+vs next `MODE_LEDS`), and the trend sparklines ride
+`web/src/hooks/useSignalHistory.ts` (a bounded
 sample window pushed from status payloads) behind `Sparkline.tsx`. Two
 small mirrors keep client verdicts from drifting server-side:
 `web/src/armDays.ts` re-states Motion Arming's day-mask bits and
@@ -2010,6 +2021,18 @@ publishes a fresh `errorReport` object beside the text: classic shows `error`
 until the next action clears it, while the console's toast (`NextShell`) keys
 on the report — the same failure twice is two toasts, so a start the device
 refuses again after the hint said "try again" is never silent.
+
+### Event Presentation
+**`web/src/lib/eventPresentation.ts`** — the i18n-aware presentation helpers
+the two detection-event journals share: `TYPE_FILTERS`, `eventTypeLabel`,
+`openClip`, `eventLabels`, `timeLabel`, `actionLabel` and `exportFilter`,
+consumed by the classic `EventFeed` and the next-skin `EventLog` (plus
+`StatsPanel`'s type labels and `MotionDiagnostics`' timestamps). It is the
+counterpart to `web/src/hooks/eventStreamCore.ts`, which stays pure and
+no-i18n (only injected primitives, vitest-driven transitions) — all wording
+and viewer-opening lives here instead. The stream mode's own wording
+deliberately stays per-skin and is not homed here: classic `EventFeed`'s
+`modeLabel` text vs next `EventLog`'s `MODE_LEDS`.
 
 ### MJPEG Fetch Reader
 **`web/src/lib/mjpegReader.ts`** — the dashboard MJPEG rung's transport

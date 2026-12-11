@@ -1,0 +1,69 @@
+import type { DetectionEvent, DetectionEventClip, DetectionEventType } from '../types'
+import type { EventFilter } from '../hooks/eventStreamCore'
+import { formatDateTime, t } from './i18n'
+import { openMedia } from './viewerStore'
+
+// Presentation helpers shared by the two detection-event journals — the
+// classic EventFeed and the next-skin EventLog render the same rows, so the
+// filter chips, clip opening, labels and action wording live here once.
+// This module is the i18n-aware counterpart to hooks/eventStreamCore.ts,
+// whose header pins it pure/no-i18n (only injected primitives); the stream
+// mode's own wording stays per-skin (EventFeed's modeLabel text vs
+// EventLog's MODE_LEDS) by design.
+
+export const TYPE_FILTERS: { value: EventFilter['type']; label: () => string }[] = [
+  { value: 'all', label: () => t('events.filter.all') },
+  { value: 'motion', label: () => t('events.filter.motion') },
+  { value: 'sound', label: () => t('events.filter.sound') },
+  { value: 'tamper', label: () => t('events.filter.tamper') },
+]
+
+/**
+ * The display label for one event type, reusing the filter-chip strings.
+ * 'all' is a filter value rather than a type, so it — like any unknown
+ * server-side type — passes through verbatim.
+ */
+export function eventTypeLabel(type: string): string {
+  const hit = TYPE_FILTERS.find((filter) => filter.value !== 'all' && filter.value === type)
+  return hit ? hit.label() : type
+}
+
+/**
+ * Open one of the event's clips in the shared in-dashboard viewer (the
+ * overlay the gallery and the timeline use) instead of a raw new tab — the
+ * clip plays right here, with download/copy-link in the viewer bar.
+ * clipMediaId is the server's numeric media id (a different id space than
+ * the gallery's filename ids), so it is stringified and the viewer renders
+ * it directly from the /api/media route.
+ */
+export function openClip(clip: DetectionEventClip): void {
+  openMedia(String(clip.clipMediaId), { type: 'VIDEO', fileName: clip.clipFileName })
+}
+
+export function eventLabels(event: DetectionEvent): string[] {
+  return event.labels ?? []
+}
+
+export function timeLabel(timestampMs: number): string {
+  return formatDateTime(timestampMs, {
+    month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit',
+  })
+}
+
+export function actionLabel(action: string): string {
+  switch (action) {
+    case 'recording': return t('events.action.recording')
+    case 'photo': return t('events.action.photo')
+    case 'webhook': return t('events.action.webhook')
+    case 'siren': return t('events.action.siren')
+    case 'torch': return t('events.action.torch')
+    case 'mqtt': return t('events.action.mqtt')
+    case 'notify': return t('events.action.notify')
+    default: return action
+  }
+}
+
+/** The export route's `type` param mirrors the feed's type chips ('all' sends none). */
+export function exportFilter(type: EventFilter['type']): DetectionEventType | undefined {
+  return type === 'all' ? undefined : (type as DetectionEventType)
+}

@@ -6,6 +6,7 @@ import com.raulshma.lenscast.automation.schedule.AutomationRule
 import com.raulshma.lenscast.automation.schedule.AutomationRuleJson
 import com.raulshma.lenscast.automation.schedule.AutomationSchedulePolicy
 import com.raulshma.lenscast.automation.schedule.MissedRunPolicy
+import com.raulshma.lenscast.contracttest.stringAnyMapAdapter
 import com.raulshma.lenscast.data.SettingsDataStore
 import com.raulshma.lenscast.streaming.model.AutomationStateDto
 import java.util.TimeZone
@@ -195,13 +196,7 @@ class AutomationWebHandlerTest {
         )
 
         val rawGet = handler.get()
-        val rulesArray = com.squareup.moshi.Moshi.Builder().build()
-            .adapter<Map<String, Any?>>(
-                com.squareup.moshi.Types.newParameterizedType(
-                    Map::class.java, String::class.java, Any::class.java,
-                ),
-            )
-            .fromJson(rawGet)!!["rules"] as List<*>
+        val rulesArray = stringAnyMapAdapter.fromJson(rawGet)!!["rules"] as List<*>
         assertEquals(2, rulesArray.size)
         for (rule in rulesArray) {
             val map = rule as Map<*, *>

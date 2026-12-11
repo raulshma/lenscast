@@ -2,7 +2,8 @@ import { createEffect, createSignal, For, Show } from 'solid-js'
 import type { MotionCounters, SuppressedEpisode, SuppressedEpisodesResponse } from '../../../../types'
 import { clearSuppressedEpisodes, getDetectionStats, getSuppressedEpisodes, getSuppressedSnapshot } from '../../../../api/client'
 import { createVisiblePoll } from '../../../../hooks/visiblePoll'
-import { formatDateTime, t, tCount } from '../../../../lib/i18n'
+import { t, tCount } from '../../../../lib/i18n'
+import { timeLabel } from '../../../../lib/eventPresentation'
 import { motionSuggestions, suppressedWhy, type MlGate, type MotionSuggestion } from '../../../../lib/motionSuggestion'
 import { Button, ConfirmDialog } from '../../ui'
 import { useInspectorReadOnly } from '../../ui/SettingItem'
@@ -21,12 +22,6 @@ const COUNTERS = [
   { key: 'sessions', label: 'security.suggest.countSessions' },
   { key: 'rebaselines', label: 'security.suggest.countRebaselines' },
 ] as const satisfies readonly { key: keyof MotionCounters; label: string }[]
-
-function timeLabel(timestampMs: number): string {
-  return formatDateTime(timestampMs, {
-    month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit',
-  })
-}
 
 /** The banner's tone: amber for the one state that lets alerts out unchecked, cool for the gate at work. */
 function suggestionTone(kind: MotionSuggestion['kind']): string {

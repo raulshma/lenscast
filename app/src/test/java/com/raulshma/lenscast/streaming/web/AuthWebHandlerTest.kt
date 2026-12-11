@@ -1,5 +1,7 @@
 package com.raulshma.lenscast.streaming.web
 
+import com.raulshma.lenscast.contracttest.fixtureFile
+import com.raulshma.lenscast.contracttest.stringAnyMapAdapter
 import com.raulshma.lenscast.core.AppJson
 import com.raulshma.lenscast.core.StreamAuthCrypto
 import com.raulshma.lenscast.data.SettingsDataStore
@@ -335,6 +337,31 @@ class AuthWebHandlerTest {
 
         assertFalse(successOf(response))
         nothingSaved()
+    }
+
+    // ── the session roster wire shape ──
+
+    @Test
+    fun `listSessions matches the auth-sessions fixture text and map`() {
+        every { webAuthGate.sessionsInfo() } returns listOf(
+            WebAuthGate.SessionInfo("3f9a1c2e", 1_788_825_600_000L, SessionRole.ADMIN),
+            WebAuthGate.SessionInfo("7b4d8e01", 1_788_912_000_000L, SessionRole.VIEWER),
+        )
+        val handler = handlerWith(stored())
+        val json = handler.listSessions()
+        val fixtureText = fixtureFile("auth-sessions.json").readText().trim()
+
+        // Byte-exact: the Moshi DTO order (sessions/count, then
+        // tokenPrefix/expiresAtMs/role per entry) is the served order.
+        assertEquals(fixtureText, json)
+        // Map equality too, so the pin reads as decoded keys, not only bytes.
+        assertEquals(
+            stringAnyMapAdapter.fromJson(fixtureText),
+            stringAnyMapAdapter.fromJson(json),
+        )
+        val decoded = AppJson.moshi.adapter(AuthWebHandler.SessionsResponseDto::class.java).fromJson(json)!!
+        assertEquals(2, decoded.count)
+        assertEquals(listOf("admin", "viewer"), decoded.sessions.map { it.role })
     }
 
     @Test

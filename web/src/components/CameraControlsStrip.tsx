@@ -2,7 +2,7 @@ import { For, Show } from 'solid-js'
 import { createCameraControls, type CameraControlsDeps } from '../hooks/useCameraControls'
 import { zoomReadout } from '../lib/cameraControlsPolicy'
 import { FOCUS_MODE_I18N_KEYS, STRIP_WB_PRESETS, WB_MODE_I18N_KEYS, lensLabel } from '../lib/cameraLabels'
-import { FOCUS_MODE_LABELS, type FocusMode, type WhiteBalance } from '../types'
+import { type FocusMode, type WhiteBalance } from '../types'
 import { t } from '../lib/i18n'
 
 /**
@@ -188,7 +188,7 @@ export default function CameraControlsStrip(props: CameraControlsDeps) {
                     disabled={locked()}
                     onChange={(e) => cam.setFocusMode(e.currentTarget.value as FocusMode)}
                   >
-                    {Object.keys(FOCUS_MODE_LABELS).map((k) => (
+                    {Object.keys(FOCUS_MODE_I18N_KEYS).map((k) => (
                       <option value={k}>{t(FOCUS_MODE_I18N_KEYS[k as FocusMode])}</option>
                     ))}
                   </select>

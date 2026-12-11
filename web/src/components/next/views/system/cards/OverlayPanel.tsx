@@ -1,6 +1,5 @@
 import { Show } from 'solid-js'
 import type { DeviceStatus, OverlayPosition, StreamingSettings } from '../../../../../types'
-import { OVERLAY_POSITION_LABELS } from '../../../../../types'
 import { API_DEFAULTS } from '../../../../../api/defaults'
 import { t } from '../../../../../lib/i18n'
 import { illuminanceLuxValue, illuminanceUnavailable } from '../../../../../lib/illuminance'
@@ -142,7 +141,7 @@ export default function OverlayPanel(props: Props) {
           <Select
             disabled={readOnly()}
             value={s().overlayPosition}
-            options={Object.keys(OVERLAY_POSITION_LABELS).map((value) => ({ value, label: t(POS_KEYS[value as OverlayPosition]) }))}
+            options={Object.keys(POS_KEYS).map((value) => ({ value, label: t(POS_KEYS[value as OverlayPosition]) }))}
             onChange={(v) => update({ overlayPosition: v as OverlayPosition })}
             ariaLabel={t('overlay.position')}
           />

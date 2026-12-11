@@ -18,7 +18,7 @@ export function NightVisionCard(props: NightVisionCardProps) {
           </span>
         </div>
         <div class="flex gap-2">
-          {(['OFF', 'AUTO', 'ON'] as NightVisionMode[]).map((mode) => (
+          {(Object.keys(NIGHT_VISION_KEYS) as NightVisionMode[]).map((mode) => (
             <button
               type="button"
               class={`btn btn-sm flex-1 ${

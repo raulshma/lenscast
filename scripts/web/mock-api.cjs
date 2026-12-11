@@ -23,6 +23,7 @@ const SECTION_IDS = ['channels', 'web-stream', 'audio', 'rtsp', 'whip', 'rtmp', 
 const contract = (name) => require(path.join(__dirname, '..', '..', 'web', 'contract', `${name}.json`))
 const detectionStats = contract('detection-stats')
 const motionLive = contract('motion-live')
+const authSession = contract('auth-session')
 // The record is the one read with state: DELETE empties it, as on the device.
 // Only the first entry carries a picture, so both kinds of row are on show.
 const snapshotFixture = contract('suppressed-snapshot').snapshotJpegBase64
@@ -94,8 +95,10 @@ const server = http.createServer((req, res) => {
     return
   }
 
+  // The auth-off variant is deliberate here (the mock boots open; the
+  // auth-status fixture carries the required:true shape).
   if (req.method === 'GET' && path === '/api/auth/status') return json({ required: false })
-  if (req.method === 'GET' && path === '/api/auth/session') return json({ authenticated: true, role: 'admin' })
+  if (req.method === 'GET' && path === '/api/auth/session') return json(authSession)
   if (req.method === 'GET' && path === '/api/settings') return json(settings)
   if (req.method === 'GET' && path === '/api/status') return json(status)
   if (req.method === 'GET' && path === '/api/ui/layout') return json(layout())

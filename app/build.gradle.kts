@@ -101,6 +101,10 @@ val checkWebUiTypes = npmScriptTask(
     inputs.dir(webContract)
     inputs.file(webTsConfig)
     inputs.file(file("${rootProject.projectDir}/web/package.json"))
+    // package-lock.json too: a lockfile-only dep bump reruns installWebDeps
+    // (npm ci) but must also invalidate this stamp, or the typecheck result
+    // is reported UP-TO-DATE against dependencies it never ran against.
+    inputs.file(file("${rootProject.projectDir}/web/package-lock.json"))
 }
 
 val testWebUi = npmScriptTask(
@@ -120,6 +124,9 @@ val testWebUi = npmScriptTask(
     inputs.dir(webContract)
     inputs.file(webVitest)
     inputs.file(file("${rootProject.projectDir}/web/package.json"))
+    // package-lock.json too (see checkWebUiTypes): a lockfile-only dep bump
+    // must re-run the suite, not leave the test stamp UP-TO-DATE.
+    inputs.file(file("${rootProject.projectDir}/web/package-lock.json"))
 }
 
 val buildWebUi = npmScriptTask(
@@ -134,6 +141,7 @@ val buildWebUi = npmScriptTask(
     val webSrc = file("${rootProject.projectDir}/web/src")
     val webContract = file("${rootProject.projectDir}/web/contract")
     val webPkg = file("${rootProject.projectDir}/web/package.json")
+    val webPackageLock = file("${rootProject.projectDir}/web/package-lock.json")
     val webVite = file("${rootProject.projectDir}/web/vite.config.ts")
     val webIndexHtml = file("${rootProject.projectDir}/web/index.html")
     val webPublic = file("${rootProject.projectDir}/web/public")
@@ -142,12 +150,15 @@ val buildWebUi = npmScriptTask(
     // lib/motionSuggestion.ts), so web/contract is a build input like it
     // already is for checkWebUiTypes/testWebUi — without it a fixture-only
     // change ships a stale bundle. With web/src, index.html and public/
-    // that is Vite's real input set (plus package.json / vite.config.ts
-    // above): tailwind.config.js is deliberately not an input — Tailwind
+    // that is Vite's real input set (plus package.json / package-lock.json /
+    // vite.config.ts above — the lockfile so a lockfile-only dep bump, which
+    // reruns installWebDeps' npm ci, cannot leave the bundle UP-TO-DATE):
+    // tailwind.config.js is deliberately not an input — Tailwind
     // v4 is CSS-only here (`@import "tailwindcss"` + `@plugin` in
     // web/src/App.css, no `@config`), so the file is never consumed.
     inputs.dir(webContract)
     inputs.file(webPkg)
+    inputs.file(webPackageLock)
     inputs.file(webVite)
     inputs.file(webIndexHtml)
     inputs.dir(webPublic)

@@ -16,9 +16,10 @@
     "whipEnabled": false,
     "whipActive": false,
     "whipStatus": "idle",
-    "srtEnabled": false,
-    "srtActive": false,
-    "srtStatus": "idle",
+    "srtEnabled": true,
+    "srtActive": true,
+    "srtStatus": "connected",
+    "srtRttMs": 42,
     "whepClients": 1
   },
   "thermal": "NORMAL",

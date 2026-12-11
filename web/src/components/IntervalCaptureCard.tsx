@@ -2,7 +2,6 @@ import { Show } from 'solid-js'
 import SettingsCard from './SettingsCard'
 import type { IntervalCaptureConfig, FlashMode } from '../types'
 import { intervalVerbState, type PendingAction } from '../lib/recordingSettle'
-import { FLASH_MODE_LABELS } from '../types'
 import { API_DEFAULTS } from '../api/defaults'
 import { t } from '../lib/i18n'
 import type { FlashMode as FlashModeType } from '../types'
@@ -88,7 +87,7 @@ export default function IntervalCaptureCard(props: Props) {
           onChange={(e) => props.setIntervalConfig({ ...cfg(), flashMode: e.currentTarget.value as FlashMode })}
           disabled={props.intervalRunning() || isPending()}
         >
-          {Object.keys(FLASH_MODE_LABELS).map((k) => (
+          {Object.keys(FLASH_KEYS).map((k) => (
             <option value={k}>{t(FLASH_KEYS[k as FlashModeType])}</option>
           ))}
         </select>

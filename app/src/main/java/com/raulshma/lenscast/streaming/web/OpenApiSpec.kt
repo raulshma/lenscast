@@ -875,8 +875,10 @@ object OpenApiSpec {
     private fun schemasBlock(): Map<String, Map<String, Any?>> = mapOf(
         "SuccessResponse" to schema(
             "success" to boolSchema(),
+            "error" to (stringSchema("The readable failure reason; omitted on success") +
+                mapOf("nullable" to true)),
             required = listOf("success"),
-            fixture = null,
+            fixture = "command-response.json",
         ),
         "SystemRestartResponse" to schema(
             "success" to boolSchema("False only on the deep restart's typed refusal (exact-alarm ungranted — the device did NOT quit); the soft answer always acknowledges"),
@@ -1250,23 +1252,30 @@ object OpenApiSpec {
             "rtmpEnabled" to boolSchema(),
             "rtmpActive" to boolSchema(),
             "rtmpStatus" to stringSchema("`idle` | `connecting` | `connected` | `error`"),
-            "rtmpError" to stringSchema(),
+            "rtmpError" to (stringSchema("The readable reason while `rtmpStatus` is `error`; omitted otherwise") +
+                mapOf("nullable" to true)),
             "whipEnabled" to boolSchema(),
             "whipActive" to boolSchema(),
             "whipStatus" to stringSchema("`idle` | `connecting` | `connected` | `error`"),
-            "whipError" to stringSchema(),
+            "whipError" to (stringSchema("The readable reason while `whipStatus` is `error`; omitted otherwise") +
+                mapOf("nullable" to true)),
             "srtEnabled" to boolSchema(),
             "srtActive" to boolSchema(),
             "srtStatus" to stringSchema("`idle` | `connecting` | `connected` | `error`"),
-            "srtError" to stringSchema(),
+            "srtError" to (stringSchema("The readable reason while `srtStatus` is `error`; omitted otherwise") +
+                mapOf("nullable" to true)),
+            "srtRttMs" to (intSchema("The SRT push's measured round-trip time in ms (from full ACKs); omitted while not connected") +
+                mapOf("nullable" to true)),
             "whepClients" to intSchema("The live WHEP (WebRTC viewer) session count"),
             required = listOf("isActive", "url", "clientCount", "audioEnabled", "audioUrl"),
+            fixture = "status.json#/streaming",
         ),
         "BatteryStatusDto" to schema(
             "level" to intSchema(),
             "isCharging" to boolSchema(),
             "isPowerSaveMode" to boolSchema(),
             required = listOf("level", "isCharging", "isPowerSaveMode"),
+            fixture = "status.json#/battery",
         ),
         "LensesResponseDto" to schema(
             "lenses" to arrayOf(ref("LensDto")),
@@ -1284,10 +1293,15 @@ object OpenApiSpec {
                     "where clients fall back to label)",
             ),
             "focalLength" to mapOf("type" to "number"),
-            "zoomRatio" to mapOf("type" to "number", "description" to "Relative magnification for ZOOM lenses; null/absent otherwise"),
+            "zoomRatio" to mapOf(
+                "type" to "number",
+                "nullable" to true,
+                "description" to "Relative magnification for ZOOM lenses; null/absent otherwise",
+            ),
             "isFront" to boolSchema(),
             "selected" to boolSchema(),
             required = listOf("index", "id", "label", "kind", "focalLength", "isFront", "selected"),
+            fixture = "lenses.json#/lenses/0",
         ),
         "StreamClientsResponseDto" to schema(
             "httpClients" to arrayOf(stringSchema("Connected MJPEG viewer ids (`mjpeg_*`)")),
@@ -1352,6 +1366,7 @@ object OpenApiSpec {
             "detail" to (stringSchema("Optional diagnostic detail (`foreground_start_refused`, `camera_bind_refused`, `launch_refused`, or a CameraX error name)") + mapOf("nullable" to true)),
             "atMs" to intSchema("Monotonic wall-clock failure timestamp in ms"),
             required = listOf("reason", "atMs"),
+            fixture = "recording-status.json#/lastFailure",
         ),
         "RecordingStatusDto" to schema(
             "isRecording" to boolSchema(),
@@ -1380,8 +1395,10 @@ object OpenApiSpec {
             "startMs" to intSchema(),
             "endMs" to intSchema(),
             "trigger" to stringSchema("`manual` | `motion` | `sound` | `continuous` | `scheduled` | `interval`"),
-            "mediaId" to stringSchema("The capture-history id; null when nothing is linked"),
+            "mediaId" to (stringSchema("The capture-history id; omitted when nothing is linked") +
+                mapOf("nullable" to true)),
             required = listOf("id", "startMs", "endMs", "trigger"),
+            fixture = "recording-sessions.json#/sessions/0",
         ),
         "GalleryResponseDto" to schema(
             "items" to arrayOf(ref("GalleryItemDto")),
@@ -1404,6 +1421,7 @@ object OpenApiSpec {
             "url" to stringSchema(),
             "downloadUrl" to stringSchema(),
             required = listOf("id", "type", "fileName", "timestamp", "fileSizeBytes", "durationMs", "thumbnailUrl", "url", "downloadUrl"),
+            fixture = "gallery.json#/items/0",
         ),
         "BatchDeleteRequest" to schema(
             "ids" to arrayOf(stringSchema()),
@@ -1413,6 +1431,7 @@ object OpenApiSpec {
             "success" to boolSchema(),
             "deleted" to arrayOf(stringSchema()),
             required = listOf("success", "deleted"),
+            fixture = "batch-delete-response.json",
         ),
         "DetectionEventsResponseDto" to schema(
             "events" to arrayOf(ref("DetectionEventDto")),
@@ -1458,6 +1477,7 @@ object OpenApiSpec {
             "clipMediaId" to intSchema("MediaStore id of the clip"),
             "clipFileName" to stringSchema(),
             required = listOf("clipMediaId", "clipFileName"),
+            fixture = "detection-events.json#/events/0/clips/0",
         ),
         "DetectionStatsResponseDto" to schema(
             "last24h" to mapOf("type" to "object", "additionalProperties" to intSchema()),
@@ -1481,6 +1501,7 @@ object OpenApiSpec {
             "sessions" to intSchema("Motion sessions that opened — one event each"),
             "rebaselines" to intSchema("Samples that re-seeded both backgrounds because most of the grid changed at once"),
             required = listOf("sinceMs", "episodes", "gatePassed", "gateSuppressed", "gateNoVerdict", "sessions", "rebaselines"),
+            fixture = "detection-stats.json#/motion",
         ),
         "MotionLiveDto" to schema(
             "stale" to boolSchema("No sample in the last two seconds (camera off, detection idle): nothing below is current"),
@@ -1533,16 +1554,19 @@ object OpenApiSpec {
         ),
         "SuppressedSnapshotResponseDto" to schema(
             "snapshotJpegBase64" to (stringSchema("Downscaled frame at the time of the suppression") + mapOf("nullable" to true)),
+            fixture = "suppressed-snapshot.json",
         ),
         "DailyCountDto" to schema(
             "day" to stringSchema("`YYYY-MM-DD`, UTC"),
             "count" to intSchema(),
             required = listOf("day", "count"),
+            fixture = "detection-stats.json#/perDay/0",
         ),
         "LabeledCountDto" to schema(
             "label" to stringSchema(),
             "count" to intSchema(),
             required = listOf("label", "count"),
+            fixture = "detection-stats.json#/topZones/0",
         ),
         "SystemInfoResponseDto" to schema(
             "appVersion" to stringSchema(),
@@ -1567,13 +1591,20 @@ object OpenApiSpec {
         "BatteryDetailDto" to schema(
             "level" to intSchema(),
             "isCharging" to boolSchema(),
-            "temperatureTenthsC" to intSchema(),
-            "voltageMillivolts" to intSchema(),
-            "health" to stringSchema(),
-            "batteryChargeCounterMah" to intSchema(),
-            "batteryCurrentMicroAmps" to intSchema(),
-            "batteryCycleCount" to intSchema(),
+            "temperatureTenthsC" to (intSchema("Tenths of a degree Celsius, as the platform reports it; omitted when absent") +
+                mapOf("nullable" to true)),
+            "voltageMillivolts" to (intSchema("Millivolts; omitted when absent") +
+                mapOf("nullable" to true)),
+            "health" to (stringSchema("The platform's health constant name (`good`, `overheat`, …); omitted when unknown") +
+                mapOf("nullable" to true)),
+            "batteryChargeCounterMah" to (intSchema("The battery charge counter in mAh; omitted when the device does not report it") +
+                mapOf("nullable" to true)),
+            "batteryCurrentMicroAmps" to (intSchema("The instant battery current in microamperes, signed as the platform reports it; omitted when unsupported") +
+                mapOf("nullable" to true)),
+            "batteryCycleCount" to (intSchema("The charge-cycle count (API 34+); omitted below Android 14 or when untracked") +
+                mapOf("nullable" to true)),
             required = listOf("level", "isCharging"),
+            fixture = "system.json#/battery",
         ),
         "StorageInfoDto" to schema(
             "usedBytes" to intSchema(),
@@ -1581,6 +1612,7 @@ object OpenApiSpec {
             "freeBytes" to intSchema(),
             "totalBytes" to intSchema(),
             required = listOf("usedBytes", "quotaBytes", "freeBytes", "totalBytes"),
+            fixture = "system.json#/storage",
         ),
         "AuditLogResponseDto" to schema(
             "entries" to arrayOf(ref("AuditEntryDto")),
@@ -1594,6 +1626,7 @@ object OpenApiSpec {
             "detail" to stringSchema(),
             "outcome" to stringSchema("`ok` | `error`"),
             required = listOf("timestampMs", "action", "detail", "outcome"),
+            fixture = "audit-log.json#/entries/0",
         ),
         "AuthConfigDto" to schema(
             "enabled" to boolSchema(),
@@ -1609,37 +1642,40 @@ object OpenApiSpec {
         "SessionListResponse" to schema(
             "sessions" to arrayOf(
                 schema(
-                    "id" to stringSchema(),
+                    "tokenPrefix" to stringSchema("The session token's prefix — the revocation id for DELETE /api/auth/sessions/{sessionId}"),
+                    "expiresAtMs" to intSchema("Session expiry, epoch milliseconds"),
                     "role" to stringSchema("`admin` | `viewer`"),
-                    "createdAtMs" to intSchema(),
-                    "expiresAtMs" to intSchema(),
-                    "current" to boolSchema(),
+                    required = listOf("tokenPrefix", "expiresAtMs", "role"),
                 ),
             ),
+            "count" to intSchema("The number of live sessions"),
+            required = listOf("sessions", "count"),
+            fixture = "auth-sessions.json",
             description = "The live session list (admin sessions only).",
         ),
         "VapidPublicKeyDto" to schema(
             "publicKey" to stringSchema("base64url, 65-byte uncompressed P-256 point"),
             required = listOf("publicKey"),
+            fixture = "vapid-public.json",
         ),
         "PushSubscriptionsResponseDto" to schema(
             "subscriptions" to arrayOf(ref("PushSubscriptionDto")),
             "count" to intSchema(),
             required = listOf("subscriptions", "count"),
+            fixture = "push-subscriptions.json",
         ),
         "PushSubscriptionDto" to schema(
             "endpoint" to stringSchema("The push-service endpoint URL"),
             "createdAtMs" to intSchema(),
             required = listOf("endpoint", "createdAtMs"),
+            fixture = "push-subscriptions.json#/subscriptions/0",
         ),
         "PushSubscribeRequest" to schema(
-            "endpoint" to stringSchema(),
-            "keys" to mapOf(
-                "type" to "object",
-                "description" to "`p256dh` and `auth`, base64url — never echoed back by any response",
-                "additionalProperties" to stringSchema(),
-            ),
-            required = listOf("endpoint"),
+            "endpoint" to stringSchema("The push-service endpoint URL"),
+            "p256dh" to stringSchema("base64url, 65-byte uncompressed P-256 point — never echoed back by any response"),
+            "auth" to stringSchema("base64url, 16-byte auth secret — never echoed back by any response"),
+            "labels" to arrayOf(stringSchema("Optional free-form browser label, for forward compatibility")),
+            required = listOf("endpoint", "p256dh", "auth"),
         ),
         "UnifiedPushTargetsResponseDto" to schema(
             "targets" to arrayOf(ref("UnifiedPushTargetDto")),
@@ -1647,14 +1683,16 @@ object OpenApiSpec {
             "maxTargets" to intSchema("The receiver population cap"),
             "vapidPublicKey" to stringSchema("base64url, 65-byte uncompressed P-256 point"),
             required = listOf("targets", "count", "maxTargets", "vapidPublicKey"),
+            fixture = "unifiedpush-targets.json",
         ),
         "UnifiedPushTargetDto" to schema(
             "endpoint" to stringSchema("The distributor capability URL (sensitive)"),
             "instance" to stringSchema("The distributor instance the receiver registered on"),
-            "label" to stringSchema("A human-readable target name"),
-            "distributor" to stringSchema("The distributor package, informational"),
+            "label" to (stringSchema("A human-readable target name") + mapOf("nullable" to true)),
+            "distributor" to (stringSchema("The distributor package, informational") + mapOf("nullable" to true)),
             "createdAtMs" to intSchema(),
             required = listOf("endpoint", "instance", "createdAtMs"),
+            fixture = "unifiedpush-targets.json#/targets/0",
         ),
         "UnifiedPushRegisterRequest" to schema(
             "endpoint" to stringSchema("The RFC 8030 endpoint from the distributor"),
@@ -1680,6 +1718,7 @@ object OpenApiSpec {
             "success" to boolSchema("The request was well-formed; removal is idempotent"),
             "removed" to boolSchema("A target was actually present"),
             required = listOf("success", "removed"),
+            fixture = "unifiedpush-remove.json",
         ),
     )
 }

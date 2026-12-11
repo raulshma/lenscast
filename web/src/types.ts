@@ -653,35 +653,6 @@ export const RESOLUTION_LABELS: Record<Resolution, string> = {
   UHD_4K: '4K (3840x2160)',
 }
 
-export const FOCUS_MODE_LABELS: Record<FocusMode, string> = {
-  AUTO: 'Auto',
-  MANUAL: 'Manual',
-  MACRO: 'Macro',
-  CONTINUOUS_PICTURE: 'Continuous (Photo)',
-  CONTINUOUS_VIDEO: 'Continuous (Video)',
-}
-
-export const WB_LABELS: Record<WhiteBalance, string> = {
-  AUTO: 'Auto',
-  DAYLIGHT: 'Daylight',
-  CLOUDY: 'Cloudy',
-  INDOOR: 'Indoor',
-  FLUORESCENT: 'Fluorescent',
-  MANUAL: 'Manual',
-}
-
-export const HDR_LABELS: Record<HdrMode, string> = {
-  OFF: 'Off',
-  ON: 'On',
-  AUTO: 'Auto',
-}
-
-export const NIGHT_VISION_LABELS: Record<NightVisionMode, string> = {
-  OFF: 'Off',
-  AUTO: 'Auto',
-  ON: 'IR On',
-}
-
 export const FRAME_RATE_OPTIONS = [15, 24, 25, 30, 60]
 
 export const SCENE_MODE_OPTIONS = [
@@ -706,18 +677,6 @@ export const SCENE_MODE_OPTIONS = [
   { value: 'SUNSET', label: 'Sunset' },
   { value: 'THEATRE', label: 'Theatre' },
 ]
-
-export const FLASH_MODE_LABELS: Record<FlashMode, string> = {
-  OFF: 'Off',
-  ON: 'On',
-  AUTO: 'Auto',
-}
-
-export const RECORDING_QUALITY_LABELS: Record<RecordingQuality, string> = {
-  HIGH: 'High',
-  MEDIUM: 'Medium',
-  LOW: 'Low',
-}
 
 export interface IntervalCaptureConfig {
   intervalSeconds: number
@@ -1150,19 +1109,6 @@ export interface SettingsExport {
   exportedAtMs: number
   app: string
   settings: AllSettings | null
-}
-
-export const OVERLAY_POSITION_LABELS: Record<OverlayPosition, string> = {
-  TOP_LEFT: 'Top Left',
-  TOP_RIGHT: 'Top Right',
-  BOTTOM_LEFT: 'Bottom Left',
-  BOTTOM_RIGHT: 'Bottom Right',
-}
-
-export const MASKING_TYPE_LABELS: Record<MaskingType, string> = {
-  BLACKOUT: 'Blackout',
-  PIXELATE: 'Pixelate',
-  BLUR: 'Blur',
 }
 
 export const DEFAULT_OVERLAY_SETTINGS: Partial<StreamingSettings> = {

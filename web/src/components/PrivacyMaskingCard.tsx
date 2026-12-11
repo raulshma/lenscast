@@ -1,7 +1,6 @@
 import { Show, For, createSignal } from 'solid-js'
 import SettingsCard from './SettingsCard'
 import type { MaskingType, MaskingZone, StreamingSettings } from '../types'
-import { MASKING_TYPE_LABELS } from '../types'
 import { API_DEFAULTS } from '../api/defaults'
 import { t } from '../lib/i18n'
 import { nextZoneColor, polygonBBox, rectPolygonOf, withZoneBbox, zonePolygonsOf } from '../lib/maskingZonePolicy'
@@ -207,7 +206,7 @@ export default function PrivacyMaskingCard(props: Props) {
                       value={zone.type}
                       onChange={(e) => updateZone(zone.id, { type: e.currentTarget.value as MaskingType })}
                     >
-                      {Object.keys(MASKING_TYPE_LABELS).map((value) => (
+                      {Object.keys(MASK_KEYS).map((value) => (
                         <option value={value}>{t(MASK_KEYS[value as MaskingType])}</option>
                       ))}
                     </select>

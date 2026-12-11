@@ -4,18 +4,9 @@ import { getDetectionStats } from '../../../../api/client'
 import { STATS_WINDOWS, sevenDaySeries, weekdayLabel, windowCounts, windowTotal, type StatsWindow } from '../../../../lib/detectionStats'
 import { todayKey } from '../../../../lib/timeline'
 import { t, tCount } from '../../../../lib/i18n'
+import { eventTypeLabel } from '../../../../lib/eventPresentation'
 import { Panel, Segmented, Skeleton, FieldRow, Empty } from '../../ui'
 import { SettingItem } from '../../ui/SettingItem'
-
-/** Golos label for a metric row, reusing the event-filter strings. */
-function typeLabel(type: string): string {
-  switch (type) {
-    case 'motion': return t('events.filter.motion')
-    case 'sound': return t('events.filter.sound')
-    case 'tamper': return t('events.filter.tamper')
-    default: return type
-  }
-}
 
 /**
  * Aggregate detection statistics — the context the event journal reads
@@ -77,7 +68,7 @@ export default function StatsPanel() {
               {(row, index) => (
                 <div class="nx-stats-row" classList={{ 'nx-stats-row-lead': index() === 0 }}>
                   <span class="nx-stats-count nx-num">{row.count}</span>
-                  <span class="nx-stat-label">{typeLabel(row.type)}</span>
+                  <span class="nx-stat-label">{eventTypeLabel(row.type)}</span>
                 </div>
               )}
             </For>

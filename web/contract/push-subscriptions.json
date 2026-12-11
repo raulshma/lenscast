@@ -1,0 +1,13 @@
+{
+  "subscriptions": [
+    {
+      "endpoint": "https://push.example.com/send/a1b2c3d4",
+      "createdAtMs": 1788825600000
+    },
+    {
+      "endpoint": "https://fcm.googleapis.com/fcm/send/exampleEndpoint42",
+      "createdAtMs": 1788825540000
+    }
+  ],
+  "count": 2
+}

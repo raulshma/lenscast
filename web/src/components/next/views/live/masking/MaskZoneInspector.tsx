@@ -1,6 +1,5 @@
 import { Show } from 'solid-js'
 import type { MaskingType, MaskingZone } from '../../../../../types'
-import { MASKING_TYPE_LABELS } from '../../../../../types'
 import { API_DEFAULTS } from '../../../../../api/defaults'
 import { t } from '../../../../../lib/i18n'
 import { MASK_KEYS } from '../../../../../lib/labelKeys'
@@ -15,7 +14,7 @@ export { FIELD_COMMIT_DELAY_MS } from './zoneInspectorFields'
 
 /** The type menu, in the panel's order, built on each read so a locale switch reaches it too. */
 const typeOptions = () =>
-  (Object.keys(MASKING_TYPE_LABELS) as MaskingType[]).map((value) => ({ value, label: t(MASK_KEYS[value]) }))
+  (Object.keys(MASK_KEYS) as MaskingType[]).map((value) => ({ value, label: t(MASK_KEYS[value]) }))
 
 export interface MaskZoneInspectorProps {
   /** The mounted editor's controller. */

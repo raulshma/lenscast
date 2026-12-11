@@ -1,9 +1,29 @@
 package com.raulshma.lenscast.companion.client.dto
 
+import com.raulshma.lenscast.automation.schedule.AutomationActionSpec
+import com.raulshma.lenscast.automation.schedule.AutomationConditionSpec
+import com.raulshma.lenscast.automation.schedule.AutomationRule
+import com.raulshma.lenscast.automation.schedule.AutomationRuleJson
+import com.raulshma.lenscast.automation.schedule.AutomationTriggerKind
+import com.raulshma.lenscast.capture.model.FlashMode
+import com.raulshma.lenscast.capture.model.IntervalCaptureConfig
+import com.raulshma.lenscast.capture.model.RecordingConfig
+import com.raulshma.lenscast.capture.model.RecordingQuality
 import com.raulshma.lenscast.contracttest.fixtureFile
 import com.raulshma.lenscast.contracttest.stringAnyMapAdapter
 import com.raulshma.lenscast.contracttest.withoutNullObjectMembers
 import com.raulshma.lenscast.core.AppJson
+import com.raulshma.lenscast.streaming.HttpAuthFilter
+import com.raulshma.lenscast.streaming.model.AutomationTestArmRequestDto
+import com.raulshma.lenscast.streaming.model.AutomationUpdateRequestDto
+import com.raulshma.lenscast.streaming.model.BatchDeleteRequest as ServerBatchDeleteRequest
+import com.raulshma.lenscast.streaming.model.LensSelectRequest as ServerLensSelectRequest
+import com.raulshma.lenscast.streaming.model.TapFocusRequest as ServerTapFocusRequest
+import com.raulshma.lenscast.streaming.model.TorchRequest as ServerTorchRequest
+import com.raulshma.lenscast.streaming.model.ZoomRequest as ServerZoomRequest
+import com.raulshma.lenscast.streaming.web.AuthWebHandler.AuthConfigDto as ServerAuthConfigDto
+import com.raulshma.lenscast.streaming.web.DeterrenceWebHandler.DeterrenceRequest as ServerDeterrenceRequest
+import com.squareup.moshi.Moshi
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -21,7 +41,9 @@ import org.junit.Test
  * Spot checks alone cannot see a server field with no companion mirror:
  * Moshi drops unknown keys on decode, so both sides of a companion-only
  * round trip miss it alike. [DeviceStatus], [SystemInfo],
- * [RecordingStatus] and [StreamClientsInfo] are therefore pinned the
+ * [RecordingStatus], [StreamClientsInfo] and the auth wire family
+ * ([AuthStatusInfo], [AuthSessionInfo], [LoginResponse],
+ * [AuthConfigInfo], [AuthSessionsResponse]) are therefore pinned the
  * settings DTOs' way
  * (`SettingsDtosTest`): decode → re-encode → wire-map equality against
  * the fixture ([assertWireMapMatchesFixture]), which fails the moment a
@@ -30,9 +52,25 @@ import org.junit.Test
  * a fixture key this client deliberately does not model must be added to
  * [declaredFixtureExclusions] with its reason, never subsetted silently
  * (the `CameraFieldCatalog.excludedDomainFields` discipline). Every DTO
- * domain that has a fixture gets a case; the auth probe responses
- * (AuthStatusInfo / AuthSessionInfo / LoginResponse) have no fixture yet
- * and ride their client.ts shapes.
+ * domain that has a fixture gets a case — the auth probes included,
+ * pinned against the byte-exact `auth-status.json` / `auth-session.json`
+ * / `auth-login.json` captures (the filter's hand-built strings), the
+ * roster against `auth-sessions.json`, and the config against the
+ * long-standing `auth-config.json`. The ApiWrappers response family
+ * ([CommandResponse], [DetectionTestResponse], [BatchDeleteResponse],
+ * [IntervalCaptureStatus]) and the AutomationDtos top level
+ * ([RemoteAutomationState], [RemoteAutomationTestResponse]) joined them
+ * the same way — the automation document through [AutomationRuleJson]'s
+ * Moshi (the only instance that speaks the rule enums' wire ids), with
+ * its read-only `catalog`/`triggers`/`conditions`/`limits` blocks as the
+ * one declared exclusion (see [declaredFixtureExclusions]).
+ *
+ * Request bodies have no served fixtures anywhere, so they are pinned
+ * the other way round below: a populated SERVER DTO instance encodes,
+ * the companion DTO decodes it, and object + wire-map equality (minus
+ * the server-only keys each body deliberately subsets) must hold —
+ * importing the server DTOs here is test-only lockstep, never a
+ * production dependency of the companion client.
  */
 class CoreDtosFixtureTest {
 
@@ -47,20 +85,40 @@ class CoreDtosFixtureTest {
      * each with its reason — the declared-exclusion discipline (mirroring
      * `CameraFieldCatalog.excludedDomainFields`): an exclusion is a named,
      * justified decision a reviewer can audit, never a silent subset.
-     * Empty for all pinned fixtures today: [DeviceStatus],
-     * [SystemInfo], [RecordingStatus] and [StreamClientsInfo] mirror the
+     * Empty for every pinned fixture except `automation.json`:
+     * [DeviceStatus], [SystemInfo], [RecordingStatus], [StreamClientsInfo],
+     * the auth DTOs and the ApiWrappers/AutomationDtos response mirrors
+     * ([CommandResponse], [DetectionTestResponse], [BatchDeleteResponse],
+     * [IntervalCaptureStatus], [RemoteAutomationTestResponse]) mirror the
      * full server shape
      * (status `encodedStream`/`whepStream`, system battery-opt/torch/
-     * crash/heartbeat telemetry, recording `lastFailure`, and the
-     * stream-clients roster/`rtspClients`/lane counts included), so
+     * crash/heartbeat telemetry, recording `lastFailure`, the
+     * stream-clients roster/`rtspClients`/lane counts, and the auth
+     * probe/config/roster fields included), so
      * the wire-map assertions below compare against the unsubsetted
-     * fixture documents.
+     * fixture documents. `automation.json`'s `catalog`/`triggers`/
+     * `conditions`/`limits` blocks are the deliberate exclusion:
+     * [RemoteAutomationState] does not mirror the device-published
+     * read-only catalogs/limits (AutomationDtos KDoc — the companion
+     * editor renders from the app's own catalogs and never sends them
+     * back), so Moshi ignores those four members on decode.
      */
     private val declaredFixtureExclusions: Map<String, Set<String>> = mapOf(
         "status.json" to emptySet(),
         "system.json" to emptySet(),
         "recording-status.json" to emptySet(),
         "stream-clients.json" to emptySet(),
+        "auth-status.json" to emptySet(),
+        "auth-session.json" to emptySet(),
+        "auth-login.json" to emptySet(),
+        "auth-config.json" to emptySet(),
+        "auth-sessions.json" to emptySet(),
+        "interval-capture-status.json" to emptySet(),
+        "detection-test.json" to emptySet(),
+        "command-response.json" to emptySet(),
+        "batch-delete-response.json" to emptySet(),
+        "automation-test.json" to emptySet(),
+        "automation.json" to setOf("catalog", "triggers", "conditions", "limits"),
     )
 
     /**
@@ -84,6 +142,37 @@ class CoreDtosFixtureTest {
                 "declare the exclusion in declaredFixtureExclusions with its reason)",
             expected,
             actual,
+        )
+    }
+
+    /**
+     * The request-body twin of [assertWireMapMatchesFixture]: a populated
+     * SERVER DTO's wire map (declared server-only [excludedKeys] removed —
+     * the fields a companion body deliberately subsets, named per test)
+     * vs the companion DTO's re-encoded wire map, after the server JSON
+     * decoded to exactly [expected]. Requests ride no served fixture, so
+     * the server instance IS the fixture source here.
+     */
+    private fun <T> assertCompanionDecodesServerRequest(
+        serverJson: String,
+        companionClass: Class<T>,
+        expected: T,
+        excludedKeys: Set<String> = emptySet(),
+        moshiInstance: Moshi = moshi,
+    ) {
+        val adapter = moshiInstance.adapter(companionClass)
+        val decoded = adapter.fromJson(serverJson)
+            ?: error("Server request JSON decoded to null through the companion DTO")
+        assertEquals("Companion request DTO does not decode the server body field-by-field", expected, decoded)
+        @Suppress("UNCHECKED_CAST")
+        val expectedMap = stringAnyMapAdapter.fromJson(serverJson) as MutableMap<String, Any?>
+        excludedKeys.forEach { key -> expectedMap.remove(key) }
+        assertEquals(
+            "Re-encoded companion request DTO does not match the server body " +
+                "(a companion field is missing, renamed, or retyped — or a server-only " +
+                "key needs declaring in this test's excludedKeys with its reason)",
+            expectedMap,
+            stringAnyMapAdapter.fromJson(adapter.toJson(decoded)),
         )
     }
 
@@ -380,6 +469,429 @@ class CoreDtosFixtureTest {
         assertEquals("192.168.1.20", failed.detail)
         assertEquals("error", failed.outcome)
         assertEquals(1_788_825_540_000L, failed.timestampMs)
+    }
+
+    // ── the auth wire family ──
+    // The three probe fixtures are byte-exact captures of the server
+    // filter's hand-built strings (HttpAuthFilterTest pins them there);
+    // these cases pin the companion mirrors against the same documents.
+
+    @Test
+    fun `auth status fixture decodes into AuthStatusInfo`() {
+        val status = decode<AuthStatusInfo>("auth-status.json")
+        assertEquals(true, status.required)
+        // The disabled variant rides the same single key.
+        val disabled = moshi.adapter(AuthStatusInfo::class.java).fromJson("""{"required":false}""")!!
+        assertEquals(false, disabled.required)
+    }
+
+    @Test
+    fun `auth status fixture re-encodes to the fixture map`() {
+        val adapter = moshi.adapter(AuthStatusInfo::class.java)
+        val status = adapter.fromJson(fixtureFile("auth-status.json").readText())
+            ?: error("auth-status.json decode failed")
+        assertWireMapMatchesFixture("auth-status.json", adapter.toJson(status))
+    }
+
+    @Test
+    fun `auth session fixture decodes into AuthSessionInfo`() {
+        val session = decode<AuthSessionInfo>("auth-session.json")
+        assertEquals(true, session.authenticated)
+        assertEquals("admin", session.role)
+        // The unauthenticated variant carries no role.
+        val anonymous = moshi.adapter(AuthSessionInfo::class.java).fromJson("""{"authenticated":false}""")!!
+        assertEquals(false, anonymous.authenticated)
+        assertNull(anonymous.role)
+    }
+
+    @Test
+    fun `auth session fixture re-encodes to the fixture map`() {
+        val adapter = moshi.adapter(AuthSessionInfo::class.java)
+        val session = adapter.fromJson(fixtureFile("auth-session.json").readText())
+            ?: error("auth-session.json decode failed")
+        assertWireMapMatchesFixture("auth-session.json", adapter.toJson(session))
+    }
+
+    @Test
+    fun `auth login fixture decodes into LoginResponse`() {
+        val login = decode<LoginResponse>("auth-login.json")
+        assertEquals(true, login.success)
+        assertEquals("admin", login.role)
+        // The auth-off answer carries required instead of a role (and no
+        // success — the DTO's false default folds it).
+        assertNull(login.required)
+        val notRequired = moshi.adapter(LoginResponse::class.java).fromJson("""{"required":false}""")!!
+        assertEquals(false, notRequired.required)
+        assertEquals(false, notRequired.success)
+    }
+
+    @Test
+    fun `auth login fixture re-encodes to the fixture map`() {
+        val adapter = moshi.adapter(LoginResponse::class.java)
+        val login = adapter.fromJson(fixtureFile("auth-login.json").readText())
+            ?: error("auth-login.json decode failed")
+        assertWireMapMatchesFixture("auth-login.json", adapter.toJson(login))
+    }
+
+    @Test
+    fun `auth config fixture decodes into AuthConfigInfo`() {
+        val config = decode<AuthConfigInfo>("auth-config.json")
+        assertEquals(true, config.enabled)
+        assertEquals("dash", config.username)
+        assertEquals("", config.password)
+        assertEquals(true, config.viewerEnabled)
+        assertEquals("viewer", config.viewerUsername)
+        assertEquals("", config.viewerPassword)
+        assertEquals(true, config.viewerConfigured)
+    }
+
+    @Test
+    fun `auth config fixture re-encodes to the fixture map`() {
+        val adapter = moshi.adapter(AuthConfigInfo::class.java)
+        val config = adapter.fromJson(fixtureFile("auth-config.json").readText())
+            ?: error("auth-config.json decode failed")
+        assertWireMapMatchesFixture("auth-config.json", adapter.toJson(config))
+    }
+
+    @Test
+    fun `auth sessions fixture decodes into AuthSessionsResponse`() {
+        val sessions = decode<AuthSessionsResponse>("auth-sessions.json")
+        assertEquals(2, sessions.count)
+        assertEquals(2, sessions.sessions.size)
+        val admin = sessions.sessions[0]
+        assertEquals("3f9a1c2e", admin.tokenPrefix)
+        assertEquals(1_788_825_600_000L, admin.expiresAtMs)
+        assertEquals("admin", admin.role)
+        val viewer = sessions.sessions[1]
+        assertEquals("7b4d8e01", viewer.tokenPrefix)
+        assertEquals(1_788_912_000_000L, viewer.expiresAtMs)
+        assertEquals("viewer", viewer.role)
+    }
+
+    @Test
+    fun `auth sessions fixture re-encodes to the fixture map`() {
+        val adapter = moshi.adapter(AuthSessionsResponse::class.java)
+        val sessions = adapter.fromJson(fixtureFile("auth-sessions.json").readText())
+            ?: error("auth-sessions.json decode failed")
+        assertWireMapMatchesFixture("auth-sessions.json", adapter.toJson(sessions))
+    }
+
+    // ── the ApiWrappers / AutomationDtos response family ──
+    // Each case decodes its web/contract fixture through the companion
+    // mirror and re-encodes it to the fixture map (declared exclusions
+    // applied), so a server rename/retype that the all-defaults fields
+    // would otherwise fold silently fails here instead.
+
+    @Test
+    fun `interval capture status fixture decodes and re-encodes to the fixture map`() {
+        val adapter = moshi.adapter(IntervalCaptureStatus::class.java)
+        val status = adapter.fromJson(fixtureFile("interval-capture-status.json").readText())
+            ?: error("interval-capture-status.json decode failed")
+        assertTrue(status.isRunning)
+        assertEquals(12, status.completedCaptures)
+        assertWireMapMatchesFixture("interval-capture-status.json", adapter.toJson(status))
+    }
+
+    @Test
+    fun `detection test fixture decodes and re-encodes to the fixture map`() {
+        val adapter = moshi.adapter(DetectionTestResponse::class.java)
+        val test = adapter.fromJson(fixtureFile("detection-test.json").readText())
+            ?: error("detection-test.json decode failed")
+        assertTrue(test.success)
+        assertEquals(listOf("webhook", "mqtt", "notify"), test.dispatchedActions)
+        assertWireMapMatchesFixture("detection-test.json", adapter.toJson(test))
+    }
+
+    @Test
+    fun `command response fixture decodes and re-encodes to the fixture map`() {
+        // command-response.json is the server SuccessResponse refusal
+        // instance (success:false + error) — the union shape CommandResponse
+        // supersets; the bare `{"success":true}` answer rides along below.
+        val adapter = moshi.adapter(CommandResponse::class.java)
+        val refused = adapter.fromJson(fixtureFile("command-response.json").readText())
+            ?: error("command-response.json decode failed")
+        assertEquals(false, refused.success)
+        assertEquals("Invalid auth config", refused.error)
+        assertNull(refused.reason)
+        assertNull(refused.hint)
+        assertNull(refused.url)
+        assertNull(refused.isActive)
+        assertNull(refused.fileName)
+        assertWireMapMatchesFixture("command-response.json", adapter.toJson(refused))
+
+        val bare = adapter.fromJson("""{"success":true}""")!!
+        assertTrue(bare.success)
+        assertNull(bare.error)
+    }
+
+    @Test
+    fun `batch delete fixture decodes and re-encodes to the fixture map`() {
+        val adapter = moshi.adapter(BatchDeleteResponse::class.java)
+        val response = adapter.fromJson(fixtureFile("batch-delete-response.json").readText())
+            ?: error("batch-delete-response.json decode failed")
+        assertTrue(response.success)
+        assertEquals(
+            listOf("IMG_20260908_10153042.jpg", "VID_20260908_10201518.mp4"),
+            response.deleted,
+        )
+        assertWireMapMatchesFixture("batch-delete-response.json", adapter.toJson(response))
+    }
+
+    @Test
+    fun `automation test fixture decodes and re-encodes to the fixture map`() {
+        val adapter = moshi.adapter(RemoteAutomationTestResponse::class.java)
+        val test = adapter.fromJson(fixtureFile("automation-test.json").readText())
+            ?: error("automation-test.json decode failed")
+        assertTrue(test.success)
+        assertEquals("0b1e2d3c-4a5b-6c7d-8e9f-0a1b2c3d4e5f", test.armedRuleId)
+        assertNull(test.error)
+        assertWireMapMatchesFixture("automation-test.json", adapter.toJson(test))
+
+        // The failed-arm variant carries error instead of an armed id.
+        val failed = adapter.fromJson("""{"success":false,"error":"unknown rule"}""")!!
+        assertEquals(false, failed.success)
+        assertEquals("unknown rule", failed.error)
+        assertNull(failed.armedRuleId)
+    }
+
+    @Test
+    fun `automation fixture decodes and re-encodes to the fixture map minus the declared catalog exclusions`() {
+        // automation.json is the full GET document; RemoteAutomationState
+        // deliberately does not mirror catalog/triggers/conditions/limits
+        // (declaredFixtureExclusions), so the wire-map compares against
+        // the fixture minus exactly those four blocks. The rule graph
+        // rides AutomationRuleJson — plain AppJson would emit enum NAMES.
+        val adapter = AutomationRuleJson.moshi.adapter(RemoteAutomationState::class.java)
+        val state = adapter.fromJson(fixtureFile("automation.json").readText())
+            ?: error("automation.json decode failed")
+        assertTrue(state.enabled)
+        assertEquals(2, state.rules.size)
+        val sunrise = state.rules[0]
+        assertEquals("1f0a9c2e-4b7d-4e8a-9c3f-6d5b8a7e2c41", sunrise.id)
+        assertEquals("Weekday sunrise", sunrise.name)
+        assertEquals(AutomationTriggerKind.TIME_OF_DAY, sunrise.triggerType)
+        assertEquals(1_793_862_000_000L, sunrise.lastFiredAt)
+        assertEquals("Night motion deterrent", state.rules[1].name)
+        assertEquals(AutomationTriggerKind.MOTION_DETECTED, state.rules[1].triggerType)
+        assertNull(state.rules[1].lastFiredAt)
+        // The fixture carries no armed test (the key is omitted = null).
+        assertNull(state.testArmedRuleId)
+        assertWireMapMatchesFixture("automation.json", adapter.toJson(state))
+
+        // The armed variant rides the same document with the id present.
+        val armed = adapter.fromJson("""{"enabled":true,"rules":[],"testArmedRuleId":"rule-1"}""")!!
+        assertEquals("rule-1", armed.testArmedRuleId)
+    }
+
+    // ── request bodies: server instance encodes, companion decodes ──
+    // No served fixture exists for a request shape, so each body below
+    // encodes a populated server DTO instance and asserts the companion
+    // DTO decodes it field-by-field (object + wire-map equality, minus
+    // the server-only keys that body deliberately subsets).
+
+    @Test
+    fun `login request encodes to the server login reader's flat pair`() {
+        // The server has no Moshi login DTO (HttpAuthFilter's hand reader
+        // parses the flat pair), so the direction flips: the companion
+        // body must parse back through the real reader.
+        val json = moshi.adapter(LoginRequest::class.java)
+            .toJson(LoginRequest(username = "dash", password = "secret"))
+        assertEquals(
+            HttpAuthFilter.LoginCredentials(username = "dash", password = "secret"),
+            HttpAuthFilter.parseLoginCredentials(json.toByteArray()),
+        )
+    }
+
+    @Test
+    fun `torch request body decodes field-by-field`() {
+        // Server TorchRequest.enabled is nullable (absent = the handler's
+        // 400); the companion always sends it.
+        val serverJson = moshi.adapter(ServerTorchRequest::class.java)
+            .toJson(ServerTorchRequest(enabled = true))
+        assertCompanionDecodesServerRequest(serverJson, TorchRequest::class.java, TorchRequest(enabled = true))
+    }
+
+    @Test
+    fun `zoom request body decodes field-by-field`() {
+        // The server's legacy `ratio` alias stays server-only: the
+        // companion sends the canonical `zoomRatio` the handler prefers.
+        val serverJson = moshi.adapter(ServerZoomRequest::class.java)
+            .toJson(ServerZoomRequest(zoomRatio = 2.5))
+        assertCompanionDecodesServerRequest(serverJson, ZoomRequest::class.java, ZoomRequest(zoomRatio = 2.5))
+    }
+
+    @Test
+    fun `focus request body decodes field-by-field`() {
+        val serverJson = moshi.adapter(ServerTapFocusRequest::class.java)
+            .toJson(ServerTapFocusRequest(x = 0.25, y = 0.75))
+        assertCompanionDecodesServerRequest(serverJson, FocusRequest::class.java, FocusRequest(x = 0.25, y = 0.75))
+    }
+
+    @Test
+    fun `lens select request body decodes field-by-field`() {
+        val serverJson = moshi.adapter(ServerLensSelectRequest::class.java)
+            .toJson(ServerLensSelectRequest(index = 2))
+        assertCompanionDecodesServerRequest(serverJson, LensSelectRequest::class.java, LensSelectRequest(index = 2))
+    }
+
+    @Test
+    fun `siren request body decodes field-by-field`() {
+        // The wire field is `siren` on both sides (never `on`).
+        val serverJson = moshi.adapter(ServerDeterrenceRequest::class.java)
+            .toJson(ServerDeterrenceRequest(siren = true))
+        assertCompanionDecodesServerRequest(serverJson, SirenRequest::class.java, SirenRequest(siren = true))
+    }
+
+    @Test
+    fun `batch delete request body decodes field-by-field`() {
+        val serverJson = moshi.adapter(ServerBatchDeleteRequest::class.java)
+            .toJson(ServerBatchDeleteRequest(ids = listOf("a", "b")))
+        assertCompanionDecodesServerRequest(
+            serverJson,
+            BatchDeleteRequest::class.java,
+            BatchDeleteRequest(ids = listOf("a", "b")),
+        )
+    }
+
+    @Test
+    fun `recording start request body decodes field-by-field and omissions take the server defaults`() {
+        // Server RecordingConfig also carries trigger/preRollSeconds/
+        // usePreRollMuxer — provenance/buffer internals the companion never
+        // sends (declared exclusions); quality rides its enum NAME, which
+        // is the companion String's spelling.
+        val serverJson = moshi.adapter(RecordingConfig::class.java).toJson(
+            RecordingConfig(
+                durationSeconds = 600,
+                repeatIntervalSeconds = 30,
+                quality = RecordingQuality.MEDIUM,
+                includeAudio = false,
+                startTimeMs = 1_788_825_600_000L,
+            ),
+        )
+        assertCompanionDecodesServerRequest(
+            serverJson,
+            RecordingStartRequest::class.java,
+            RecordingStartRequest(
+                durationSeconds = 600,
+                repeatIntervalSeconds = 30,
+                quality = "MEDIUM",
+                includeAudio = false,
+                startTimeMs = 1_788_825_600_000L,
+            ),
+            excludedKeys = setOf("trigger", "preRollSeconds", "usePreRollMuxer"),
+        )
+
+        // All-null companion body omits every key: the server defaults apply.
+        val omitted = moshi.adapter(RecordingStartRequest::class.java).toJson(RecordingStartRequest())
+        val serverDefaults = moshi.adapter(RecordingConfig::class.java).fromJson(omitted)!!
+        assertEquals("{}", omitted)
+        assertEquals(0L, serverDefaults.durationSeconds)
+        assertEquals(RecordingQuality.HIGH, serverDefaults.quality)
+        assertEquals(true, serverDefaults.includeAudio)
+        assertNull(serverDefaults.startTimeMs)
+    }
+
+    @Test
+    fun `interval capture start request body decodes field-by-field and omissions take the server defaults`() {
+        // intervalSeconds is Long server-side and Int companion-side — the
+        // same JSON number either way; flashMode rides the enum name.
+        val serverJson = moshi.adapter(IntervalCaptureConfig::class.java).toJson(
+            IntervalCaptureConfig(intervalSeconds = 30L, totalCaptures = 50, flashMode = FlashMode.AUTO),
+        )
+        assertCompanionDecodesServerRequest(
+            serverJson,
+            IntervalCaptureStartRequest::class.java,
+            IntervalCaptureStartRequest(intervalSeconds = 30, totalCaptures = 50, flashMode = "AUTO"),
+        )
+
+        val omitted = moshi.adapter(IntervalCaptureStartRequest::class.java)
+            .toJson(IntervalCaptureStartRequest(intervalSeconds = 30))
+        val serverDefaults = moshi.adapter(IntervalCaptureConfig::class.java).fromJson(omitted)!!
+        assertEquals(30L, serverDefaults.intervalSeconds)
+        assertEquals(100, serverDefaults.totalCaptures)
+        assertEquals(FlashMode.OFF, serverDefaults.flashMode)
+    }
+
+    @Test
+    fun `auth config put request body decodes field-by-field and omitted passwords read as empty`() {
+        // Server AuthConfigDto also carries viewerConfigured (response-only
+        // derived flag, never read on PUT — declared exclusion); a null
+        // companion password is omitted and decodes server-side as ""
+        // (keep the stored hash), the write-only-secret contract.
+        val serverJson = moshi.adapter(ServerAuthConfigDto::class.java).toJson(
+            ServerAuthConfigDto(
+                enabled = true,
+                username = "dash",
+                password = "secret",
+                viewerEnabled = true,
+                viewerUsername = "viewer",
+                viewerPassword = "viewsecret",
+                viewerConfigured = true,
+            ),
+        )
+        assertCompanionDecodesServerRequest(
+            serverJson,
+            AuthConfigPutRequest::class.java,
+            AuthConfigPutRequest(
+                enabled = true,
+                username = "dash",
+                password = "secret",
+                viewerEnabled = true,
+                viewerUsername = "viewer",
+                viewerPassword = "viewsecret",
+            ),
+            excludedKeys = setOf("viewerConfigured"),
+        )
+
+        val omitted = moshi.adapter(AuthConfigPutRequest::class.java).toJson(
+            AuthConfigPutRequest(
+                enabled = true,
+                username = "dash",
+                password = null,
+                viewerEnabled = true,
+                viewerUsername = "viewer",
+                viewerPassword = null,
+            ),
+        )
+        val serverRead = moshi.adapter(ServerAuthConfigDto::class.java).fromJson(omitted)!!
+        assertEquals("", serverRead.password)
+        assertEquals("", serverRead.viewerPassword)
+        assertEquals(false, serverRead.viewerConfigured)
+    }
+
+    @Test
+    fun `automation update request body decodes field-by-field through the rule-graph Moshi`() {
+        val rule = AutomationRule(
+            id = "rule-1",
+            name = "Morning torch",
+            enabled = true,
+            triggerType = AutomationTriggerKind.TIME_OF_DAY,
+            minuteOfDay = 420,
+            daysMask = 31,
+            conditions = listOf(AutomationConditionSpec(type = "charging", params = mapOf("charging" to "true"))),
+            actions = listOf(AutomationActionSpec(type = "torch", params = mapOf("enabled" to "true"))),
+        )
+        val serverJson = AutomationRuleJson.moshi.adapter(AutomationUpdateRequestDto::class.java)
+            .toJson(AutomationUpdateRequestDto(enabled = true, rules = listOf(rule)))
+        assertCompanionDecodesServerRequest(
+            serverJson,
+            RemoteAutomationUpdateRequest::class.java,
+            RemoteAutomationUpdateRequest(enabled = true, rules = listOf(rule)),
+            moshiInstance = AutomationRuleJson.moshi,
+        )
+    }
+
+    @Test
+    fun `automation test request body decodes field-by-field`() {
+        // The server's ruleId is nullable (absent = arm nothing usable);
+        // the companion always names the rule.
+        val serverJson = moshi.adapter(AutomationTestArmRequestDto::class.java)
+            .toJson(AutomationTestArmRequestDto(ruleId = "rule-1"))
+        assertCompanionDecodesServerRequest(
+            serverJson,
+            RemoteAutomationTestRequest::class.java,
+            RemoteAutomationTestRequest(ruleId = "rule-1"),
+        )
     }
 
     @Test

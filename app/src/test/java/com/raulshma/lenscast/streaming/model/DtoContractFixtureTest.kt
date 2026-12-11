@@ -14,6 +14,7 @@ import com.raulshma.lenscast.automation.schedule.AutomationTriggerKind
 import com.raulshma.lenscast.automation.schedule.ConditionMode
 import com.raulshma.lenscast.automation.schedule.MissedRunPolicy
 import com.raulshma.lenscast.capture.model.DetectionEventDeepLink
+import com.raulshma.lenscast.core.push.PushSubscriptionPolicy
 import com.raulshma.lenscast.streaming.web.AutomationWebHandler
 import com.raulshma.lenscast.streaming.web.AuthWebHandler
 import com.raulshma.lenscast.streaming.web.WebUiLayoutPolicy
@@ -114,6 +115,13 @@ class DtoContractFixtureTest {
                 rtspUrl = "rtsp://192.168.1.10:8554/live",
                 // The one WHEP viewer whose measured block rides below.
                 whepClients = 1,
+                // The connected SRT push and its measured RTT (the nullable
+                // field the fixture must carry so the OpenAPI parity pin
+                // cannot lose it silently).
+                srtEnabled = true,
+                srtActive = true,
+                srtStatus = "connected",
+                srtRttMs = 42,
             ),
             thermal = "NORMAL",
             camera = "Ready",
@@ -486,6 +494,99 @@ class DtoContractFixtureTest {
     }
 
     @Test
+    fun `vapid public key response matches the vapid public fixture`() {
+        val vapid = VapidPublicKeyDto(
+            publicKey = "BAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-P0A",
+        )
+        assertMatchesFixture(
+            "vapid-public.json",
+            moshi.adapter(VapidPublicKeyDto::class.java).toJson(vapid),
+        )
+    }
+
+    @Test
+    fun `push subscriptions response matches the push subscriptions fixture`() {
+        val subscriptions = PushSubscriptionsResponseDto(
+            subscriptions = listOf(
+                PushSubscriptionDto(
+                    endpoint = "https://push.example.com/send/a1b2c3d4",
+                    createdAtMs = 1_788_825_600_000,
+                ),
+                PushSubscriptionDto(
+                    endpoint = "https://fcm.googleapis.com/fcm/send/exampleEndpoint42",
+                    createdAtMs = 1_788_825_540_000,
+                ),
+            ),
+            count = 2,
+        )
+        assertMatchesFixture(
+            "push-subscriptions.json",
+            moshi.adapter(PushSubscriptionsResponseDto::class.java).toJson(subscriptions),
+        )
+    }
+
+    @Test
+    fun `unifiedpush targets response matches the unifiedpush targets fixture`() {
+        val targets = UnifiedPushTargetsResponseDto(
+            targets = listOf(
+                UnifiedPushTargetDto(
+                    endpoint = "https://up.example.com/send/a",
+                    instance = "default",
+                    label = "Phone",
+                    distributor = "org.unifiedpush.distributor.nextpush",
+                    createdAtMs = 1_788_825_600_000,
+                ),
+                // No label/distributor registered: the nulls are omitted on
+                // the wire, so the second entry carries three keys only.
+                UnifiedPushTargetDto(
+                    endpoint = "https://up.example.com/send/b",
+                    instance = "default",
+                    createdAtMs = 1_788_825_540_000,
+                ),
+            ),
+            count = 2,
+            maxTargets = PushSubscriptionPolicy.MAX_UNIFIEDPUSH_TARGETS,
+            vapidPublicKey = "BAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0-P0A",
+        )
+        assertMatchesFixture(
+            "unifiedpush-targets.json",
+            moshi.adapter(UnifiedPushTargetsResponseDto::class.java).toJson(targets),
+        )
+    }
+
+    @Test
+    fun `unifiedpush remove response matches the unifiedpush remove fixture`() {
+        val remove = UnifiedPushRemoveResponseDto(success = true, removed = true)
+        assertMatchesFixture(
+            "unifiedpush-remove.json",
+            moshi.adapter(UnifiedPushRemoveResponseDto::class.java).toJson(remove),
+        )
+        // The idempotent retry keeps the same two keys, with removed false.
+        val retry = stringAnyMapAdapter.fromJson(
+            moshi.adapter(UnifiedPushRemoveResponseDto::class.java)
+                .toJson(UnifiedPushRemoveResponseDto(success = true, removed = false)),
+        )
+        assertEquals(mapOf("success" to true, "removed" to false), retry)
+    }
+
+    @Test
+    fun `suppressed snapshot response matches the suppressed snapshot fixture`() {
+        val snapshot = SuppressedSnapshotResponseDto(
+            snapshotJpegBase64 = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAABAAEDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCwooor+VT+tz//2Q==",
+        )
+        assertMatchesFixture(
+            "suppressed-snapshot.json",
+            moshi.adapter(SuppressedSnapshotResponseDto::class.java).toJson(snapshot),
+        )
+        // The none snapshot is an empty object on the wire: Moshi omits the
+        // null rather than sending it.
+        assertEquals(
+            "{}",
+            moshi.adapter(SuppressedSnapshotResponseDto::class.java).toJson(SuppressedSnapshotResponseDto()),
+        )
+    }
+
+    @Test
     fun `settings export matches the settings export fixture`() {
         val export = SettingsExportDto(
             exportedAtMs = 1_788_825_600_000,
@@ -558,6 +659,32 @@ class DtoContractFixtureTest {
         assertMatchesFixture(
             "detection-test.json",
             moshi.adapter(DetectionTestResponseDto::class.java).toJson(test),
+        )
+    }
+
+    @Test
+    fun `command response matches the command response fixture`() {
+        // The generic write answer every handler rides (SuccessResponse):
+        // the refusal instance pins both keys — a bare success omits `error`.
+        val refused = SuccessResponse(success = false, error = "Invalid auth config")
+        assertMatchesFixture(
+            "command-response.json",
+            moshi.adapter(SuccessResponse::class.java).toJson(refused),
+        )
+        assertEquals(
+            """{"success":true}""",
+            moshi.adapter(SuccessResponse::class.java).toJson(SuccessResponse()),
+        )
+    }
+
+    @Test
+    fun `batch delete response matches the batch delete fixture`() {
+        val deleted = BatchDeleteResponse(
+            deleted = listOf("IMG_20260908_10153042.jpg", "VID_20260908_10201518.mp4"),
+        )
+        assertMatchesFixture(
+            "batch-delete-response.json",
+            moshi.adapter(BatchDeleteResponse::class.java).toJson(deleted),
         )
     }
 

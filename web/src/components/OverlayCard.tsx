@@ -1,7 +1,6 @@
 import { Show } from 'solid-js'
 import SettingsCard from './SettingsCard'
 import type { DeviceStatus, OverlayPosition, StreamingSettings } from '../types'
-import { OVERLAY_POSITION_LABELS } from '../types'
 import { API_DEFAULTS } from '../api/defaults'
 import { t } from '../lib/i18n'
 import { illuminanceLuxValue, illuminanceUnavailable } from '../lib/illuminance'
@@ -171,7 +170,7 @@ export default function OverlayCard(props: Props) {
               value={s().overlayPosition}
               onChange={(e) => props.onUpdate({ overlayPosition: e.currentTarget.value as OverlayPosition })}
             >
-              {Object.keys(OVERLAY_POSITION_LABELS).map((value) => (
+              {Object.keys(POS_KEYS).map((value) => (
                 <option value={value}>{t(POS_KEYS[value as OverlayPosition])}</option>
               ))}
             </select>

@@ -4,7 +4,6 @@ import StatusChip from './StatusChip'
 import type { RecordingConfig, RecordingQuality } from '../types'
 import { recordingVerbState, type PendingAction } from '../lib/recordingSettle'
 import { createRecordingScheduleStart } from '../hooks/createRecordingScheduleStart'
-import { RECORDING_QUALITY_LABELS } from '../types'
 import { API_DEFAULTS } from '../api/defaults'
 import { formatTime, t } from '../lib/i18n'
 import { QUALITY_KEYS } from '../lib/labelKeys'
@@ -109,7 +108,7 @@ export default function RecordingCard(props: Props) {
           onChange={(e) => props.setRecordingConfig({ ...cfg(), quality: e.currentTarget.value as RecordingQuality })}
           disabled={props.isRecording() || isPending()}
         >
-          {Object.keys(RECORDING_QUALITY_LABELS).map((k) => (
+          {Object.keys(QUALITY_KEYS).map((k) => (
             <option value={k}>{t(QUALITY_KEYS[k as RecordingQuality])}</option>
           ))}
         </select>

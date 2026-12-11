@@ -1,6 +1,6 @@
 import SettingsCard from './SettingsCard'
 import type { AllSettings, CameraSettings, HdrMode } from '../types'
-import { SCENE_MODE_OPTIONS, HDR_LABELS } from '../types'
+import { SCENE_MODE_OPTIONS } from '../types'
 import { API_DEFAULTS } from '../api/defaults'
 import { t } from '../lib/i18n'
 import { HDR_KEYS, SCENE_KEYS } from '../lib/cameraLabels'
@@ -71,7 +71,7 @@ export default function EffectsCard(props: Props) {
           value={s()?.camera?.hdrMode ?? API_DEFAULTS.cameraHdrMode}
           onChange={(e) => props.updateCamera({ hdrMode: e.currentTarget.value as HdrMode })}
         >
-          {Object.keys(HDR_LABELS).map((k) => (
+          {Object.keys(HDR_KEYS).map((k) => (
             <option value={k}>{t(HDR_KEYS[k as HdrMode])}</option>
           ))}
         </select>

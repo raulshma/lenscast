@@ -1,7 +1,6 @@
 import { Show } from 'solid-js'
 import type { FlashMode, IntervalCaptureConfig } from '../../../../../types'
 import { intervalVerbState, type PendingAction } from '../../../../../lib/recordingSettle'
-import { FLASH_MODE_LABELS } from '../../../../../types'
 import { API_DEFAULTS } from '../../../../../api/defaults'
 import { t } from '../../../../../lib/i18n'
 import { Panel, SliderField, FieldRow, Select, Led, type SelectOption } from '../../../ui'
@@ -32,7 +31,7 @@ export default function IntervalCapturePanel(props: Props) {
   const isPending = () => verb().isPending
 
   const flashOptions = (): SelectOption[] =>
-    Object.keys(FLASH_MODE_LABELS).map((k) => ({ value: k, label: t(FLASH_KEYS[k as FlashMode]) }))
+    Object.keys(FLASH_KEYS).map((k) => ({ value: k, label: t(FLASH_KEYS[k as FlashMode]) }))
 
   return (
     <Panel
