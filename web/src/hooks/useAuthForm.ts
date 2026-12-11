@@ -2,6 +2,7 @@ import { createSignal, type Accessor } from 'solid-js'
 import * as api from '../api/client'
 import type { AuthSessionInfo } from '../api/client'
 import { t } from '../lib/i18n'
+import { runGuarded } from '../lib/runGuarded'
 import { copyText } from '../lib/share'
 import { createVisiblePoll } from './visiblePoll'
 
@@ -205,66 +206,73 @@ export function createAuthForm(deps: AuthFormDeps = {}): AuthForm {
     return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
   }
 
-  async function generateToken() {
-    if (isReadOnly() || tokenBusy()) return
-    setTokenBusy(true)
-    setTokenMsg('')
-    setGeneratedToken('')
-    setPairingJson('')
-    try {
-      const token = generateApiToken()
-      await saveStreamingPatch({ apiToken: token, apiTokenEnabled: true })
-      // Shown exactly once — only the hash left the wire afterwards.
-      setGeneratedToken(token)
-      setTokenEnabled(true)
-      setTokenConfigured(true)
-      // The pairing bridge: a UnifiedPush receiver needs the camera base URL,
-      // the token, and the VAPID key, and this is the only moment the
-      // plaintext token exists client-side. A failed VAPID read must not cost
-      // the token, so the JSON is best-effort. A plain-HTTP dashboard omits it
-      // entirely: the pairing document is a credential bundle, and the docs
-      // require the HTTPS dashboard mode before it leaves the browser.
-      if (!window.isSecureContext) return
-      try {
-        const { publicKey } = await getVapidPublicKey()
-        setPairingJson(
-          JSON.stringify(
-            {
-              type: 'lenscast-pairing',
-              version: 1,
-              camera: location.host,
-              baseUrl: location.origin,
-              apiToken: token,
-              vapidPublicKey: publicKey,
-            },
-            null,
-            2,
-          ),
-        )
-      } catch {
-        // The token is still valid; the receiver can read the key from
-        // GET /api/push/unifiedpush instead.
-      }
-    } catch (e: any) {
-      setTokenMsg(e?.message || t('auth.tokenFailed'))
-    } finally {
-      setTokenBusy(false)
-    }
+  function generateToken() {
+    return runGuarded(
+      {
+        busy: tokenBusy,
+        setBusy: setTokenBusy,
+        readOnly: isReadOnly,
+        onStart: () => {
+          setTokenMsg('')
+          setGeneratedToken('')
+          setPairingJson('')
+        },
+        onError: (e: any) => setTokenMsg(e?.message || t('auth.tokenFailed')),
+      },
+      async () => {
+        const token = generateApiToken()
+        await saveStreamingPatch({ apiToken: token, apiTokenEnabled: true })
+        // Shown exactly once — only the hash left the wire afterwards.
+        setGeneratedToken(token)
+        setTokenEnabled(true)
+        setTokenConfigured(true)
+        // The pairing bridge: a UnifiedPush receiver needs the camera base URL,
+        // the token, and the VAPID key, and this is the only moment the
+        // plaintext token exists client-side. A failed VAPID read must not cost
+        // the token, so the JSON is best-effort. A plain-HTTP dashboard omits it
+        // entirely: the pairing document is a credential bundle, and the docs
+        // require the HTTPS dashboard mode before it leaves the browser.
+        if (!window.isSecureContext) return
+        try {
+          const { publicKey } = await getVapidPublicKey()
+          setPairingJson(
+            JSON.stringify(
+              {
+                type: 'lenscast-pairing',
+                version: 1,
+                camera: location.host,
+                baseUrl: location.origin,
+                apiToken: token,
+                vapidPublicKey: publicKey,
+              },
+              null,
+              2,
+            ),
+          )
+        } catch {
+          // The token is still valid; the receiver can read the key from
+          // GET /api/push/unifiedpush instead.
+        }
+      },
+    )
   }
 
-  async function toggleTokenEnabled() {
-    if (isReadOnly() || tokenBusy()) return
-    setTokenBusy(true)
-    setTokenMsg('')
-    const next = !tokenEnabled()
-    try {
-      await saveStreamingPatch({ apiTokenEnabled: next })
-      setTokenEnabled(next)
-    } catch (e: any) {
-      setTokenMsg(e?.message || t('auth.tokenFailed'))
-    } finally {
-      setTokenBusy(false)
-    }
+  function toggleTokenEnabled() {
+    return runGuarded(
+      {
+        busy: tokenBusy,
+        setBusy: setTokenBusy,
+        readOnly: isReadOnly,
+        onStart: () => setTokenMsg(''),
+        onError: (e: any) => setTokenMsg(e?.message || t('auth.tokenFailed')),
+      },
+      async () => {
+        // Post-latch capture, as before: read after onStart, before the save.
+        const next = !tokenEnabled()
+        await saveStreamingPatch({ apiTokenEnabled: next })
+        setTokenEnabled(next)
+      },
+    )
   }
 
   // The shared copyText ladder (Clipboard API → execCommand): on a
@@ -278,28 +286,33 @@ export function createAuthForm(deps: AuthFormDeps = {}): AuthForm {
     setTokenMsg((await copyText(pairingJson())) ? t('auth.pairingCopied') : t('auth.pairingCopyFailed'))
   }
 
-  async function apply() {
-    if (isReadOnly() || busy()) return
-    setBusy(true)
-    setMsg('')
-    const enteredPassword = password()
-    try {
-      await updateAuthConfig({ enabled: enabled(), username: username(), password: enteredPassword })
-      setMsg(t('auth.updated'))
-      setPassword('')
-      if (enteredPassword) {
-        // Password rotation revoked all sessions, including this one.
-        await login(username(), enteredPassword).catch(() => {})
-      }
-      // The edits are server truth now: back to synced, and the refresh
-      // re-bases the mirror.
-      setAdminDirty(false)
-      await refresh()
-    } catch (e: any) {
-      setMsg(e?.message || t('auth.updateFailed'))
-    } finally {
-      setBusy(false)
-    }
+  function apply() {
+    return runGuarded(
+      {
+        busy,
+        setBusy,
+        readOnly: isReadOnly,
+        onStart: () => setMsg(''),
+        onError: (e: any) => setMsg(e?.message || t('auth.updateFailed')),
+      },
+      async () => {
+        // Post-latch capture, as before: read after onStart, before the save,
+        // so the rotation re-login below still sends the entered password
+        // even after the draft is cleared.
+        const enteredPassword = password()
+        await updateAuthConfig({ enabled: enabled(), username: username(), password: enteredPassword })
+        setMsg(t('auth.updated'))
+        setPassword('')
+        if (enteredPassword) {
+          // Password rotation revoked all sessions, including this one.
+          await login(username(), enteredPassword).catch(() => {})
+        }
+        // The edits are server truth now: back to synced, and the refresh
+        // re-bases the mirror.
+        setAdminDirty(false)
+        await refresh()
+      },
+    )
   }
 
   async function revoke(prefix: string) {
@@ -315,30 +328,33 @@ export function createAuthForm(deps: AuthFormDeps = {}): AuthForm {
   // admin fields are whatever the form currently shows. A viewer change —
   // username edit, password set/rotate, enable/disable — revokes only the
   // viewer sessions, so this admin session survives and no re-login is owed.
-  async function applyViewer() {
-    if (isReadOnly() || viewerBusy()) return
-    setViewerBusy(true)
-    setViewerMsg('')
-    const enteredPassword = viewerPasswordDraft()
-    try {
-      await updateAuthConfig({
-        enabled: enabled(),
-        username: username(),
-        password: '',
-        viewerEnabled: viewerEnabled(),
-        viewerUsername: viewerUsername(),
-        viewerPassword: enteredPassword,
-      })
-      setViewerMsg(t('auth.viewerUpdated'))
-      setViewerPasswordDraft('')
-      // The viewer group is server truth now: back to synced.
-      setViewerDirty(false)
-      await refresh()
-    } catch (e: any) {
-      setViewerMsg(e?.message || t('auth.updateFailed'))
-    } finally {
-      setViewerBusy(false)
-    }
+  function applyViewer() {
+    return runGuarded(
+      {
+        busy: viewerBusy,
+        setBusy: setViewerBusy,
+        readOnly: isReadOnly,
+        onStart: () => setViewerMsg(''),
+        onError: (e: any) => setViewerMsg(e?.message || t('auth.updateFailed')),
+      },
+      async () => {
+        // Post-latch capture, as before: read after onStart, before the save.
+        const enteredPassword = viewerPasswordDraft()
+        await updateAuthConfig({
+          enabled: enabled(),
+          username: username(),
+          password: '',
+          viewerEnabled: viewerEnabled(),
+          viewerUsername: viewerUsername(),
+          viewerPassword: enteredPassword,
+        })
+        setViewerMsg(t('auth.viewerUpdated'))
+        setViewerPasswordDraft('')
+        // The viewer group is server truth now: back to synced.
+        setViewerDirty(false)
+        await refresh()
+      },
+    )
   }
 
   createVisiblePoll(refresh, 10_000)

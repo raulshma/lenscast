@@ -3,7 +3,9 @@ package com.raulshma.lenscast.streaming.web
 import com.raulshma.lenscast.streaming.PushPhase
 import com.raulshma.lenscast.streaming.web.StatusSnapshotBuilder.AdaptiveInputs
 import com.raulshma.lenscast.streaming.web.StatusSnapshotBuilder.BatteryInputs
+import com.raulshma.lenscast.streaming.web.StatusSnapshotBuilder.CameraInputs
 import com.raulshma.lenscast.streaming.web.StatusSnapshotBuilder.ClientDetailInputs
+import com.raulshma.lenscast.streaming.web.StatusSnapshotBuilder.EncodedVideoInputs
 import com.raulshma.lenscast.streaming.web.StatusSnapshotBuilder.NetworkInputs
 import com.raulshma.lenscast.streaming.web.StatusSnapshotBuilder.StreamingInputs
 import com.raulshma.lenscast.streaming.web.StatusSnapshotBuilder.ThermalInputs
@@ -618,5 +620,135 @@ class StatusSnapshotBuilderTest {
             network = network(),
         )
         assertTrue(supported.rawCaptureSupported)
+    }
+
+    @Test
+    fun `maximal inputs pass through every streaming and top-level status field`() {
+        val response = StatusSnapshotBuilder.build(
+            streaming = streaming(active = true).copy(
+                clientCount = 5,
+                // Audio off while the web lane is live, so the audio gate is
+                // not indistinguishable from the other streaming booleans.
+                audioEnabled = false,
+                // Each transport lane carries a distinct enabled/active
+                // combination (rtsp on+live, rtmp on+not-live, whip
+                // off+idle, srt off+live) plus a distinct status/error, so
+                // swapping any lane's pass-through with another lane's
+                // reads as the wrong lane below — this maximal pin asserts
+                // the builder's field mapping, not lifecycle validity.
+                rtspEnabled = true,
+                rtspStreamingActive = true,
+                rtspUrl = "rtsp://phone:8554/stream",
+                rtmpEnabled = true,
+                rtmpActive = false,
+                rtmpStatus = "error",
+                rtmpError = "rtmp maximal error",
+                whipEnabled = false,
+                whipActive = false,
+                whipStatus = "idle",
+                whipError = "whip maximal error",
+                srtEnabled = false,
+                srtActive = true,
+                srtStatus = "connected",
+                srtError = "srt maximal error",
+                srtRttMs = 42,
+                whepClients = 3,
+            ),
+            thermal = thermal(),
+            battery = battery(),
+            camera = CameraInputs(
+                torchOn = true,
+                zoomRatio = 2.5,
+                lensId = "2",
+                lensLabel = "Telephoto maximal lens",
+                zoomMin = 1.0,
+                zoomMax = 8.0,
+                exposureCompensationMin = -12,
+                exposureCompensationMax = 12,
+                isoMin = 100,
+                isoMax = 3200,
+                rawCaptureSupported = true,
+            ),
+            watchdog = watchdog(),
+            adaptive = adaptive(enabled = true),
+            network = network(),
+            encodedVideo = EncodedVideoInputs(bitrateBps = 2_000_000),
+            sirenActive = true,
+            cameraBlockedByLock = true,
+            illuminanceLux = 321,
+            lightSensorAvailable = true,
+        )
+
+        // The streaming section, asserted field by field: every transport
+        // lane carries a distinct enabled/active/status/error combination
+        // (see the inputs above), so a swapped or dropped pass-through
+        // reads as the wrong lane's value, not as a plausible default.
+        val streamingDto = response.streaming
+        assertEquals(true, streamingDto.isActive)
+        assertEquals("http://phone:8080/stream", streamingDto.url)
+        assertEquals(true, streamingDto.webStreamingEnabled)
+        assertEquals(true, streamingDto.webStreamingActive)
+        assertEquals(5, streamingDto.clientCount)
+        assertEquals(false, streamingDto.audioEnabled)
+        assertEquals("http://phone:8080/audio", streamingDto.audioUrl)
+        assertEquals(true, streamingDto.rtspEnabled)
+        assertEquals(true, streamingDto.rtspStreamingActive)
+        assertEquals("rtsp://phone:8554/stream", streamingDto.rtspUrl)
+        assertEquals(true, streamingDto.rtmpEnabled)
+        assertEquals(false, streamingDto.rtmpActive)
+        assertEquals("error", streamingDto.rtmpStatus)
+        assertEquals("rtmp maximal error", streamingDto.rtmpError)
+        assertEquals(false, streamingDto.whipEnabled)
+        assertEquals(false, streamingDto.whipActive)
+        assertEquals("idle", streamingDto.whipStatus)
+        assertEquals("whip maximal error", streamingDto.whipError)
+        assertEquals(false, streamingDto.srtEnabled)
+        assertEquals(true, streamingDto.srtActive)
+        assertEquals("connected", streamingDto.srtStatus)
+        assertEquals("srt maximal error", streamingDto.srtError)
+        assertEquals(42, streamingDto.srtRttMs)
+        assertEquals(3, streamingDto.whepClients)
+
+        // The camera/device pass-throughs above the streaming section.
+        assertTrue(response.torchOn)
+        assertTrue(response.sirenActive)
+        assertEquals(true, response.cameraBlockedByLock)
+        assertEquals(2.5, response.zoomRatio, 0.0)
+        assertEquals("2", response.lensId)
+        assertEquals("Telephoto maximal lens", response.lensLabel)
+        val zoomRange = response.zoomRange
+        assertNotNull(zoomRange)
+        assertEquals(1.0, zoomRange!!.min, 0.0)
+        assertEquals(8.0, zoomRange.max, 0.0)
+        val exposureRange = response.exposureCompensationRange
+        assertNotNull(exposureRange)
+        assertEquals(-12.0, exposureRange!!.min, 0.0)
+        assertEquals(12.0, exposureRange.max, 0.0)
+        val isoRange = response.isoRange
+        assertNotNull(isoRange)
+        assertEquals(100.0, isoRange!!.min, 0.0)
+        assertEquals(3200.0, isoRange.max, 0.0)
+        assertEquals(2_000_000, response.encodedVideoBitrate)
+        assertTrue(response.rawCaptureSupported)
+        assertEquals(321, response.illuminanceLux)
+        assertTrue(response.lightSensorAvailable)
+
+        // The remaining top-level fields ride along unchanged.
+        assertEquals("NORMAL", response.thermal)
+        assertEquals("Ready", response.camera)
+        assertEquals(80, response.battery.level)
+        assertEquals(true, response.battery.isCharging)
+        assertEquals(false, response.battery.isPowerSaveMode)
+        assertNotNull(response.watchdog)
+        assertEquals(true, response.watchdog!!.enabled)
+        assertEquals("MONITORING", response.watchdog!!.status)
+        assertEquals(1, response.watchdog!!.consecutiveFailures)
+        assertEquals(2, response.watchdog!!.totalRecoveries)
+        assertEquals(12345L, response.watchdog!!.lastRecoveryTimestamp)
+        assertEquals("boom", response.watchdog!!.lastFailureReason)
+        assertNotNull(response.adaptiveBitrate)
+        assertNotNull(response.connectionQuality)
+        assertNull(response.encodedStream)
+        assertNull(response.whepStream)
     }
 }

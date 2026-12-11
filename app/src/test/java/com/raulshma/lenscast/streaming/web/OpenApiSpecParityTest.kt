@@ -69,6 +69,22 @@ import java.io.File
  *     a fixture pin today), so a new schema joins one of them or this
  *     suite fails, and a stale pin (naming a schema the spec no longer
  *     defines, or one that has since gained a fixture pin) fails too.
+ *  6. Placement: every operation points at the CORRECT schema. The checks
+ *     above prove a route exists, its methods match, and every `$ref`
+ *     resolves — swapping `ok("GalleryResponseDto")` for
+ *     `ok("DetectionEventsResponseDto")` would pass all of them while the
+ *     served spec misdocuments the route. So the expected 200-response
+ *     schema (and, where present, the request-body schema) of every
+ *     operation is pinned by path+method in a table whose keys must equal
+ *     the document's operation set exactly — a new route without a row,
+ *     a stale row, or a swapped schema all fail.
+ *  7. Nested placement: a property whose schema `$ref`s a fixture-pinned
+ *     schema must point at the schema that property's fixture section
+ *     names (target section = parent section + `/` + property, allowing
+ *     an array-index suffix such as `/events/0`). The handful of reused
+ *     schemas (pinned once, referenced from several properties) and the
+ *     one cross-fixture reference are accounted for by an explicit,
+ *     stale-checked exemption map, so a new mismatch fails closed.
  */
 class OpenApiSpecParityTest {
 
@@ -189,6 +205,349 @@ class OpenApiSpecParityTest {
             "Spec \$refs without a defined schema: $unresolved — define the schema in schemasBlock() " +
                 "(the served /api/openapi.json must not dangle)",
             unresolved.isEmpty(),
+        )
+    }
+
+    // ── 6. placement: every operation points at the CORRECT schema ──
+
+    /**
+     * The expected 200-response schema per operation (`"METHOD /path"` →
+     * schema name), extracted in the tests below from
+     * `paths[path][method].responses["200"].content["application/json"]
+     * .schema` — the shape [OpenApiSpec]'s `ok()` builder emits. Two
+     * operations are not plain `ok($ref)` answers and carry a descriptor
+     * instead of a schema name: `GET /api/detection/events/export` answers
+     * a bare JSON array (`DetectionEventDto[]`, items `$ref`), and
+     * `GET /api/openapi.json` answers the document itself (`<string>`).
+     * The table must cover EVERY operation in the document (78 at the
+     * time of writing): the key-set equality in the test fails on a new
+     * route without a row or a stale row, mirroring the accounting
+     * meta-test below — and a swapped `ok(...)` schema fails the per-row
+     * compare.
+     */
+    private val expectedResponsePlacements: Map<String, String> = mapOf(
+        "GET /api/settings" to "SettingsResponseDto",
+        "PUT /api/settings" to "SuccessResponse",
+        "POST /api/settings" to "SuccessResponse",
+        "GET /api/settings/export" to "SettingsExportDto",
+        "POST /api/settings/import" to "SuccessResponse",
+        "POST /api/settings/ml-model/download" to "SuccessResponse",
+        "POST /api/settings/audio-model/download" to "SuccessResponse",
+        "GET /api/automation" to "AutomationStateDto",
+        "PUT /api/automation" to "AutomationStateDto",
+        "POST /api/automation" to "AutomationStateDto",
+        "GET /api/ui/layout" to "WebUiLayoutDto",
+        "PUT /api/ui/layout" to "WebUiLayoutDto",
+        "DELETE /api/ui/layout" to "WebUiLayoutDto",
+        "GET /api/status" to "StatusResponseDto",
+        "GET /api/system" to "SystemInfoResponseDto",
+        "POST /api/system/restart" to "SystemRestartResponse",
+        "POST /api/system/reset-camera" to "CameraResetResponse",
+        "GET /api/camera/lenses" to "LensesResponseDto",
+        "POST /api/camera/lens" to "SuccessResponse",
+        "POST /api/camera/focus" to "SuccessResponse",
+        "POST /api/camera/zoom" to "SuccessResponse",
+        "POST /api/camera/torch" to "SuccessResponse",
+        "GET /api/stream/clients" to "StreamClientsResponseDto",
+        "DELETE /api/stream/clients/{clientId}" to "StreamActionResponse",
+        "POST /api/stream/start" to "StreamActionResponse",
+        "POST /api/stream/resume" to "StreamActionResponse",
+        "POST /api/stream/stop" to "StreamActionResponse",
+        "POST /api/stream/web/start" to "StreamActionResponse",
+        "POST /api/stream/web/stop" to "StreamActionResponse",
+        "POST /api/stream/rtsp/start" to "StreamActionResponse",
+        "POST /api/stream/rtsp/stop" to "StreamActionResponse",
+        "POST /api/stream/rtmp/start" to "StreamActionResponse",
+        "POST /api/stream/rtmp/stop" to "StreamActionResponse",
+        "POST /api/stream/whip/start" to "StreamActionResponse",
+        "POST /api/stream/whip/stop" to "StreamActionResponse",
+        "POST /api/stream/srt/start" to "StreamActionResponse",
+        "POST /api/stream/srt/stop" to "StreamActionResponse",
+        "POST /api/capture" to "CaptureResponse",
+        "GET /api/capture/interval/status" to "IntervalCaptureStatusDto",
+        "POST /api/capture/interval/start" to "SuccessResponse",
+        "POST /api/capture/interval/stop" to "SuccessResponse",
+        "GET /api/recording/status" to "RecordingStatusDto",
+        "POST /api/recording/start" to "RecordingStartResponse",
+        "POST /api/recording/stop" to "SuccessResponse",
+        "POST /api/recording/cancel-schedule" to "SuccessResponse",
+        "GET /api/recordings/sessions" to "RecordingSessionsResponseDto",
+        "GET /api/gallery" to "GalleryResponseDto",
+        "DELETE /api/media/{mediaId}" to "SuccessResponse",
+        "POST /api/media/batch-delete" to "BatchDeleteResponse",
+        "GET /api/detection/events" to "DetectionEventsResponseDto",
+        "DELETE /api/detection/events" to "SuccessResponse",
+        "GET /api/detection/events/export" to "DetectionEventDto[]",
+        "GET /api/detection/stats" to "DetectionStatsResponseDto",
+        "GET /api/detection/motion/live" to "MotionLiveDto",
+        "GET /api/detection/suppressed" to "SuppressedEpisodesResponseDto",
+        "DELETE /api/detection/suppressed" to "SuccessResponse",
+        "GET /api/detection/suppressed/{id}/snapshot" to "SuppressedSnapshotResponseDto",
+        "POST /api/detection/test" to "DetectionTestResponseDto",
+        "POST /api/detection/capture" to "MotionCaptureResponseDto",
+        "POST /api/detection/capture/stop" to "MotionCaptureResponseDto",
+        "POST /api/automation/test" to "AutomationTestResponseDto",
+        "POST /api/automation/test/restore" to "AutomationTestResponseDto",
+        "POST /api/deterrence/siren" to "SuccessResponse",
+        "GET /api/auth/config" to "AuthConfigDto",
+        "PUT /api/auth/config" to "SuccessResponse",
+        "POST /api/auth/config" to "SuccessResponse",
+        "GET /api/auth/sessions" to "SessionListResponse",
+        "DELETE /api/auth/sessions/{sessionId}" to "SuccessResponse",
+        "GET /api/audit" to "AuditLogResponseDto",
+        "DELETE /api/audit" to "SuccessResponse",
+        "GET /api/push/vapid-public" to "VapidPublicKeyDto",
+        "GET /api/push/subscriptions" to "PushSubscriptionsResponseDto",
+        "POST /api/push/subscriptions" to "SuccessResponse",
+        "DELETE /api/push/subscriptions" to "SuccessResponse",
+        "GET /api/push/unifiedpush" to "UnifiedPushTargetsResponseDto",
+        "POST /api/push/unifiedpush" to "UnifiedPushRegisterResponseDto",
+        "POST /api/push/unifiedpush/remove" to "UnifiedPushRemoveResponseDto",
+        "GET /api/openapi.json" to "<string>",
+    )
+
+    /**
+     * The expected request-body schema per operation that carries one
+     * (20 at the time of writing), extracted from
+     * `paths[path][method].requestBody.content["application/json"].schema`.
+     * Key-set equality with the operations that actually carry a
+     * `requestBody` fails closed both ways: a body added to an operation
+     * without a row here, a row for an operation that lost its body, and
+     * a swapped `jsonBody(...)` schema all fail.
+     */
+    private val expectedRequestPlacements: Map<String, String> = mapOf(
+        "PUT /api/settings" to "SettingsUpdateRequestDto",
+        "POST /api/settings" to "SettingsUpdateRequestDto",
+        "POST /api/settings/import" to "SettingsExportDto",
+        "PUT /api/automation" to "AutomationUpdateRequestDto",
+        "POST /api/automation" to "AutomationUpdateRequestDto",
+        "PUT /api/ui/layout" to "WebUiLayoutDto",
+        "POST /api/camera/lens" to "LensSelectRequest",
+        "POST /api/camera/focus" to "TapFocusRequest",
+        "POST /api/camera/zoom" to "ZoomRequest",
+        "POST /api/camera/torch" to "TorchRequest",
+        "POST /api/capture/interval/start" to "IntervalCaptureConfig",
+        "POST /api/recording/start" to "RecordingConfig",
+        "POST /api/media/batch-delete" to "BatchDeleteRequest",
+        "POST /api/automation/test" to "AutomationTestArmRequestDto",
+        "POST /api/deterrence/siren" to "SirenRequest",
+        "PUT /api/auth/config" to "AuthConfigDto",
+        "POST /api/auth/config" to "AuthConfigDto",
+        "POST /api/push/subscriptions" to "PushSubscribeRequest",
+        "POST /api/push/unifiedpush" to "UnifiedPushRegisterRequest",
+        "POST /api/push/unifiedpush/remove" to "UnifiedPushRemoveRequest",
+    )
+
+    private fun refSchemaName(schema: Any?): String? {
+        @Suppress("UNCHECKED_CAST")
+        val ref = (schema as? Map<String, Any?>)?.get("\$ref") as? String ?: return null
+        return ref.removePrefix("#/components/schemas/")
+    }
+
+    /** A schema's placement descriptor: `$ref` name, `Name[]` for an array of `$ref`s, `<string>` for a bare string. */
+    private fun schemaDescriptor(schema: Any?): String {
+        refSchemaName(schema)?.let { return it }
+        @Suppress("UNCHECKED_CAST")
+        val map = schema as? Map<String, Any?> ?: return "<none>"
+        if (map["type"] == "array") {
+            refSchemaName(map["items"])?.let { return "$it[]" }
+        }
+        return if (map["type"] == "string") "<string>" else "<none>"
+    }
+
+    /** The `application/json` schema descriptor under a response/requestBody holder, or a loud sentinel when absent. */
+    private fun contentDescriptor(holder: Any?): String {
+        @Suppress("UNCHECKED_CAST")
+        val content = (holder as? Map<String, Any?>)?.get("content") as? Map<String, Any?>
+            ?: return "<missing:content>"
+        @Suppress("UNCHECKED_CAST")
+        val json = content["application/json"] as? Map<String, Any?> ?: return "<missing:application/json>"
+        return schemaDescriptor(json["schema"])
+    }
+
+    @Test
+    fun `every operation response points at its placement-pinned schema`() {
+        val actual = LinkedHashMap<String, String>()
+        for ((path, operations) in OpenApiSpec.paths()) {
+            for ((method, operationAny) in operations) {
+                if (method in setOf("parameters", "summary")) continue
+                @Suppress("UNCHECKED_CAST")
+                val operation = operationAny as Map<String, Any?>
+                @Suppress("UNCHECKED_CAST")
+                val responses = operation["responses"] as? Map<String, Any?>
+                actual["${method.uppercase()} $path"] = contentDescriptor(responses?.get("200"))
+            }
+        }
+        assertEquals(
+            "Response placement table must cover every operation exactly " +
+                "(operations without a row: ${actual.keys - expectedResponsePlacements.keys}; " +
+                "rows naming no operation: ${expectedResponsePlacements.keys - actual.keys}) — " +
+                "a new route needs a row here, a removed route must drop it",
+            expectedResponsePlacements.keys,
+            actual.keys,
+        )
+        for ((key, expected) in expectedResponsePlacements) {
+            assertEquals("Response schema placement for $key", expected, actual[key])
+        }
+    }
+
+    @Test
+    fun `every request body points at its placement-pinned schema`() {
+        val actual = LinkedHashMap<String, String>()
+        for ((path, operations) in OpenApiSpec.paths()) {
+            for ((method, operationAny) in operations) {
+                if (method in setOf("parameters", "summary")) continue
+                @Suppress("UNCHECKED_CAST")
+                val operation = operationAny as Map<String, Any?>
+                val requestBody = operation["requestBody"] ?: continue
+                actual["${method.uppercase()} $path"] = contentDescriptor(requestBody)
+            }
+        }
+        assertEquals(
+            "Request placement table must cover every operation carrying a requestBody exactly " +
+                "(bodies without a row: ${actual.keys - expectedRequestPlacements.keys}; " +
+                "rows naming no body: ${expectedRequestPlacements.keys - actual.keys})",
+            expectedRequestPlacements.keys,
+            actual.keys,
+        )
+        for ((key, expected) in expectedRequestPlacements) {
+            assertEquals("Request schema placement for $key", expected, actual[key])
+        }
+    }
+
+    // ── 7. nested placement: property $refs name the schema their section pins ──
+
+    /**
+     * The nested `$ref`s the section-prefix rule below cannot bless,
+     * keyed `"Schema.property"` → target schema name. Every entry is a
+     * schema pinned once and reused: its single `x-fixture` section can
+     * name only one of its referencing properties (the others fail the
+     * prefix rule by construction), plus the one cross-fixture wrap
+     * (`SettingsExportDto.settings` carries the whole settings document,
+     * pinned at `settings.json`'s root). The test below fails closed on
+     * both sides: a mismatch without an entry here fails, and an entry
+     * that no longer matches a live mismatched `$ref` (stale, or since
+     * made consistent) fails too — so this map cannot quietly grow to
+     * mask a swapped ref such as `StatusResponseDto.battery`.
+     */
+    private val nestedRefExemptions: Map<String, String> = mapOf(
+        // Cross-fixture: the export envelope wraps the settings document.
+        "SettingsExportDto.settings" to "SettingsResponseDto",
+        // Reused shapes: pinned at their first/primary referencing section.
+        "WebUiLayoutPresetDto.column" to "WebUiColumnDto",
+        "WebUiLayoutPresetDto.sections" to "WebUiSectionPlacementDto",
+        "AutomationCatalogTriggerDto.params" to "AutomationCatalogParamDto",
+        "AutomationCatalogConditionDto.params" to "AutomationCatalogParamDto",
+        "MotionZoneDto.polygons" to "ZonePolygonDto",
+        "StatusResponseDto.exposureCompensationRange" to "RangeDto",
+        "StatusResponseDto.isoRange" to "RangeDto",
+        "DetectionStatsResponseDto.topLabels" to "LabeledCountDto",
+    )
+
+    /**
+     * Walks every schema's properties; for each `$ref` found in a
+     * property schema (direct, array-item, or `additionalProperties` —
+     * found by walking the property subtree), the target must be the
+     * fixture-pinned schema that property's section names:
+     *
+     *  - both schemas fixture-pinned in the SAME file, and the target's
+     *    section equals the parent's section + `/` + property, or starts
+     *    with that plus `/` (the array-index suffix: `events` →
+     *    `#/events/0`, `clips` → `#/events/0/clips/0`); or
+     *  - the parent is instance-pinned (no `x-fixture` section to prefix
+     *    from — `SettingsUpdateRequestDto`, `AutomationUpdateRequestDto`)
+     *    and the target's section segments contain the property name
+     *    (`camera`, `streaming`, `rules`); or
+     *  - the pair is listed in [nestedRefExemptions] with that target.
+     *
+     * Census (asserted below, not just noted here): 58 nested `$ref`s =
+     * 46 by the prefix rule + 3 by the unpinned-parent rule + the 9
+     * exemptions above. A new nested `$ref` changes the walked count and
+     * must update this census together with its placement/exemption
+     * accounting. Anything else — a battery ref swapped to
+     * `StorageInfoDto`, a fresh cross-file or reused ref without an
+     * exemption — fails.
+     */
+    @Test
+    fun `nested property refs point at the schema their fixture section names`() {
+        val schemas = OpenApiSpec.schemas()
+
+        // ("file.json", sectionPath) where sectionPath is "" at a fixture
+        // root or "/a/0" below the `#`: parent "" + "/battery" = "/battery".
+        fun fixtureParts(fixture: String?): Pair<String, String>? {
+            fixture ?: return null
+            val hash = fixture.indexOf('#')
+            return if (hash < 0) fixture to "" else fixture.substring(0, hash) to fixture.substring(hash + 1)
+        }
+
+        fun collectRefs(node: Any?, acc: MutableList<String>) {
+            when (node) {
+                is Map<*, *> -> node.forEach { (key, value) ->
+                    if (key == "\$ref" && value is String) acc.add(value) else collectRefs(value, acc)
+                }
+                is List<*> -> node.forEach { collectRefs(it, acc) }
+            }
+        }
+
+        val failures = mutableListOf<String>()
+        val exemptUsed = mutableSetOf<String>()
+        val consistentKeys = mutableSetOf<String>()
+        var nestedRefCount = 0
+        for ((parentName, schema) in schemas) {
+            val parentFixture = fixtureParts(schema["x-fixture"] as? String)
+            @Suppress("UNCHECKED_CAST")
+            val properties = (schema["properties"] as? Map<String, Any?>) ?: continue
+            for ((property, propertySchema) in properties) {
+                val refs = mutableListOf<String>()
+                collectRefs(propertySchema, refs)
+                for (ref in refs) {
+                    nestedRefCount++
+                    val targetName = ref.removePrefix("#/components/schemas/")
+                    val key = "$parentName.$property"
+                    val target = schemas[targetName]
+                    if (target == null) {
+                        failures += "$key -> $targetName: no such schema (also caught by \$ref resolution)"
+                        continue
+                    }
+                    val targetFixture = fixtureParts(target["x-fixture"] as? String)
+                    val prefix = (parentFixture?.second ?: "") + "/" + property
+                    val strict = parentFixture != null && targetFixture != null &&
+                        parentFixture.first == targetFixture.first &&
+                        (targetFixture.second == prefix || targetFixture.second.startsWith("$prefix/"))
+                    val unpinnedParent = parentFixture == null && targetFixture != null &&
+                        targetFixture.second.split('/').filter { it.isNotEmpty() }.contains(property)
+                    when {
+                        strict || unpinnedParent -> consistentKeys += key
+                        nestedRefExemptions[key] == targetName -> exemptUsed += key
+                        else -> failures += "$key -> $targetName (parent x-fixture ${schema["x-fixture"]}, " +
+                            "target x-fixture ${target["x-fixture"]}): neither the section-prefix rule " +
+                            "(target section = parent section + /$property, array index allowed) nor an " +
+                            "unpinned-parent match nor a nestedRefExemptions entry — if this placement is " +
+                            "a deliberate reuse/cross-fixture wrap, add it there; otherwise fix the \$ref"
+                    }
+                }
+            }
+        }
+        // Census pin: the walked nested-$ref count is asserted here (not
+        // only noted in the doc above) — adding a nested $ref must update
+        // this count together with the placement/exemption accounting,
+        // so a silently unwalked or duplicate ref cannot drift past.
+        assertEquals(
+            "Nested \$ref census changed — update the census in this test's doc " +
+                "together with the placements/exemptions for the new ref",
+            58,
+            nestedRefCount,
+        )
+        assertTrue("Nested placement mismatches: $failures", failures.isEmpty())
+        assertTrue(
+            "Stale nested-ref exemptions (no live mismatched \$ref names them): " +
+                "${nestedRefExemptions.keys - exemptUsed} — remove them",
+            (nestedRefExemptions.keys - exemptUsed).isEmpty(),
+        )
+        assertTrue(
+            "Nested-ref exemptions that now satisfy the section rule: " +
+                "${nestedRefExemptions.keys intersect consistentKeys} — remove them",
+            (nestedRefExemptions.keys intersect consistentKeys).isEmpty(),
         )
     }
 

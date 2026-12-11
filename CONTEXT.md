@@ -2180,7 +2180,13 @@ bare call is a recorded decision, not a silent regression.
 **`web/src/lib/runGuarded.ts`** — the one busy-guard choreography behind every
 guarded dashboard verb (the deterrence siren/torch toggles and test alert in
 `createDeterrence`, the security model download in `useSecurityForm`, the push
-enable/disable pair in `usePushSubscription`): refuse while `readOnly?.()` or
+enable/disable pair in `usePushSubscription`, the auth token generate/toggle
+and admin/viewer saves in `useAuthForm`, the audit refresh and clear in
+`useAuditLog`, the config download and import in `useConfigBackup`, the
+suppressed-record clear in `MotionDiagnostics`, and — included because it fits
+without contortion — the client kick in `useClientsList`, whose string latch
+adapts as `busy: () => kicking() !== ''` with the setter mapping true→the
+call's row id / false→`''`): refuse while `readOnly?.()` or
 `busy()` (read in that order, short-circuiting — a refused call touches
 neither the latch setter, the start hook, nor the action), latch
 `setBusy(true)`, run `onStart`, await the action, route any failure to
@@ -2192,8 +2198,21 @@ alert clears its verdict in `onStart` and sets the failed verdict in
 failure), while callers whose failure verdict arrives elsewhere pass no
 `onError` and the failure swallows (the siren/torch toggles leave their
 mirrors to the next status snapshot; the model download's verdict is the
-polled `mlModelState`). The helper is a superset of the hand-rolled
-`.then(...).catch(...).finally(...)` ladder the test alert carried before its
+polled `mlModelState`). Three migrated verbs needed a small adapter around
+the void result and keep their prior contracts exactly: the audit clear
+(behind both `clear()` and `confirmClearLog()`) flips a local `ok` only on
+full success (clear plus refetch) and closes its dialog on both the success
+and `onError` paths, so `Promise<boolean>` — and refusal leaving the dialog
+untouched — are unchanged; the backup import clears its file input in an
+action-internal `finally`, so a busy/read-only refusal (the action never
+runs) clears nothing while a settled attempt always does; and the
+motion-diagnostics clear bumps its generation counter in `onStart`
+(post-latch, as before) and closes the dialog on both paths. Per-factory
+error wording is deliberately not unified: auth (and the client kick) keep
+`e?.message || t(...)`, audit and backup keep
+`e instanceof Error ? e.message : t(...)`. The helper is a superset of the
+hand-rolled `.then(...).catch(...).finally(...)` ladder the test alert carried
+before its
 migration in one respect: the action is invoked inside the `try`, so a
 SYNCHRONOUS throw from the seam is routed to `onError` (or swallowed) and
 still releases the latch, where a chain built on the seam's returned promise
@@ -2884,7 +2903,7 @@ resolution, YUV→JPEG conversion with reusable buffers, the conflated queue,
 and the processed/dropped counters. StreamingManager gates activity and feeds
 `server.updateFrame` through the pipeline's listener; the pixel work sits
 behind `push()` without dragging in lifecycle. The accept/reject tick itself
-is the shared `FrameThrottle`, and the fps→interval derivation is
+is the shared `FramePacer`, and the fps→interval derivation is
 `streaming/FrameTiming` (`effectiveFps` falls back to
 `StreamDefaults.STREAM_FPS`) — one home each for the web and RTSP push
 paths. The overlay/masking pass is gated by

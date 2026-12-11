@@ -2119,10 +2119,6 @@ class SettingsDataStore(
 
     suspend fun saveRtspInputFormat(format: RtspInputFormat) = rtspInputFormatPref.save(format)
 
-    suspend fun saveRtspResolution(resolution: RtspResolution) = rtspResolutionPref.save(resolution)
-
-    suspend fun saveRtspVideoCodec(codec: RtspVideoCodec) = rtspVideoCodecPref.save(codec)
-
     suspend fun saveRtmpEnabled(enabled: Boolean) = rtmpEnabledPref.save(enabled)
 
     suspend fun saveRtmpUrl(url: String) = rtmpUrlPref.save(url)
@@ -2163,8 +2159,6 @@ class SettingsDataStore(
 
     suspend fun saveMotionSensitivity(percent: Int) = motionSensitivityPref.save(percent)
 
-    suspend fun saveMotionZones(zones: List<MotionZone>) = motionZonesPref.save(zones)
-
     suspend fun saveMotionRecordingEnabled(enabled: Boolean) = motionRecordingEnabledPref.save(enabled)
 
     suspend fun saveMlDetectionEnabled(enabled: Boolean) = mlDetectionEnabledPref.save(enabled)
@@ -2174,8 +2168,6 @@ class SettingsDataStore(
     suspend fun saveContinuousRecording(enabled: Boolean) = continuousRecordingPref.save(enabled)
 
     suspend fun saveContinuousSegmentMinutes(minutes: Int) = continuousSegmentMinutesPref.save(minutes)
-
-    suspend fun saveOnvifEnabled(enabled: Boolean) = onvifEnabledPref.save(enabled)
 
     suspend fun saveEcoIdleFpsEnabled(enabled: Boolean) = ecoIdleFpsEnabledPref.save(enabled)
 
@@ -2228,20 +2220,7 @@ class SettingsDataStore(
 
     suspend fun saveSoundTriggerClasses(classes: Set<String>) = soundTriggerClassesPref.save(classes)
 
-    suspend fun saveWebhookEnabled(enabled: Boolean) = webhookEnabledPref.save(enabled)
-
-    suspend fun saveWebhookUrl(url: String) = webhookUrlPref.save(url)
-
     suspend fun saveWebhookHeaders(headersJson: String) = webhookHeadersPref.save(headersJson)
-
-    suspend fun saveAutoSiren(enabled: Boolean) = autoSirenPref.save(enabled)
-
-    suspend fun saveAutoTorch(enabled: Boolean) = autoTorchPref.save(enabled)
-
-    suspend fun saveSirenDurationSeconds(seconds: Int) = sirenDurationSecondsPref.save(seconds)
-
-    suspend fun saveAutoDeterrenceCooldownSeconds(seconds: Int) =
-        autoDeterrenceCooldownSecondsPref.save(seconds)
 
     suspend fun saveAutomationEnabled(enabled: Boolean) = automationEnabledPref.save(enabled)
 
@@ -2265,8 +2244,6 @@ class SettingsDataStore(
 
     suspend fun saveBackupWifiOnly(wifiOnly: Boolean) = backupWifiOnlyPref.save(wifiOnly)
 
-    suspend fun saveBackupTarget(target: String) = backupTargetPref.save(target)
-
     suspend fun saveBackupWebdavUrl(url: String) = backupWebdavUrlPref.save(url)
 
     suspend fun saveBackupWebdavUsername(username: String) = backupWebdavUsernamePref.save(username)
@@ -2274,8 +2251,6 @@ class SettingsDataStore(
     suspend fun saveBackupWebdavPassword(password: String) = backupWebdavPasswordPref.save(password)
 
     suspend fun saveTelegramBotToken(token: String) = telegramBotTokenPref.save(token)
-
-    suspend fun saveTelegramChatId(chatId: String) = telegramChatIdPref.save(chatId)
 
     suspend fun saveApiTokenEnabled(enabled: Boolean) = apiTokenEnabledPref.save(enabled)
 
@@ -2298,31 +2273,13 @@ class SettingsDataStore(
 
     suspend fun saveTamperDetectionEnabled(enabled: Boolean) = tamperDetectionEnabledPref.save(enabled)
 
-    suspend fun saveMqttEnabled(enabled: Boolean) = mqttEnabledPref.save(enabled)
-
-    suspend fun saveMqttBrokerHost(host: String) = mqttBrokerHostPref.save(host)
-
-    suspend fun saveMqttBrokerPort(port: Int) = mqttBrokerPortPref.save(port)
-
-    suspend fun saveMqttUsername(username: String) = mqttUsernamePref.save(username)
-
     suspend fun saveMqttPassword(password: String) = mqttPasswordPref.save(password)
-
-    suspend fun saveMqttTls(enabled: Boolean) = mqttTlsPref.save(enabled)
-
-    suspend fun saveMqttDiscoveryPrefix(prefix: String) = mqttDiscoveryPrefixPref.save(prefix)
-
-    suspend fun saveMqttTelemetryEnabled(enabled: Boolean) = mqttTelemetryEnabledPref.save(enabled)
 
     suspend fun savePushEnabled(enabled: Boolean) = pushEnabledPref.save(enabled)
 
     suspend fun saveUnifiedPushEnabled(enabled: Boolean) = unifiedPushEnabledPref.save(enabled)
 
     suspend fun savePushVapidSubject(subject: String) = pushVapidSubjectPref.save(subject)
-
-    suspend fun saveCaptureRetentionDays(days: Int) = captureRetentionDaysPref.save(days)
-
-    suspend fun saveEventRetentionDays(days: Int) = eventRetentionDaysPref.save(days)
 
     suspend fun saveStorageQuotaMb(quotaMb: Int) = storageQuotaMbPref.save(quotaMb)
 

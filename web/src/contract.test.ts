@@ -1778,9 +1778,12 @@ describe('API_DEFAULTS lockstep with the fixtures', () => {
     expect(camera.zoomRatio).toBeLessThanOrEqual(API_DEFAULTS.cameraZoomMaxRatio)
     // Known divergence, kept intentionally: the Kotlin DTO default follows
     // StreamDefaults.STREAM_FPS (24) while the web select falls back to 30.
-    // Locked loosely instead of by equality — the fixture fps must stay a
-    // value the web frame-rate select can actually display.
+    // The fixture fps is locked loosely instead of by equality — it must stay
+    // a value the web frame-rate select can actually display — while the
+    // fallback itself is pinned exactly below: a declared pre-settings-load
+    // fallback, an intentional divergence from STREAM_FPS (24), not drift.
     expect(FRAME_RATE_OPTIONS).toContain(camera.frameRate)
+    expect(API_DEFAULTS.cameraFrameRate).toBe(30)
   })
 
   it('slider bounds match the Kotlin StreamDefaults bounds and contain their defaults', () => {

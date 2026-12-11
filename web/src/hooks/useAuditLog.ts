@@ -2,6 +2,7 @@ import { createSignal, onMount, type Accessor, type Setter } from 'solid-js'
 import * as api from '../api/client'
 import type { AuditLogResponse } from '../types'
 import { t } from '../lib/i18n'
+import { runGuarded } from '../lib/runGuarded'
 
 /**
  * The audit trail's behavior, one factory consumed by two thin skins:
@@ -94,35 +95,42 @@ export function createAuditLog(deps: AuditLogDeps = {}): AuditLog {
     setError('')
   }
 
-  async function refresh() {
-    if (busy()) return
-    setBusy(true)
-    try {
-      await fetchAudit()
-    } catch (e) {
-      setError(e instanceof Error ? e.message : t('audit.loadFailed'))
-    } finally {
-      setBusy(false)
-    }
+  function refresh() {
+    return runGuarded(
+      {
+        busy,
+        setBusy,
+        onError: (e: unknown) => setError(e instanceof Error ? e.message : t('audit.loadFailed')),
+      },
+      () => fetchAudit(),
+    )
   }
 
   async function performClear(): Promise<boolean> {
-    if (readOnly() || busy()) return false
-    setBusy(true)
-    try {
-      await clearAuditLogApi()
-      // Internal fetch, not refresh(): busy is still up here, and
-      // refresh() early-returns on busy (the classic card's bug).
-      await fetchAudit()
-      setConfirmClear(false)
-      return true
-    } catch (e) {
-      setError(e instanceof Error ? e.message : t('audit.clearFailed'))
-      setConfirmClear(false)
-      return false
-    } finally {
-      setBusy(false)
-    }
+    // runGuarded resolves void, so the boolean verdict rides a local the
+    // action flips only on full success (clear + refetch); a refusal leaves
+    // it false with the dialog untouched, exactly as the early return did.
+    let ok = false
+    await runGuarded(
+      {
+        busy,
+        setBusy,
+        readOnly,
+        onError: (e: unknown) => {
+          setError(e instanceof Error ? e.message : t('audit.clearFailed'))
+          setConfirmClear(false)
+        },
+      },
+      async () => {
+        await clearAuditLogApi()
+        // Internal fetch, not refresh(): busy is still up here, and
+        // refresh() early-returns on busy (the classic card's bug).
+        await fetchAudit()
+        ok = true
+        setConfirmClear(false)
+      },
+    )
+    return ok
   }
 
   async function clear(): Promise<boolean> {

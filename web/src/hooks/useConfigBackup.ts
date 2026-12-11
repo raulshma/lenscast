@@ -2,6 +2,7 @@ import { createSignal, type Accessor } from 'solid-js'
 import * as api from '../api/client'
 import { downloadJson } from '../lib/download'
 import { t } from '../lib/i18n'
+import { runGuarded } from '../lib/runGuarded'
 
 /**
  * Settings export/import behavior, one factory consumed by two thin
@@ -73,38 +74,51 @@ export function createConfigBackup(deps: ConfigBackupDeps = {}): ConfigBackup {
   const [message, setMessage] = createSignal('')
   const [error, setError] = createSignal('')
 
-  async function download() {
-    if (busy()) return
-    setBusy(true)
-    setError('')
-    setMessage('')
-    try {
-      const exported = await exportSettingsApi()
-      downloadJsonApi(exported, exportFileName(nowFn()))
-      setMessage(t('config.exported'))
-    } catch (e) {
-      setError(e instanceof Error ? e.message : t('config.exportFailed'))
-    } finally {
-      setBusy(false)
-    }
+  function download() {
+    return runGuarded(
+      {
+        busy,
+        setBusy,
+        onStart: () => {
+          setError('')
+          setMessage('')
+        },
+        onError: (e: unknown) => setError(e instanceof Error ? e.message : t('config.exportFailed')),
+      },
+      async () => {
+        const exported = await exportSettingsApi()
+        downloadJsonApi(exported, exportFileName(nowFn()))
+        setMessage(t('config.exported'))
+      },
+    )
   }
 
   async function uploadFile(file: File, input?: HTMLInputElement | null) {
-    if (readOnly() || busy()) return
-    setBusy(true)
-    setError('')
-    setMessage('')
-    try {
-      const parsed: unknown = JSON.parse(await file.text())
-      await importSettingsApi(parsed)
-      setMessage(t('config.imported'))
-    } catch (e) {
-      setError(e instanceof Error ? e.message : t('config.importFailed'))
-    } finally {
-      setBusy(false)
-      // Allow re-selecting the same file after a failed attempt.
-      if (input) input.value = ''
-    }
+    await runGuarded(
+      {
+        busy,
+        setBusy,
+        readOnly,
+        onStart: () => {
+          setError('')
+          setMessage('')
+        },
+        onError: (e: unknown) => setError(e instanceof Error ? e.message : t('config.importFailed')),
+      },
+      async () => {
+        // The input clear rides this action-internal finally, not the
+        // guard's: a refused call never runs the action, so it clears
+        // nothing (the twins' early-return contract).
+        try {
+          const parsed: unknown = JSON.parse(await file.text())
+          await importSettingsApi(parsed)
+          setMessage(t('config.imported'))
+        } finally {
+          // Allow re-selecting the same file after a failed attempt.
+          if (input) input.value = ''
+        }
+      },
+    )
   }
 
   async function upload(event: Event) {

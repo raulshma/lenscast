@@ -316,17 +316,19 @@ internal object StreamingFieldProbes {
         "motionZones" -> StreamingFieldCatalog.motionZoneListAdapter.toJsonValue(
             listOf(
                 MotionZoneDto(
-                    id = "z1", label = "probe", enabled = true, x = 0.1, y = 0.2, width = 0.3, height = 0.4,
+                    id = "z1", label = "probe", enabled = false, x = 0.1, y = 0.2, width = 0.3, height = 0.4,
                     polygons = listOf(rectRing("z1-p0", 0.1, 0.2, 0.3, 0.4)),
+                    color = "#2563eb",
                 ),
             ),
         )
         "maskingZones" -> StreamingFieldCatalog.maskingZoneListAdapter.toJsonValue(
             listOf(
                 MaskingZoneDto(
-                    id = "m1", label = "probe", enabled = true, type = MaskingType.PIXELATE.name,
+                    id = "m1", label = "probe", enabled = false, type = MaskingType.PIXELATE.name,
                     x = 0.1, y = 0.2, width = 0.3, height = 0.4, pixelateSize = 8, blurRadius = 5.0,
                     polygons = listOf(rectRing("m1-p0", 0.1, 0.2, 0.3, 0.4)),
+                    color = "#e11d48",
                 ),
             ),
         )

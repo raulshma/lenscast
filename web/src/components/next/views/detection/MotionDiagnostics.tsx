@@ -5,6 +5,7 @@ import { createVisiblePoll } from '../../../../hooks/visiblePoll'
 import { t, tCount } from '../../../../lib/i18n'
 import { timeLabel } from '../../../../lib/eventPresentation'
 import { motionSuggestions, suppressedWhy, type MlGate, type MotionSuggestion } from '../../../../lib/motionSuggestion'
+import { runGuarded } from '../../../../lib/runGuarded'
 import { Button, ConfirmDialog } from '../../ui'
 import { useInspectorReadOnly } from '../../ui/SettingItem'
 
@@ -121,23 +122,32 @@ export default function MotionDiagnostics(props: { gate: () => MlGate }) {
     setConfirming(true)
   }
 
-  async function confirmClear() {
-    if (readOnly() || clearing()) return
-    setClearing(true)
-    newest++
-    try {
-      await clearSuppressedEpisodes()
-      // Inline fetch, not refresh(): the clear's busy flag is still up here,
-      // and the counters did not move.
-      setRecord(await getSuppressedEpisodes())
-      setClearFailed(false)
-      setShowAll(false)
-    } catch {
-      setClearFailed(true)
-    } finally {
-      setConfirming(false)
-      setClearing(false)
-    }
+  function confirmClear() {
+    return runGuarded(
+      {
+        busy: clearing,
+        setBusy: setClearing,
+        readOnly,
+        // Post-latch, as before: bump the generation only once the clear is
+        // actually latched, so a poll in flight across it cannot refill.
+        onStart: () => {
+          newest++
+        },
+        onError: () => {
+          setClearFailed(true)
+          setConfirming(false)
+        },
+      },
+      async () => {
+        await clearSuppressedEpisodes()
+        // Inline fetch, not refresh(): the clear's busy flag is still up here,
+        // and the counters did not move.
+        setRecord(await getSuppressedEpisodes())
+        setClearFailed(false)
+        setShowAll(false)
+        setConfirming(false)
+      },
+    )
   }
 
   function whyText(entry: SuppressedEpisode): string {

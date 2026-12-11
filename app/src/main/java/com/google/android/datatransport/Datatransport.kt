@@ -20,7 +20,10 @@ interface Transport<T> {
     fun send(event: Event<T>)
 }
 
-/** No-op: hands out the shared [NoopTransport] regardless of arguments. */
+/**
+ * No-op interface: the live factory (see `runtime/TransportRuntime.kt`'s
+ * internal factory) hands out a transport that drops every event.
+ */
 interface TransportFactory {
     fun getTransport(
         name: String,
@@ -53,17 +56,4 @@ class Encoding private constructor(
 /** Encoder SAM that tasks-core instantiates via LambdaMetafactory; never invoked. */
 fun interface Transformer<F, out B> {
     fun apply(value: F): B
-}
-
-private object NoopTransportFactory : TransportFactory {
-    override fun getTransport(
-        name: String,
-        type: Class<*>,
-        encoding: Encoding,
-        transformer: Transformer<*, *>,
-    ): Transport<*> = NoopTransport
-}
-
-private object NoopTransport : Transport<Any?> {
-    override fun send(event: Event<Any?>) = Unit
 }

@@ -339,7 +339,8 @@ export const API_DEFAULTS = {
   /** Zoom ceiling the device range is clamped to (CameraSettings.ZOOM_RATIO_MAX) — the slider bound before /api/status delivers zoomRange. */
   cameraZoomMaxRatio: 10,
   // Known divergence: the Kotlin DTO default is StreamDefaults.STREAM_FPS (24)
-  // while the web select historically falls back to 30; pinned by contract test.
+  // while the web select's declared pre-settings-load fallback is 30; pinned by
+  // contract test (intentional divergence, not drift).
   cameraFrameRate: 30,
   cameraResolution: 'FHD_1080P',
   cameraStabilization: true,

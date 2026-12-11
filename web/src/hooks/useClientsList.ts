@@ -2,6 +2,7 @@ import { createSignal, onCleanup, type Accessor, type Setter } from 'solid-js'
 import * as api from '../api/client'
 import type { StreamClients } from '../types'
 import { t } from '../lib/i18n'
+import { runGuarded } from '../lib/runGuarded'
 import { clientLanes, previewViewerTotal, type ClientLane } from '../lib/streamClientLanes'
 import { createVisiblePoll } from './visiblePoll'
 
@@ -85,20 +86,26 @@ export function createClientsList(deps: ClientsListDeps = {}): ClientsList {
   // ticks skip while hidden.
   createVisiblePoll(() => void refresh(), pollMs)
 
-  async function handleKick(id: string) {
-    if (readOnly() || kicking()) return
-    setKicking(id)
-    try {
-      await kickStreamClientApi(id)
-      setKicked(id)
-      if (kickedTimer) clearTimeout(kickedTimer)
-      kickedTimer = setTimeout(() => setKicked(''), KICKED_FLASH_MS)
-      await refresh()
-    } catch (e: any) {
-      setError(e?.message || t('clients.kickFailed'))
-    } finally {
-      setKicking('')
-    }
+  function handleKick(id: string) {
+    // The latch adapter: `kicking` holds the in-flight row id ('' when idle),
+    // so busy reads "some kick is running" and the setter maps true→id /
+    // false→'', closing over this call's id exactly as the hand-rolled
+    // setKicking(id) / setKicking('') pair did.
+    return runGuarded(
+      {
+        busy: () => kicking() !== '',
+        setBusy: (v: boolean) => setKicking(v ? id : ''),
+        readOnly,
+        onError: (e: any) => setError(e?.message || t('clients.kickFailed')),
+      },
+      async () => {
+        await kickStreamClientApi(id)
+        setKicked(id)
+        if (kickedTimer) clearTimeout(kickedTimer)
+        kickedTimer = setTimeout(() => setKicked(''), KICKED_FLASH_MS)
+        await refresh()
+      },
+    )
   }
 
   const lanes = () => {
