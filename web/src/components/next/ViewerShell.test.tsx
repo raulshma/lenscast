@@ -243,4 +243,28 @@ describe('the shell, as written in monitor.css', () => {
     expect(css).toMatch(/\[data-ui='next'\] \.nx-monitor-bar \{[^}]*padding-top:\s*max\(var\(--space-2xs\), env\(safe-area-inset-top\)\)/)
     expect(css).toMatch(/\[data-ui='next'\] \.nx-monitor \{[^}]*overscroll-behavior:\s*none/)
   })
+
+  it('keeps the tabs\' labels where the console narrows its sidebar to an icon rail', () => {
+    // The tab vocabulary's base rules are global: in the console's rail range
+    // layout.css hides .nx-side-item-label and pins each item to 40px. The
+    // shell's tabs are its row's whole content, so they undo that — over the
+    // console's own range, which is why the header is read from layout.css.
+    const layout = readFileSync(resolve(process.cwd(), 'src/styles/next/layout.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+    const range = '@media (max-width: 1023px) and (min-width: 768px)'
+    const rail = layout.indexOf(range)
+    expect(rail, 'layout.css no longer has its rail range').toBeGreaterThan(-1)
+    const next = layout.indexOf('@media', rail + 1)
+    const sidebar = layout.slice(rail, next === -1 ? undefined : next)
+    expect(sidebar).toMatch(/\.nx-side-item-label[\s\S]*?\{\s*display:\s*none/)
+    expect(sidebar).toMatch(/\.nx-side-item \{[^}]*width:\s*40px/)
+
+    const start = css.indexOf(range)
+    expect(start, `no rail range for the shell's tabs in monitor.css`).toBeGreaterThan(-1)
+    const block = css.slice(start)
+    // The range's rules, and nothing after it that would escape the range.
+    expect(block.match(/@media/g)).toHaveLength(1)
+    expect(block).toMatch(/\[data-ui='next'\] \.nx-monitor-tabs \.nx-side-item \{[^}]*width:\s*auto/)
+    expect(block).toMatch(/\[data-ui='next'\] \.nx-monitor-tabs \.nx-side-item \{[^}]*justify-content:\s*flex-start/)
+    expect(block).toMatch(/\[data-ui='next'\] \.nx-monitor-tabs \.nx-side-item-label \{[^}]*display:\s*block/)
+  })
 })

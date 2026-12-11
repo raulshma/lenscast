@@ -318,7 +318,7 @@ describe('double tap and double-click toggle full screen', () => {
 
 // ══ The deck, as written ═══════════════════════════════════════════════
 // jsdom lays nothing out, so the deck's place — the keys above the picture,
-// the labels on a phone — is pinned where it is written:
+// the labels on a phone, the full rows — is pinned where it is written:
 // styles/next/views/monitor.css.
 
 interface CssRule {
@@ -336,12 +336,14 @@ function rules(css: string): CssRule[] {
 
 describe('the deck, as written in monitor.css', () => {
   const read = (file: string) => readFileSync(resolve(process.cwd(), file), 'utf8')
-  const deck = rules(read('src/styles/next/views/monitor.css'))
+  const css = read('src/styles/next/views/monitor.css').replace(/\/\*[\s\S]*?\*\//g, '')
+  const deck = rules(css)
   const rule = (selector: string): string => {
     const found = deck.find((candidate) => candidate.selector === selector)
     expect(found, `no rule for ${selector} in monitor.css`).toBeDefined()
     return found!.body
   }
+  const ROW = "[data-ui='next'] .preview-actions.preview-actions-monitor .preview-actions-left"
 
   it('is bundled with the dashboard stylesheets', () => {
     expect(read('src/App.css')).toContain('@import "./styles/next/views/monitor.css";')
@@ -366,6 +368,39 @@ describe('the deck, as written in monitor.css', () => {
 
   it('the labels survive the phone-width strip', () => {
     expect(rule("[data-ui='next'] .preview-actions.preview-actions-monitor .action-btn span")).toMatch(/display:\s*inline/)
+  })
+
+  it('the keys sit in full rows: a centred grid, six columns on a wide stage', () => {
+    const row = rule(ROW)
+    expect(row).toMatch(/display:\s*grid/)
+    expect(row).toMatch(/grid-template-columns:\s*repeat\(6,\s*auto\)/)
+    expect(row).toMatch(/justify-content:\s*center/)
+  })
+
+  it('the columns step down with the stage — three, then two, the narrower range written last', () => {
+    const range = (edge: string) =>
+      new RegExp(`@media \\(max-width: ${edge}\\) \\{\\s*${ROW.replace(/[.='[\]]/g, '\\$&')} \\{([^}]*)\\}`).exec(css)
+    const three = range('959px')
+    const two = range('599px')
+    expect(three, 'no three-column range in monitor.css').not.toBeNull()
+    expect(two, 'no two-column range in monitor.css').not.toBeNull()
+    expect(three![1]).toMatch(/grid-template-columns:\s*repeat\(3,\s*auto\)/)
+    expect(two![1]).toMatch(/grid-template-columns:\s*repeat\(2,\s*auto\)/)
+    // On a phone both ranges match: the later rule is the one that holds.
+    expect(css.indexOf(two![0])).toBeGreaterThan(css.indexOf(three![0]))
+  })
+
+  it('a long label folds inside its key — and a word never breaks', () => {
+    const key = rule("[data-ui='next'] .preview-actions.preview-actions-monitor .action-btn")
+    expect(key).toMatch(/white-space:\s*normal/)
+    expect(key).toMatch(/height:\s*auto/)
+    expect(key).toMatch(/min-height:\s*var\(--control-h-tall\)/)
+    expect(key).toMatch(/justify-content:\s*center/)
+    // `anywhere` would let a column shrink below its word (German's
+    // "Schnappschuss" broke in half at 320px); `break-word` keeps the word
+    // as the column's floor.
+    expect(key).toMatch(/overflow-wrap:\s*break-word/)
+    expect(key).not.toMatch(/overflow-wrap:\s*anywhere/)
   })
 
   it('the mini-player dock keeps its own say over the deck', () => {

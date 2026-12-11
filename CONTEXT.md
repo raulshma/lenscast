@@ -3900,8 +3900,15 @@ section takes all the room its shell leaves. Snap links
 the capture in its gallery — a write. The host takes none of what rides an
 operator's picture: no camera strip, no motion overlay (and so no detector
 poll), no zone-editor gesture lock; the mini-player dock drops the stop key.
-`monitor` outranks `compactActions` when a host passes both. The styles live
-in monitor.css, every rule scoped under `[data-ui='next']`.
+`monitor` outranks `compactActions` when a host passes both. The keys sit in
+full rows — the row is a grid with content-sized columns, six on a wide
+stage, three up to 959px, two up to 599px, so no row ends in a lonely key —
+and a label too long for its column folds at its spaces instead of pushing a
+neighbour off the stage (the long catalogs on a phone); a column never
+narrows below a word, so words hold together on every real stage. The two
+edges are the seven catalogs as rendered (Portuguese holds the record at
+both) with room for other platforms' fonts. The styles live in monitor.css,
+every rule scoped under `[data-ui='next']`.
 
 ### Double Tap
 **`web/src/lib/doubleTap.ts`**, **`web/src/hooks/useZoomable.ts`** (the
@@ -3947,8 +3954,11 @@ the stream toggles, the shortcuts overlay) and Snap only downloads; the
 viewer's own keys work as ever (the player ladder, the stats overlay, and
 gallery/search, which reach the Media tab). The clip viewer mounts without a
 delete key. The row reuses the console's own vocabulary (`.nx-side-item`,
-`.nx-util-btn`, `.nx-banner-bar`); its geometry is in monitor.css under
-`.nx-monitor*`.
+`.nx-util-btn`, `.nx-banner-bar`) — whose base rules are global, so the
+shell undoes what the console's responsive rules do to its tabs: between
+768 and 1023px layout.css narrows the sidebar to an icon rail, and there the
+shell's tabs keep their labels (the range is pinned to layout.css's own).
+The row's geometry is in monitor.css under `.nx-monitor*`.
 
 ### Web UI Mode
 **`web/src/lib/uiMode.ts`** — the one persisted switch between the two dashboard shells: `'next'` (the operator console, the shipped default) and `'classic'` (the legacy dashboard, still switchable). Stored `lenscast.ui` values are honored — `'classic'` opts out, `'next'` is already home, no stored value takes the default — so promoting the console needed no migration marker: `DEFAULT_UI_MODE` and the `parseUiMode` predicate ("anything but `'classic'` is the default") flipped together. The pre-paint snippet in `web/index.html` mirrors that predicate so `data-ui`/`data-theme` land before first paint; `uiMode.boot.test.ts` pins both halves against a future half-flip. Each shell offers a switch into the other (`nav.newUi` = "Default UI" in the classic navbar, `nav.exitNewUi` = "Classic UI" in the console's utility row) on the same storage key; theme storage stays disjoint (`lenscast.theme` vs `lenscast.nextTheme`), and App's dispatcher applies only the active shell's theme while keeping the browser's `theme-color` in step. The mode is a preference and the session's role outranks it: `Shell` is the two modes plus `'viewer'`, and `shellFor` is the dispatcher's whole decision (see Viewer Shell).

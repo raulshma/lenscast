@@ -32,24 +32,40 @@
 }
 
 /* The keys lead the picture. The ledge hugs its keys as ever (live.css)
-   and centres — a hugging plate on a wide stage, the full width with
-   centred rows once the bar wraps on a phone. */
+   and centres — a hugging plate on a wide stage, the stage's full width
+   under its centred rows on a phone. */
 [data-ui='next'] .preview-section.preview-section-monitor > .preview-actions {
   order: -1;
   margin-inline: auto;
   justify-content: center;
 }
 
-/* A row of keys centres when the bar wraps on a phone. */
+/* Full rows. Six keys hold one line on a wide stage; on a narrow one the
+   row is a grid — six columns, then three, then two (the ranges below) — so
+   every row is full instead of ending in a lonely key. */
 [data-ui='next'] .preview-actions.preview-actions-monitor .preview-actions-left {
   flex: 1;
+  display: grid;
+  grid-template-columns: repeat(6, auto);
   justify-content: center;
 }
 
 /* A touch-first surface: the keys take the tall control height (the
-   expanded 44px hit still rides them). */
+   expanded 44px hit still rides them). A key fills its column and centres
+   its label; a column is as wide as its widest key while the row has room,
+   and when it has none the columns share the room and a long label folds at
+   its spaces — the key grows a line instead of pushing a neighbour off the
+   stage (a long locale on a phone). A column never narrows below a word, so
+   a word holds together on every real stage; `break-word` is only the floor
+   under that, for a stage too narrow for the word alone. */
 [data-ui='next'] .preview-actions.preview-actions-monitor .action-btn {
-  height: var(--control-h-tall);
+  height: auto;
+  min-height: var(--control-h-tall);
+  padding-block: var(--space-2xs);
+  justify-content: center;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: break-word;
 }
 
 /* The mini-player dock keeps its own say over the deck — pip.css pins the
@@ -116,6 +132,29 @@
   min-height: 0;
 }
 
+/* ── Narrow stages ───────────────────────────────────────────────────
+   A free wrap leaves the last row short (two, three, one on a phone; five
+   and one just above). The ranges below step the grid's columns down with
+   the stage: every row full, each key filling its column. The edges are
+   the seven catalogs as rendered, with room to spare for other platforms'
+   fonts: three columns hold the longest labels (Portuguese) from 570px,
+   one row from 898px. */
+
+/* From a small tablet's portrait stage: three columns, two rows. */
+@media (max-width: 959px) {
+  [data-ui='next'] .preview-actions.preview-actions-monitor .preview-actions-left {
+    grid-template-columns: repeat(3, auto);
+  }
+}
+
+/* A phone's stage: two columns, three rows. (The later range wins where
+   both match.) */
+@media (max-width: 599px) {
+  [data-ui='next'] .preview-actions.preview-actions-monitor .preview-actions-left {
+    grid-template-columns: repeat(2, auto);
+  }
+}
+
 /* ── Phones ────────────────────────────────────────────────────────── */
 
 @media (max-width: 480px) {
@@ -127,5 +166,21 @@
   /* The tabs and the way out take a phone's row; the role waits for room. */
   [data-ui='next'] .nx-monitor-role {
     display: none;
+  }
+}
+
+/* ── The console's rail range (768–1023px, as in layout.css) ──────────
+   There layout.css narrows the console's sidebar to an icon rail. The
+   viewer's tabs are the row's whole content: they keep their labels. */
+
+@media (max-width: 1023px) and (min-width: 768px) {
+  [data-ui='next'] .nx-monitor-tabs .nx-side-item {
+    width: auto;
+    padding: 0 var(--space-sm);
+    justify-content: flex-start;
+  }
+
+  [data-ui='next'] .nx-monitor-tabs .nx-side-item-label {
+    display: block;
   }
 }
