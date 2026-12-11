@@ -936,7 +936,7 @@ export const pt: Partial<Record<MessageKey, string>> = {
   'auth.viewerUsername': 'Usuário espectador',
   'auth.saveViewer': 'Salvar acesso de espectador',
   'auth.viewerUpdated': 'Acesso de espectador atualizado',
-  'auth.viewerDesc': 'O espectador entra com o próprio usuário e recebe acesso somente leitura: visualização ao vivo, galeria e status — sem configurações, capturas ou exclusões. Alterar ou desativar o acesso de espectador encerra apenas sessões de espectador.',
+  'auth.viewerDesc': 'O espectador entra com o próprio usuário e recebe acesso somente leitura: visualização ao vivo, mídia e detecção — sem configurações, capturas ou exclusões. Alterar ou desativar o acesso de espectador encerra apenas sessões de espectador.',
   'auth.token': 'Token de API',
   'auth.configured': 'Configurado',
   'auth.yes': 'Sim',

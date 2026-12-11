@@ -17,6 +17,13 @@ import { createSignal } from 'solid-js'
 //   #/detection         detection view
 //   #/system[/<tab>]    system view, one sub-tab of settings
 //                       (camera | capture | streaming | storage | links | admin)
+//
+// Viewer shell (a read-only session's monitoring screen — issue #40):
+//   #/live              the picture, on the monitoring deck
+//   #/media[/<mediaId>] media view, the console's own
+//   #/detection         detection view, the console's own
+//   anything else folds onto #/live (toViewerRoute): a viewer holds no
+//   other screen, whichever hash brought them here
 
 export type RouteName =
   | 'dashboard'
@@ -73,6 +80,26 @@ export function toNextRoute(route: Route): Route {
     default:
       return route
   }
+}
+
+/** The route names the viewer shell (a read-only session's screen) understands. */
+export const VIEWER_ROUTE_NAMES = ['live', 'media', 'detection'] as const
+
+export type ViewerRouteName = (typeof VIEWER_ROUTE_NAMES)[number]
+
+export function isViewerRoute(name: RouteName): name is ViewerRouteName {
+  return (VIEWER_ROUTE_NAMES as readonly RouteName[]).includes(name)
+}
+
+/**
+ * The viewer shell's equivalent of any route. Its own tabs stand; everything
+ * else folds onto the nearest one — through the next-UI mapping first, so an
+ * old bookmark lands where it would for an operator — and what has no near
+ * tab (the System settings) lands on the picture.
+ */
+export function toViewerRoute(route: Route): Route {
+  const next = toNextRoute(route)
+  return isViewerRoute(next.name) ? next : { name: 'live' }
 }
 
 /**

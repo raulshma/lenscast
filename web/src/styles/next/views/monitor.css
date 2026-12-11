@@ -59,11 +59,73 @@
   gap: 0;
 }
 
+/* ── The shell ───────────────────────────────────────────────────────
+   One chrome row — the tabs (the console's own nav items), a quiet note
+   of the session's role, the way out — over an outlet that is the rest of
+   the screen. */
+
+[data-ui='next'] .nx-monitor {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--color-paper);
+  /* A gesture on the picture must not drag the page behind it. */
+  overscroll-behavior: none;
+}
+
+[data-ui='next'] .nx-monitor-bar {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: var(--space-xs);
+  padding: var(--space-2xs) var(--space-sm);
+  padding-top: max(var(--space-2xs), env(safe-area-inset-top));
+  background: var(--color-paper);
+  border-bottom: 1px solid var(--color-rule);
+}
+
+[data-ui='next'] .nx-monitor-tabs {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  gap: var(--space-3xs);
+}
+
+[data-ui='next'] .nx-monitor-role {
+  flex: none;
+}
+
+/* The outlet. The views carry their own scroll and padding (.nx-view), as
+   under the console's content column. */
+[data-ui='next'] .nx-monitor-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+/* The stage is the whole screen on a phone too: the live view's floor under
+   its stage (the column scrolls beneath it) gives way — nothing scrolls
+   here, and the picture takes what the chrome row leaves. */
+[data-ui='next'] .nx-monitor .nx-stage-slot,
+[data-ui='next'] .nx-monitor .nx-stream-host {
+  flex: 1;
+  min-height: 0;
+}
+
 /* ── Phones ────────────────────────────────────────────────────────── */
 
 @media (max-width: 480px) {
   /* App.css strips every action label below 480px; the deck is its labels. */
   [data-ui='next'] .preview-actions.preview-actions-monitor .action-btn span {
     display: inline;
+  }
+
+  /* The tabs and the way out take a phone's row; the role waits for room. */
+  [data-ui='next'] .nx-monitor-role {
+    display: none;
   }
 }

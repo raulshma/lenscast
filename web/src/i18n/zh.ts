@@ -936,7 +936,7 @@ export const zh: Partial<Record<MessageKey, string>> = {
   'auth.viewerUsername': '观看者用户名',
   'auth.saveViewer': '保存观看者访问',
   'auth.viewerUpdated': '观看者访问已更新',
-  'auth.viewerDesc': '观看者用自己的用户名登录，获得只读访问：实时画面、相册和状态——不能更改设置、拍摄或删除。更改或停用观看者访问只会让观看者会话退出。',
+  'auth.viewerDesc': '观看者用自己的用户名登录，获得只读访问：实时画面、媒体和侦测——不能更改设置、拍摄或删除。更改或停用观看者访问只会让观看者会话退出。',
   'auth.token': 'API 令牌',
   'auth.configured': '已配置',
   'auth.yes': '是',

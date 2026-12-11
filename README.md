@@ -92,7 +92,7 @@ LensCast is an Android camera application with live video/audio streaming to web
 - Full remote camera control dashboard built with SolidJS, Tailwind CSS v4, and DaisyUI
 - The operator console is the default UI; the original dashboard stays available as **Classic UI** via the switch in either shell, and the choice persists in localStorage (`lenscast.ui`)
 - Live stream preview with start/stop/resume controls for both web (M-JPEG) and RTSP streams, plus a full-screen mode (native Fullscreen API with a CSS-overlay fallback for iOS) that keeps the screen awake while live over HTTPS
-- Floating camera controls strip on the preview: zoom (steppers, slider, one-tap wide reset), torch, lens picker, exposure-compensation steps, and focus/white-balance quick-selects — collapsible, reachable in fullscreen, and disabled with a hint for the read-only viewer role (the same controls live in both the default and the classic dashboard UI)
+- Floating camera controls strip on the preview: zoom (steppers, slider, one-tap wide reset), torch, lens picker, exposure-compensation steps, and focus/white-balance quick-selects — collapsible and reachable in fullscreen, with the same controls in both the default and the classic dashboard UI (the read-only viewer screen has none of them)
 - Remote camera settings: exposure, focus, white balance, zoom, resolution, frame rate, HDR, stabilization, night vision, and scene mode
 - Streaming settings: port, JPEG quality, adaptive bitrate toggle, web/RTSP enable/disable, audio configuration
 - Stream overlay configuration: timestamp, branding, custom text, position, font size, colors
@@ -110,7 +110,7 @@ LensCast is an Android camera application with live video/audio streaming to web
 - Installable PWA (web app manifest with theme colors and icons) and a light/dark theme toggle that follows the OS preference by default
 - Storage forecast: a days-until-quota estimate computed from capture history growth against the configured storage quota, shown only when enough history exists
 - Password login screen with session-cookie auth (the media routes also accept HTTP Basic for camera clients)
-- Optional read-only viewer role: a second username/password pair (configured with the main credentials) logs family/guests into a read-only dashboard — live streams, media, timeline, and status are viewable, while every write (settings, capture, recording, stream control) is refused; the only viewer-writable routes are their own logout and the talkback pair (`/api/audio/uplink` and its WebSocket twin `/ws/talkback` — the doorbell-intercom use), and each HTTP denial lands on the audit trail as `access.denied`
+- Optional read-only viewer role: a second username/password pair (configured with the main credentials) logs family/guests into a dedicated monitoring screen — the live picture under six labelled keys (Preview, Stats, Full Screen, Snap, Share, Talk; a double tap toggles full screen), plus read-only Media and Detection tabs — while every write (settings, capture, recording, stream control) is refused; the only viewer-writable routes are their own logout and the talkback pair (`/api/audio/uplink` and its WebSocket twin `/ws/talkback` — the doorbell-intercom use), and each HTTP denial lands on the audit trail as `access.denied`
 - Cinematic dark-themed glassmorphism design with micro-animations
 
 ### Companion mode

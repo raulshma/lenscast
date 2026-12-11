@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createUiMode, otherUiMode, parseUiMode } from './uiMode'
+import { createUiMode, otherUiMode, parseUiMode, shellFor } from './uiMode'
 
 describe('parseUiMode', () => {
   it('defaults to the console for null, empty, and unknown values', () => {
@@ -18,6 +18,19 @@ describe('otherUiMode', () => {
   it('swaps the modes both ways', () => {
     expect(otherUiMode('classic')).toBe('next')
     expect(otherUiMode('next')).toBe('classic')
+  })
+})
+
+// Which shell a session gets (issue #40): the role outranks the preference.
+describe('shellFor', () => {
+  it('a viewer session gets the viewer shell over either stored mode', () => {
+    expect(shellFor({ isViewer: true, uiMode: 'classic' })).toBe('viewer')
+    expect(shellFor({ isViewer: true, uiMode: 'next' })).toBe('viewer')
+  })
+
+  it('anyone else keeps the stored mode', () => {
+    expect(shellFor({ isViewer: false, uiMode: 'classic' })).toBe('classic')
+    expect(shellFor({ isViewer: false, uiMode: 'next' })).toBe('next')
   })
 })
 

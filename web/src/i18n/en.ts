@@ -977,7 +977,7 @@ export const en: Record<string, string> = {
   'auth.viewerUsername': 'Viewer username',
   'auth.saveViewer': 'Save viewer access',
   'auth.viewerUpdated': 'Viewer access updated',
-  'auth.viewerDesc': 'A viewer signs in with their own username and gets read-only access: live view, gallery and status — no settings, captures, or deletions. Changing or disabling viewer access signs out viewer sessions only.',
+  'auth.viewerDesc': 'A viewer signs in with their own username and gets read-only access: live view, media and detection — no settings, captures, or deletions. Changing or disabling viewer access signs out viewer sessions only.',
   'auth.token': 'API Token',
   'auth.configured': 'Configured',
   'auth.yes': 'Yes',

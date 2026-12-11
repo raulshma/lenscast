@@ -1,4 +1,4 @@
-import { ErrorBoundary, Show, createEffect } from 'solid-js'
+import { ErrorBoundary, Match, Show, Switch, createEffect, createMemo } from 'solid-js'
 import { useAppState } from './hooks/useAppState'
 import { useTheme } from './hooks/useTheme'
 import { useNextTheme } from './hooks/useNextTheme'
@@ -7,32 +7,38 @@ import LoginScreen from './components/LoginScreen'
 import LegacyShell from './components/legacy/LegacyShell'
 import NextShell from './components/next/NextShell'
 import NxLogin from './components/next/NxLogin'
+import ViewerShell from './components/next/ViewerShell'
 import { cyclePlayerMode } from './video/playerLadder'
-import { uiModeStore } from './lib/uiMode'
+import { shellFor, uiModeStore } from './lib/uiMode'
 import { streamStatsOverlayStore } from './lib/streamStatsOverlay'
 import { hashRouter } from './lib/router'
-import { downloadUrl } from './lib/download'
+import { downloadUrl, snapshotUrl } from './lib/download'
 import { t } from './lib/i18n'
 import './App.css'
 
 /**
  * App is the shell dispatcher: it owns the single useAppState instance, the
  * global keyboard shortcuts, the auth gate, and the persisted classic/next
- * UI-mode switch. Everything below the auth gate is one of the two shells —
- * NextShell (the console, shipped default) or LegacyShell (the classic UI,
- * still switchable). Only one mounts at a time; the shared state instance
- * means the switch is instant and nothing re-polls.
+ * UI-mode switch. Everything below the auth gate is one of the shells —
+ * ViewerShell (a read-only session's screen: the role outranks the stored
+ * mode), NextShell (the console, shipped default) or LegacyShell (the
+ * classic UI, still switchable). Only one mounts at a time; the shared
+ * state instance means the switch is instant and nothing re-polls.
  */
 function App() {
   const state = useAppState()
   const ui = uiModeStore()
+  // The shell for this session. A viewer never reaches an operator console
+  // (issue #40): lib/uiMode's shellFor lets the role outrank the stored mode.
+  const shell = createMemo(() => shellFor({ isViewer: state.isViewer(), uiMode: ui.mode() }))
   // Each shell's theme semantics apply only while that UI mode is active:
   // both shells use dark = attribute absent, light adds data-theme="light"
   // (they differ only in storage keys: lenscast.theme vs
   // lenscast.nextTheme). Both guards are read reactively, so switching
   // modes re-applies the right attribute — including on the login screen,
-  // which the dispatcher renders itself.
-  const { theme, toggleTheme } = useTheme(() => ui.mode() === 'classic')
+  // which the dispatcher renders itself. The viewer shell is a next-UI
+  // surface: it has no classic skin, however the mode is stored.
+  const { theme, toggleTheme } = useTheme(() => shell() === 'classic')
   const { theme: nextTheme, toggleTheme: toggleNextTheme } = useNextTheme()
 
   // Mirror the mode + next theme onto <html> for CSS scoping and so a shell
@@ -41,9 +47,10 @@ function App() {
   // charcoal canvas).
   createEffect(() => {
     const root = document.documentElement
-    root.setAttribute('data-ui', ui.mode())
+    const mode = shell() === 'viewer' ? 'next' : ui.mode()
+    root.setAttribute('data-ui', mode)
     const meta = document.querySelector('meta[name="theme-color"]')
-    if (ui.mode() === 'next') {
+    if (mode === 'next') {
       if (nextTheme() === 'light') root.setAttribute('data-theme', 'light')
       else root.removeAttribute('data-theme')
       if (meta) meta.setAttribute('content', nextTheme() === 'dark' ? '#07080c' : '#eef1f5')
@@ -65,7 +72,8 @@ function App() {
       if (state.status()?.streaming?.isActive) state.handleCapture()
     },
     snapshot: () => {
-      downloadUrl('/snapshot?highres=1&save=1')
+      // The gallery save is an operator's write: a viewer only downloads.
+      downloadUrl(snapshotUrl(!state.isViewer()))
     },
     'toggle-web': () => {
       if (state.isViewer() || state.streamActionLoading()) return
@@ -88,8 +96,9 @@ function App() {
       streamStatsOverlayStore().cycle()
     },
     gallery: () => {
-      // In the next UI the gallery is the Media view, not an overlay.
-      if (ui.mode() === 'next') {
+      // Outside the classic UI the gallery is the Media view, not an
+      // overlay (the viewer shell keeps that view).
+      if (shell() !== 'classic') {
         const current = hashRouter().route()
         hashRouter().navigate(current.name === 'media' ? { name: 'live' } : { name: 'media' })
         return
@@ -100,7 +109,7 @@ function App() {
       const focus = () => {
         (document.getElementById('gallery-search-input') as HTMLInputElement | null)?.focus()
       }
-      if (ui.mode() === 'next') {
+      if (shell() !== 'classic') {
         if (hashRouter().route().name === 'media') focus()
         else {
           hashRouter().navigate({ name: 'media' })
@@ -119,6 +128,10 @@ function App() {
       }
     },
     help: () => {
+      // The shortcuts overlay belongs to the operator consoles. A viewer has
+      // no shell to show it — and the flag must not wait behind the shell
+      // for the next operator who signs in here.
+      if (state.isViewer()) return
       state.setShowShortcuts(!state.showShortcuts())
     },
   }, {
@@ -141,9 +154,16 @@ function App() {
               </div>
             </div>
           )}>
-            <Show when={ui.mode() === 'classic'} fallback={<NextShell state={state} theme={nextTheme} toggleTheme={toggleNextTheme} />}>
-              <LegacyShell state={state} theme={theme} toggleTheme={toggleTheme} />
-            </Show>
+            {/* The dispatch: shellFor's verdict picks the shell, and only one
+                mounts at a time. */}
+            <Switch fallback={<NextShell state={state} theme={nextTheme} toggleTheme={toggleNextTheme} />}>
+              <Match when={shell() === 'classic'}>
+                <LegacyShell state={state} theme={theme} toggleTheme={toggleTheme} />
+              </Match>
+              <Match when={shell() === 'viewer'}>
+                <ViewerShell state={state} />
+              </Match>
+            </Switch>
           </ErrorBoundary>
         }>
           <Show when={ui.mode() === 'classic'} fallback={

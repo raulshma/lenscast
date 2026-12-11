@@ -938,7 +938,7 @@ export const de: Partial<Record<MessageKey, string>> = {
   'auth.viewerUsername': 'Betrachter-Benutzername',
   'auth.saveViewer': 'Betrachter-Zugang speichern',
   'auth.viewerUpdated': 'Betrachter-Zugang aktualisiert',
-  'auth.viewerDesc': 'Ein Betrachter meldet sich mit eigenem Benutzernamen an und erhält Nur-Lese-Zugriff: Live-Ansicht, Galerie und Status — keine Einstellungen, Aufnahmen oder Löschungen. Eine Änderung oder Deaktivierung meldet nur Betrachter-Sitzungen ab.',
+  'auth.viewerDesc': 'Ein Betrachter meldet sich mit eigenem Benutzernamen an und erhält Nur-Lese-Zugriff: Live-Ansicht, Medien und Erkennung — keine Einstellungen, Aufnahmen oder Löschungen. Eine Änderung oder Deaktivierung meldet nur Betrachter-Sitzungen ab.',
   'auth.token': 'API-Token',
   'auth.configured': 'Konfiguriert',
   'auth.yes': 'Ja',

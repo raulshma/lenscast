@@ -936,7 +936,7 @@ export const fr: Partial<Record<MessageKey, string>> = {
   'auth.viewerUsername': "Utilisateur spectateur",
   'auth.saveViewer': "Enregistrer l'accès spectateur",
   'auth.viewerUpdated': "Accès spectateur mis à jour",
-  'auth.viewerDesc': "Un spectateur se connecte avec son propre identifiant et obtient un accès en lecture seule : vue en direct, galerie et statut — sans réglages, captures ni suppressions. Modifier ou désactiver l'accès spectateur ne déconnecte que les sessions spectateur.",
+  'auth.viewerDesc': "Un spectateur se connecte avec son propre identifiant et obtient un accès en lecture seule : vue en direct, médias et détection — sans réglages, captures ni suppressions. Modifier ou désactiver l'accès spectateur ne déconnecte que les sessions spectateur.",
   'auth.token': 'Jeton API',
   'auth.configured': 'Configuré',
   'auth.yes': 'Oui',

@@ -3,7 +3,8 @@ import type { RouteName } from './router'
 
 // Module-level mini-player (PiP) store — the viewerStore pattern: the live
 // stream's floating dock is a shared "where does the player live" surface,
-// not any single view's state. StreamPipHost (mounted once in NextShell)
+// not any single view's state. StreamPipHost (mounted once per shell: the
+// console's NextShell, or the viewer shell's ViewerShell — never both)
 // owns the persistent StreamPreview and re-parents its container between the
 // two mount points registered here (the live stage slot and the dock slot);
 // the dismissal bit and the dock position round-trip localStorage like the
