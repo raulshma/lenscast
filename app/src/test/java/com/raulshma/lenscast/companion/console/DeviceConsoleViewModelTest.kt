@@ -1,13 +1,18 @@
 package com.raulshma.lenscast.companion.console
 
+import android.content.ClipboardManager
+import android.content.Context
 import app.cash.turbine.test
 import com.raulshma.lenscast.R
 import com.raulshma.lenscast.camera.model.CameraDashboardPolicy
 import com.raulshma.lenscast.camera.model.CameraState
 import com.raulshma.lenscast.camera.model.CountdownState
+import com.raulshma.lenscast.camera.model.LensLabelKind
 import com.raulshma.lenscast.camera.model.QuickSettingType
 import com.raulshma.lenscast.camera.model.SelfTimerMode
 import com.raulshma.lenscast.capture.RecordingState
+import com.raulshma.lenscast.capture.model.RecordingConfig
+import com.raulshma.lenscast.core.ThermalState
 import com.raulshma.lenscast.companion.client.LenscastApiClient
 import com.raulshma.lenscast.companion.client.ws.TalkbackClient
 import com.raulshma.lenscast.companion.model.CompanionAuthKind
@@ -90,7 +95,17 @@ import org.robolectric.RuntimeEnvironment
  *   [RemoteSettingsMapper], overlaid with the status lane's live torch/zoom
  *   and the mapped control ranges;
  * - the encoded lane's measured block (`encodedStream`) mirrored onto
- *   `encodedStreamStatus`, present-block-or-null.
+ *   `encodedStreamStatus`, present-block-or-null;
+ * - tap-to-focus posting the tap's exact (x, y) (x ≠ y, so a swap is visible)
+ *   and staying silent under the canControl gate;
+ * - lens enumeration publishing the selected index and each lens's fields
+ *   (zoom ratio included), `switchCamera` picking the first opposite-facing
+ *   lens, and `selectLens` forwarding its exact index;
+ * - the RTSP output toggle riding the RTSP routes (on and off), never WEB;
+ * - the three URL copies landing their own distinct source on the clipboard;
+ * - the recording poll's Scheduled branch and its `startedAtMs` back-computation
+ *   from `elapsedSeconds`;
+ * - the status lane publishing the device's thermal state.
  *
  * Robolectric is here only for [SettingsDataStore] (the viewer-local lanes —
  * the SettingsWebHandlerTorchTest pattern); every network interaction is a
@@ -194,6 +209,10 @@ class DeviceConsoleViewModelTest {
         active: Boolean = false,
         withRanges: Boolean = false,
         encodedBitrateKbps: Int? = null,
+        thermal: String = "NORMAL",
+        streamUrl: String = "http://x/stream",
+        rtspUrl: String = "rtsp://x/live",
+        rtspActive: Boolean = false,
     ): String {
         val ranges = if (withRanges) {
             "," + "\"zoomRange\":{\"min\":1.0,\"max\":8.0}" +
@@ -206,10 +225,10 @@ class DeviceConsoleViewModelTest {
             ",\"encodedStream\":{\"measuredBitrateKbps\":$kbps,\"fps\":23.5," +
                 "\"targetBitrateKbps\":2000,\"codec\":\"h264\",\"width\":1280,\"height\":720}"
         }.orEmpty()
-        return "{\"streaming\":{\"isActive\":$active,\"url\":\"http://x/stream\"," +
+        return "{\"streaming\":{\"isActive\":$active,\"url\":\"$streamUrl\"," +
             "\"webStreamingEnabled\":true,\"webStreamingActive\":false,\"clientCount\":0," +
             "\"audioEnabled\":false,\"audioUrl\":\"http://x/audio\",\"rtspEnabled\":true," +
-            "\"rtspStreamingActive\":false,\"rtspUrl\":\"rtsp://x/live\"},\"thermal\":\"NORMAL\"," +
+            "\"rtspStreamingActive\":$rtspActive,\"rtspUrl\":\"$rtspUrl\"},\"thermal\":\"$thermal\"," +
             "\"camera\":\"Ready\",\"battery\":{\"level\":50,\"isCharging\":false," +
             "\"isPowerSaveMode\":false},\"torchOn\":$torchOn,\"sirenActive\":false," +
             "\"zoomRatio\":$zoomRatio$ranges$encoded}"
@@ -219,6 +238,35 @@ class DeviceConsoleViewModelTest {
 
     private fun settingsJson(iso: Int = 400): String =
         "{\"camera\":{\"iso\":$iso,\"frameRate\":30},\"streaming\":{\"webStreamingEnabled\":true}}"
+
+    /**
+     * Three heterogeneous lenses, FRONT selected by default (index 1):
+     * ids, kinds, focals, facing, and zoom ratios all distinct (the tele
+     * carries 2.5, the others omit `zoomRatio` = null), so any field swap
+     * in the published list — and an inverted facing pick in
+     * `switchCamera` (back-first = 0 vs front = 1) — changes the verdict.
+     * [selectedIndex] moves the selection (and the per-lens `selected`
+     * flags) for the reverse-direction switch test (back selected = 0).
+     */
+    private fun threeLensesJson(selectedIndex: Int = 1): String =
+        """{"lenses":[""" +
+            """{"index":0,"id":"back-wide","label":"Wide","kind":"WIDE","focalLength":4.5,"isFront":false,"selected":${selectedIndex == 0}},""" +
+            """{"index":1,"id":"front-main","label":"Front","kind":"FRONT","focalLength":2.75,"isFront":true,"selected":${selectedIndex == 1}},""" +
+            """{"index":2,"id":"back-tele","label":"2.5x","kind":"ZOOM","focalLength":11.25,"zoomRatio":2.5,"isFront":false,"selected":${selectedIndex == 2}}""" +
+            """],"selectedIndex":$selectedIndex}"""
+
+    /**
+     * The fetchLenses fixture: two heterogeneous BACK lenses (the tele at
+     * index 1, zoom 2.5, selected) plus a FRONT lens (index 2, zoom null),
+     * so the published facings are discriminating — a mapper that hardcoded
+     * one facing for every lens fails one side or the other.
+     */
+    private fun mixedFacingLensesJson(): String =
+        """{"lenses":[""" +
+            """{"index":0,"id":"back-wide","label":"Wide","kind":"WIDE","focalLength":4.5,"isFront":false,"selected":false},""" +
+            """{"index":1,"id":"back-tele","label":"2.5x","kind":"ZOOM","focalLength":11.25,"zoomRatio":2.5,"isFront":false,"selected":true},""" +
+            """{"index":2,"id":"front-main","label":"Front","kind":"FRONT","focalLength":2.75,"isFront":true,"selected":false}""" +
+            """],"selectedIndex":1}"""
 
     /** SSE frames then a clean lifetime close — the lane falls to the poll ladder after. */
     private fun completingSse(vararg frames: String): MockResponse {
@@ -263,6 +311,9 @@ class DeviceConsoleViewModelTest {
         toasts: MutableCollection<String>? = null,
         // Robolectric freezes SystemClock — a real-time clock drives the countdown.
         selfTimerClock: () -> Long = { System.nanoTime() / 1_000_000L },
+        // The recording poll's wall clock (the VM's nowMs seam); production
+        // defaults to System.currentTimeMillis.
+        nowMs: () -> Long = System::currentTimeMillis,
     ): DeviceConsoleViewModel = DeviceConsoleViewModel(
         session = session,
         api = LenscastApiClient(device) { credentials.get(device.id) },
@@ -294,6 +345,7 @@ class DeviceConsoleViewModelTest {
         toast = { message -> toasts?.add(message) },
         hasStoredCredential = true,
         selfTimerElapsedMs = selfTimerClock,
+        nowMs = nowMs,
     )
 
     // ── awaiting helpers ──
@@ -996,4 +1048,332 @@ class DeviceConsoleViewModelTest {
             scope.cancel()
         }
     }
+
+    // ── 10. tap-to-focus: exact (x, y) on the wire, gated silent ──
+
+    @Test
+    fun `tap to focus posts the exact tap coordinates`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            route("/api/camera/focus") { ok() }
+            val vm = viewModel(scope)
+
+            // x ≠ y on purpose: a swapped setFocus(y, x) must fail here.
+            vm.tapToFocus(0.25f, 0.75f)
+
+            val request = awaitRequest { it.path == "/api/camera/focus" }
+            assertEquals("POST", request.method)
+            assertTrue(request.body.readUtf8().contains("\"x\":0.25,\"y\":0.75"))
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `tap to focus stays silent without the control permission`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val focusHit = AtomicBoolean(false)
+            route("/api/camera/focus") {
+                focusHit.set(true)
+                ok()
+            }
+            // The gate is the canControl role verdict, not the capability
+            // row: tapToFocus stays advertised (capabilitiesFor pins it
+            // true), but the command itself refuses a viewer pairing.
+            val vm = viewModel(scope, canControl = false)
+            assertEquals(true, vm.capabilities.value.tapToFocus)
+
+            vm.tapToFocus(0.25f, 0.75f)
+            delay(500) // a beat for any (wrong) POST to land
+            assertEquals(false, focusHit.get())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    // ── 11. lenses: switchCamera's other-facing pick, selectLens's exact index ──
+
+    @Test
+    fun `switchCamera selects the first opposite-facing lens and selectLens forwards its index`() =
+        runBlocking {
+            routeConnectedDefaults()
+            // The selection PUT (the client's setLens verb) and the
+            // re-enumeration it confirm-reads ride the three-lens fixture.
+            route("/api/camera/lenses") { ok(threeLensesJson()) }
+            route("/api/camera/lens") { ok() }
+
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val vm = viewModel(scope)
+            try {
+                vm.setActive(true) // the activation fetches publish the lens list
+                // Selected is index 1 (front) — the fixture's truth must be
+                // published before either command can be judged.
+                awaitFlow(vm.availableLenses) { it.size == 3 }
+                assertEquals(1, awaitFlow(vm.selectedLensIndex) { it == 1 })
+
+                // Front selected → other facing is back → first back lens
+                // is index 0 (an inverted branch would pick front index 1).
+                vm.switchCamera()
+                val switchPut = awaitRequest { it.path == "/api/camera/lens" }
+                assertEquals("PUT", switchPut.method)
+                assertTrue(switchPut.body.readUtf8().contains("\"index\":0"))
+
+                vm.selectLens(2)
+                val selectPut = awaitRequest { it.path == "/api/camera/lens" }
+                assertEquals("PUT", selectPut.method)
+                assertTrue(selectPut.body.readUtf8().contains("\"index\":2"))
+                Unit
+            } finally {
+                vm.setActive(false)
+                scope.cancel()
+            }
+        }
+
+    @Test
+    fun `switchCamera from a back lens selects the first front lens`() =
+        runBlocking {
+            routeConnectedDefaults()
+            // The reverse branch of the switch above: the back-wide lens
+            // (index 0) is selected, so the other facing is front and the
+            // first front lens is index 1 (an inverted branch would stay
+            // on the first back lens, index 0).
+            route("/api/camera/lenses") { ok(threeLensesJson(selectedIndex = 0)) }
+            route("/api/camera/lens") { ok() }
+
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val vm = viewModel(scope)
+            try {
+                vm.setActive(true) // the activation fetches publish the lens list
+                // Selected is index 0 (back-wide) — the fixture's truth must
+                // be published before the command can be judged.
+                awaitFlow(vm.availableLenses) { it.size == 3 }
+                assertEquals(0, awaitFlow(vm.selectedLensIndex) { it == 0 })
+
+                vm.switchCamera()
+                val switchPut = awaitRequest { it.path == "/api/camera/lens" }
+                assertEquals("PUT", switchPut.method)
+                assertTrue(switchPut.body.readUtf8().contains("\"index\":1"))
+                Unit
+            } finally {
+                vm.setActive(false)
+                scope.cancel()
+            }
+        }
+
+    // ── 12. RTSP toggle: the RTSP routes on and off, never WEB ──
+
+    @Test
+    fun `the rtsp toggle rides the rtsp routes on and off and mirrors back`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val rtspServerActive = AtomicBoolean(false)
+            val webHit = AtomicBoolean(false)
+            // Gate the start answer so the optimistic flip is observed
+            // BEFORE it lands (the WEB rejection test's pattern).
+            val rtspStartAnswered = CountDownLatch(1)
+            route("/api/stream/rtsp/start") {
+                rtspStartAnswered.await(10, TimeUnit.SECONDS)
+                rtspServerActive.set(true)
+                ok("""{"success":true}""")
+            }
+            route("/api/stream/rtsp/stop") {
+                rtspServerActive.set(false)
+                ok("""{"success":true}""")
+            }
+            // The WEB routes answer too: a kind swap to setWebStreamRunning
+            // would complete against them — the assertions below (the RTSP
+            // recorded paths, webHit) are what convict it.
+            route("/api/stream/web/start") {
+                webHit.set(true)
+                ok("""{"success":true}""")
+            }
+            route("/api/stream/web/stop") {
+                webHit.set(true)
+                ok("""{"success":true}""")
+            }
+            // The toggle's demand status read reconciles against this —
+            // the server-side truth flips with each RTSP answer.
+            route("/api/status") { ok(statusJson(rtspActive = rtspServerActive.get())) }
+
+            val vm = viewModel(scope)
+
+            vm.toggleRtspStreaming()
+            // The optimistic flip is observable BEFORE the answer lands.
+            withTimeout(10_000) {
+                while (!vm.streamStatus.value.isRtspActive) delay(20)
+            }
+            rtspStartAnswered.countDown()
+            val start = awaitRequest { it.path == "/api/stream/rtsp/start" }
+            assertEquals("POST", start.method)
+            // The settle marker: the toggle's demand read (GET /api/status)
+            // only dials after the in-flight flag cleared, so the second
+            // toggle below starts from settled state.
+            awaitRequest { it.method == "GET" && it.path == "/api/status" }
+            awaitFlow(vm.streamStatus) { it.isRtspActive }
+
+            vm.toggleRtspStreaming()
+            awaitFlow(vm.streamStatus) { !it.isRtspActive }
+            val stop = awaitRequest { it.path == "/api/stream/rtsp/stop" }
+            assertEquals("POST", stop.method)
+            assertEquals(false, webHit.get())
+            Unit
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    // ── 13. URL copies: each copies its own distinct source ──
+
+    @Test
+    fun `each url copy lands its own source on the clipboard`() = runBlocking {
+        // Three DISTINCT sources: the stream/rtsp URLs ride the status
+        // lane's values; the HLS URL is the client's playlist builder
+        // (127.0.0.1:port from the seeded device) — any source swap
+        // between the three copy functions changes a copied text.
+        val streamUrl = "http://device-distinct/stream"
+        val rtspUrl = "rtsp://device-distinct/live"
+        val hlsUrl = "http://127.0.0.1:${server.port}/hls/playlist.m3u8"
+        val live = statusJson(streamUrl = streamUrl, rtspUrl = rtspUrl)
+        route("/api/status") { ok(live) }
+        route("/api/events") { completingSse(statusFrame(live)) }
+        route("/api/detection/events/stream") { completingSse() }
+        routeConnectedDefaults()
+
+        val session = connectedSession(coroutineContext.job)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val vm = viewModel(scope, session = session)
+            // The status lane must have published both URLs before the
+            // copies read them (the stream mirror is its end-state marker).
+            awaitFlow(vm.streamStatus) { it.url == streamUrl && it.rtspUrl == rtspUrl }
+
+            // UrlClipboard rides the real ClipboardManager — Robolectric's
+            // shadow backs it, so the primary clip is the sink to read.
+            val clipboard = RuntimeEnvironment.getApplication()
+                .getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            fun copiedText(): String? = clipboard.primaryClip?.getItemAt(0)?.text?.toString()
+            fun copiedLabel(): String? = clipboard.primaryClip?.description?.label?.toString()
+
+            vm.copyStreamUrl()
+            assertEquals(streamUrl, copiedText())
+            assertEquals("Stream URL", copiedLabel())
+
+            vm.copyRtspUrl()
+            assertEquals(rtspUrl, copiedText())
+            assertEquals("RTSP URL", copiedLabel())
+
+            vm.copyHlsUrl()
+            assertEquals(hlsUrl, copiedText())
+            assertEquals("HLS URL", copiedLabel())
+            Unit
+        } finally {
+            session.stop()
+            scope.cancel()
+        }
+    }
+
+    // ── 14. recording poll: Scheduled branch + startedAtMs back-computation ──
+
+    @Test
+    fun `a scheduled wire status publishes the scheduled state`() = runBlocking {
+        routeConnectedDefaults()
+        route("/api/recording/status") {
+            ok("""{"isRecording":false,"elapsedSeconds":0,"isScheduled":true,"scheduledStartTimeMs":1788825600000}""")
+        }
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val vm = viewModel(scope)
+        try {
+            vm.setActive(true) // polls (the recording poll test's harness)
+            val scheduled = awaitFlow(vm.recordingState) { it is RecordingState.Scheduled }
+                as RecordingState.Scheduled
+            assertEquals(1_788_825_600_000L, scheduled.startAtMs)
+            assertEquals(RecordingConfig(), scheduled.config)
+        } finally {
+            vm.setActive(false)
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a live recording back-computes startedAtMs from the elapsed seconds`() = runBlocking {
+        routeConnectedDefaults()
+        route("/api/recording/status") { ok("""{"isRecording":true,"elapsedSeconds":65}""") }
+
+        val fixedNow = 1_700_000_000_000L
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        // The injected nowMs seam pins the poll's wall clock, so
+        // startedAtMs is exact — dropping the `- elapsed` term (the
+        // mutation) reads fixedNow itself, 65 s off.
+        val vm = viewModel(scope, nowMs = { fixedNow })
+        try {
+            vm.setActive(true)
+            val recording = awaitFlow(vm.recordingState) { it is RecordingState.Recording }
+                as RecordingState.Recording
+            assertEquals(fixedNow - 65_000L, recording.startedAtMs)
+            assertEquals(null, recording.config)
+            assertEquals(65, awaitFlow(vm.recordingElapsedSeconds) { it == 65 })
+        } finally {
+            vm.setActive(false)
+            scope.cancel()
+        }
+    }
+
+    // ── 15. fetchLenses + thermal publish from the status lane ──
+
+    @Test
+    fun `the lens enumeration publishes the selection and each lens field, and the status lane publishes thermal`() =
+        runBlocking {
+            // SEVERE is a valid ThermalState wire name (HOT is not — an
+            // unknown name falls back to NORMAL in the mapper).
+            val live = statusJson(thermal = "SEVERE")
+            route("/api/status") { ok(live) }
+            route("/api/events") { completingSse(statusFrame(live)) }
+            route("/api/detection/events/stream") { completingSse() }
+            routeConnectedDefaults()
+            route("/api/camera/lenses") { ok(mixedFacingLensesJson()) }
+
+            val session = connectedSession(coroutineContext.job)
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val vm = viewModel(scope, session = session)
+
+                // fetchLenses publishes the wire's selectedIndex (1 — a
+                // hardcoded 0 fails this await) and each lens's mapped
+                // fields, zoomRatio included per lens. The fixture mixes
+                // facings (back, back, front), so the FRONT/BACK asserts
+                // below are discriminating in both directions.
+                assertEquals(1, awaitFlow(vm.selectedLensIndex) { it == 1 })
+                val lenses = awaitFlow(vm.availableLenses) { it.size == 3 }
+                assertEquals("back-wide", lenses[0].id)
+                assertEquals(LensLabelKind.WIDE, lenses[0].labelKind)
+                assertEquals(MappedLens.LENS_FACING_BACK, lenses[0].lensFacing)
+                assertEquals(4.5f, lenses[0].focalLength)
+                assertEquals(null, lenses[0].zoomRatio)
+                assertEquals(null, lenses[0].physicalCameraId)
+                assertEquals("back-tele", lenses[1].id)
+                assertEquals(LensLabelKind.ZOOM, lenses[1].labelKind)
+                assertEquals(MappedLens.LENS_FACING_BACK, lenses[1].lensFacing)
+                assertEquals(11.25f, lenses[1].focalLength)
+                assertEquals(2.5f, lenses[1].zoomRatio)
+                assertEquals(null, lenses[1].physicalCameraId)
+                assertEquals("front-main", lenses[2].id)
+                assertEquals(LensLabelKind.FRONT, lenses[2].labelKind)
+                assertEquals(MappedLens.LENS_FACING_FRONT, lenses[2].lensFacing)
+                assertEquals(2.75f, lenses[2].focalLength)
+                assertEquals(null, lenses[2].zoomRatio)
+                assertEquals(null, lenses[2].physicalCameraId)
+
+                // The thermal publish rides the status lane (applyStatusSnapshot).
+                assertEquals(
+                    ThermalState.SEVERE,
+                    awaitFlow(vm.thermalState) { it == ThermalState.SEVERE },
+                )
+                Unit
+            } finally {
+                session.stop()
+                scope.cancel()
+            }
+        }
 }

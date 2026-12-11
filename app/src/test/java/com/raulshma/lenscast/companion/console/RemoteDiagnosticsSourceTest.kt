@@ -10,6 +10,7 @@ import com.raulshma.lenscast.companion.roster.DeviceRosterStore
 import com.raulshma.lenscast.core.AppJson
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +25,7 @@ import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -69,6 +71,20 @@ class RemoteDiagnosticsSourceTest {
         """{"schemaVersion":1,"exportedAtMs":1,"app":"lenscast","settings":{"camera":{},"streaming":{}}}"""
 
     private var kickAnswer = """{"success":true}"""
+
+    /** The restart route's answer body; a status-mapping test rewrites it per verdict. */
+    private val restartAnswer = AtomicReference("""{"success":true,"mode":"soft"}""")
+
+    /** The reset-camera route's answer body; a status-mapping test rewrites it per verdict. */
+    private val resetCameraAnswer = AtomicReference("""{"success":true}""")
+
+    /**
+     * When set, the restart route answers with a chunked body the socket
+     * drops mid-stream: the client's body read dies with a raw
+     * [java.io.IOException] (the headers already landed), which is the
+     * deep-restart teardown shape the source maps to `RestartSent`.
+     */
+    private val restartDropsResponseBody = AtomicBoolean(false)
 
     @Before
     fun setUp() {
@@ -137,8 +153,21 @@ class RemoteDiagnosticsSourceTest {
                     streamClients.getAndUpdate { current -> current - path.substringAfterLast('/') }
                     ok(kickAnswer)
                 }
-                request.method == "POST" && path == "/api/system/restart" -> ok("""{"success":true,"mode":"soft"}""")
-                request.method == "POST" && path == "/api/system/reset-camera" -> ok("""{"success":true}""")
+                request.method == "POST" && path == "/api/system/restart" -> {
+                    if (restartDropsResponseBody.get()) {
+                        // Small chunks + a mid-body disconnect (the
+                        // SseEventSourceTest abrupt-close shape): the
+                        // headers land, the body read dies.
+                        MockResponse()
+                            .setResponseCode(200)
+                            .setHeader("Content-Type", "application/json")
+                            .setChunkedBody(restartAnswer.get(), 8)
+                            .setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY)
+                    } else {
+                        ok(restartAnswer.get())
+                    }
+                }
+                request.method == "POST" && path == "/api/system/reset-camera" -> ok(resetCameraAnswer.get())
                 request.method == "GET" && path == "/api/settings/export" -> ok(exportEnvelope)
                 request.method == "POST" && path == "/api/settings/import" -> ok("""{"success":true}""")
                 else -> MockResponse().setResponseCode(404)
@@ -407,6 +436,147 @@ class RemoteDiagnosticsSourceTest {
             src.restartApp(soft = false)
             val status = withTimeout(5_000) { src.maintenanceStatus.first { it != null } }
             assertEquals(MaintenanceStatus.RestartDeniedExactAlarm, status)
+        } finally {
+            parent.cancel()
+        }
+    }
+
+    @Test
+    fun `restartApp success maps the soft verdict faithfully into RestartSent`() = runBlocking {
+        val parent = Job()
+        val src = source(parent)
+        try {
+            src.restartApp(soft = true)
+            assertEquals(
+                MaintenanceStatus.RestartSent(soft = true),
+                withTimeout(5_000) { src.maintenanceStatus.first { it == MaintenanceStatus.RestartSent(soft = true) } },
+            )
+            src.restartApp(soft = false)
+            assertEquals(
+                MaintenanceStatus.RestartSent(soft = false),
+                withTimeout(5_000) { src.maintenanceStatus.first { it == MaintenanceStatus.RestartSent(soft = false) } },
+            )
+        } finally {
+            parent.cancel()
+        }
+    }
+
+    @Test
+    fun `restartApp failure detail precedence is hint, then error, then reason`() = runBlocking {
+        val parent = Job()
+        val src = source(parent)
+        try {
+            // All three fields present and distinct (the reason is NOT the
+            // exact-alarm refusal, so the generic failure branch owns it):
+            // the hint wins.
+            restartAnswer.set(
+                """{"success":false,"reason":"machine_reason","error":"error_detail","hint":"hint_detail"}""",
+            )
+            src.restartApp(soft = true)
+            assertEquals(
+                MaintenanceStatus.RestartFailed("hint_detail"),
+                withTimeout(5_000) { src.maintenanceStatus.first { it is MaintenanceStatus.RestartFailed } },
+            )
+            // No hint: the error wins over the reason.
+            restartAnswer.set("""{"success":false,"reason":"machine_reason","error":"error_detail"}""")
+            src.restartApp(soft = false)
+            assertEquals(
+                MaintenanceStatus.RestartFailed("error_detail"),
+                withTimeout(5_000) {
+                    src.maintenanceStatus.first { it == MaintenanceStatus.RestartFailed("error_detail") }
+                },
+            )
+            // Only the reason left: it is the detail.
+            restartAnswer.set("""{"success":false,"reason":"machine_reason"}""")
+            src.restartApp(soft = true)
+            assertEquals(
+                MaintenanceStatus.RestartFailed("machine_reason"),
+                withTimeout(5_000) {
+                    src.maintenanceStatus.first { it == MaintenanceStatus.RestartFailed("machine_reason") }
+                },
+            )
+        } finally {
+            parent.cancel()
+        }
+    }
+
+    @Test
+    fun `restartApp a dropped response body maps to RestartSent with the caller's soft verdict`() =
+        runBlocking {
+            restartDropsResponseBody.set(true)
+            val parent = Job()
+            val src = source(parent)
+            try {
+                // Deep restart first: the device tears its socket down
+                // mid-answer, indistinguishable from success — and the
+                // verdict carries THIS call's soft=false.
+                src.restartApp(soft = false)
+                assertEquals(
+                    MaintenanceStatus.RestartSent(soft = false),
+                    withTimeout(5_000) {
+                        src.maintenanceStatus.first { it == MaintenanceStatus.RestartSent(soft = false) }
+                    },
+                )
+                src.restartApp(soft = true)
+                assertEquals(
+                    MaintenanceStatus.RestartSent(soft = true),
+                    withTimeout(5_000) {
+                        src.maintenanceStatus.first { it == MaintenanceStatus.RestartSent(soft = true) }
+                    },
+                )
+            } finally {
+                parent.cancel()
+                restartDropsResponseBody.set(false)
+            }
+        }
+
+    @Test
+    fun `resetCamera success maps to ResetCameraSent`() = runBlocking {
+        val parent = Job()
+        val src = source(parent)
+        try {
+            src.resetCamera()
+            assertEquals(
+                MaintenanceStatus.ResetCameraSent,
+                withTimeout(5_000) { src.maintenanceStatus.first { it == MaintenanceStatus.ResetCameraSent } },
+            )
+        } finally {
+            parent.cancel()
+        }
+    }
+
+    @Test
+    fun `resetCamera failure detail precedence is hint, then error, then reason`() = runBlocking {
+        val parent = Job()
+        val src = source(parent)
+        try {
+            // All three fields present and distinct: the hint wins.
+            resetCameraAnswer.set(
+                """{"success":false,"reason":"machine_reason","error":"error_detail","hint":"hint_detail"}""",
+            )
+            src.resetCamera()
+            assertEquals(
+                MaintenanceStatus.ResetCameraFailed("hint_detail"),
+                withTimeout(5_000) { src.maintenanceStatus.first { it is MaintenanceStatus.ResetCameraFailed } },
+            )
+            // No hint: the error wins over the reason.
+            resetCameraAnswer.set("""{"success":false,"reason":"machine_reason","error":"error_detail"}""")
+            src.resetCamera()
+            assertEquals(
+                MaintenanceStatus.ResetCameraFailed("error_detail"),
+                withTimeout(5_000) {
+                    src.maintenanceStatus.first { it == MaintenanceStatus.ResetCameraFailed("error_detail") }
+                },
+            )
+            // Only the reason left: it is the detail.
+            resetCameraAnswer.set("""{"success":false,"reason":"machine_reason"}""")
+            src.resetCamera()
+            assertEquals(
+                MaintenanceStatus.ResetCameraFailed("machine_reason"),
+                withTimeout(5_000) {
+                    src.maintenanceStatus.first { it == MaintenanceStatus.ResetCameraFailed("machine_reason") }
+                },
+            )
         } finally {
             parent.cancel()
         }

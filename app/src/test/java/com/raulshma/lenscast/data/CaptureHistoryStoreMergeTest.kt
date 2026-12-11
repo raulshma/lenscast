@@ -3,6 +3,7 @@ package com.raulshma.lenscast.data
 import com.raulshma.lenscast.capture.model.CaptureHistory
 import com.raulshma.lenscast.capture.model.CaptureType
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class CaptureHistoryStoreMergeTest {
@@ -14,6 +15,8 @@ class CaptureHistoryStoreMergeTest {
         fileSizeBytes: Long = 0,
         durationMs: Long = 0,
         fileName: String = "file",
+        trigger: String? = null,
+        favorite: Boolean = false,
     ) = CaptureHistory(
         id = id,
         type = CaptureType.VIDEO,
@@ -22,6 +25,8 @@ class CaptureHistoryStoreMergeTest {
         timestamp = timestamp,
         fileSizeBytes = fileSizeBytes,
         durationMs = durationMs,
+        trigger = trigger,
+        favorite = favorite,
     )
 
     @Test
@@ -139,6 +144,60 @@ class CaptureHistoryStoreMergeTest {
         )
         val merged = CaptureHistoryStore.mergeWithDeviceMedia(existing, device)
         assertEquals(listOf("/m/new.mp4", "/m/mid.mp4", "/m/old.mp4"), merged.map { it.filePath })
+    }
+
+    // ── mergeFields: heterogeneous trigger/favorite ──
+    // The entries above all carry the helper defaults (trigger=null,
+    // favorite=false on both sides), where the merge policy's trigger and
+    // favorite arms are invisible. These cases make the two sides differ.
+
+    @Test
+    fun `mergeFields keeps the existing trigger and favorite over an unattributed unfavorited copy`() {
+        val existing = entry(
+            "a", "/m/a.mp4", timestamp = 100, fileSizeBytes = 10, durationMs = 5,
+            fileName = "a.mp4", trigger = "motion", favorite = true,
+        )
+        val incoming = entry(
+            "b", "/m/a.mp4", timestamp = 100, fileSizeBytes = 10, durationMs = 5,
+            fileName = "a.mp4", trigger = null, favorite = false,
+        )
+        // The first attribution is the truth and a favorite is sticky: the
+        // unattributed, unfavorited copy changes nothing.
+        assertEquals(existing, CaptureHistoryStore.mergeFields(existing, incoming))
+    }
+
+    @Test
+    fun `mergeFields takes the incoming trigger when the existing entry has none`() {
+        val existing = entry(
+            "a", "/m/a.mp4", timestamp = 100, fileSizeBytes = 10, durationMs = 5,
+            fileName = "a.mp4", trigger = null, favorite = false,
+        )
+        val incoming = entry(
+            "b", "/m/a.mp4", timestamp = 100, fileSizeBytes = 10, durationMs = 5,
+            fileName = "a.mp4", trigger = "sound", favorite = false,
+        )
+        val merged = CaptureHistoryStore.mergeFields(existing, incoming)
+        assertEquals("sound", merged.trigger)
+        assertEquals(false, merged.favorite)
+        // Exactly the existing entry plus the adopted trigger.
+        assertEquals(existing.copy(trigger = "sound"), merged)
+    }
+
+    @Test
+    fun `mergeFields takes the incoming favorite when the existing entry is not favorited`() {
+        val existing = entry(
+            "a", "/m/a.mp4", timestamp = 100, fileSizeBytes = 10, durationMs = 5,
+            fileName = "a.mp4", trigger = null, favorite = false,
+        )
+        val incoming = entry(
+            "b", "/m/a.mp4", timestamp = 100, fileSizeBytes = 10, durationMs = 5,
+            fileName = "a.mp4", trigger = null, favorite = true,
+        )
+        val merged = CaptureHistoryStore.mergeFields(existing, incoming)
+        assertEquals(true, merged.favorite)
+        assertNull(merged.trigger)
+        // Exactly the existing entry plus the adopted favorite.
+        assertEquals(existing.copy(favorite = true), merged)
     }
 
     @Test

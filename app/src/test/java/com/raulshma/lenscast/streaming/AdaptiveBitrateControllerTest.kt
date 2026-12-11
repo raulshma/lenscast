@@ -34,6 +34,34 @@ class AdaptiveBitrateControllerTest {
     }
 
     @Test
+    fun `published state carries the average drain estimate and the min client drain as distinct fields`() {
+        val monitor = NetworkQualityMonitor()
+        monitor.registerClient("a")
+        monitor.registerClient("b")
+        // Per-client drain rates (bytes * 8 / drainMs): a = 5000 * 8 / 10 =
+        // 4000 kbps, b = 1500 * 8 / 10 = 1200 kbps. The monitor's aggregate
+        // estimate is the average across clients (2600) and the min field is
+        // the slowest client (1200) — deliberately distinct values, so wiring
+        // either published field from the other's source cannot pass by
+        // coincidence (the StatusSnapshotBuilder mapping reads
+        // estimatedBandwidthKbps from the avg estimate and
+        // minClientThroughputKbps from the min).
+        repeat(3) { monitor.recordFrameSent("a", 5_000, 10) }
+        repeat(3) { monitor.recordFrameSent("b", 1_500, 10) }
+        assertEquals(2_600, monitor.getMeasuredBandwidthKbps())
+        assertEquals(1_200, monitor.getMinClientDrainRateKbps())
+
+        val controller = AdaptiveBitrateController(monitor)
+        // Enabling flips the flag and force-publishes a rebuilt state.
+        controller.setEnabled(true)
+
+        val state = controller.state.value
+        assertEquals("estimatedBandwidthKbps must be the avg-based estimate", 2_600, state.estimatedBandwidthKbps)
+        assertEquals("minClientThroughputKbps must be the min client drain rate", 1_200, state.minClientThroughputKbps)
+        assertEquals(2, state.activeClients)
+    }
+
+    @Test
     fun `poor network reduces quality but never below the adaptive floor`() {
         val (controller, monitor) = enabledController()
         // Single client sending slowly: 400 bytes * 8 in 40 ms = 80 kbps → CRITICAL

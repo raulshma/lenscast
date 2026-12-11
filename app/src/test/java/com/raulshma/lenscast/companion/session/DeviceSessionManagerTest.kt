@@ -10,6 +10,7 @@ import com.raulshma.lenscast.companion.roster.DeviceRosterStore
 import com.raulshma.lenscast.core.AppJson
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
@@ -36,8 +37,11 @@ import java.io.File
 import java.nio.file.Files
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -529,6 +533,109 @@ class DeviceSessionManagerTest {
         assertTrue(session.detectionEvents.value.isEmpty())
         session.clearDetectionFeed() // idempotent on an empty buffer
         assertTrue(session.detectionEvents.value.isEmpty())
+    }
+
+    @Test
+    fun `reconcileDetectionFeedAfterClear replaces a buffer repopulated across the wipe with the device page`() =
+        runBlocking {
+            val polls = AtomicInteger()
+            val servedPage = AtomicReference(
+                detectionPage(
+                    "{\"id\":\"e1\",\"type\":\"motion\",\"source\":\"cam\",\"timestampMs\":1000}",
+                    "{\"id\":\"e2\",\"type\":\"sound\",\"source\":\"cam\",\"timestampMs\":2000}",
+                ),
+            )
+            route(DETECTION_POLL_PREFIX) {
+                polls.incrementAndGet()
+                ok(servedPage.get())
+            }
+
+            val manager = newManager(coroutineContext.job)
+            // Never started: the manual seams run on the caller's context.
+            val session = manager.session(DEVICE_ID)
+
+            session.manualDetectionPoll()
+            assertEquals(listOf("e2", "e1"), session.detectionEvents.value.map { it.id })
+
+            session.clearDetectionFeed() // the device confirmed DELETE: wipe + epoch bump
+            assertTrue(session.detectionEvents.value.isEmpty())
+
+            // An in-flight pre-delete arrival landing AFTER the wipe but
+            // BEFORE the reconcile scrubs it: the closest unstarted-session
+            // seam is a post-clear manual poll (it stamps the CURRENT
+            // epoch, so it merges — exactly the buffer/publish state an
+            // SSE frame processed across the wipe leaves; the private
+            // frame handler has no seam here). The device still serves
+            // the pre-delete page, so the wiped events are back.
+            session.manualDetectionPoll()
+            assertEquals(listOf("e2", "e1"), session.detectionEvents.value.map { it.id })
+
+            // The device's post-clear truth is emptied: reconcile must
+            // REPLACE the buffer with that page, not merge into it — a
+            // merge-only reconcile would resurrect e1/e2.
+            servedPage.set(detectionPage())
+            val pollsBefore = polls.get()
+            session.reconcileDetectionFeedAfterClear()
+            assertEquals(pollsBefore + 1, polls.get())
+            assertTrue(session.detectionEvents.value.isEmpty())
+
+            // REPLACE, not wipe-only: a genuinely post-clear recording in
+            // the page survives, and nothing pre-delete rides along.
+            servedPage.set(
+                detectionPage(
+                    "{\"id\":\"e1\",\"type\":\"motion\",\"source\":\"cam\",\"timestampMs\":1000}",
+                    "{\"id\":\"e2\",\"type\":\"sound\",\"source\":\"cam\",\"timestampMs\":2000}",
+                ),
+            )
+            session.manualDetectionPoll() // repopulate across the boundary again
+            assertEquals(listOf("e2", "e1"), session.detectionEvents.value.map { it.id })
+            servedPage.set(
+                detectionPage("{\"id\":\"e3\",\"type\":\"motion\",\"source\":\"cam\",\"timestampMs\":3000}"),
+            )
+            session.reconcileDetectionFeedAfterClear()
+            assertEquals(listOf("e3"), session.detectionEvents.value.map { it.id })
+        }
+
+    @Test
+    fun `a poll page captured before clearDetectionFeed does not merge after the clear`() = runBlocking {
+        val inFlight = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val holdPolls = AtomicBoolean(false)
+        route(DETECTION_POLL_PREFIX) {
+            if (holdPolls.get()) {
+                // The stale poll is genuinely in flight: the epoch was
+                // stamped before this request dialed. Hold its answer
+                // until the clear has landed.
+                inFlight.countDown()
+                release.await()
+                ok(detectionPage("{\"id\":\"e9\",\"type\":\"motion\",\"source\":\"cam\",\"timestampMs\":9000}"))
+            } else {
+                ok(detectionPage("{\"id\":\"e1\",\"type\":\"motion\",\"source\":\"cam\",\"timestampMs\":1000}"))
+            }
+        }
+
+        val manager = newManager(coroutineContext.job)
+        val session = manager.session(DEVICE_ID)
+        session.manualDetectionPoll()
+        assertEquals(listOf("e1"), session.detectionEvents.value.map { it.id })
+
+        holdPolls.set(true)
+        // On IO, not the runBlocking dispatcher: the test thread below
+        // blocks on the latch, and the poll must progress independently.
+        val poll = async(Dispatchers.IO) { session.manualDetectionPoll() }
+        try {
+            assertTrue("the stale poll never dialed", inFlight.await(5_000, TimeUnit.MILLISECONDS))
+            session.clearDetectionFeed() // epoch bump + wipe, while the poll is out
+            assertTrue(session.detectionEvents.value.isEmpty())
+            release.countDown() // the pre-clear page finally answers
+            withTimeout(5_000) { poll.await() }
+            // Epoch guard: the stale page rejects itself instead of
+            // resurrecting e9 into the just-cleared feed.
+            assertTrue(session.detectionEvents.value.isEmpty())
+        } finally {
+            release.countDown()
+            poll.cancel()
+        }
     }
 
     // ── 7. Stop: sockets closed, no leak, idempotent ──

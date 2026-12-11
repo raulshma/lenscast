@@ -76,7 +76,10 @@ import org.robolectric.shadows.ShadowApplication
  *   resets to `Idle` and tears the armed cycle down;
  * - the [ContinuousRecordingController] interplay: the loop arms, is never
  *   double-started over a live recording, tears down on disable, and never
- *   overrides a foreign stop — all through the same public surface. The
+ *   overrides a foreign stop — all through the same public surface; and
+ *   with the recording-audio preference off, every segment the loop starts
+ *   (first arm, suppression re-arm, grace-check re-evaluation) carries
+ *   `includeAudio=false`. The
  *   loop's store inputs are faked at its constructor seam (see
  *   [armContinuousLoop] for why the real store cannot be touched here).
  *
@@ -880,6 +883,114 @@ class RecordingControllerTest {
     }
 
     @Test
+    fun `with the recording-audio preference off the continuous loop arms and re-arms its segments without audio`() {
+        // The privacy pin: with recordingAudioEnabled=false the loop must
+        // never record with the mic. The first segment is built by the live
+        // evaluate() path and the re-arm after a chain break by the delayed
+        // tryArm() path — both read the audio preference, and at arm time
+        // the continuous-recording toggle itself is (necessarily) true, so
+        // wiring either site from that toggle instead would put audio=true
+        // on the wire here.
+        val loop = armContinuousLoop(audioEnabled = false)
+        assertFalse(
+            "the first continuous segment must carry no audio while recordingAudioEnabled is off",
+            loop.segment.includeAudio,
+        )
+        assertEquals(
+            ContinuousRecordingPolicy.segmentConfig(SEGMENT_MINUTES, audioEnabled = false),
+            loop.segment,
+        )
+        controller.onServiceStarted(System.currentTimeMillis(), loop.segment)
+
+        // Break the chain with a foreign stop: past the grace window the
+        // break declares and the suppression rearm job is armed; when it
+        // fires, tryArm() re-reads the preference and starts the next
+        // segment — again without audio.
+        controller.stop()
+        awaitServiceIntents(RecordingService.ACTION_STOP, 1, "the chain-breaking stop was never queued")
+        controller.onServiceStopped()
+        assertEquals(RecordingState.Idle, controller.state.value)
+        tick()
+        advance(GRACE_DECLARE_ADVANCE_MS)
+        advance(TEST_SUPPRESSION_MS)
+
+        val restarts = awaitServiceIntents(
+            RecordingService.ACTION_START,
+            2,
+            "the loop never re-armed after the chain break",
+        )
+        val rearmed = checkNotNull(decodeConfig(restarts.last())) {
+            "the re-arm start intent carried no decodable config"
+        }
+        assertFalse(
+            "the re-armed continuous segment must carry no audio while recordingAudioEnabled is off",
+            rearmed.includeAudio,
+        )
+        assertEquals(loop.segment, rearmed)
+
+        settle("the re-armed loop must not churn behind the restart")
+        assertEquals(2, serviceIntents(RecordingService.ACTION_START).size)
+        assertEquals(1, serviceIntents(RecordingService.ACTION_STOP).size)
+    }
+
+    @Test
+    fun `a grace-check re-evaluation that starts the next segment carries the recording-audio preference`() {
+        // The third audio-reading site: the grace check re-evaluates from
+        // currentInputs() (live preference re-reads) rather than the flow
+        // emission that stamped the Idle. Its config only reaches a start
+        // when the re-evaluation itself takes the Start verdict — here the
+        // chain break is declared by a flow emission (a segment-minutes
+        // change) while the grace check is still pending, leaving the loop
+        // Suppressing with the grace job outstanding. The injected 10 ms
+        // suppression makes the suppression deadline land exactly on the
+        // grace check's due instant; the grace job was scheduled first, so
+        // at that instant it evaluates before the rearm job fires, sees
+        // canArm true, and starts the segment from its currentInputs()
+        // config. If that config read the continuous-recording toggle
+        // (true, to be arming at all) instead of recordingAudioEnabled,
+        // the segment would record with the mic.
+        val loop = armContinuousLoop(audioEnabled = false, suppressionMs = 10L)
+        assertFalse(loop.segment.includeAudio)
+        controller.onServiceStarted(System.currentTimeMillis(), loop.segment)
+
+        controller.stop()
+        awaitServiceIntents(RecordingService.ACTION_STOP, 1, "the chain-breaking stop was never queued")
+        controller.onServiceStopped()
+        assertEquals(RecordingState.Idle, controller.state.value)
+        tick() // the loop stamps the Idle; the grace check is due TEST_GRACE_MS + 50 later
+        advance(TEST_GRACE_MS + 40L) // inside the grace-check delay, past the grace mark
+
+        // A segment-minutes change re-emits through the combine: the break
+        // declares now (idle past the grace mark), suppression runs to
+        // exactly the pending grace check's due instant, and the rearm job
+        // is scheduled for that same instant, after the grace job.
+        loop.inputs.segmentMinutes.value = SEGMENT_MINUTES + 1
+        tick()
+        advance(10L)
+
+        val starts = awaitServiceIntents(
+            RecordingService.ACTION_START,
+            2,
+            "the grace-check re-evaluation never started the next segment",
+        )
+        val rearmed = checkNotNull(decodeConfig(starts.last())) {
+            "the grace-check start intent carried no decodable config"
+        }
+        assertFalse(
+            "the grace-check-started segment must carry no audio while recordingAudioEnabled is off",
+            rearmed.includeAudio,
+        )
+        assertEquals(
+            ContinuousRecordingPolicy.segmentConfig(SEGMENT_MINUTES + 1, audioEnabled = false),
+            rearmed,
+        )
+
+        settle("the grace-check-started loop must not churn behind the restart")
+        assertEquals(2, serviceIntents(RecordingService.ACTION_START).size)
+        assertEquals(1, serviceIntents(RecordingService.ACTION_STOP).size)
+    }
+
+    @Test
     fun `a foreign stop of the continuous loop is honored - the chain break declares past the grace window and nothing re-arms`() {
         val loop = armContinuousLoop()
         controller.onServiceStarted(System.currentTimeMillis(), loop.segment)
@@ -1251,9 +1362,13 @@ class RecordingControllerTest {
      * (see the companion note); the faked input feeds exactly the value a
      * real save of that setting would decode back.
      */
-    private fun armContinuousLoop(): ArmedLoop {
-        val inputs = loopInputs()
-        continuousLoop(inputs)
+    private fun armContinuousLoop(
+        audioEnabled: Boolean = AUDIO_ENABLED,
+        suppressionMs: Long = TEST_SUPPRESSION_MS,
+        graceMs: Long = TEST_GRACE_MS,
+    ): ArmedLoop {
+        val inputs = loopInputs(audioEnabled)
+        continuousLoop(inputs, suppressionMs, graceMs)
 
         inputs.enabled.value = true
         val start = awaitServiceIntents(
@@ -1270,17 +1385,21 @@ class RecordingControllerTest {
     }
 
     /** The loop's three store inputs, faked — the feature off, the segment at [SEGMENT_MINUTES]. */
-    private fun loopInputs() = LoopInputs(
+    private fun loopInputs(audioEnabled: Boolean = AUDIO_ENABLED) = LoopInputs(
         enabled = MutableStateFlow(false),
         segmentMinutes = MutableStateFlow(SEGMENT_MINUTES),
-        audioEnabled = MutableStateFlow(AUDIO_ENABLED),
+        audioEnabled = MutableStateFlow(audioEnabled),
     )
 
     /**
      * The real loop against this test's [controller], started but not yet
      * enabled (its enable input starts false — the test flips it).
      */
-    private fun continuousLoop(inputs: LoopInputs): ContinuousRecordingController =
+    private fun continuousLoop(
+        inputs: LoopInputs,
+        suppressionMs: Long = TEST_SUPPRESSION_MS,
+        graceMs: Long = TEST_GRACE_MS,
+    ): ContinuousRecordingController =
         ContinuousRecordingController(
             mockk {
                 every { continuousRecording } returns inputs.enabled
@@ -1290,8 +1409,8 @@ class RecordingControllerTest {
             controller,
             scope = testScope,
             nowMs = { scheduler.currentTime },
-            suppressionMs = TEST_SUPPRESSION_MS,
-            graceMs = TEST_GRACE_MS,
+            suppressionMs = suppressionMs,
+            graceMs = graceMs,
         ).also { it.start() }
 
     /** The config JSON the controller put on an intent, decoded the way the service decodes it. */

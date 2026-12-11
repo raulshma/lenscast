@@ -1,5 +1,5 @@
 import type { Component } from 'solid-js'
-import { INSPECTOR_SECTIONS, inspectorSection } from './inspectorRegistry'
+import { INSPECTOR_SECTIONS } from './inspectorRegistry'
 import { CONTROL_FIELDS, type ControlFieldProps } from '../system/cards/fields'
 
 export { CONTROL_FIELDS }
@@ -200,17 +200,4 @@ export function controlItem(itemId: string): ControlItemDefinition | undefined {
 
 export function customControlItems(): ControlItemDefinition[] {
   return CONTROL_ITEMS.filter((item) => item.custom)
-}
-
-export function searchControlItems(query: string, customOnly = false): ControlItemDefinition[] {
-  const needle = query.trim().toLocaleLowerCase()
-  return CONTROL_ITEMS.filter((item) => {
-    if (customOnly && !item.custom) return false
-    if (!needle) return true
-    const section = inspectorSection(item.sectionId)
-    return [item.id, item.labelKey, ...item.keywords, section?.id ?? '', section?.category ?? '']
-      .join(' ')
-      .toLocaleLowerCase()
-      .includes(needle)
-  })
 }

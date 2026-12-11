@@ -2,6 +2,7 @@ import { createEffect, createSignal, type Accessor, type Setter } from 'solid-js
 import * as api from '../api/client'
 import type { AutomationLimitsDto, AutomationRuleDto, AutomationStateDto } from '../types'
 import { formatDate, t } from '../lib/i18n'
+import { runGuarded } from '../lib/runGuarded'
 import { createVisiblePoll } from './visiblePoll'
 import {
   automationConditionSummaryLines,
@@ -300,36 +301,48 @@ export function createAutomationRules(deps: AutomationRulesDeps = {}): Automatio
 
   async function confirmRunTest(): Promise<boolean> {
     const rule = pendingTest()
-    if (!rule || readOnly() || testing()) return false
-    setPendingTest(null)
-    setTesting(true)
-    try {
-      await testAutomationApi(rule.id)
-      await reload(true)
-      return true
-    } catch {
-      // The device answers errors in-band; a transport failure resurfaces
-      // on the next visibility-gated poll, matching both former skins.
-      return false
-    } finally {
-      setTesting(false)
-    }
+    if (!rule) return false
+    // runGuarded resolves void, so the boolean verdict rides a local the
+    // action flips only on full success (test + reload); a refusal
+    // (read-only or already testing — folded into runGuarded's busy/readOnly
+    // gates) leaves it false with pendingTest untouched, exactly as the
+    // early guard did. Clearing pendingTest in onStart (after the latch,
+    // before the action) keeps the clear-even-on-failure semantics while a
+    // refused call never reaches it. No onError: the device answers errors
+    // in-band; a transport failure resurfaces on the next visibility-gated
+    // poll, matching both former skins (runGuarded swallows, ok stays false).
+    let ok = false
+    await runGuarded(
+      {
+        busy: testing,
+        setBusy: setTesting,
+        readOnly,
+        onStart: () => setPendingTest(null),
+      },
+      async () => {
+        await testAutomationApi(rule.id)
+        await reload(true)
+        ok = true
+      },
+    )
+    return ok
   }
 
   /** Wind the armed test's touched axes back to their pre-test values. */
   async function restoreTest(): Promise<boolean> {
-    if (readOnly() || testing()) return false
-    setTesting(true)
-    try {
-      await restoreAutomationTestApi()
-      await reload(true)
-      return true
-    } catch {
-      // Same in-band contract as the arm.
-      return false
-    } finally {
-      setTesting(false)
-    }
+    // Same ok-capture as confirmRunTest (and useAuditLog's performClear):
+    // a busy/read-only refusal leaves ok false and the latch untouched;
+    // a failed call is swallowed per the same in-band contract as the arm.
+    let ok = false
+    await runGuarded(
+      { busy: testing, setBusy: setTesting, readOnly },
+      async () => {
+        await restoreAutomationTestApi()
+        await reload(true)
+        ok = true
+      },
+    )
+    return ok
   }
 
   function editRule(rule: AutomationRuleDto) {

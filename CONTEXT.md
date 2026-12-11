@@ -3733,8 +3733,21 @@ keeps its own ticker anymore.
 
 ### Stream Status Snapshot
 **`camera/model/StreamStatusSnapshot.kt`** — the pure dashboard snapshot:
-typed video/audio input groups in, one `StreamStatus` out. The camera
-screen's combines feed it; the `List<Any>`-plus-casts mapping is gone.
+typed video/audio input groups in, one `StreamStatus` out (`build` is the
+pure field mapping, testable without a manager). The camera screen's
+combines feed it; the `List<Any>`-plus-casts mapping is gone. Which
+manager flows feed its input slots is the assembly's job (next section) —
+the snapshot itself only builds.
+
+### Stream Status Snapshot Assembly
+**`camera/StreamStatusSnapshotAssembly.kt`** — the combines behind the
+Stream Status Snapshot (previous section): the one place choosing which
+`StreamingManager` flow feeds which input slot — the typed video/audio
+combines plus the two enable flags, mapped through
+`StreamStatusSnapshot.build` (extracted verbatim from `CameraViewModel`,
+which now only collects it): a stubbed-manager JVM test drives the real
+assembly over heterogeneous per-slot vectors, so a video/audio/enable
+slot swap fails there instead of compiling silently.
 
 ### Adaptive Bitrate Controller
 **`streaming/AdaptiveBitrateController.kt`** — the single adaptive-bitrate

@@ -33,7 +33,6 @@ import com.raulshma.lenscast.camera.model.SelfTimerMode
 import com.raulshma.lenscast.camera.model.SelfTimerPolicy
 import com.raulshma.lenscast.camera.model.StreamKind
 import com.raulshma.lenscast.camera.model.StreamStatus
-import com.raulshma.lenscast.camera.model.StreamStatusSnapshot
 import com.raulshma.lenscast.camera.model.StreamToggle
 import com.raulshma.lenscast.camera.model.stickyCameraState
 import com.raulshma.lenscast.core.ConnectivityMonitor
@@ -57,7 +56,6 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
@@ -217,50 +215,11 @@ class CameraViewModel(
 
         // Combined: all streaming status updates in typed combines,
         // mapped through the shared snapshot builder — no untyped lists.
+        // The assembly itself lives in StreamStatusSnapshotAssembly (the
+        // manager flows -> build wiring is pinned there); this ViewModel
+        // only publishes each assembled snapshot.
         viewModelScope.launch {
-            val videoFlow = combine(
-                streamingManager.isStreaming,
-                streamingManager.isWebStreamingActive,
-                streamingManager.isServerRunning,
-                streamingManager.streamUrl,
-                streamingManager.clientCount,
-            ) { isStreaming, isWebActive, isServerRunning, url, clientCount ->
-                StreamStatusSnapshot.VideoInputs(
-                    isStreaming = isStreaming,
-                    isWebActive = isWebActive,
-                    isServerRunning = isServerRunning,
-                    url = url,
-                    clientCount = clientCount,
-                )
-            }
-
-            val audioFlow = combine(
-                streamingManager.isAudioStreaming,
-                streamingManager.audioStreamUrl,
-                streamingManager.isRtspRunning,
-                streamingManager.rtspUrl,
-            ) { isAudioActive, audioUrl, isRtspActive, rtspUrl ->
-                StreamStatusSnapshot.AudioInputs(
-                    isAudioActive = isAudioActive,
-                    audioUrl = audioUrl,
-                    isRtspActive = isRtspActive,
-                    rtspUrl = rtspUrl,
-                )
-            }
-
-            combine(
-                videoFlow,
-                audioFlow,
-                streamingManager.isWebEnabled,
-                streamingManager.isRtspEnabled,
-            ) { video, audio, isWebEnabled, isRtspEnabled ->
-                _streamStatus.value = StreamStatusSnapshot.build(
-                    video = video,
-                    audio = audio,
-                    isWebEnabled = isWebEnabled,
-                    isRtspEnabled = isRtspEnabled,
-                )
-            }.collect { }
+            StreamStatusSnapshotAssembly.flow(streamingManager).collect { _streamStatus.value = it }
         }
 
         // Optimized: Connection quality polling with early cancellation

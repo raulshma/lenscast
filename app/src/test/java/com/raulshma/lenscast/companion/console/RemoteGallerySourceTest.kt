@@ -73,6 +73,23 @@ class RemoteGallerySourceTest {
     private val deleteResponseCode = AtomicInteger(200)
 
     /**
+     * The batch-delete answer's `deleted` override; null echoes the
+     * requested ids (the full-success shape). A partial-batch test narrows
+     * it to a strict subset — the device's own partial-capable verdict
+     * (missing ids / failed removals are skipped, not deleted).
+     */
+    private val batchDeletedOverride = java.util.concurrent.atomic.AtomicReference<List<String>?>(null)
+
+    /**
+     * When set, gallery reads fail (500): the source's post-delete page-0
+     * reload then leaves the items exactly as the delete-drop published
+     * them, so a partial-delete verdict is observed on the drop itself
+     * instead of being masked by a reload that re-serves the survivors
+     * (a wrongly-dropped survivor would silently reappear).
+     */
+    private val galleryReadsFail = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
      * The ids the fake device has confirmed deleted, folded into every
      * served gallery page: the real device's list no longer carries them,
      * so the source's post-delete page-0 reload reads a deletion-shaped
@@ -88,6 +105,7 @@ class RemoteGallerySourceTest {
                 requests.add("${request.method} ${request.path.orEmpty()}")
                 val path = request.path.orEmpty().substringBefore('?')
                 return when {
+                    galleryReadsFail.get() && path == "/api/gallery" -> statusJson(500)
                     path == "/api/gallery" -> ok(
                         galleryPageJson(
                             page = request.requestUrl?.queryParameter("page"),
@@ -115,10 +133,11 @@ class RemoteGallerySourceTest {
                                 .findAll(idsArray)
                                 .map { it.groupValues[1] }
                                 .toList()
-                            deletedIds.addAll(requested)
+                            val confirmed = batchDeletedOverride.get() ?: requested
+                            deletedIds.addAll(confirmed)
                             ok(
                                 """{"success":true,"deleted":${
-                                    requested.joinToString(", ", "[", "]") { "\"$it\"" }
+                                    confirmed.joinToString(", ", "[", "]") { "\"$it\"" }
                                 }}"""
                             )
                         } else {
@@ -379,6 +398,74 @@ class RemoteGallerySourceTest {
             assertFalse(src.canShareExternally)
             assertTrue(src.stagedIds.first().isEmpty())
             assertNull(src.storageBar.first())
+        } finally {
+            parent.cancel()
+        }
+    }
+
+    @Test
+    fun `a partial batch delete drops only the ids the device confirmed`() = runBlocking {
+        val parent = Job()
+        val src = source(parent)
+        try {
+            withTimeout(5_000) { src.items.first { it.isNotEmpty() } } // page 0: [a, b]
+            // The device confirms ONLY the first of the two requested ids
+            // (its batch is partial-capable) — and gallery reads fail from
+            // here, so the post-delete page-0 reload cannot mask the drop
+            // by re-serving the survivor (see galleryReadsFail).
+            batchDeletedOverride.set(listOf("a"))
+            galleryReadsFail.set(true)
+            src.delete(listOf("a", "b"))
+            val after = withTimeout(5_000) {
+                src.items.first { list -> list.map { it.id } == listOf("b") }
+            }!!
+            // The first id left the list; the unconfirmed second stayed.
+            assertEquals(listOf("b"), after.map { it.id })
+            // The selection-prune verdict names only the confirmed id.
+            assertEquals(setOf("a"), src.confirmedDeletedIds.first())
+            assertTrue(requests.any { it.startsWith("POST /api/media/batch-delete") })
+            // Settle: the failed reload changes nothing further.
+            delay(250)
+            assertEquals(listOf("b"), src.items.first().map { it.id })
+            assertEquals(setOf("a"), src.confirmedDeletedIds.first())
+        } finally {
+            parent.cancel()
+            batchDeletedOverride.set(null)
+            galleryReadsFail.set(false)
+        }
+    }
+
+    @Test
+    fun `a single successful delete publishes the id on confirmedDeletedIds`() = runBlocking {
+        val parent = Job()
+        val src = source(parent)
+        try {
+            withTimeout(5_000) { src.items.first { it.isNotEmpty() } }
+            assertTrue(src.confirmedDeletedIds.first().isEmpty())
+            src.delete(listOf("a"))
+            assertEquals(
+                setOf("a"),
+                withTimeout(5_000) { src.confirmedDeletedIds.first { it == setOf("a") } },
+            )
+            assertEquals(listOf("b"), src.items.first().map { it.id })
+        } finally {
+            parent.cancel()
+        }
+    }
+
+    @Test
+    fun `a full batch delete publishes every confirmed id on confirmedDeletedIds`() = runBlocking {
+        val parent = Job()
+        val src = source(parent)
+        try {
+            withTimeout(5_000) { src.items.first { it.isNotEmpty() } }
+            src.delete(listOf("a", "b"))
+            assertEquals(
+                setOf("a", "b"),
+                withTimeout(5_000) { src.confirmedDeletedIds.first { it == setOf("a", "b") } },
+            )
+            withTimeout(5_000) { src.items.first { it.none { item -> item.id == "a" || item.id == "b" } } }
+            Unit
         } finally {
             parent.cancel()
         }

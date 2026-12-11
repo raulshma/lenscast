@@ -223,6 +223,40 @@ describe('createAutomationRules arm + confirm verbs', () => {
     expect(api.getAutomation.mock.calls.length).toBeGreaterThan(getsBefore)
     expect(rules().testing()).toBe(false)
   })
+
+  it('while a test is in flight, confirmRunTest and restoreTest refuse without touching state', async () => {
+    const api = makeApi()
+    let releaseTest!: (value: { success: boolean }) => void
+    const held = new Promise<{ success: boolean }>((resolve) => {
+      releaseTest = resolve
+    })
+    api.testAutomation.mockImplementationOnce(() => held)
+    const { rules } = mountRules(api.deps)
+    await vi.waitFor(() => expect(rules().state()).not.toBeNull())
+
+    const target = rules().state()!.rules[1]
+    rules().runTest(target)
+    const inFlight = rules().confirmRunTest()
+    // The latch goes up synchronously and the armed dialog clears at once.
+    expect(rules().testing()).toBe(true)
+    expect(rules().pendingTest()).toBeNull()
+    expect(api.testAutomation).toHaveBeenCalledTimes(1)
+
+    // Re-arm via the exposed setter (runTest itself refuses while testing):
+    // a refused confirm must leave pendingTest and the latch exactly as-is,
+    // and a refused restore must not reach its route or drop the latch.
+    rules().setPendingTest(target)
+    expect(await rules().confirmRunTest()).toBe(false)
+    expect(rules().pendingTest()?.id).toBe(target.id)
+    expect(await rules().restoreTest()).toBe(false)
+    expect(api.testAutomation).toHaveBeenCalledTimes(1)
+    expect(api.restoreAutomationTest).not.toHaveBeenCalled()
+    expect(rules().testing()).toBe(true)
+
+    releaseTest({ success: true })
+    expect(await inFlight).toBe(true)
+    expect(rules().testing()).toBe(false)
+  })
 })
 
 describe('createAutomationRules readOnly barrier (next-panel semantics, both skins)', () => {

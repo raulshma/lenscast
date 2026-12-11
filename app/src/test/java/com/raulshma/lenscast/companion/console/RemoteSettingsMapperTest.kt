@@ -34,7 +34,11 @@ class RemoteSettingsMapperTest {
         exposureTime: Long? = 10_000_000L,
         focusMode: String = "MANUAL",
         focusDistance: Double? = 5.0,
-        whiteBalance: String = "MANUAL",
+        // DAYLIGHT, not MANUAL: both enums carry a MANUAL member, so sharing
+        // it makes a focusMode/whiteBalance key swap invisible. DAYLIGHT is
+        // a WhiteBalance member focusMode lacks — a swap now decodes to the
+        // AUTO/MANUAL fallbacks and fails.
+        whiteBalance: String = "DAYLIGHT",
         colorTemperature: Int? = 5500,
         zoomRatio: Double = 1.75,
         frameRate: Int = 30,
@@ -74,7 +78,9 @@ class RemoteSettingsMapperTest {
         assertEquals(10_000_000L, settings.exposureTime)
         assertEquals(FocusMode.MANUAL, settings.focusMode)
         assertEquals(5.0f, settings.focusDistance)
-        assertEquals(WhiteBalance.MANUAL, settings.whiteBalance)
+        // Distinct from focusMode above (DAYLIGHT ≠ MANUAL): pins the
+        // whiteBalance wire key on its own, so a key swap fails here.
+        assertEquals(WhiteBalance.DAYLIGHT, settings.whiteBalance)
         assertEquals(5500, settings.colorTemperature)
         assertEquals(1.75f, settings.zoomRatio)
         assertEquals(30, settings.frameRate)
@@ -126,6 +132,11 @@ class RemoteSettingsMapperTest {
             RemoteSettingsMapper.toCameraSettings(document),
         )
         assertEquals(document, rebuilt)
+        // The write-back half of the distinctness pin: each enum name lands
+        // in its own wire field, so a swapped key fails here as well as in
+        // the decode asserts above.
+        assertEquals("MANUAL", rebuilt.focusMode)
+        assertEquals("DAYLIGHT", rebuilt.whiteBalance)
     }
 
     @Test
@@ -210,7 +221,9 @@ class RemoteSettingsMapperTest {
             "exposureTime" to previous.copy(exposureTime = 20_000_000L),
             "focusMode" to previous.copy(focusMode = FocusMode.MACRO),
             "focusDistance" to previous.copy(focusDistance = 9.5f),
-            "whiteBalance" to previous.copy(whiteBalance = WhiteBalance.DAYLIGHT),
+            // The fixture's whiteBalance is DAYLIGHT, so the edit must move
+            // OFF it (a DAYLIGHT copy would be a no-op and move no row).
+            "whiteBalance" to previous.copy(whiteBalance = WhiteBalance.CLOUDY),
             "colorTemperature" to previous.copy(colorTemperature = 6500),
             "frameRate" to previous.copy(frameRate = 60),
             "resolution" to previous.copy(resolution = Resolution.FHD_1080P),

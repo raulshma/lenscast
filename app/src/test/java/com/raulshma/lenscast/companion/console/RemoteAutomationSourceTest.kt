@@ -1,6 +1,8 @@
 package com.raulshma.lenscast.companion.console
 
+import com.raulshma.lenscast.R
 import com.raulshma.lenscast.automation.AutomationIlluminance
+import com.raulshma.lenscast.automation.AutomationViewModel
 import com.raulshma.lenscast.automation.schedule.AutomationRule
 import com.raulshma.lenscast.automation.schedule.AutomationTriggerKind
 import com.raulshma.lenscast.companion.client.LenscastApiClient
@@ -20,6 +22,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -606,6 +609,163 @@ class RemoteAutomationSourceTest {
                 parent.cancel()
             }
         }
+
+    @Test
+    fun `rulesReady stays false with no document landed and turns true for an empty-rules document`() =
+        runBlocking {
+            docJson.set("""{"enabled":true,"rules":[],"testArmedRuleId":null}""")
+            val parent = Job()
+            val src = source(parent)
+            val getsHeld = CountDownLatch(1)
+            try {
+                server.dispatcher = object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse {
+                        requests.add("${request.method} ${request.path.orEmpty()}")
+                        val path = request.path.orEmpty().substringBefore('?')
+                        return when {
+                            request.method == "GET" && path == "/api/automation" -> {
+                                getsHeld.await()
+                                ok(docJson.get())
+                            }
+                            else -> MockResponse().setResponseCode(404)
+                        }
+                    }
+                }
+                // Collecting rulesReady subscribes the combine (and through
+                // it the document beat): the first GET is now held in
+                // flight, so NO document has landed — the verdict must hold
+                // false rather than reading the placeholder empty rules as
+                // a loaded, rule-less document.
+                val ready = async { src.rulesReady.first { it } }
+                delay(300)
+                assertFalse(ready.isCompleted)
+                assertFalse(src.rulesReady.value)
+                // The document lands (empty rules — placeholder and truth
+                // are the same empty list): ready turns true.
+                getsHeld.countDown()
+                assertTrue(withTimeout(5_000) { ready.await() })
+                assertTrue(src.rulesReady.value)
+                assertTrue(src.automationRules.first().isEmpty())
+            } finally {
+                parent.cancel()
+                getsHeld.countDown()
+            }
+        }
+
+    @Test
+    fun `rulesReady does not turn true on the document alone before the rules flow carries it`() =
+        runBlocking {
+            docJson.set(automationDocJson()) // two rules
+            // The combine's skew guard: `_doc` publishing a non-empty
+            // document a beat before the derived `automationRules` flow
+            // publishes it must NOT read ready — an edit built on the
+            // placeholder empty list would wipe the device's rules. Each
+            // attempt is a fresh source (a fresh first document arrival,
+            // the only moment the skew can open): the instant rulesReady
+            // first reads true, the rules flow it was derived from must
+            // already carry the rules. On the correct combine that holds
+            // by construction for a static document.
+            //
+            // Two scheduling shapes hunt the race a document-alone
+            // verdict would slip through: an Unconfined source scope
+            // (collectors resume inline, in registration order, on the
+            // publishing thread) and the usual IO scope (parallel
+            // collectors), repeated — each attempt's parent is cancelled
+            // so earlier attempts' beats cannot crowd later ones.
+            repeat(4) { attempt ->
+                val attemptParent = Job()
+                try {
+                    val src = RemoteAutomationSource(
+                        api = LenscastApiClient(device) { credentials.get(device.id) },
+                        canEdit = true,
+                        timings = timings,
+                        scope = CoroutineScope(SupervisorJob(attemptParent) + Dispatchers.Unconfined),
+                    )
+                    val rulesFlowWasStillEmpty = withTimeout(5_000) {
+                        async {
+                            src.rulesReady.first { it }
+                            src.automationRules.value.isEmpty()
+                        }.await()
+                    }
+                    assertFalse(
+                        "unconfined attempt $attempt: rulesReady turned true while automationRules " +
+                            "still held the empty placeholder",
+                        rulesFlowWasStillEmpty,
+                    )
+                } finally {
+                    attemptParent.cancel()
+                }
+            }
+            repeat(24) { attempt ->
+                val attemptParent = Job()
+                try {
+                    val src = source(attemptParent)
+                    val rulesFlowWasStillEmpty = withTimeout(5_000) {
+                        async {
+                            src.rulesReady.first { it }
+                            src.automationRules.value.isEmpty()
+                        }.await()
+                    }
+                    assertFalse(
+                        "attempt $attempt: rulesReady turned true while automationRules " +
+                            "still held the empty placeholder",
+                        rulesFlowWasStillEmpty,
+                    )
+                } finally {
+                    attemptParent.cancel()
+                }
+            }
+        }
+
+    @Test
+    fun `rulesReady turns true once a non-empty document and its rules have landed`() = runBlocking {
+        docJson.set(automationDocJson())
+        val parent = Job()
+        val src = source(parent)
+        try {
+            assertFalse(src.rulesReady.value)
+            assertTrue(withTimeout(5_000) { src.rulesReady.first { it } })
+            val rules = withTimeout(5_000) { src.automationRules.first { it.isNotEmpty() } }
+            assertEquals(listOf("rule-time", "rule-motion"), rules.map { it.id })
+            assertTrue(src.rulesReady.value)
+        } finally {
+            parent.cancel()
+        }
+    }
+
+    @Test
+    fun `the lux readout carries a known no-sensor verdict faithfully`() = runBlocking {
+        statusJson.set(statusDocJson("\"illuminanceLux\":120", "\"lightSensorAvailable\":false"))
+        val parent = Job()
+        val src = source(parent, timings = luxTimings)
+        try {
+            // The verdict rides the reading verbatim — false is not negated
+            // away (nor invented): the source-level pair is (120, false).
+            val withLux = withTimeout(5_000) {
+                src.illuminance.first { it.sensorAvailable == false }
+            }
+            assertEquals(AutomationIlluminance(lux = 120, sensorAvailable = false), withLux)
+            // A present reading outranks the verdict in the editor readout
+            // (AutomationViewModel.illuminanceReadout checks lux first —
+            // pinned by AutomationUiModelTest): "120" now, not "unavailable".
+            assertEquals(
+                R.string.automation_illuminance_now,
+                AutomationViewModel.illuminanceReadout(withLux).res,
+            )
+            // With NO reading, the same known-false verdict is exactly the
+            // no-sensor readout.
+            statusJson.set(statusDocJson("\"illuminanceLux\":null", "\"lightSensorAvailable\":false"))
+            val noSensor = withTimeout(5_000) {
+                src.illuminance.first { it == AutomationIlluminance(lux = null, sensorAvailable = false) }
+            }
+            assertEquals(
+                R.string.automation_illuminance_unavailable,
+                AutomationViewModel.illuminanceReadout(noSensor).res,
+            )
+        } finally {
+            parent.cancel()
+        }
+    }
 
     // ── the pure decoration ──
 
