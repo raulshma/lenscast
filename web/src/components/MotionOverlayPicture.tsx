@@ -17,12 +17,20 @@ import MotionOverlayLayer from './next/views/live/motion/MotionOverlayLayer'
  * picture is too small to read, and the monitoring deck takes no overlay at
  * all — so its host passes a memo. The classic shell has one picture, and it
  * is always the stage, so it passes the store's own `motionOverlayShown`.
+ *
+ * The poll additionally stops while motion detection is off
+ * (`detectionOn`, the hosts' settings read): with no detector there is no
+ * sample to ask for, and the layer stays up saying exactly that (its stale
+ * note) instead of polling a dead detector five times a second. The layer
+ * itself still stands for as long as `active` holds.
  */
 export default function MotionOverlayPicture(props: {
   active: () => boolean
   media: () => PreviewMedia | undefined
+  /** False while motion detection is off: the layer stands, the poll rests. Defaults true. */
+  detectionOn?: () => boolean
 }) {
-  const poll = createMotionLivePoll(props.active)
+  const poll = createMotionLivePoll(() => props.active() && (props.detectionOn?.() ?? true))
   return (
     <Show when={props.active()}>
       <MotionOverlayLayer media={props.media} sample={poll.sample} failing={poll.failing} />

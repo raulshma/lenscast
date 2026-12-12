@@ -484,4 +484,35 @@ class OutputSetTest {
         assertFalse(f.set.isAnyLive())
         assertFalse(f.set.anyLive.value)
     }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `toggleLive follows the Toggle kinds only, never a push output`() {
+        // The QS tile's toggle truth (TC-41-REG-16): a push-only session is
+        // live but not toggle-live, so the tile tap starts beside it instead
+        // of stopping a session it never started.
+        val f = Fixture(scope = TestScope(UnconfinedTestDispatcher()))
+        assertFalse(f.set.isToggleLive())
+
+        f.rtmp.forceActive()
+        assertTrue(f.set.isAnyLive())
+        assertFalse(f.set.isToggleLive())
+
+        f.whip.forceActive()
+        f.srt.forceActive()
+        assertFalse(f.set.isToggleLive())
+
+        f.rtsp.forceActive()
+        assertTrue(f.set.isToggleLive())
+
+        f.rtsp.stop()
+        assertFalse(f.set.isToggleLive())
+
+        f.web.forceActive()
+        assertTrue(f.set.isToggleLive())
+
+        f.web.stop()
+        assertFalse(f.set.isToggleLive())
+        assertTrue(f.set.isAnyLive())
+    }
 }

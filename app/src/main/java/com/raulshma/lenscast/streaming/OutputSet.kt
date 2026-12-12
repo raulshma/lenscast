@@ -180,6 +180,14 @@ internal class OutputSet(
     /** The synchronous any-live read — the [anyLive] flow's predicate, read off the outputs directly. */
     fun isAnyLive(): Boolean = outputs.any { it.isActive() }
 
+    /**
+     * True while a Stream Toggle kind (WEB or RTSP) is live — the tile's
+     * toggle truth. A push-only session is not toggle-live: the tile tap
+     * then runs its manual start (web/RTSP join the running push) instead
+     * of stopping a session it never started (TC-41-REG-16's tile leg).
+     */
+    fun isToggleLive(): Boolean = isActive(OutputId.WEB) || isActive(OutputId.RTSP)
+
     /** True when at least one output is enabled (the start-all gate's first check). */
     fun anyEnabled(): Boolean = outputs.any { it.isEnabled() }
 

@@ -2993,7 +2993,10 @@ motion it was drawn for, where the minimum area is clearing, how noisy the
 sensor is tonight. `createMotionLivePoll` polls `GET
 /api/detection/motion/live` at a fixed `MOTION_LIVE_POLL_MS` (200 ms — the
 rate the read is built for) for exactly as long as it is active, and no
-longer: an overlay turned off, or a stage not on screen, asks nothing. A
+longer: an overlay turned off, a stage not on screen, or motion detection
+switched off asks nothing — the layer still stands on its stale note while
+`detectionOn` (the hosts' settings read) rests the poll (TC-42-FIX-04's
+fix). A
 tick never stacks on a read still in flight, a hidden tab skips its ticks,
 and a failed read clears the sample rather than leave the last thing it
 happened to see. `decodeMotionMask` unpacks the device's bit-packed mask
@@ -4649,7 +4652,10 @@ defaults disabled, and SRT/WHIP never resume on enable), unlike web/RTSP,
 whose persisted enables the relaunch verdict keys on. `pushLive` names the
 recorded-live push outputs and `anyOutputLive` is the OR over all five;
 `anyLive` stays web/RTSP — the terms the Toggle kinds and `tileStart`
-judge. A push-only record decides NONE on both verdict entries (no Toggle
+judge. The QS tile's own tap branch keys on the same pair
+(`OutputSet.isToggleLive`, through `StreamingManager.isToggleStreaming`):
+a push-only session is not toggle-live, so the tap runs the manual start
+beside the running push instead of stopping everything (TC-41-REG-16). A push-only record decides NONE on both verdict entries (no Toggle
 kind was live — never a fall-through to RTSP) and is restored by
 `pushToRestore` alone, under the boot variant's resume setting
 (`bootPushToRestore`); both honor `userStopped`. `executePush` then runs

@@ -12,11 +12,17 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /**
- * The Quick Settings tile for the streaming server: active while any stream
- * output is live, tap toggles through the one Stream Toggle ladder. The on
- * path starts both outputs when the journal recorded that as the user's
- * desired shape ([BootResumePolicy.tileStart]), else the web output, so a
- * tile click reproduces the session the user last ran.
+ * The Quick Settings tile for the streaming server: active while a Stream
+ * Toggle kind (web or RTSP) is live, tap toggles through the one Stream
+ * Toggle ladder. The on path starts both outputs when the journal recorded
+ * that as the user's desired shape ([BootResumePolicy.tileStart]), else the
+ * web output, so a tile click reproduces the session the user last ran.
+ *
+ * The toggle truth is the Toggle kinds, not any-live: a push-only session
+ * (RTMP publishing, web/RTSP stopped) leaves the tile inactive, and a tap
+ * then runs the manual start beside the running push instead of stopping
+ * a session the tile never started (TC-41-REG-16's tile leg). The off path
+ * (a Toggle kind live) still stops the whole server, push outputs included.
  *
  * A tile click cold-starts the process, so every access guards against the
  * composition root not being the expected application, and the state read is
@@ -38,7 +44,7 @@ class StreamTileService : TileService() {
         super.onClick()
         val app = app() ?: return
         val tile = qsTile ?: return
-        if (app.streamingManager.isLiveStreaming()) {
+        if (app.streamingManager.isToggleStreaming()) {
             runTileAction(tile, "Tile stop failed") {
                 app.streamToggle.stopServer()
             }
@@ -69,7 +75,7 @@ class StreamTileService : TileService() {
 
     private fun updateTile() {
         val tile = qsTile ?: return
-        val live = app()?.streamingManager?.isLiveStreaming() == true
+        val live = app()?.streamingManager?.isToggleStreaming() == true
         tile.state = if (live) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
         tile.updateTile()
     }

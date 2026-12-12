@@ -1330,6 +1330,9 @@ class StreamingManager(
 
     override fun isLiveStreaming(): Boolean = outputSet.isAnyLive()
 
+    /** True while a Stream Toggle kind (web or RTSP) is live — the QS tile's toggle truth (a push-only session is not toggle-live). */
+    fun isToggleStreaming(): Boolean = outputSet.isToggleLive()
+
     fun isWebStreamActive(): Boolean = outputSet.isActive(OutputId.WEB)
 
     /**

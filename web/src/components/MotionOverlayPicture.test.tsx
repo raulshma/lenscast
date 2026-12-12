@@ -71,6 +71,32 @@ describe('MotionOverlayPicture', () => {
     await waitFor(() => expect(getMotionLive).toHaveBeenCalled())
   })
 
+  it('with detection off the layer stands but the poll rests', async () => {
+    render(() => <MotionOverlayPicture active={() => true} media={() => undefined} detectionOn={() => false} />)
+
+    await waitFor(() => expect(layer()).not.toBeNull())
+    await threePolls()
+
+    expect(getMotionLive).not.toHaveBeenCalled()
+  })
+
+  it('detection switched off mid-stage stops the poll; back on resumes it', async () => {
+    const [detectionOn, setDetectionOn] = createSignal(true)
+    render(() => <MotionOverlayPicture active={() => true} media={() => undefined} detectionOn={detectionOn} />)
+
+    await waitFor(() => expect(getMotionLive).toHaveBeenCalled())
+
+    setDetectionOn(false)
+    vi.mocked(getMotionLive).mockClear()
+    await threePolls()
+    expect(getMotionLive).not.toHaveBeenCalled()
+    // The layer itself stays up (its stale note is the honest surface).
+    expect(layer()).not.toBeNull()
+
+    setDetectionOn(true)
+    await waitFor(() => expect(getMotionLive).toHaveBeenCalled())
+  })
+
   it('while the stage, the layer says why it has no cells to draw', async () => {
     render(() => <MotionOverlayPicture active={() => true} media={() => undefined} />)
     await waitFor(() => expect(layer()).not.toBeNull())

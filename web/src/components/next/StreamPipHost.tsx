@@ -286,7 +286,11 @@ export default function StreamPipHost(props: { state: NextState; monitor?: boole
               ? undefined
               : (media) => (
                   <>
-                    <MotionOverlayPicture active={motionOnStage} media={media} />
+                    <MotionOverlayPicture
+                      active={motionOnStage}
+                      media={media}
+                      detectionOn={() => state.settings()?.streaming.motionDetectionEnabled ?? true}
+                    />
                     <MaskEditLayer state={state} media={media} />
                   </>
                 )

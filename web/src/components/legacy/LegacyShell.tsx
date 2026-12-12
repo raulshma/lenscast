@@ -115,7 +115,13 @@ export default function LegacyShell(props: Props) {
               handleSelectLens={state.handleSelectLens}
             />
           )}
-          pictureOverlay={(media) => <MotionOverlayPicture active={motionOverlayShown} media={media} />}
+          pictureOverlay={(media) => (
+            <MotionOverlayPicture
+              active={motionOverlayShown}
+              media={media}
+              detectionOn={() => state.settings()?.streaming.motionDetectionEnabled ?? true}
+            />
+          )}
           onFullscreenChange={setPreviewFullscreen}
         />
 
