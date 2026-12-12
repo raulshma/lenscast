@@ -56,6 +56,7 @@ import com.raulshma.lenscast.core.MediaCrypto
 import com.raulshma.lenscast.core.PowerManager
 import com.raulshma.lenscast.core.ReliabilityRelay
 import com.raulshma.lenscast.core.SirenAutoStop
+import com.raulshma.lenscast.core.SoftRestartLadder
 import com.raulshma.lenscast.core.StreamWatchdog
 import com.raulshma.lenscast.core.ThermalMonitor
 import com.raulshma.lenscast.core.TlsCertManager
@@ -157,9 +158,14 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
             this,
             retentionDays = { settingsDataStore.captureRetentionDays.value },
             quotaMb = { settingsDataStore.storageQuotaMb.value },
-            // A capture's decrypted-photo cache file dies with the capture —
-            // whatever removed it (manual, batch, retention, quota).
-            onEntriesDeleted = { deleted -> decryptedPhotoCache.deleteAll(deleted) },
+            // Nothing outlives the capture, whatever removed it (manual,
+            // batch, retention, quota): its decrypted-photo cache file, and
+            // a detection event's link into it — the event keeps its row
+            // picture, and loses the key that would open a file that is gone.
+            onEntriesDeleted = { deleted ->
+                decryptedPhotoCache.deleteAll(deleted)
+                detectionEventStore.unlinkPhotos(deleted.map { it.id })
+            },
         )
     }
     // The gallery package's one session (undo staging + decryption warm
@@ -424,9 +430,9 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
             recover = { tier -> streamingSession.recover(tier) },
             // The session owns the ladder's choreography lock and rebind
             // step internally — this tier is the ladder's second entry
-            // point and supplies only the steps (see softRestartSteps),
+            // point and supplies only the steps (see runSoftRestartLadder),
             // exactly like the dashboard's launchSoftRestart.
-            softRestart = { streamingSession.softRestart(softRestartSteps) },
+            softRestart = { runSoftRestartLadder() },
             relaunch = { restartApplication() },
             userStopped = { streamStateJournal.peekUserStopped() },
         )
@@ -484,6 +490,22 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
             },
         )
     }
+    /**
+     * The soft-restart ladder with the stream-state journal held across it.
+     * Both entries run it — the heartbeat's SOFT_RESTART tier and the
+     * dashboard's `?mode=soft` route — because a soft restart is a restart
+     * too: its stop step darkens every output, and recorded that is the same
+     * all-off transition that lost the push outputs on an in-app restart
+     * (issue #41). The steps re-arm the pushes in-process, but a process
+     * that dies inside the ladder, or a failed ladder that escalates to the
+     * relaunch tier, lands the resume on the journal alone — so the record
+     * must still say what the user left live. The hold is released however
+     * the ladder ends: the process goes on, and the user's later stops are
+     * recorded as before.
+     */
+    private suspend fun runSoftRestartLadder(): SoftRestartLadder.Result =
+        streamStateJournalWriter.holdAcross { streamingSession.softRestart(softRestartSteps) }
+
     // The crash handler's loop-guard counter (blueprint item 1): persisted
     // beside the crash itself so the give-up decision survives the process
     // death the handler chains into. Wave 3's telemetry reads it for
@@ -912,7 +934,7 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
             // mid-lock-hold, releasing the lock exactly when the ladder
             // needs it; its partial legs are undone by the ladder's own
             // stop/start steps.
-            val result = streamingSession.softRestart(softRestartSteps)
+            val result = runSoftRestartLadder()
             Log.d(TAG, "Soft restart verdict: $result")
         }
     }

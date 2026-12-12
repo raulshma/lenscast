@@ -629,6 +629,17 @@ for it. Pinned by `DetectionCoordinatorTest` against a camera whose save
 the test fires by hand, and the pure pair by
 `DetectionEventPhotoLinkTest`.
 
+The link goes when the photo does. The gallery removes a capture at one
+point only — `CaptureHistoryStore.deleteAll`, after the undo window, and
+for the batch, retention and quota sweeps — and its `onEntriesDeleted`
+hook drops the link from every event naming one of the removed entries
+(`DetectionEventStore.unlinkPhotos`; `withoutPhoto` on the event), then
+publishes each like any update, so a feed already showing the row loses
+its "View photo" key without a reload. The row keeps its picture: the
+snapshot the link backfilled is the event's own. A clip's link is not
+dropped the same way — it names a MediaStore number, and predates the
+hook's second use. Pinned by `DetectionEventPhotoUnlinkTest`.
+
 The fan-out itself is a `DetectionSink` list
 (see Detection Sinks) dispatched in order after the recording/photo half —
 a new sink is a list entry in the constructor default, not an edit to the
@@ -3501,7 +3512,7 @@ like the codec — a report without one, or with an unusable one, leaves the
 previous value standing. The packet counters are differenced like the
 bytes: each accounted interval adds one loss sample (what it sent, and
 what the viewer reported lost on top) to a window of
-`DEFAULT_LOSS_WINDOW_MS` (10 s — five polls), and the session's loss is the
+`StreamDefaults.WHEP_LOSS_WINDOW_MS` (10 s — five polls), and the loss is the
 window's lost total over its sent total. No sample is recorded when either
 counter is unknown at either end of the interval (the first receiver report
 lands after the stream began: what was lost before it was never sampled and
@@ -3529,8 +3540,11 @@ on the wire, answered as `roundTripTimeMs`; the send row's own member is
 the fallback where no receiver report is in the report) and the cumulative
 `packetsLost`; each null until a report carried it. The members arrive
 boxed as Integer/Long/Double exactly as the JNI glue builds them, so every
-numeric member is read as any `Number`. JVM-tested
-(`WhepStatsReportParserTest`) without libwebrtc; the endpoint logs each
+numeric member is read as any `Number` — usable only as a finite,
+non-negative one, and the round trip only where its milliseconds are finite
+too. JVM-tested (`WhepStatsReportParserTest`, and under seeded hostile
+reports by `WhepStatsReportParserFuzzTest`) without libwebrtc; the endpoint
+logs each
 session's first report as a type census with the send rows' and the
 receiver reports' member names, and every report as the delta it accounted
 with its path facts, so a parser mismatch is visible in logcat.
@@ -4251,9 +4265,15 @@ shift+/). Storage `lenscast.shortcuts` holds only the differences
 `help` can move but never lose its key, and has no remove button — the
 overlay is the way back to the list. A rebind onto a taken key is a trade
 (`applyRebind`): the key's previous owner takes the key the action is giving
-up, or loses its own if there was none. `sanitizeKeymap` makes whatever was
-read injective — explicit claims in display order, the first keeps a key, and
-an untouched action whose default was just claimed gets no key at all. The
+up, or loses its own if there was none. Help is the one owner that never
+loses its key: with nothing to hand over it takes the key the action was
+unbound from, and where even that is taken the rebind is refused (null —
+the wait stands) rather than leaving two actions on one key.
+`sanitizeKeymap` makes whatever was read injective — explicit claims in
+display order, the first keeps a key, an untouched action whose default was
+just claimed gets no key at all, and a claim on help's default from a map
+that leaves help standing on it is dropped (one that moves help first may
+give that key away). The
 listener reads the map at each keypress (`keymap`), so a rebind lands on the
 very next key, and `suspended` stands it down while the overlay waits for
 one: the overlay's capture-phase `window` listener swallows that key first,
@@ -4652,6 +4672,20 @@ rest of the process — called once the relaunch is registered, never
 released — so what the relaunch reads is the record as the user left it.
 Web/RTSP never noticed the loss because their relaunch verdict reads the
 persisted enables, not the journal.
+
+**The soft restart's hold.** The soft restart ladder
+(`StreamingSession.softRestart`) is a restart too: its stop step darkens
+every output on the way to the start step that runs them back up, and
+recorded plainly that is the same all-off transition. The process is
+meant to survive it, so this hold is scoped: `holdAcross(ladder)` stands
+over the ladder alone and is released however the ladder ends — the
+user's later stops go on being recorded — and the record it leaves
+standing is the one the ladder began on. Both entries run the ladder
+through it (`MainApplication.runSoftRestartLadder`): the heartbeat's
+SOFT_RESTART tier and the dashboard's `?mode=soft` route. The steps
+re-arm the pushes in-process, but a process that dies inside the ladder,
+or a failed ladder that escalates to the relaunch tier, lands the resume
+on the journal alone.
 
 ### Boot Receiver Gate
 **`streaming/BootReceiverGate.kt`** — the one writer of the manifest-

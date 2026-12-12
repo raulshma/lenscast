@@ -1,11 +1,17 @@
 package com.raulshma.lenscast.streaming
 
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -121,6 +127,82 @@ class StreamStateJournalWriterTest {
             // Nothing after the hold reaches the journal either.
             outputStates.value = states(OutputId.SRT)
             assertEquals(asLeftLive, journal.load())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `a writer held across a soft restart keeps the record the ladder began on and records again afterwards`() {
+        val journal = journal()
+        val outputStates = MutableStateFlow(states(OutputId.WEB, OutputId.RTSP, OutputId.RTMP))
+        val scope = TestScope(UnconfinedTestDispatcher())
+        try {
+            val asLeftLive = StreamStateJournal.State(web = true, rtsp = true, rtmp = true, cameraBearing = true)
+            journal.save(asLeftLive)
+            val writer = StreamStateJournalWriter(journal, outputStates, scope)
+            writer.start()
+
+            runBlocking {
+                writer.holdAcross {
+                    // The ladder's stop step darkens every output…
+                    outputStates.value = states()
+                    assertEquals(asLeftLive, journal.load())
+                    // …and its start step runs them back up: neither is a transition.
+                    outputStates.value = states(OutputId.WEB, OutputId.RTSP, OutputId.RTMP)
+                    assertEquals(asLeftLive, journal.load())
+                }
+            }
+
+            // The process survives a soft restart: the user's next stop is still a stop.
+            outputStates.value = states(OutputId.WEB, OutputId.RTSP)
+            assertEquals(
+                StreamStateJournal.State(web = true, rtsp = true, cameraBearing = true),
+                journal.load(),
+            )
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `the hold across a ladder is released however the ladder ends, and the restart hold outlives it`() {
+        val journal = journal()
+        val outputStates = MutableStateFlow(states(OutputId.RTMP))
+        val scope = TestScope(UnconfinedTestDispatcher())
+        try {
+            val rtmpLive = StreamStateJournal.State(rtmp = true, cameraBearing = true)
+            journal.save(rtmpLive)
+            val writer = StreamStateJournalWriter(journal, outputStates, scope)
+            writer.start()
+
+            runBlocking {
+                // A ladder whose step throws.
+                assertTrue(runCatching { writer.holdAcross { error("a failed ladder step") } }.isFailure)
+                outputStates.value = states()
+                assertEquals("a failed ladder must not leave the record frozen", StreamStateJournal.State(), journal.load())
+
+                // A ladder cancelled mid-run.
+                outputStates.value = states(OutputId.RTMP)
+                val cancelled = launch(start = CoroutineStart.UNDISPATCHED) { writer.holdAcross { awaitCancellation() } }
+                outputStates.value = states()
+                assertEquals("a standing ladder holds the record", rtmpLive, journal.load())
+                cancelled.cancelAndJoin()
+                outputStates.value = states(OutputId.WHIP)
+                assertEquals(
+                    "a cancelled ladder must not leave the record frozen",
+                    StreamStateJournal.State(whip = true, cameraBearing = true),
+                    journal.load(),
+                )
+            }
+
+            // The deep restart scheduled inside a ladder holds for good, as it does anywhere else.
+            val whipLive = StreamStateJournal.State(whip = true, cameraBearing = true)
+            runBlocking { writer.holdAcross { writer.hold() } }
+            outputStates.value = states()
+            assertEquals(whipLive, journal.load())
         } finally {
             scope.cancel()
         }

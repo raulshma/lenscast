@@ -766,7 +766,7 @@ class WhepStreamStatsTest {
 
     @Test
     fun `the loss reaches back ten seconds and no further`() {
-        assertEquals(10_000L, WhepStreamStats.DEFAULT_LOSS_WINDOW_MS)
+        assertEquals(10_000L, StreamDefaults.WHEP_LOSS_WINDOW_MS)
 
         // A 4 s window keeps the walk short: two intervals inside it.
         val clock = FakeClock()

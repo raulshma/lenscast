@@ -117,6 +117,16 @@ class WhepStatsReportParserTest {
     }
 
     @Test
+    fun `a mime type with no sub-type leaves the codec unknown`() {
+        // Not a shape libwebrtc emits — but the wire name is a name, never an empty one.
+        for (mimeType in listOf("video/", "/", " ")) {
+            val rows = listOf(codec("C_vp8", mimeType), outbound("T01_outbound_111"))
+            assertNull("'$mimeType'", WhepStatsReportParser.videoOutbound(rows)!!.codec)
+            assertEquals("'$mimeType'", 1_062_500L, WhepStatsReportParser.videoOutbound(rows)!!.bytesSent)
+        }
+    }
+
+    @Test
     fun `absent or zero frame size stays unknown`() {
         // libwebrtc omits frameWidth/frameHeight until frames were encoded.
         assertNull(WhepStatsReportParser.videoOutbound(listOf(outbound("T01_outbound_111", width = null, height = null, framesEncoded = 0)))!!.width)
@@ -247,6 +257,19 @@ class WhepStatsReportParserTest {
         assertEquals(45.0, video(receiverReport(localId = null)).roundTripTimeMs!!, 1e-9)
         // A row naming this send by id is this send's report, whatever ssrc it carries.
         assertEquals(45.0, video(receiverReport(ssrc = 999)).roundTripTimeMs!!, 1e-9)
+    }
+
+    @Test
+    fun `a round trip too large to be a number of milliseconds is no reading`() {
+        // The member is usable on its own — finite and non-negative — but
+        // seconds that overflow past the conversion are no measurement.
+        assertNull(video(receiverReport(roundTripTime = Double.MAX_VALUE)).roundTripTimeMs)
+        // The same member on the send row's own fallback.
+        val row = outbound("T01_outbound_111")
+        val tooLarge = WhepStatRow(row.type, row.id, row.members + ("roundTripTime" to Double.MAX_VALUE))
+        assertNull(WhepStatsReportParser.videoOutbound(listOf(tooLarge))!!.roundTripTimeMs)
+        // Large, and still a number: read as it is.
+        assertEquals(1e303, video(receiverReport(roundTripTime = 1e300)).roundTripTimeMs!!, 1e-9)
     }
 
     @Test

@@ -104,7 +104,9 @@ function owns(action: ShortcutAction, key: string): boolean {
  * `help` can change its key but never lose it, or the overlay that is the
  * only way back to this list could become unreachable. Pass 2 gives an
  * untouched action whose default was just claimed to somebody else no key
- * at all — rather than two actions on one key.
+ * at all — rather than two actions on one key. Help's own default is the
+ * one key a map cannot take while leaving help on it: such a claim is
+ * dropped, and the claimant falls back like any other.
  */
 export function sanitizeKeymap(raw: unknown): KeymapOverrides {
   const entries = raw !== null && typeof raw === 'object' && !Array.isArray(raw)
@@ -121,6 +123,15 @@ export function sanitizeKeymap(raw: unknown): KeymapOverrides {
       taken.add(key)
     } else if (value === null && action !== 'help') {
       kept[action] = null
+    }
+  }
+  // Help is the last claim in display order, so a map that leaves it
+  // standing on its default would otherwise share that key with whoever
+  // claimed it first — and dispatch answers the earlier action, leaving
+  // help with a dead key.
+  if (!Object.prototype.hasOwnProperty.call(kept, 'help') && taken.has(DEFAULT_KEYMAP.help)) {
+    for (const action of SHORTCUT_ACTIONS) {
+      if (kept[action] === DEFAULT_KEYMAP.help) delete kept[action]
     }
   }
   for (const action of SHORTCUT_ACTIONS) {
@@ -199,8 +210,10 @@ export interface RebindResult {
  * Rebind `action` to `key` — a trade, never a silent theft: the key's
  * previous owner takes over the key `action` is giving up, or loses its own
  * if `action` had none to hand over. So the operator who puts Capture on G
- * finds the gallery on C, not gone. Returns null for a key that cannot be
- * bound; the caller keeps waiting for one that can.
+ * finds the gallery on C, not gone. Help never loses its key: with nothing
+ * to hand over it takes the one `action` was unbound from, and where even
+ * that is taken the rebind is refused. Returns null for a key that cannot
+ * be bound; the caller keeps waiting for one that can.
  */
 export function applyRebind(overrides: KeymapOverrides, action: ShortcutAction, rawKey: string): RebindResult | null {
   const key = normalizeKey(rawKey)
@@ -208,8 +221,15 @@ export function applyRebind(overrides: KeymapOverrides, action: ShortcutAction, 
   const before = resolveKeymap(overrides)
   const displaced = actionForKey(before, key)
   const next: KeymapOverrides = { ...before, [action]: key }
-  if (displaced && displaced !== action) next[displaced] = before[action]
-  return { overrides: dropDefaults(sanitizeKeymap(next)), displaced: displaced === action ? null : displaced }
+  if (displaced && displaced !== action) {
+    next[displaced] = before[action] ?? (displaced === 'help' ? DEFAULT_KEYMAP[action] : null)
+  }
+  const result = dropDefaults(sanitizeKeymap(next))
+  // The sanitize pass drops a claim it cannot keep (help's spare key was
+  // taken): then nothing was bound, and saying so beats storing a rebind
+  // that did not happen.
+  if (resolveKeymap(result)[action] !== key) return null
+  return { overrides: result, displaced: displaced === action ? null : displaced }
 }
 
 /** `action` loses its key. `help` refuses: it must stay reachable. */

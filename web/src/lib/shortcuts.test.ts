@@ -155,6 +155,43 @@ describe('sanitizeKeymap', () => {
     expect(resolveKeymap(kept).help).toBe('g')
   })
 
+  it("help's default cannot be claimed by a map that leaves help standing on it", () => {
+    // A hand-edited map gives '?' to capture and says nothing about help.
+    // Before, capture kept '?' and help fell back to its default — two
+    // actions on one key, and dispatch answered the earlier one.
+    const kept = sanitizeKeymap({ capture: '?' })
+    expect(kept).toEqual({})
+    const keymap = resolveKeymap(kept)
+    expect(keymap.capture).toBe('c')
+    expect(keymap.help).toBe('?')
+    expect(actionForKey(keymap, '?')).toBe('help')
+  })
+
+  it("a map that moves help may give its default away", () => {
+    expect(sanitizeKeymap({ help: 'h', capture: '?' })).toEqual({ help: 'h', capture: '?' })
+  })
+
+  it('every map it reads resolves to one key per action, and help always holds one', () => {
+    const keys = ['?', 'c', 'g', 'h', null, 'Enter', 7]
+    // Every hand-edited map over two actions at a time, plus the single ones.
+    const maps: Record<string, unknown>[] = [{}]
+    for (const action of SHORTCUT_ACTIONS) {
+      for (const key of keys) maps.push({ [action]: key })
+      for (const other of SHORTCUT_ACTIONS) {
+        for (const key of keys) maps.push({ [action]: key, [other]: key === null ? 'h' : key })
+      }
+    }
+    for (const map of maps) {
+      const keymap = resolveKeymap(sanitizeKeymap(map))
+      const taken = SHORTCUT_ACTIONS.map((action) => keymap[action]).filter((claim) => claim !== null)
+      expect(taken, JSON.stringify(map)).toHaveLength(new Set(taken).size)
+      expect(keymap.help, JSON.stringify(map)).not.toBeNull()
+      for (const action of SHORTCUT_ACTIONS) {
+        if (keymap[action] !== null) expect(actionForKey(keymap, keymap[action]!), JSON.stringify(map)).toBe(action)
+      }
+    }
+  })
+
   it('reads anything at all', () => {
     expect(sanitizeKeymap(null)).toEqual({})
     expect(sanitizeKeymap('capture')).toEqual({})
@@ -238,6 +275,39 @@ describe('applyRebind', () => {
 
   it('help is displaced like any other action — onto the key being given up, never onto nothing', () => {
     expect(applyRebind({}, 'capture', '?')).toEqual({ overrides: { capture: '?', help: 'c' }, displaced: 'help' })
+  })
+
+  it("every rebind leaves one key per action, and help a key of its own", () => {
+    // Unbind everything but help in turn, then walk each through the keys.
+    let overrides: ReturnType<typeof applyUnbind> = {}
+    for (const action of SHORTCUT_ACTIONS) {
+      if (action !== 'help') overrides = applyUnbind(overrides, action)
+    }
+    for (const action of SHORTCUT_ACTIONS) {
+      for (const key of ['?', 'c', 'g', '/', 'h', '?', 'c']) {
+        const result = applyRebind(overrides, action, key)
+        if (result) overrides = result.overrides
+        const keymap = resolveKeymap(overrides)
+        const taken = SHORTCUT_ACTIONS.map((which) => keymap[which]).filter((claim) => claim !== null)
+        expect(new Set(taken).size, `${action} → ${key}`).toBe(taken.length)
+        expect(keymap.help, `${action} → ${key}`).not.toBeNull()
+        if (result) expect(keymap[action], `${action} → ${key}`).toBe(key)
+      }
+    }
+  })
+
+  it("an unbound action taking help's key hands help the key it was unbound from", () => {
+    const unbound = applyUnbind({}, 'capture')
+    expect(applyRebind(unbound, 'capture', '?')).toEqual({ overrides: { capture: '?', help: 'c' }, displaced: 'help' })
+  })
+
+  it("an unbound action is refused help's key when even its own default is taken", () => {
+    // Capture is unbound and its C belongs to the snapshot: help has nowhere
+    // to go, so nothing is bound and the wait stands — never two on one key.
+    const overrides = applyUnbind(applyRebind({}, 'snapshot', 'c')!.overrides, 'capture')
+    expect(applyRebind(overrides, 'capture', '?')).toBeNull()
+    // Any other owner simply loses its key, as it always did.
+    expect(applyRebind(overrides, 'capture', 'g')).toEqual({ overrides: { capture: 'g', snapshot: 'c', gallery: null }, displaced: 'gallery' })
   })
 
   it('rebinding to the key the action already has changes nothing', () => {

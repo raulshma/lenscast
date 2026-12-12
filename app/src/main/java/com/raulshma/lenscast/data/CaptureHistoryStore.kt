@@ -38,8 +38,9 @@ class CaptureHistoryStore(
     private val quotaMb: () -> Int = { StreamDefaults.STORAGE_QUOTA_MB_DEFAULT },
     /**
      * Runs after every successful delete (manual, batch, retention sweep,
-     * quota eviction) with the removed entries — the decrypted-photo cache's
-     * cleanup hook, so a capture's cache file never outlives it.
+     * quota eviction) with the removed entries. The composition root hangs
+     * two cleanups on it, so nothing outlives the capture: the
+     * decrypted-photo cache's file, and a detection event's link into it.
      */
     private val onEntriesDeleted: (List<CaptureHistory>) -> Unit = {},
 ) {
