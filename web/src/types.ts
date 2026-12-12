@@ -321,6 +321,8 @@ export interface StreamingSettings {
   captureRetentionDays: number
   /** Detection-event retention window in days; 0 keeps events forever. */
   eventRetentionDays: number
+  /** Detection-statistics retention window in days; 0 keeps the lifetime statistics forever. */
+  statsRetentionDays: number
   /** The capture-history storage quota in MB (100 MB–32 GB); oldest captures age out past it. */
   storageQuotaMb: number
   /**
@@ -796,6 +798,16 @@ export interface DetectionEvent {
    */
   clips?: DetectionEventClip[]
   /**
+   * The photo the event's auto-capture saved, once it saved: the id of its
+   * gallery entry — the gallery's own id space, which `/api/media/<id>` and
+   * the gallery page resolve directly, unlike `clipMediaId` — and its file
+   * name, linked together. Absent until it saved, and on events that took no
+   * photo or predate the link.
+   */
+  photoId?: string | null
+  /** File name of the event's photo, linked together with photoId. */
+  photoFileName?: string | null
+  /**
    * The dashboard deep link for the event: `#/gallery/<clipMediaId>` once a
    * clip is linked, else `#/events` — the same value push notifications and
    * the MQTT/webhook bodies carry.
@@ -1055,7 +1067,11 @@ export interface LabeledCount {
   count: number
 }
 
-/** GET /api/detection/stats — aggregate counts over the persisted event log. */
+/**
+ * GET /api/detection/stats — the lifetime statistics: counted by their own
+ * store since the last reset (DELETE /api/detection/stats), so the event
+ * log's retention and size cap do not reach them.
+ */
 export interface DetectionStats {
   last24h: Record<string, number>
   last7d: Record<string, number>
@@ -1065,9 +1081,9 @@ export interface DetectionStats {
   topZones: LabeledCount[]
   topLabels: LabeledCount[]
   /**
-   * The motion pipeline's own counters. Unlike the windows above, which read
-   * the log, these count since the app process started and include what never
-   * became an event. Absent on a device without them.
+   * The motion pipeline's own counters. Unlike the windows above, which are
+   * persisted with the statistics, these count since the app process started
+   * and include what never became an event. Absent on a device without them.
    */
   motion?: MotionCounters
 }

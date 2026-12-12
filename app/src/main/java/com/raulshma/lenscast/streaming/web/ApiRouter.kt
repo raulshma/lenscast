@@ -173,6 +173,8 @@ class ApiRouter(
             ApiResponse.ok(uiLayout.reset())
         r.path == "/api/detection/events" ->
             ApiResponse.ok(detectionEvents.clear())
+        r.path == "/api/detection/stats" ->
+            ApiResponse.ok(detectionEvents.resetStats())
         r.path == "/api/detection/suppressed" ->
             ApiResponse.ok(motionDiagnostics.clearSuppressed())
         r.path == "/api/audit" -> ApiResponse.ok(audit.clear())
@@ -311,6 +313,7 @@ class ApiRouter(
             // Deletes
             Route(ApiMethod.DELETE, "/api/ui/layout"),
             Route(ApiMethod.DELETE, "/api/detection/events"),
+            Route(ApiMethod.DELETE, "/api/detection/stats"),
             Route(ApiMethod.DELETE, "/api/detection/suppressed"),
             Route(ApiMethod.DELETE, "/api/audit"),
             Route(ApiMethod.DELETE, "/api/push/subscriptions"),

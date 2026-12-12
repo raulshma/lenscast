@@ -156,6 +156,7 @@
     <string name="detection_actions">Действия: %1$s</string>
     <string name="detection_clip">Клип: %1$s</string>
     <string name="detection_clip_n">Клип %1$d: %2$s</string>
+    <string name="detection_photo">Фото: %1$s</string>
 
     <!-- ── Экраны галереи ── -->
     <string name="gallery_title">Галерея</string>
@@ -529,7 +530,9 @@
     <string name="detection_push_vapid_subject">VAPID-контакт (mailto: или https:)</string>
     <string name="detection_push_vapid_subject_invalid">Сервисы push отклоняют контакт, который не является URI mailto: или https:</string>
     <string name="detection_ml">Детекция объектов (ML)</string>
-    <string name="detection_ml_description">Работает поверх детекции движения — оповещения срабатывают, только когда в кадре обнаружен человек, животное или транспортное средство</string>
+    <string name="detection_ml_description">Работает поверх детекции движения — оповещения срабатывают, только когда в кадре обнаружен человек, животное или транспортное средство. Без детекции движения — на паузе.</string>
+    <string name="detection_ml_inactive">Детекция объектов включена, но неактивна — детекция движения выключена.</string>
+    <string name="detection_ml_turn_motion_on">Включить детекцию движения</string>
     <string name="detection_alert_people">Оповещать о людях</string>
     <string name="detection_alert_animals">Оповещать о животных</string>
     <string name="detection_alert_vehicles">Оповещать о транспорте</string>

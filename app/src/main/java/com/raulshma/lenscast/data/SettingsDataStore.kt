@@ -259,6 +259,7 @@ private object Keys {
     val PUSH_VAPID_SUBJECT = stringPreferencesKey("push_vapid_subject")
     val CAPTURE_RETENTION_DAYS = intPreferencesKey("capture_retention_days")
     val EVENT_RETENTION_DAYS = intPreferencesKey("event_retention_days")
+    val STATS_RETENTION_DAYS = intPreferencesKey("stats_retention_days")
     val STORAGE_QUOTA_MB = intPreferencesKey("storage_quota_mb")
     val MEDIA_ENCRYPTION_ENABLED = stringPreferencesKey("media_encryption_enabled")
     val AUTOMATION_ENABLED = stringPreferencesKey("automation_enabled")
@@ -1033,6 +1034,13 @@ internal val captureRetentionDaysPref = intPref(
 /** Detection-event retention in days; 0 keeps events forever. Clamped to 0..365. */
 internal val eventRetentionDaysPref = intPref(
     Keys.EVENT_RETENTION_DAYS,
+    StreamDefaults.RETENTION_DAYS_DISABLED,
+    IntBounds(StreamDefaults.RETENTION_DAYS_MIN, StreamDefaults.RETENTION_DAYS_MAX),
+)
+
+/** Detection-statistics retention in days; 0 keeps the lifetime statistics forever. Clamped to 0..365. */
+internal val statsRetentionDaysPref = intPref(
+    Keys.STATS_RETENTION_DAYS,
     StreamDefaults.RETENTION_DAYS_DISABLED,
     IntBounds(StreamDefaults.RETENTION_DAYS_MIN, StreamDefaults.RETENTION_DAYS_MAX),
 )
@@ -2047,6 +2055,8 @@ class SettingsDataStore(
     val captureRetentionDays: StateFlow<Int> = captureRetentionDaysPref.shared()
 
     val eventRetentionDays: StateFlow<Int> = eventRetentionDaysPref.shared()
+
+    val statsRetentionDays: StateFlow<Int> = statsRetentionDaysPref.shared()
 
     val storageQuotaMb: StateFlow<Int> = storageQuotaMbPref.shared()
 

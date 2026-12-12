@@ -3,13 +3,12 @@ import { streamPreviewProps, type NextState } from './NextState'
 import { hashRouter, isNextRoute, type RouteName } from '../../lib/router'
 import { API_DEFAULTS } from '../../api/defaults'
 import { t } from '../../lib/i18n'
-import { createMotionLivePoll } from '../../hooks/useMotionLive'
 import { motionOverlayShown } from '../../lib/motionOverlayStore'
 import { Led } from './ui'
 import { IconClose, IconExpand, IconStop } from '../icons'
 import CameraStrip from './views/live/CameraStrip'
 import MaskEditLayer from './views/live/masking/MaskEditLayer'
-import MotionOverlayLayer from './views/live/motion/MotionOverlayLayer'
+import MotionOverlayPicture from '../MotionOverlayPicture'
 import StreamPreview from '../StreamPreview'
 import { zoneEditActive } from '../../lib/maskEditStore'
 import {
@@ -183,9 +182,9 @@ export default function StreamPipHost(props: { state: NextState; monitor?: boole
 
   // The motion overlay (motionOverlayStore), on the live stage only — and
   // its poll for as long as it is up, and no longer. The monitoring deck
-  // has no overlay key and draws none.
-  const motionOnStage = createMemo(() => !monitor && view() === 'live' && motionOverlayShown())
-  const motionPoll = createMotionLivePoll(motionOnStage)
+  // takes no picture overlay at all (below), so it has no overlay key, draws
+  // none and asks nothing.
+  const motionOnStage = createMemo(() => view() === 'live' && motionOverlayShown())
 
   return (
     <>
@@ -287,9 +286,7 @@ export default function StreamPipHost(props: { state: NextState; monitor?: boole
               ? undefined
               : (media) => (
                   <>
-                    <Show when={motionOnStage()}>
-                      <MotionOverlayLayer media={media} sample={motionPoll.sample} failing={motionPoll.failing} />
-                    </Show>
+                    <MotionOverlayPicture active={motionOnStage} media={media} />
                     <MaskEditLayer state={state} media={media} />
                   </>
                 )

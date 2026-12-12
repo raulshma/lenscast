@@ -15,7 +15,11 @@ export const pt: Partial<Record<MessageKey, string>> = {
   'nav.logout': 'Sair',
   'nav.language': 'Idioma',
   'nav.newUi': 'Interface padrão',
-  'nav.exitNewUi': 'Interface clássica',
+  'nav.exitNewUi': 'Interface clássica (obsoleta)',
+
+  // ── Aviso da interface clássica (LegacyShell) ──
+  'classic.deprecated': 'A interface clássica está obsoleta: recebe apenas correções de manutenção, nenhum recurso novo, e será removida em uma versão futura.',
+  'classic.switchDefault': 'Mudar para a interface padrão',
 
   // ── Next UI (console padrão) ──
   'next.placeholderHint': 'O console é o painel padrão. Você pode voltar à interface clássica a qualquer momento.',
@@ -651,7 +655,9 @@ export const pt: Partial<Record<MessageKey, string>> = {
   'security.recordOnSound': 'Gravar ao detectar som',
   'security.recordOnSoundDesc': 'Eventos de som iniciam um clipe limitado usando a duração do pós-gravação do movimento.',
   'security.ml': 'Detecção de objetos (ML)',
-  'security.mlDesc': 'Confere o movimento com um modelo no dispositivo (pessoa, animal de estimação, veículo); eventos sem objeto correspondente são suprimidos.',
+  'security.mlDesc': 'Roda sobre a detecção de movimento: confere o movimento dela com um modelo no dispositivo (pessoa, animal de estimação, veículo); eventos sem objeto correspondente são suprimidos. Sem a detecção de movimento, fica em pausa.',
+  'security.mlInactive': 'A detecção de objetos está ligada, mas inativa — a detecção de movimento está desligada.',
+  'security.turnMotionOn': 'Ligar a detecção de movimento',
   'security.minConfidence': 'Confiança mínima',
   'security.alertClasses': 'Classes de alerta',
   'security.people': 'Pessoas',
@@ -758,6 +764,7 @@ export const pt: Partial<Record<MessageKey, string>> = {
   'events.viewClip': 'Ver clipe',
   'events.viewClipN': 'Clipe {n}',
   'events.playClipTitle': 'Reproduzir o clipe gravado para este evento',
+  'events.viewPhoto': 'Ver foto',
   'events.snapshotAlt': 'Instantâneo do evento de {type}',
   'events.filter.all': 'Todos',
   'events.filter.motion': 'Movimento',
@@ -785,6 +792,12 @@ export const pt: Partial<Record<MessageKey, string>> = {
   'stats.eventCount_other': '{count} eventos',
   'stats.topZones': 'Zonas com mais eventos',
   'stats.topLabels': 'Rótulos de ML mais frequentes',
+  'stats.sinceReset': 'Desde a última redefinição',
+  'stats.lifetimeDesc': 'Conta cada detecção desde a última redefinição — a retenção e o limite de tamanho do registro de eventos não se aplicam aqui.',
+  'stats.reset': 'Redefinir estatísticas',
+  'stats.resetConfirm': 'Zerar as estatísticas de detecção? O registro de eventos não é alterado. Isso não pode ser desfeito.',
+  'stats.resetFailed': 'Não foi possível redefinir as estatísticas de detecção',
+  'stats.loadFailed': 'Não foi possível carregar as estatísticas de detecção',
 
   // ── Backup card ──
   'backup.title': 'Backup',
@@ -801,6 +814,7 @@ export const pt: Partial<Record<MessageKey, string>> = {
   'storage.title': 'Armazenamento',
   'storage.keepCaptures': 'Manter capturas (dias)',
   'storage.keepEvents': 'Manter eventos de detecção (dias)',
+  'storage.keepStats': 'Manter estatísticas (dias)',
   'storage.quota': 'Cota de armazenamento (MB)',
   'storage.forecast': 'Previsão de armazenamento',
   'storage.forecastTitle': 'Crescimento diário médio sobre o histórico de capturas retidas',
@@ -1096,6 +1110,7 @@ export const pt: Partial<Record<MessageKey, string>> = {
   'viewer.copied': 'Copiado!',
   'viewer.deleting': 'Excluindo…',
   'viewer.closeAria': 'Fechar o visualizador',
+  'viewer.openInGallery': 'Abrir na galeria',
 
   // ── Keyboard shortcuts overlay ──
   'shortcuts.title': 'Atalhos de teclado',

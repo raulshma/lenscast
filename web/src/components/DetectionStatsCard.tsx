@@ -1,6 +1,6 @@
-import { createResource, createSignal, For, Show } from 'solid-js'
+import { createSignal, For, Show } from 'solid-js'
 import type { DailyCount } from '../types'
-import { getDetectionStats } from '../api/client'
+import { createDetectionStats } from '../hooks/useDetectionStats'
 import { STATS_WINDOWS, isAllTimeWindow, sevenDaySeries, weekdayLabel, windowCounts, windowTotal, type StatsWindow } from '../lib/detectionStats'
 import { todayKey } from '../lib/timeline'
 import { eventTypeLabel } from '../lib/eventPresentation'
@@ -8,15 +8,22 @@ import SettingsCard from './SettingsCard'
 import { t, tCount } from '../lib/i18n'
 
 /**
- * Aggregate detection statistics (GET /api/detection/stats — the counterpart
- * of EventFeed's live row feed): a 24h/7d/all-time window toggle over the
- * per-type counts, a seven-day per-day bar chart (zero-filled to a full week
- * by lib/detectionStats's sevenDaySeries), and the top motion zones / ML
- * labels. The payload carries all three windows at once, so the toggle never
- * refetches; the card loads once per mount like SystemPanel.
+ * Detection statistics (GET /api/detection/stats — the counterpart of
+ * EventFeed's live row feed): the device's lifetime counts since their last
+ * reset, so they outlive the feed's own buffer and the log's retention. A
+ * 24h/7d/all-time window toggle over the per-type counts, a seven-day per-day
+ * bar chart (zero-filled to a full week by lib/detectionStats's
+ * sevenDaySeries), and the top motion zones / ML labels. The payload carries
+ * all three windows at once, so the toggle never refetches; the card loads
+ * once per mount like SystemPanel.
+ *
+ * A "since last reset" row carries the lifetime total and the reset verb,
+ * which leaves the event log alone; the verb asks through the native confirm
+ * and hides for viewer sessions. The fetch/reset choreography is shared with
+ * the next StatsPanel (createDetectionStats).
  */
-export default function DetectionStatsCard() {
-  const [stats] = createResource(() => getDetectionStats())
+export default function DetectionStatsCard(props: { readOnly?: () => boolean } = {}) {
+  const { stats, busy, error, reset } = createDetectionStats({ readOnly: props.readOnly })
   const [window, setWindow] = createSignal<StatsWindow>('7d')
 
   const counts = () => (stats() ? windowCounts(stats()!, window()) : [])
@@ -38,9 +45,13 @@ export default function DetectionStatsCard() {
       <Show
         when={stats()}
         fallback={
-          <div class="status-banner status-banner-info stream-mode-hint" role="note">
+          <div
+            class="status-banner stream-mode-hint"
+            classList={{ 'status-banner-danger': !!error(), 'status-banner-info': !error() }}
+            role={error() ? 'alert' : 'note'}
+          >
             <span class="status-banner-dot" aria-hidden="true" />
-            <span>{t('stats.unavailable')}</span>
+            <span>{error() || t('stats.unavailable')}</span>
           </div>
         }
       >
@@ -61,6 +72,31 @@ export default function DetectionStatsCard() {
               </For>
             </div>
             <span class="field-value">{t('stats.total', { count: windowTotal(stats()!, window()) })}</span>
+          </div>
+
+          {/* The lifetime total, with the verb that returns it to zero. */}
+          <div class="field-row">
+            <span class="field-label">{t('stats.sinceReset')}</span>
+            <span class="field-value">{tCount('stats.eventCount', stats()!.totalEvents)}</span>
+            <Show when={props.readOnly?.() !== true}>
+              <button
+                type="button"
+                class="action-btn action-btn-ghost"
+                disabled={busy() || stats()!.totalEvents === 0}
+                onClick={reset}
+              >
+                <span>{t('stats.reset')}</span>
+              </button>
+            </Show>
+          </div>
+          <Show when={error()}>
+            <span class="clients-cap-row" role="alert">
+              {error()}
+            </span>
+          </Show>
+          <div class="status-banner status-banner-info stream-mode-hint" role="note">
+            <span class="status-banner-dot" aria-hidden="true" />
+            <span>{t('stats.lifetimeDesc')}</span>
           </div>
 
           <For each={counts()}>

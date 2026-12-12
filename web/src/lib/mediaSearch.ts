@@ -1,8 +1,9 @@
 // Pure filename search for the gallery grid — the groupByDay pattern. The
-// server's `q=` param is future-proofing (today's server ignores it), so the
-// client filter is the source of truth: when the server has already filtered,
-// every row matches and the filter is a no-op; when it has not, the filter
-// removes the non-matching rows. Harmless duplication either way.
+// server filters on `q=` too (GallerySearchPolicy, the same contains rule),
+// so this is the client half of one search: when the server has already
+// filtered, every row matches and the filter is a no-op; against a server
+// that ignored the param, it removes the non-matching rows. Harmless
+// duplication either way.
 
 export interface HasFileName {
   fileName: string

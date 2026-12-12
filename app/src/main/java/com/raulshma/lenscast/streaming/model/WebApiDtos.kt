@@ -379,6 +379,12 @@ data class StreamingSettingsDto(
     /** Detection-event retention window in days; 0 keeps events forever. */
     val eventRetentionDays: Int = StreamDefaults.RETENTION_DAYS_DISABLED,
     /**
+     * Detection-statistics retention window in days; 0 keeps the lifetime
+     * statistics forever. Independent of the event log's own window: the
+     * statistics outlive the events they count.
+     */
+    val statsRetentionDays: Int = StreamDefaults.RETENTION_DAYS_DISABLED,
+    /**
      * The capture-history storage quota in MB (100 MB–32 GB): the oldest
      * captures age out once LensCast's media passes it.
      */
@@ -1059,6 +1065,16 @@ data class DetectionEventDto(
      */
     val clips: List<DetectionEventClipDto> = emptyList(),
     /**
+     * The photo the event's auto-capture saved, once it saved: the id of its
+     * gallery entry — the gallery's own id space, which `/api/media/<id>` and
+     * the gallery page resolve directly, unlike [clipMediaId]'s MediaStore
+     * number — and its file name, linked together. Absent until it saved, and
+     * on events that took no photo or predate the link.
+     */
+    val photoId: String? = null,
+    /** File name of the event's photo, linked together with [photoId]. */
+    val photoFileName: String? = null,
+    /**
      * The dashboard deep link for the event: `#/gallery/<clipMediaId>` once a
      * clip is linked, else `#/events` — the value push notifications and the
      * MQTT/webhook bodies carry (see
@@ -1434,19 +1450,22 @@ data class UnifiedPushRemoveResponseDto(
 // ── Detection Stats DTOs ──
 
 /**
- * GET /api/detection/stats — aggregate counts over the persisted event log:
- * per-type totals across three windows, a per-day series for the recent
- * stretch, and the most-fired zones/labels. Read-only.
+ * GET /api/detection/stats — the lifetime detection statistics: per-type
+ * totals across three windows, a per-day series for the recent stretch, and
+ * the most-fired zones/labels. Kept by their own store
+ * (`DetectionStatsStore`) for as long as the statistics retention has them
+ * — the event log's cap and window do not apply. DELETE on the same route
+ * resets them.
  */
 @JsonClass(generateAdapter = true)
 data class DetectionStatsResponseDto(
-    /** Event counts per wire-name type, per window. */
+    /** Event counts per wire-name type, per window. A window sums whole clock hours back to the hour holding its boundary, so it covers at least its own length. */
     val last24h: Map<String, Int>,
     val last7d: Map<String, Int>,
     val allTime: Map<String, Int>,
     /** Total events per UTC day ("yyyy-MM-dd"), oldest first, for the recent window. */
     val perDay: List<DailyCountDto>,
-    /** Total events in the log right now (the store's capped list). */
+    /** Every event the statistics have counted since their last reset. */
     val totalEvents: Int,
     /** The most-fired motion-zone labels, most first. */
     val topZones: List<LabeledCountDto>,
@@ -1454,8 +1473,9 @@ data class DetectionStatsResponseDto(
     val topLabels: List<LabeledCountDto>,
     /**
      * The motion pipeline's own counters. Unlike the windows above, which
-     * read the log, these count since the app process started, and they
-     * include what never became an event. Absent on a device without them.
+     * count recorded events, these count since the app process started, and
+     * they include what never became an event. Absent on a device without
+     * them.
      */
     val motion: MotionCountersDto? = null,
 )

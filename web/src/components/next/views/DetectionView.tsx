@@ -76,7 +76,7 @@ export default function DetectionView(props: { state: NextState }) {
             cut surface — two panels joined by the 1px seam. */}
         <div class="nx-cut nx-detect-news">
           <EventLog readOnly={state.isViewer} />
-          <StatsPanel />
+          <StatsPanel readOnly={state.isViewer} />
         </div>
 
         {/* The config: the security form in the main column, automation —

@@ -3,6 +3,7 @@ import * as api from '../api/client'
 import { createDeterrence, type Deterrence } from './createDeterrence'
 import { API_DEFAULTS } from '../api/defaults'
 import { isDayArmed, toggleArmDayMask } from '../armDays'
+import { mlMotionState, mlSwitchPatch } from '../lib/mlMotionPolicy'
 import type { MlGate } from '../lib/motionSuggestion'
 import { runGuarded } from '../lib/runGuarded'
 import { t } from '../lib/i18n'
@@ -40,6 +41,10 @@ import type { AllSettings, DeviceStatus, MotionZone } from '../types'
  *   entry (`openEditor`/stream-availability/tooltips) and its arm-schedule
  *   prose stay in the skin: they are Live-stage navigation and presentation,
  *   the GalleryPager `onOpenItem` shape.
+ * - object detection and motion (issue #42, `lib/mlMotionPolicy`): the two
+ *   switches and what stands under them read one rule here, so the skins
+ *   cannot drift — the gate's switch on with motion off brings motion on in
+ *   the same write, and motion off under it leaves it on but inactive.
  */
 
 export const MINUTES_PER_DAY = 1440
@@ -126,6 +131,10 @@ export interface SecurityForm {
   soundCooldownSeconds: Accessor<number>
   soundRecordingOn: Accessor<boolean>
   mlOn: Accessor<boolean>
+  /** Object detection as it can run: on, with motion for it to rule on (lib/mlMotionPolicy). */
+  mlActive: Accessor<boolean>
+  /** On with motion off: the preference stands, and nothing is being verified. */
+  mlInactive: Accessor<boolean>
   mlMinScorePercent: Accessor<number>
   mlPersonOn: Accessor<boolean>
   mlPetsOn: Accessor<boolean>
@@ -154,6 +163,13 @@ export interface SecurityForm {
   patchZone: (id: string, patch: Partial<MotionZone>) => void
   removeZone: (id: string) => void
   toggleArmDay: (isoDayIndex: number) => void
+  // The two switches the policy couples (lib/mlMotionPolicy).
+  /** Motion's switch: writes motion alone — object detection's preference stands through a pause. */
+  setMotionDetection: (wanted: boolean) => void
+  /** Object detection's switch: on with motion off brings motion on in the same write. */
+  setMlDetection: (wanted: boolean) => void
+  /** The way out of "on but inactive": motion back on, the preference untouched. */
+  turnMotionOn: () => void
   // Detection-model download + test alert.
   modelBusy: Accessor<boolean>
   downloadModel: () => void
@@ -239,6 +255,12 @@ export function createSecurityForm(deps: SecurityFormDeps): SecurityForm {
   const autoDeterrenceCooldownSeconds = () =>
     stream()?.autoDeterrenceCooldownSeconds ?? API_DEFAULTS.autoDeterrenceCooldownSeconds
   const mlOn = () => stream()?.mlDetectionEnabled ?? API_DEFAULTS.mlDetectionEnabled
+  // Object detection's standing with motion (lib/mlMotionPolicy): the gate
+  // rules on the detector's episodes, so its switch reads the stored
+  // preference, and everything under it reads whether the gate can run.
+  const mlMotion = () => mlMotionState(mlOn(), motionOn())
+  const mlActive = () => mlMotion().active
+  const mlInactive = () => mlMotion().inactive
   const mlMinScorePercent = () => stream()?.mlMinScorePercent ?? API_DEFAULTS.mlMinScorePercent
   const mlPersonOn = () => stream()?.mlIncludePerson ?? API_DEFAULTS.mlIncludePerson
   const mlPetsOn = () => stream()?.mlIncludePets ?? API_DEFAULTS.mlIncludePets
@@ -310,6 +332,18 @@ export function createSecurityForm(deps: SecurityFormDeps): SecurityForm {
     save({ motionZones: zones().filter((z) => z.id !== id) })
   }
 
+  function setMotionDetection(wanted: boolean) {
+    save({ motionDetectionEnabled: wanted })
+  }
+
+  function setMlDetection(wanted: boolean) {
+    save(mlSwitchPatch(wanted, motionOn()))
+  }
+
+  function turnMotionOn() {
+    save({ motionDetectionEnabled: true })
+  }
+
   return {
     readOnly: isReadOnly,
     save,
@@ -340,6 +374,8 @@ export function createSecurityForm(deps: SecurityFormDeps): SecurityForm {
     soundCooldownSeconds,
     soundRecordingOn,
     mlOn,
+    mlActive,
+    mlInactive,
     mlMinScorePercent,
     mlPersonOn,
     mlPetsOn,
@@ -365,6 +401,9 @@ export function createSecurityForm(deps: SecurityFormDeps): SecurityForm {
     addZone,
     patchZone,
     removeZone,
+    setMotionDetection,
+    setMlDetection,
+    turnMotionOn,
     modelBusy,
     downloadModel,
     mlModelView,

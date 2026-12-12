@@ -171,6 +171,31 @@
   background: var(--color-paper-3);
 }
 
+/* The event's photo, once it has saved: the thumbnail is the way to it —
+   the same box, a button around the picture. */
+[data-ui='next'] .nx-log-thumb-btn {
+  display: block;
+  width: 64px;
+  height: 48px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  flex-shrink: 0;
+  cursor: pointer;
+  overflow: hidden;
+}
+
+[data-ui='next'] .nx-log-thumb-btn:hover .nx-log-thumb,
+[data-ui='next'] .nx-log-thumb-btn:focus-visible .nx-log-thumb {
+  border-color: var(--color-ink);
+}
+
+[data-ui='next'] .nx-log-thumb-btn:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 2px;
+}
+
 [data-ui='next'] .nx-log-body {
   flex: 1;
   min-width: 0;
@@ -289,6 +314,13 @@
   color: var(--color-ink);
 }
 
+/* Several keys on one line — two clips, a clip and the photo — stay grouped
+   at the right edge: a second auto margin would split the free room and
+   float the first key mid-line. */
+[data-ui='next'] .nx-log-clip + .nx-log-clip {
+  margin-left: 0;
+}
+
 /* ── Stats — one big tabular numeral leads each metric ──────────────
    The reading is the headline: mono (the markup's .nx-num) at 22px,
    28px for the lead metric; the label is the caption — Golos, muted,
@@ -352,6 +384,32 @@
   border-top: 1px solid var(--color-rule);
   font-size: var(--text-xs);
   color: var(--color-muted);
+}
+
+/* The lifetime line follows the roll-up: the since-last-reset count on the
+   left, the reset verb on the right, the caption and any failure under.
+   The verb hides for a viewer session, leaving the count alone. */
+[data-ui='next'] .nx-stats-lifetime {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3xs);
+  min-width: 0;
+}
+
+[data-ui='next'] .nx-stats-lifetime-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+
+[data-ui='next'] .nx-stats-lifetime-text {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2xs);
+  min-width: 0;
 }
 
 /* ── Seven-day sparkline — quiet cool columns over a hairline floor ── */
@@ -461,6 +519,19 @@
 
 [data-ui='next'] .nx-security-actions .nx-banner {
   min-width: 0;
+}
+
+/* Object detection on but inactive (issue #42): the banner carries the way
+   out — the verb at the right, beside the sentence while there is room and
+   alone on its line, still at the right, when there is not. */
+[data-ui='next'] .nx-banner-with-action {
+  flex-wrap: wrap;
+  row-gap: var(--space-2xs);
+}
+
+[data-ui='next'] .nx-banner-with-action > .nx-btn {
+  margin-left: auto;
+  flex-shrink: 0;
 }
 
 /* ── Motion diagnostics — the gate's tally, then its record ──────────

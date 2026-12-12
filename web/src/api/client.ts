@@ -414,7 +414,12 @@ export async function clearDetectionEvents(): Promise<{ success: boolean }> {
   return requestJson('/api/detection/events', { method: 'DELETE' })
 }
 
-/** GET /api/detection/stats — aggregate counts (windows, per-day series, top zones/labels) over the persisted event log. */
+/** DELETE /api/detection/stats — reset the lifetime statistics to zero; the event log keeps its events. */
+export async function resetDetectionStats(): Promise<{ success: boolean }> {
+  return requestJson('/api/detection/stats', { method: 'DELETE' })
+}
+
+/** GET /api/detection/stats — the lifetime statistics (windows, per-day series, top zones/labels), kept by their own store. */
 export async function getDetectionStats(): Promise<import('../types').DetectionStats> {
   return requestJson('/api/detection/stats')
 }

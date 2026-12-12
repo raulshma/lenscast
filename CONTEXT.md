@@ -540,7 +540,10 @@ session open, every episode is that event's own motion — it holds the
 session and runs its clip on, with no second alert and no second log entry.
 Motion events additionally pass through the ML
 object-detection gate when `mlDetectionEnabled` is on and the arm schedule is
-armed. The decisions are `MotionGateTracker`'s (see Motion Gate Tracker);
+armed. The gate only ever sees the motion detector's episodes, so with motion
+detection off it never runs however its switch reads — the settings surfaces
+keep that state from standing unsaid (see ML ↔ Motion Policy). The decisions
+are `MotionGateTracker`'s (see Motion Gate Tracker);
 the coordinator runs the ladder around them: a frame is classified off-path
 (one worker thread, at most one classification per second) — the streaming
 manager's retained analysis frame, which the frame path allocates fresh per
@@ -597,7 +600,36 @@ Each finalized segment is linked (`clipMediaId`/`clipFileName`) back into
 every event it belongs to, and the event carries them all as `clips` — one
 line per segment in the feed, the first still in the two old fields for a
 consumer that reads one. Surviving events carry the class labels into every
-sink. The fan-out itself is a `DetectionSink` list
+sink.
+
+An armed event's auto-photo is linked back to it the same way, once it
+saves (issue #42): `photoId` is the photo's gallery entry — the history id
+the capture recorded just before its save callback, found by the path it
+saved to; the gallery's own id space, which `/api/media/<id>` and the
+gallery page resolve directly, unlike a clip's MediaStore number — with
+`photoFileName` beside it (`DetectionEvent.withPhoto`: one event, one
+photo). The same update backfills the snapshot: an event the stream had no
+frame for — the camera is closed, as on a sound event, or has not produced
+a frame yet — takes its own photo, read back through the transparent
+decrypt and down the ladder a frame goes down (see Capture Thumbnail
+Reader), as the picture on its row (`withSnapshotIfMissing`; a frame the
+event already has is the picture at the trigger, and stays). The capture
+stays fire-and-forget, and the log line still claims `photo` when the
+capture call returns, as it did before the link existed — so a photo that
+never saves links nothing, and an event can carry the claim with no photo
+behind it. An event recorded without a snapshot either way logs which
+fact explains it (`DetectionEventLogPolicy.snapshotAbsenceReason`: no
+streaming manager wired, no camera frame retained, or a frame that would
+not encode) — a thumbnail-less row on a device reads straight back to one
+of these. The link rides the store's post-event update path
+(`DetectionEventStore.updateEvent`, parked for an event still on its way
+to the log) and so out over the SSE stream; the composition root shares
+one `CaptureHistoryStore` between the photo manager and the coordinator
+for it. Pinned by `DetectionCoordinatorTest` against a camera whose save
+the test fires by hand, and the pure pair by
+`DetectionEventPhotoLinkTest`.
+
+The fan-out itself is a `DetectionSink` list
 (see Detection Sinks) dispatched in order after the recording/photo half —
 a new sink is a list entry in the constructor default, not an edit to the
 dispatch — and the claimed actions ride the log as the
@@ -982,6 +1014,31 @@ WhileSubscribed beat and keeps the last counters across a failed read.
 Null is "no answer to give" — until the first read lands, and on a device
 whose build predates the counters — and keeps the row off.
 
+### ML ↔ Motion Policy
+**`capture/MlMotionPolicy.kt`** and **`web/src/lib/mlMotionPolicy.ts`** —
+how object detection stands with motion detection: the one rule every
+settings surface writes the gate's switch by (issue #42). The gate is a
+filter on motion — it rules on the detector's episodes (the Detection
+Coordinator's `gateAppliesNow`), and with motion detection off the detector
+reports none — so a gate left on over a stopped detector does nothing while
+its switch still reads "on". Two moves: object detection switched on with
+motion off brings motion on in the same write (`bringsMotion` /
+`mlSwitchPatch` — the patch names both flags, motion written first on the
+device); motion switched off under it leaves the preference standing, and
+the surface says the gate is on but inactive with a one-tap way to turn
+motion back on (`isActive`; the web form's `mlActive` / `mlInactive`). One
+rule written twice, neither reading the other, so a change to one is a
+change to both. Who words it: the settings section
+(`DetectionSettingsSection` — the remote console's too, the same screen
+over `SettingsSource`), the classic `SecurityCard`, and the console's
+`SecurityPanel` (the banner carrying the way out; a custom-pinned
+`MlDetectionField` stands alone, so its own hint says it there). What
+stands under the switch — the confidence floor, the class toggles, the
+motion diagnostics — keys on the gate running, not on its switch; the
+model download stays open either way. The rule lives in the surfaces, not
+the settings wire: a raw `PATCH /api/settings` writes exactly what it
+names.
+
 ### Suppressed Episode Store
 **`capture/SuppressedEpisodeStore.kt`** — the rolling record of episodes
 the ML gate suppressed (`SuppressedEpisode`): the answer to "why did
@@ -1110,6 +1167,22 @@ only: an omitted field (older firmware) or no status yet is unknown, never
 `rawCaptureUnsupported` (lib/photoCapture.ts) treat a known false as the
 one unsupported claim.
 
+### Capture Thumbnail Reader
+**`capture/CaptureThumbnailReader.kt`** — one function,
+`readDownscaledCapture(mediaResolver, filePath, recordedSizeBytes,
+targetMaxPx, quality, accepts)`: a saved capture read back through the
+transparent-decrypt `CaptureMediaResolver` and sent down the shared JPEG
+downscale ladder (see Jpeg Downscaler); null when the capture cannot be
+opened, read, or decoded. It is the read behind the two places a stored
+photo becomes a small picture, which each carried it separately: the
+gallery's photo thumbnails (`GalleryWebHandler.resolvePhotoThumbnail`, at
+`PHOTO_THUMBNAIL_MAX_PX`) and the snapshot an event's auto-photo stands in
+as (`PhotoCaptureManager.readEventSnapshot`, at `SNAPSHOT_TARGET_WIDTH_PX`
+under the event log's size cap — see Detection Coordinator). Blocking:
+callers read off their own thread — the thumbnail route on the server's
+dispatch, and the coordinator on IO, since the photo's save callback
+arrives on the main thread.
+
 ### Capture Media Format
 **`capture/model/CaptureMediaFormat.kt`** — the capture-media identity
 literals in one home: mime per capture type (`image/jpeg` / `video/mp4`),
@@ -1137,6 +1210,21 @@ safer than the old unconditional overwrite). Deletion is one `deleteAll(ids)`
 with `deleteMedia(id)` as its single-id form. Folder queries reference
 Capture Media Format's constants; persistence goes through App Json.
 
+The refresh (`refreshFromMediaStore()`, on open and on every gallery
+reopen) queries first and then merges into the list **as it stands once
+the query is back**, swapping the result in with one atomic
+`updateAndGet` — never into the list as it stood before the query. The
+older read-merge-write wrote a merge of the stale list back over the
+store, dropping any capture recorded while the query was out: the photo
+an event's `photoId` names, or a recording that finished under a gallery
+reopen. `CaptureHistoryStoreRefreshTest` pins it with the photo query
+held on a latch; `CaptureHistoryStoreMergeTest` covers the pure merge.
+The other list writers (`add`, `deleteAll`, `setFavorite`) remain plain
+read-modify-write on their caller's thread. A capture added while a
+refresh lands can overwrite only the device entries that refresh had
+just adopted — the next one adopts them again; the capture itself is
+never lost.
+
 ### Retention Policy
 **`data/RetentionPolicy.kt`** — the pure time-based retention verdicts for
 the capture history and the detection-event log: `cutoffMs` / `shouldDelete`
@@ -1147,9 +1235,10 @@ rewrite, and callers supply `nowMs`, so the ladder is JVM-tested.
 CaptureHistoryStore sweeps on open, after each append, and on every
 MediaStore refresh (victims through `StorageManager.retentionVictims`, so
 the files go with the entries); DetectionEventStore sweeps on open and after
-each append. Both windows live in the Settings Store
-(`captureRetentionDays` / `eventRetentionDays`); no caller re-derives a
-cutoff.
+each append; DetectionStatsStore prunes on open and after every counted
+event (see Detection Stats Store). All three windows live in the Settings
+Store (`captureRetentionDays` / `eventRetentionDays` / `statsRetentionDays`);
+no caller re-derives a cutoff.
 
 ### Media Encryption at Rest
 **`core/MediaCrypto.kt` + `capture/EncryptedMediaSink.kt`** — opt-in
@@ -1349,8 +1438,9 @@ Applier; the HTTP side is stateless.
 **`streaming/SseDetectionEventStream.kt`** — the GET
 `/api/detection/events/stream` channel: replays the latest 50 events as
 `data:` frames on connect (the same per-event JSON the polling GET returns),
-then pushes every newly recorded or clip-linked event live, emitting a
-`: ping` comment after each silent 15 s. Served by the StreamingServer
+then pushes every newly recorded or updated event live — a clip linked, a
+photo linked with its backfilled snapshot, a motion session's closing facts
+— emitting a `: ping` comment after each silent 15 s. Served by the StreamingServer
 outside the JSON router — the never-ending chunked shape of the `/api/events`
 status stream (`SseStatusStream`); both channels ride the shared SSE Client
 Pump (`streaming/SseClientPump.kt`): one writer thread per client, a
@@ -1363,8 +1453,10 @@ polling fallback.
 **`capture/DetectionEventsScreen.kt`** — the on-device detection-event log,
 the app-side twin of the dashboard's event feed: a type-filtered
 (Motion/Sound/Tamper) newest-first list with the trigger snapshot, the
-dispatched actions, the zone/ML labels, and the linked clips' file names —
-one line per clip segment of a motion session, the feed's `clips`. It
+dispatched actions, the zone/ML labels, the linked clips' file names —
+one line per clip segment of a motion session, the feed's `clips` — and
+the photo the event took, named by file (`photoFileName`; a line, not a
+way into the photo — the dashboard's rows open theirs in the viewer). It
 reads the shared Detection Event Store directly — live updates tail
 `eventsFlow`, and Clear goes through `store.clear()` on Dispatchers.IO like
 the web route's DELETE. It is the notification tap-through target
@@ -1998,8 +2090,8 @@ shipped `?? 80` vs the real JPEG default 70 was the drift class this
 deletes); the dead `StreamingCard.tsx` is deleted. The detection feed rides
 `web/src/hooks/eventStreamCore.ts` (the SSE-with-polling-fallback reducer
 the EventFeed and the connection-lost banner consume, vitest-tested), with
-its presentation helpers — `TYPE_FILTERS`, `openClip`, `eventLabels`,
-`timeLabel`, `actionLabel`, `exportFilter` (plus `eventTypeLabel`, the
+its presentation helpers — `TYPE_FILTERS`, `openClip`, `openPhoto`,
+`eventLabels`, `timeLabel`, `actionLabel`, `exportFilter` (plus `eventTypeLabel`, the
 `TYPE_FILTERS` lookup the stats rows reuse) — homed in
 `web/src/lib/eventPresentation.ts` for both skins' journals (and
 MotionDiagnostics' timestamps), separate from the pure core above; the
@@ -2060,14 +2152,67 @@ steps) keep their own listeners. Behaviour is locked by
 ### Event Presentation
 **`web/src/lib/eventPresentation.ts`** — the i18n-aware presentation helpers
 the two detection-event journals share: `TYPE_FILTERS`, `eventTypeLabel`,
-`openClip`, `eventLabels`, `timeLabel`, `actionLabel` and `exportFilter`,
-consumed by the classic `EventFeed` and the next-skin `EventLog` (plus
-`StatsPanel`'s type labels and `MotionDiagnostics`' timestamps). It is the
+`openClip`, `openPhoto`, `eventLabels`, `timeLabel`, `actionLabel` and
+`exportFilter`, consumed by the classic `EventFeed` and the next-skin
+`EventLog` (plus `StatsPanel`'s type labels and `MotionDiagnostics'`
+timestamps). `openClip` opens a linked clip in the shared viewer (see
+Shared Media Viewer); `openPhoto` the same for an event's photo —
+`eventPhoto` maps the link (`photoId`, a gallery entry id, plus
+`photoFileName`) to the viewer's typed target, and is null where the event
+links none. It is the
 counterpart to `web/src/hooks/eventStreamCore.ts`, which stays pure and
 no-i18n (only injected primitives, vitest-driven transitions) — all wording
 and viewer-opening lives here instead. The stream mode's own wording
 deliberately stays per-skin and is not homed here: classic `EventFeed`'s
 `modeLabel` text vs next `EventLog`'s `MODE_LEDS`.
+
+The event's photo (issue #42) reaches both journals the same way. A row's
+snapshot is a way into the photo once the event links one: the thumbnail is
+a button named `events.viewPhoto` (classic `event-thumb-btn`, next
+`nx-log-thumb-btn` — a class of its own, so the rows the motion
+diagnostics read by `nx-log-thumb` are untouched), and the row gains a
+"View photo" key beside its clip keys, its tooltip the photo's file name.
+With no photo linked the snapshot stays a plain picture and no key is
+drawn; a linked photo with no snapshot still gets the key, over an empty
+frame. The link and the backfilled snapshot arrive after the event — the
+photo has to save first — so the rows must follow a later push:
+`eventStreamCore`'s `mergeEvents` lets an incoming event replace the held
+row of the same id (it used to keep the held copy), which is what makes
+the live backfill show. The classic rows are keyed by the event object and
+the next rows read through `cachedByKey`, so both take the replacement.
+The merge is pinned in `eventStreamCore.test.ts`, the opening in
+`eventPresentation.test.ts`, and the rows of both skins in
+`components/EventPhoto.test.tsx`.
+
+### Shared Media Viewer
+**`web/src/components/MediaViewer.tsx` + `web/src/lib/viewerStore.ts`** —
+the one full-screen viewer a surface opens without leaving its view:
+`openMedia(id, hint)` writes the module-level target, and the store-driven
+`MediaViewerOverlay` — mounted once per shell (`LegacyShell`, `NextShell`,
+`ViewerShell`) — renders it for whatever called: the event journals' "View
+clip" and "View photo", the recording timeline's segments, the next
+grid's tiles, and the `#/gallery/<id>` / `#/media/<id>` deep links. The
+classic gallery overlay keeps a local `MediaViewer` of its own for its
+tiles. A target with a type hint renders at once; a bare one resolves its
+row from the gallery list first.
+
+"Open in Gallery" (issue #42) is the viewer's way from a photo or a clip
+to the tile it came from, so an event's photo is one step from the gallery
+around it. It is offered only where a shell says where its gallery lives
+(`MediaViewerOverlay`'s `galleryRoute`: `'gallery'` for the classic
+overlay, `'media'` for the next and viewer shells), and only while that
+gallery is not already the screen underneath. The press closes the
+viewer, hands the media's file name to the gallery's search
+(`handGallerySearch`, a module-level slot in
+`web/src/hooks/useGalleryPager.ts`), and navigates to the route. The
+gallery mounts a fresh pager there, and `createGalleryPager` takes the
+handed search on its way up — seeding the search box and the mount
+fetch's `q=`, once. It lands on that one tile whatever page it sits on,
+because the search is the server's own (`GalleryPage` filters on `q=`
+before it pages). The slot is the only thing the two sides share: the
+viewer knows nothing of the pager (none exists yet when it closes), and
+the shell that navigates knows nothing of the file. Pinned by
+`MediaViewer.test.tsx` and `useGalleryPager.test.tsx`.
 
 ### MJPEG Fetch Reader
 **`web/src/lib/mjpegReader.ts`** — the dashboard MJPEG rung's transport
@@ -2491,7 +2636,9 @@ wins, with two recorded exceptions:
   rung/badge and deck hydrate/persist/capture;
   `useGalleryPager.test.tsx` pins the
   generation guard (out-of-order and stale-failure drops), the batch
-  fallback and the delete total; `MultiCamPanel.test.tsx` /
+  fallback, the delete total, and the viewer's search hand-off (a handed
+  query seeds the box and the mount fetch, and is taken once — see Shared
+  Media Viewer); `MultiCamPanel.test.tsx` /
   `Gallery.test.tsx` / `MediaView.test.tsx` are the skin smokes.
 - Security (one known divergence, unified on the next approach): zone
   creation. Classic hand-built the added zone (`rectPolygonOf` +
@@ -2522,12 +2669,15 @@ wins, with two recorded exceptions:
   presentation stays in the skin: the Live-editor entry (`openEditor`,
   stream-availability hint/tooltip), the arm-schedule prose sentence, and
   the slider hints classic never had; the factory carries the next-only
-  `mlGate` read the diagnostics consume. `useSecurityForm.test.tsx` pins
+  `mlGate` read the diagnostics consume, and the object-detection ↔ motion
+  rule's reads and verbs (`mlActive` / `mlInactive`, `setMlDetection`,
+  `setMotionDetection`, `turnMotionOn` — see ML ↔ Motion Policy), so the
+  two skins cannot drift on it. `useSecurityForm.test.tsx` pins
   the mirror, toggles (busy/rejection/readOnly), zone mutators (shape,
-  stepping, the issue-#28 insecure-origin mint), the test-alert verdicts
-  and the model view; `SecurityCard.test.tsx` /
-  `SecurityPanel.test.tsx` (the shared `testing/addZone` contract) are
-  the skin smokes.
+  stepping, the issue-#28 insecure-origin mint), the test-alert verdicts,
+  the model view and that rule; `SecurityCard.test.tsx` /
+  `SecurityPanel.test.tsx` (the shared `testing/addZone` contract, and each
+  skin's wording of the rule) are the skin smokes.
 - Auth (no behavioral divergence beyond readOnly): the twins were
   verbatim-identical logic — the refresh mirror with per-group dirty
   bits, both saves' payloads (the admin save re-logins after a rotation;
@@ -2820,6 +2970,7 @@ zone editor) while the default `'withElement'` registers it per element,
 only while an MJPEG `<img>` is on stage (the motion overlay).
 
 ### Motion Overlay
+**`web/src/components/MotionOverlayPicture.tsx`**,
 **`web/src/components/next/views/live/motion/MotionOverlayLayer.tsx`**,
 **`web/src/lib/motionOverlayStore.ts`**,
 **`web/src/hooks/useMotionLive.ts`**, **`web/src/lib/motionLiveMask.ts`** —
@@ -2838,18 +2989,40 @@ happened to see. `decodeMotionMask` unpacks the device's bit-packed mask
 (`MotionLiveMask.encode`) and `paintMotionMask` paints it onto a canvas of
 exactly one pixel a cell, which CSS scales pixelated to the picture — the
 colour and the opacity are the stylesheet's. `motionOverlayStore` is the
-module store the stream host reads instead of props (the pipStore and
+module store the picture's host reads instead of props (the pipStore and
 maskEditStore pattern), and two hands ask for the overlay: the user's
 switch on the stage bar, which stays until turned off
 (`motionOverlayRequested`), and a motion-zone edit, which holds it on for
 its own length (`motionOverlayHeld`) because the cells are what the zones
 are drawn against — whether the minimum area clears inside them is the
 question that edit asks — so the editor needs no switch.
-`motionOverlayShown` is either. The layer rides the `pictureOverlay` slot
-beside the zone editor's layer, takes no pointer (the picture's own
-gestures go on underneath), says so on another rung instead of drawing
-cells in the wrong place, and draws no cell of a sample the device marks
-stale (see Motion Diagnostics Web Handler).
+`motionOverlayShown` is either.
+
+Both shells mount the layer through `MotionOverlayPicture`, the one wiring
+behind StreamPreview's `pictureOverlay` slot: the poll and the layer,
+standing for exactly as long as its `active` verdict holds. Only the
+verdict is each host's own. The console's passes a memo — the Live stage
+alone, never the dock (its picture is too small to read) and never the
+monitoring deck (which takes no picture overlay, so no poll exists there) —
+and the classic shell passes `motionOverlayShown` itself, its one picture
+always being the stage (issue #42: the classic action bar had the switch,
+and nothing was behind it). In the console the layer rides the slot beside
+the zone editor's layer, under it, so zones draw over the cells. It takes
+no pointer (the picture's own gestures go on underneath), says so on
+another rung instead of drawing cells in the wrong place, and draws no cell
+of a sample the device marks stale (see Motion Diagnostics Web Handler).
+
+Its rules are written twice, on purpose. Once in
+`web/src/styles/next/views/motion-overlay.css`, strictly under
+`[data-ui='next']` — a test there keeps the console's rules from reaching
+the classic shell — and once as the classic twin in `web/src/App.css`
+("THE MOTION OVERLAY — CLASSIC SKIN": `:root:not([data-ui='next'])` onto
+`--lc-*` tokens, the info blue where the console has cool, the same
+z-index rung of 14 in the container's shared ladder).
+`components/legacy/LegacyShell.test` pins the twin's coverage by its set of
+selectors: a rule added to one stylesheet is a rule owed to the other. The
+switch's on colour (`.action-btn-cool`) is written in both dialects too —
+`live.css` for the console, `App.css` beside the latched keys for classic.
 
 ### Motion Suggestion
 **`web/src/lib/motionSuggestion.ts`** — what the object-detection gate has
@@ -2890,7 +3063,12 @@ on screen. Clear is behind a confirm and closed to a viewer.
 
 ### Gallery Page
 **`streaming/web/GalleryPage.kt`** — the pure `/api/gallery` pagination:
-`of(items, type, page, pageSize)` returns items, filtered total, and the
+`of(items, type, page, pageSize, query)` narrows by type and then by the
+file-name search (`query`: a case-insensitive contains through
+`GallerySearchPolicy`, blank matching everything) before it pages, so a
+searched-for file is found whatever page it sits on — which the dashboard
+viewer's "Open in Gallery" relies on (see Shared Media Viewer). It returns
+the items, the filtered total, and the
 hasMore verdict with the handler's exact math. `GalleryWebHandler` parses
 query params, delegates, and serializes; it serves the store's current
 snapshot honestly (no token fire-and-forget refresh inside the request).
@@ -4279,7 +4457,18 @@ monitor.css under `.nx-monitor*`. Action failures toast through
 `toastFailures` (`ui/toast.ts`), the one effect both shells share.
 
 ### Web UI Mode
-**`web/src/lib/uiMode.ts`** — the one persisted switch between the two dashboard shells: `'next'` (the operator console, the shipped default) and `'classic'` (the legacy dashboard, still switchable). Stored `lenscast.ui` values are honored — `'classic'` opts out, `'next'` is already home, no stored value takes the default — so promoting the console needed no migration marker: `DEFAULT_UI_MODE` and the `parseUiMode` predicate ("anything but `'classic'` is the default") flipped together. The pre-paint snippet in `web/index.html` mirrors that predicate so `data-ui`/`data-theme` land before first paint; `uiMode.boot.test.ts` pins both halves against a future half-flip. Each shell offers a switch into the other (`nav.newUi` = "Default UI" in the classic navbar, `nav.exitNewUi` = "Classic UI" in the console's utility row) on the same storage key; theme storage stays disjoint (`lenscast.theme` vs `lenscast.nextTheme`), and App's dispatcher applies only the active shell's theme while keeping the browser's `theme-color` in step. The mode is a preference and the session's role outranks it: `Shell` is the two modes plus `'viewer'`, and `shellFor` is the dispatcher's whole decision (see Viewer Shell).
+**`web/src/lib/uiMode.ts`** — the one persisted switch between the two dashboard shells: `'next'` (the operator console, the shipped default) and `'classic'` (the legacy dashboard, still switchable). Stored `lenscast.ui` values are honored — `'classic'` opts out, `'next'` is already home, no stored value takes the default — so promoting the console needed no migration marker: `DEFAULT_UI_MODE` and the `parseUiMode` predicate ("anything but `'classic'` is the default") flipped together. The pre-paint snippet in `web/index.html` mirrors that predicate so `data-ui`/`data-theme` land before first paint; `uiMode.boot.test.ts` pins both halves against a future half-flip. Each shell offers a switch into the other (`nav.newUi` = "Default UI" in the classic navbar, `nav.exitNewUi` = "Classic UI (deprecated)" in the console's utility row) on the same storage key; theme storage stays disjoint (`lenscast.theme` vs `lenscast.nextTheme`), and App's dispatcher applies only the active shell's theme while keeping the browser's `theme-color` in step. The mode is a preference and the session's role outranks it: `Shell` is the two modes plus `'viewer'`, and `shellFor` is the dispatcher's whole decision (see Viewer Shell).
+
+The classic dashboard is in maintenance (issue #42): kept working, given
+no new work, and due to be removed in a future release — and it says so
+itself. `LegacyShell` renders `classic-deprecated-banner`, a standing
+`role="note"` row directly under its navbar (`classic.deprecated`) holding
+one key, the way back to the default UI (`classic.switchDefault`, the same
+`uiModeStore().set('next')` the navbar's pill makes). It is a row of the
+layout, not a fixed strip over the header, and nothing dismisses it: the
+fact stays true until the shell is removed, so it takes no storage. A
+viewer session never meets it — the role outranks the mode and hands it
+the viewer shell.
 
 ### Preview Action-Bar Label Mode
 **`web/src/lib/previewActionsMode.ts`** — the default console's action-bar
@@ -4697,8 +4886,11 @@ consumer that re-encodes a JPEG smaller: decode at the largest power-of-two
 sample still reaching the target, encode, and — while the caller's size gate
 fails — halve the decode and retry, so a busy frame ships a smaller image
 instead of no image; null on missing or undecodable input. Consumers: the
-detection-event snapshot encoder (the 40,000-character webhook/log cap) and
-the gallery photo thumbnails (512 px).
+detection-event snapshot encoder (the 40,000-character webhook/log cap —
+a stream frame, or an event's auto-photo standing in as its snapshot) and
+the gallery photo thumbnails (512 px); where the input is a saved file,
+both go in through `capture/CaptureThumbnailReader` (see Capture Thumbnail
+Reader).
 
 ### Stream Auth Crypto
 **`core/StreamAuthCrypto.kt`** — the single home for the stream-auth
@@ -4973,8 +5165,17 @@ verdicts are JVM-tested.
 **`capture/DetectionStatsPolicy.kt`** — the pure aggregation behind GET
 `/api/detection/stats`: per-type counts over the 24 h / 7 d / all-time
 windows, a seven-day per-UTC-day series (zero days included, oldest first),
-and the top zone/ML labels. Caller-supplied clock, JVM-tested; the handler
-(`DetectionEventsWebHandler.stats`) only maps to the DTO. The event log's
+and the top zone/ML labels, summed from the Detection Stats Store's snapshot
+— never from the event log, whose retention and size cap do not reach the
+statistics. Counts are kept per UTC clock hour, so a window is a sum of whole
+hours back to the hour holding its boundary: it covers at least its own
+length, never less (the far edge may carry up to one hour more). The same
+pass prunes (`retentionDays`, 0 = keep forever) and folds hours older than
+`HOUR_TIER_DAYS` — one more than the widest window, so a fold can never take
+an hour the 7 d window still sums — onto their day; it answers null when
+there was nothing to do, so a quiet store skips its rewrite. Caller-supplied
+clock, JVM-tested; the handler (`DetectionEventsWebHandler.stats`) only maps
+to the DTO. The event log's
 `limit`-style read gained a `type` filter at the same time
 (`GET /api/detection/events?type=` and the export route, with the feed's
 `total` counting the filtered set; the name decodes through
@@ -4994,6 +5195,52 @@ They are not derived from the event log — they count what never became an
 event — so the handler takes them from a caller-supplied read (the stack
 builder hands it the coordinator's atomics) rather than from the policy,
 and omits the block when there is none to give.
+
+### Detection Stats Store
+**`capture/DetectionStatsStore.kt`** — the lifetime detection statistics
+(issue #42: the counts were summed from the event log's default 50-event
+page, so the card could never say more than 50). A file-backed store
+(`filesDir/detection_stats.json`, atomic writes, one lock) holding a
+`DetectionStatsSnapshot` of two tiers: `hours`, the counts per UTC clock
+hour (`yyyy-MM-dd'T'HH`) kept exact for `DetectionStatsPolicy.HOUR_TIER_DAYS`
+days, and `days`, everything older folded onto its UTC day. The zero-padded
+keys order chronologically as plain strings, which is what both the windows
+and the housekeeping rely on.
+
+- **Counting** — `record(event)` adds one to its type, each of its zones and
+  each of its ML labels, in the clock hour it fired in. Nothing else counts:
+  the event log's cap and its `eventRetentionDays` do not reach the
+  statistics, and a suppressed episode (which never becomes an event) stays
+  out of them, in the Suppressed Episode Store instead.
+- **Wiring** — the event store depends on the statistics store, never the
+  reverse. `DetectionEventStore` hands its whole log to `seed` once on open
+  and calls `record` after every persisted event (a failure is logged, never
+  fatal: the event is already in the log). Seeding is a no-op once the
+  statistics file has been read back, so a store that survived a restart is
+  never counted twice, and a reset — which persists the empty snapshot — is
+  never undone by the log beside it. That direction also keeps the lazy graph
+  free of a cycle: `MainApplication.detectionEventStore` resolves
+  `detectionStatsStore` first.
+- **Reset** — `DELETE /api/detection/stats` zeroes the snapshot and persists
+  it; the event log keeps its events and counting resumes from zero. A
+  viewer session is refused by the role gate like any other write.
+- **Retention** — `statsRetentionDays` (Settings Store; 0 = forever, the
+  default; 0–365 like the other retention windows) ages counts out of both
+  tiers on open and after every write. A window narrowed later takes effect
+  on the next open or event.
+- **The whole-log read** — `DetectionEventStore.allEvents(type)` reads the
+  whole log (up to its `MAX_EVENTS` cap) and is what the feed's `total`, the
+  export route, and `RecordingSessionsWebHandler` read; `events(limit =
+  null)` stays the default page (`DetectionEventLogPolicy.DEFAULT_LIST_LIMIT`),
+  never "everything". The dashboard's own feed still shows the newest 200.
+
+The store is JVM-tested against a fixed clock (`DetectionStatsStoreTest`):
+seed-once, reset, retention, the fold, and statistics outliving the log's
+cap. The dashboard reads the route once per mount and resets through one
+factory shared by both skins (`web/src/hooks/useDetectionStats.ts`, the
+createAuditLog pattern): the classic card asks through the native confirm,
+the next `StatsPanel` through its ConfirmDialog, both hide the verb for a
+viewer session, and both refetch after a reset.
 
 ### System Info Endpoint
 **`streaming/web/SystemWebHandler.kt`** — the read-only GET `/api/system`

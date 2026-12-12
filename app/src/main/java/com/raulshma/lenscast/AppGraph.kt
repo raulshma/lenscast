@@ -114,6 +114,12 @@ interface AppGraph {
     val detectionCoordinator: DetectionCoordinator
     val detectionEventStore: DetectionEventStore
     /**
+     * The lifetime detection statistics ([DetectionStatsStore]) — the tally
+     * [detectionEventStore] counts every recorded event into, behind
+     * `GET /api/detection/stats`.
+     */
+    val detectionStatsStore: com.raulshma.lenscast.capture.DetectionStatsStore
+    /**
      * The event log's LOCAL backend — [com.raulshma.lenscast.capture.EventsSource]
      * over [detectionEventStore] (the screen's old inline store reads,
      * lifted into a source). The remote counterpart is

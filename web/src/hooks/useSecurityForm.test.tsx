@@ -300,6 +300,74 @@ describe('createSecurityForm arm days + field accessors', () => {
   })
 })
 
+describe('createSecurityForm object detection and motion (issue #42, lib/mlMotionPolicy)', () => {
+  const gateOn = { mlDetectionEnabled: true }
+
+  it('the gate is active only with both switches on, and reads inactive with motion off under it', () => {
+    const off = mountForm({ streaming: { motionDetectionEnabled: false, mlDetectionEnabled: false } })
+    expect(off.form().mlActive()).toBe(false)
+    expect(off.form().mlInactive()).toBe(false)
+
+    const inactive = mountForm({ streaming: { motionDetectionEnabled: false, ...gateOn } })
+    expect(inactive.form().mlActive()).toBe(false)
+    expect(inactive.form().mlInactive()).toBe(true)
+
+    const active = mountForm({ streaming: { motionDetectionEnabled: true, ...gateOn } })
+    expect(active.form().mlActive()).toBe(true)
+    expect(active.form().mlInactive()).toBe(false)
+  })
+
+  it('setMlDetection on, with motion off, brings motion on in the same write', () => {
+    const { form, save } = mountForm({ streaming: { motionDetectionEnabled: false, mlDetectionEnabled: false } })
+
+    form().setMlDetection(true)
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(save).toHaveBeenCalledWith({ mlDetectionEnabled: true, motionDetectionEnabled: true })
+    // The save applies as useAppState does: the gate comes up running.
+    expect(form().mlActive()).toBe(true)
+  })
+
+  it('setMlDetection writes the switch alone with motion on, and whenever it switches off', () => {
+    const on = mountForm({ streaming: { motionDetectionEnabled: true, mlDetectionEnabled: false } })
+    on.form().setMlDetection(true)
+    expect(on.save).toHaveBeenCalledWith({ mlDetectionEnabled: true })
+
+    const off = mountForm({ streaming: { motionDetectionEnabled: false, ...gateOn } })
+    off.form().setMlDetection(false)
+    expect(off.save).toHaveBeenCalledWith({ mlDetectionEnabled: false })
+  })
+
+  it('motion off under the gate leaves its preference standing — on but inactive — and the way out writes motion alone', () => {
+    const { form, save } = mountForm({ streaming: { motionDetectionEnabled: true, ...gateOn } })
+    expect(form().mlActive()).toBe(true)
+
+    form().setMotionDetection(false)
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(save).toHaveBeenCalledWith({ motionDetectionEnabled: false })
+    expect(form().mlOn()).toBe(true)
+    expect(form().mlInactive()).toBe(true)
+
+    save.mockClear()
+    form().turnMotionOn()
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(save).toHaveBeenCalledWith({ motionDetectionEnabled: true })
+    expect(form().mlInactive()).toBe(false)
+    expect(form().mlActive()).toBe(true)
+  })
+
+  it('readOnly gates all three verbs in the factory', () => {
+    const { form, save } = mountForm({
+      readOnly: () => true,
+      streaming: { motionDetectionEnabled: false, mlDetectionEnabled: false },
+    })
+
+    form().setMlDetection(true)
+    form().setMotionDetection(true)
+    form().turnMotionOn()
+    expect(save).not.toHaveBeenCalled()
+  })
+})
+
 describe('createSecurityForm test-alert bundle', () => {
   it('names the dispatched channels on success', async () => {
     const { form, api } = mountForm()

@@ -25,6 +25,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardActions
 import com.raulshma.lenscast.R
+import com.raulshma.lenscast.capture.MlMotionPolicy
 import com.raulshma.lenscast.capture.MotionArmingPolicy
 import com.raulshma.lenscast.capture.ml.AudioModelSpec
 import com.raulshma.lenscast.capture.ml.DetectionModelSpec
@@ -391,37 +392,65 @@ fun DetectionSettingsSection(source: SettingsSource, onOpenEventLog: (() -> Unit
         SwitchSetting(
             title = stringResource(R.string.detection_ml),
             checked = mlEnabled,
-            onCheckedChange = { source.updateMlDetectionEnabled(it) }
+            // The switch writes by the shared rule (MlMotionPolicy): on with
+            // motion off brings motion on with it — motion first, so no
+            // write leaves the gate on over a stopped detector (issue #42).
+            onCheckedChange = { wanted ->
+                if (MlMotionPolicy.bringsMotion(wanted, motionDetectionEnabled)) {
+                    source.updateMotionDetectionEnabled(true)
+                }
+                source.updateMlDetectionEnabled(wanted)
+            }
         )
         if (mlEnabled) {
-            // Applies on top of motion detection: motion still arms the event;
-            // the on-device model decides whether it carries an allowed class.
-            Text(
-                text = stringResource(R.string.detection_ml_description),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            // What stands under the switch keys on the gate running, not on
+            // the switch: motion off under it leaves it on but inactive, said
+            // here with the way back. The model download stays open either
+            // way.
+            val gateActive = MlMotionPolicy.isActive(mlEnabled, motionDetectionEnabled)
+            if (gateActive) {
+                // Applies on top of motion detection: motion still arms the event;
+                // the on-device model decides whether it carries an allowed class.
+                Text(
+                    text = stringResource(R.string.detection_ml_description),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Text(
+                    text = stringResource(R.string.detection_ml_inactive),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                TextButton(onClick = { source.updateMotionDetectionEnabled(true) }) {
+                    Text(stringResource(R.string.detection_ml_turn_motion_on))
+                }
+            }
             SliderSetting(
                 title = stringResource(R.string.detection_min_confidence),
                 value = mlMinScore.toFloat(),
                 range = StreamDefaultsRange.ML_SCORE_PERCENT,
                 steps = StreamDefaultsRange.ML_SCORE_STEPS,
-                onValueChange = { source.updateMlMinScorePercent(it.toInt()) }
+                onValueChange = { source.updateMlMinScorePercent(it.toInt()) },
+                enabled = gateActive,
             )
             SwitchSetting(
                 title = stringResource(R.string.detection_alert_people),
                 checked = mlPerson,
-                onCheckedChange = { source.updateMlIncludePerson(it) }
+                onCheckedChange = { source.updateMlIncludePerson(it) },
+                enabled = gateActive,
             )
             SwitchSetting(
                 title = stringResource(R.string.detection_alert_animals),
                 checked = mlPets,
-                onCheckedChange = { source.updateMlIncludePets(it) }
+                onCheckedChange = { source.updateMlIncludePets(it) },
+                enabled = gateActive,
             )
             SwitchSetting(
                 title = stringResource(R.string.detection_alert_vehicles),
                 checked = mlVehicles,
-                onCheckedChange = { source.updateMlIncludeVehicles(it) }
+                onCheckedChange = { source.updateMlIncludeVehicles(it) },
+                enabled = gateActive,
             )
             // The model ships outside the APK — this row is its only
             // user-facing fetch control (the detection gate also auto-requests
@@ -431,8 +460,11 @@ fun DetectionSettingsSection(source: SettingsSource, onOpenEventLog: (() -> Unit
                 onDownload = { source.downloadDetectionModel() },
             )
             // What the gate has done with the motion it saw, for the settings
-            // that decide it — the same read the web dashboard gives.
-            MotionSuggestionRow(counters = motionCounters)
+            // that decide it — the same read the web dashboard gives. Nothing
+            // to read while the gate is on but inactive.
+            if (gateActive) {
+                MotionSuggestionRow(counters = motionCounters)
+            }
         }
     }
 }

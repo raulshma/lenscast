@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render } from '@solidjs/testing-library'
 import type { GalleryItem, GalleryResponse, GalleryFilter } from '../types'
-import { createGalleryPager, type GalleryPager, type GalleryPagerDeps } from './useGalleryPager'
+import { createGalleryPager, handGallerySearch, type GalleryPager, type GalleryPagerDeps } from './useGalleryPager'
 import { t } from '../lib/i18n'
 
 /**
@@ -242,5 +242,42 @@ describe('createGalleryPager deletes', () => {
     pager().openItem(item)
     expect(pager().selectedIds().has('a')).toBe(true)
     expect(onOpenItem).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('createGalleryPager search hand-off', () => {
+  it('opens on a handed-over search — the box holds it and the mount fetch asks for it, once', async () => {
+    const photo = makeItem('photo-1', { fileName: 'photo-1.jpg' })
+    const getGallery = vi.fn(async (_type?: string, _page = 0, _size = 50, q?: string) =>
+      page0(q ? [photo] : [makeItem('a'), photo]))
+    handGallerySearch('photo-1.jpg')
+    const { pager } = mountPager({ getGallery })
+
+    // Seeded before the first fetch, so the mount fetch is the only one.
+    expect(pager().searchInput()).toBe('photo-1.jpg')
+    expect(pager().query()).toBe('photo-1.jpg')
+    await vi.waitFor(() => expect(ids(pager().items())).toEqual(['photo-1']))
+    expect(getGallery).toHaveBeenCalledTimes(1)
+    expect(getGallery.mock.calls[0]).toEqual([undefined, 0, 50, 'photo-1.jpg'])
+    expect(ids(pager().filteredItems())).toEqual(['photo-1'])
+
+    // Taken once: the gallery that mounts next opens unsearched.
+    cleanup()
+    const again = mountPager({ getGallery })
+    expect(again.pager().searchInput()).toBe('')
+    await vi.waitFor(() => expect(ids(again.pager().items())).toEqual(['a', 'photo-1']))
+    expect(getGallery.mock.calls[1]).toEqual([undefined, 0, 50, undefined])
+  })
+
+  it('still finds the tile when a server ignored the search param', async () => {
+    // An older server answers the unfiltered page; the client half of the
+    // search narrows it to the one file.
+    const getGallery = vi.fn(async () => page0([makeItem('a'), makeItem('photo-1', { fileName: 'photo-1.jpg' })]))
+    handGallerySearch('photo-1.jpg')
+    const { pager } = mountPager({ getGallery })
+
+    await vi.waitFor(() => expect(pager().items()).toHaveLength(2))
+    expect(pager().searchInput()).toBe('photo-1.jpg')
+    expect(ids(pager().filteredItems())).toEqual(['photo-1'])
   })
 })

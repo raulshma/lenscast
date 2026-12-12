@@ -154,6 +154,7 @@
     <string name="detection_actions">Actions: %1$s</string>
     <string name="detection_clip">Clip: %1$s</string>
     <string name="detection_clip_n">Clip %1$d: %2$s</string>
+    <string name="detection_photo">Photo: %1$s</string>
 
     <!-- ── Gallery screens ── -->
     <string name="gallery_title">Gallery</string>
@@ -513,7 +514,9 @@
     <string name="detection_push_vapid_subject">VAPID contact (mailto: or https:)</string>
     <string name="detection_push_vapid_subject_invalid">Push services reject a contact that is not a mailto: or https: URI</string>
     <string name="detection_ml">Object Detection (ML)</string>
-    <string name="detection_ml_description">Applies on top of motion detection — alerts fire only when a person, pet, or vehicle is detected in the frame</string>
+    <string name="detection_ml_description">Applies on top of motion detection — alerts fire only when a person, pet, or vehicle is detected in the frame. Turning Motion Detection off pauses it.</string>
+    <string name="detection_ml_inactive">Object detection is on but inactive — Motion Detection is off.</string>
+    <string name="detection_ml_turn_motion_on">Turn on Motion Detection</string>
     <string name="detection_alert_people">Alert on People</string>
     <string name="detection_alert_animals">Alert on Animals</string>
     <string name="detection_alert_vehicles">Alert on Vehicles</string>

@@ -50,6 +50,7 @@ internal fun buildWebApiStack(
     val deterrence = DeterrenceWebHandler(manager.sirenPlayer)
     val detectionEvents = DetectionEventsWebHandler(
         app.detectionEventStore,
+        statsStore = app.detectionStatsStore,
         motionCounters = { app.detectionCoordinator.motionCounters() },
     )
     val motionDiagnostics = MotionDiagnosticsWebHandler(

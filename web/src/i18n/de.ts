@@ -15,7 +15,11 @@ export const de: Partial<Record<MessageKey, string>> = {
   'nav.logout': 'Abmelden',
   'nav.language': 'Sprache',
   'nav.newUi': 'Standardoberfläche',
-  'nav.exitNewUi': 'Klassische Oberfläche',
+  'nav.exitNewUi': 'Klassische Oberfläche (veraltet)',
+
+  // ── Hinweis der klassischen Oberfläche (LegacyShell) ──
+  'classic.deprecated': 'Die klassische Oberfläche ist veraltet: Sie erhält nur Wartungsfixes, keine neuen Funktionen, und wird in einem künftigen Release entfernt.',
+  'classic.switchDefault': 'Zur Standardoberfläche wechseln',
 
   // ── Next UI (Konsole, Standardoberfläche) ──
   'next.placeholderHint': 'Die Konsole ist das Standard-Dashboard. Du kannst jederzeit zur klassischen Oberfläche wechseln.',
@@ -653,7 +657,9 @@ export const de: Partial<Record<MessageKey, string>> = {
   'security.recordOnSound': 'Bei Ton aufzeichnen',
   'security.recordOnSoundDesc': 'Ton-Ereignisse starten einen begrenzten Clip mit der Nachlaufdauer der Bewegungserkennung.',
   'security.ml': 'Objekterkennung (ML)',
-  'security.mlDesc': 'Prüft Bewegung mit einem On-Device-Modell (Person, Haustier, Fahrzeug); Ereignisse ohne passendes Objekt werden unterdrückt.',
+  'security.mlDesc': 'Basiert auf der Bewegungserkennung: prüft deren Bewegung mit einem On-Device-Modell (Person, Haustier, Fahrzeug); Ereignisse ohne passendes Objekt werden unterdrückt. Ohne Bewegungserkennung pausiert sie.',
+  'security.mlInactive': 'Die Objekterkennung ist eingeschaltet, aber inaktiv — die Bewegungserkennung ist aus.',
+  'security.turnMotionOn': 'Bewegungserkennung einschalten',
   'security.minConfidence': 'Mindestkonfidenz',
   'security.alertClasses': 'Alarmklassen',
   'security.people': 'Personen',
@@ -760,6 +766,7 @@ export const de: Partial<Record<MessageKey, string>> = {
   'events.viewClip': 'Clip ansehen',
   'events.viewClipN': 'Clip {n}',
   'events.playClipTitle': 'Den zu diesem Ereignis aufgenommenen Clip abspielen',
+  'events.viewPhoto': 'Foto ansehen',
   'events.snapshotAlt': 'Snapshot für {type}-Ereignis',
   'events.filter.all': 'Alle',
   'events.filter.motion': 'Bewegung',
@@ -787,6 +794,12 @@ export const de: Partial<Record<MessageKey, string>> = {
   'stats.eventCount_other': '{count} Ereignisse',
   'stats.topZones': 'Top-Bereiche',
   'stats.topLabels': 'Top-ML-Labels',
+  'stats.sinceReset': 'Seit dem letzten Zurücksetzen',
+  'stats.lifetimeDesc': 'Zählt jede Erkennung seit dem letzten Zurücksetzen — Aufbewahrung und Größenlimit des Ereignisprotokolls greifen hier nicht.',
+  'stats.reset': 'Statistik zurücksetzen',
+  'stats.resetConfirm': 'Erkennungsstatistik auf null zurücksetzen? Das Ereignisprotokoll bleibt unverändert. Dies kann nicht rückgängig gemacht werden.',
+  'stats.resetFailed': 'Erkennungsstatistik konnte nicht zurückgesetzt werden',
+  'stats.loadFailed': 'Erkennungsstatistik konnte nicht geladen werden',
 
   // ── Backup card ──
   'backup.title': 'Backup',
@@ -803,6 +816,7 @@ export const de: Partial<Record<MessageKey, string>> = {
   'storage.title': 'Speicher',
   'storage.keepCaptures': 'Aufnahmen aufbewahren (Tage)',
   'storage.keepEvents': 'Erkennungsereignisse aufbewahren (Tage)',
+  'storage.keepStats': 'Statistik aufbewahren (Tage)',
   'storage.quota': 'Speicherkontingent (MB)',
   'storage.forecast': 'Speicherprognose',
   'storage.forecastTitle': 'Durchschnittliches tägliches Wachstum über den aufbewahrten Aufnahmezeitraum',
@@ -1098,6 +1112,7 @@ export const de: Partial<Record<MessageKey, string>> = {
   'viewer.copied': 'Kopiert!',
   'viewer.deleting': 'Wird gelöscht…',
   'viewer.closeAria': 'Betrachter schließen',
+  'viewer.openInGallery': 'In der Galerie öffnen',
 
   // ── Keyboard shortcuts overlay ──
   'shortcuts.title': 'Tastenkürzel',

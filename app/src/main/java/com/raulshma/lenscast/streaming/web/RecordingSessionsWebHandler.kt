@@ -28,9 +28,11 @@ class RecordingSessionsWebHandler(
 
     fun sessions(day: String?): String {
         val window = RecordingSessionIndex.dayWindow(day, nowMs())
+        // The whole log: a busy day's sessions reach back past the log's
+        // default page for their triggers.
         val sessions = RecordingSessionIndex.buildSessions(
             captures = captureHistoryStore.history.value,
-            events = eventStore.events(),
+            events = eventStore.allEvents(),
             window = window,
         )
         return adapter.toJson(

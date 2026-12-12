@@ -39,6 +39,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import java.util.concurrent.Executors
@@ -96,6 +97,13 @@ import java.util.UUID
  * window labels pass the pure SoundClassPolicy gate, and a missing model,
  * API < 24, error, or empty verdict never suppresses or delays the RMS
  * event; it just ships unlabeled.
+ *
+ * An armed event's auto-photo is tied back to the event: once it saves, the
+ * event links the photo — its gallery entry — and, when the stream had no
+ * frame for the event, the photo stands in as its snapshot. An event recorded
+ * with the camera closed (a sound event, say) still shows a thumbnail, and
+ * opens the photo it took. Why a snapshot is missing is logged either way
+ * ([DetectionEventLogPolicy.snapshotAbsenceReason]).
  *
  * The deterrence runtime (siren handle, torch control, latest web frame) is
  * not touched at composition — first touch is a detection event — so the
@@ -574,9 +582,7 @@ class DetectionCoordinator(
                 isSound = false,
             )
         ) {
-            runCatching { photoCaptureManager.captureToGallery() }
-                .onSuccess { dispatchedActions.add(DetectionEventAction.PHOTO) }
-                .onFailure { Log.w(TAG, "Auto-photo after detection failed: ${it.message}") }
+            takeEventPhoto(step.eventId, dispatchedActions)
         }
         dispatchEvent(
             eventId = step.eventId,
@@ -1209,9 +1215,7 @@ class DetectionCoordinator(
                     isSound = isSound,
                 )
             ) {
-                runCatching { photoCaptureManager.captureToGallery() }
-                    .onSuccess { dispatchedActions.add(DetectionEventAction.PHOTO) }
-                    .onFailure { Log.w(TAG, "Auto-photo after detection failed: ${it.message}") }
+                takeEventPhoto(eventId, dispatchedActions)
             }
         }
 
@@ -1225,6 +1229,50 @@ class DetectionCoordinator(
             labels = labels,
             dispatchedActions = dispatchedActions,
         )
+    }
+
+    /**
+     * The auto-photo an armed event takes, tied back to the event: the
+     * capture starts fire-and-forget, and once it saves the event links the
+     * photo ([onEventPhotoSaved]). The log line claims `photo` when the
+     * capture call returns, as it did before the link existed.
+     */
+    private fun takeEventPhoto(eventId: String, dispatchedActions: MutableList<DetectionEventAction>) {
+        runCatching {
+            photoCaptureManager.captureToGallery(
+                onSaved = { filePath, fileSizeBytes -> onEventPhotoSaved(eventId, filePath, fileSizeBytes) },
+            )
+        }
+            .onSuccess { dispatchedActions.add(DetectionEventAction.PHOTO) }
+            .onFailure { Log.w(TAG, "Auto-photo after detection failed: ${it.message}") }
+    }
+
+    /**
+     * The event's auto-photo saved: the event links the photo — the gallery
+     * entry recorded just before this callback, found by the path it saved
+     * to — and, when the stream had no frame for the event, the photo stands
+     * in as its snapshot. One post-event update for both
+     * ([DetectionEventStore.updateEvent]), parked for an event still on its
+     * way to the log. The save callback runs on the main thread, so the photo
+     * is read back on IO, off it.
+     */
+    private fun onEventPhotoSaved(eventId: String, filePath: String, fileSizeBytes: Long) {
+        // The "could not be saved" shape: an empty path says nothing landed.
+        if (filePath.isEmpty()) return
+        val photo = captureHistoryStore?.history?.value
+            ?.find { it.type == CaptureType.PHOTO && it.filePath == filePath }
+        scope.launch {
+            val snapshot = withContext(Dispatchers.IO) {
+                runCatching { photoCaptureManager.readEventSnapshot(filePath, fileSizeBytes) }
+                    .onFailure { Log.w(TAG, "Event photo snapshot read failed: ${it.message}") }
+                    .getOrNull()
+                    ?.let(::encodeSnapshotBase64)
+            }
+            eventStore.updateEvent(eventId) { event ->
+                val linked = if (photo != null) event.withPhoto(photo.id, photo.fileName) else event
+                linked.withSnapshotIfMissing(snapshot)
+            }
+        }
     }
 
     /**
@@ -1248,11 +1296,7 @@ class DetectionCoordinator(
         Log.d(TAG, "Detection event (${kind.wireName}=${String.format(java.util.Locale.US, "%.1f", value)}, zones=$zones, armed=$armed)")
         if (!armed) return
         scope.launch {
-            val snapshot = runCatching {
-                prepareSnapshotBase64(
-                    streamingManager()?.latestSnapshotJpeg(),
-                )
-            }.getOrNull()
+            val snapshot = eventSnapshot()
             // One alert shape feeds every sink — webhook, MQTT, local
             // notification, and the persisted log entry all read the
             // same event.
@@ -1523,6 +1567,26 @@ class DetectionCoordinator(
     private fun currentIsoDayIndex(): Int = isoDayIndexFrom(nowMs())
 
     /**
+     * The event's snapshot — and, when there is none, the log line that says
+     * why ([DetectionEventLogPolicy.snapshotAbsenceReason]): a thumbnail-less
+     * event on a device reads back to its cause, and the event's own photo
+     * stands in where it can ([onEventPhotoSaved]).
+     */
+    private fun eventSnapshot(): String? {
+        val streaming = streamingManager()
+        val frame = runCatching { streaming?.latestSnapshotJpeg() }.getOrNull()
+        val snapshot = runCatching { prepareSnapshotBase64(frame) }.getOrNull()
+        if (snapshot == null) {
+            Log.i(
+                TAG,
+                "Event recorded without a snapshot: " +
+                    DetectionEventLogPolicy.snapshotAbsenceReason(streaming != null, frame != null),
+            )
+        }
+        return snapshot
+    }
+
+    /**
      * Trigger-time snapshot: the latest M-JPEG frame re-encoded at
      * [com.raulshma.lenscast.core.StreamDefaults.SNAPSHOT_TARGET_WIDTH_PX]
      * via the shared [JpegDownscaler] ladder — downscaled further until the
@@ -1537,8 +1601,11 @@ class DetectionCoordinator(
             quality = StreamDefaults.SNAPSHOT_JPEG_QUALITY,
             accepts = DetectionEventLogPolicy::acceptsSnapshot,
         ) ?: return null
-        return java.util.Base64.getEncoder().encodeToString(bytes)
+        return encodeSnapshotBase64(bytes)
     }
+
+    private fun encodeSnapshotBase64(bytes: ByteArray): String =
+        java.util.Base64.getEncoder().encodeToString(bytes)
 
     companion object {
         private const val TAG = "DetectionCoordinator"

@@ -342,10 +342,22 @@ export default function SecurityPanel(props: Props) {
         </Show>
       </div>
 
-      {/* Object detection (ML) */}
+      {/* Object detection (ML) — a filter on motion. The switch is the
+          shared field (it writes by lib/mlMotionPolicy); what stands under
+          it keys on the gate running (`mlActive`), not on its switch. Motion
+          off under it leaves it on but inactive: the banner says so, with
+          the way back. The model download stays open either way (issue #42). */}
       <div class="nx-security-section">
         <SettingItem id="security.ml">
           <MlDetectionField {...fieldProps} />
+          <Show when={form.mlInactive()}>
+            <div class="nx-banner nx-banner-warning nx-banner-with-action" role="status">
+              <span>{t('security.mlInactive')}</span>
+              <Button size="sm" variant="secondary" disabled={readOnly()} onClick={form.turnMotionOn}>
+                {t('security.turnMotionOn')}
+              </Button>
+            </div>
+          </Show>
         </SettingItem>
         <SliderField
           label={t('security.minConfidence')}
@@ -353,7 +365,7 @@ export default function SecurityPanel(props: Props) {
           min={API_DEFAULTS.mlMinScoreMinPercent}
           max={API_DEFAULTS.mlMinScoreMaxPercent}
           step={5}
-          disabled={!form.mlOn() || readOnly()}
+          disabled={!form.mlActive() || readOnly()}
           value={form.mlMinScorePercent()}
           onChange={(v) => form.saveDebounced({ mlMinScorePercent: v })}
         />
@@ -361,19 +373,19 @@ export default function SecurityPanel(props: Props) {
         <ToggleField
           label={t('security.people')}
           checked={form.mlPersonOn()}
-          disabled={!form.mlOn() || readOnly()}
+          disabled={!form.mlActive() || readOnly()}
           onChange={() => form.save({ mlIncludePerson: !form.mlPersonOn() })}
         />
         <ToggleField
           label={t('security.animals')}
           checked={form.mlPetsOn()}
-          disabled={!form.mlOn() || readOnly()}
+          disabled={!form.mlActive() || readOnly()}
           onChange={() => form.save({ mlIncludePets: !form.mlPetsOn() })}
         />
         <ToggleField
           label={t('security.vehicles')}
           checked={form.mlVehiclesOn()}
-          disabled={!form.mlOn() || readOnly()}
+          disabled={!form.mlActive() || readOnly()}
           onChange={() => form.save({ mlIncludeVehicles: !form.mlVehiclesOn() })}
         />
         <FieldRow label={t('security.model')}>
@@ -398,9 +410,9 @@ export default function SecurityPanel(props: Props) {
       </div>
 
       {/* Motion diagnostics: what object detection has done, and the record
-          of what it kept back. Only while the gate is on — there is nothing
-          to read into, or tune, with it off. */}
-      <Show when={form.mlOn()}>
+          of what it kept back. Only while the gate is running — there is
+          nothing to read into, or tune, with it off, or on but inactive. */}
+      <Show when={form.mlActive()}>
         <div class="nx-security-section">
           <SettingItem id="security.diag">
             <MotionDiagnostics gate={form.mlGate} />

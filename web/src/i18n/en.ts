@@ -15,7 +15,11 @@ export const en: Record<string, string> = {
   'nav.logout': 'Logout',
   'nav.language': 'Language',
   'nav.newUi': 'Default UI',
-  'nav.exitNewUi': 'Classic UI',
+  'nav.exitNewUi': 'Classic UI (deprecated)',
+
+  // ── The classic dashboard's notice (LegacyShell) ──
+  'classic.deprecated': 'The Classic UI is deprecated: it receives maintenance fixes only, no new features, and will be removed in a future release.',
+  'classic.switchDefault': 'Switch to Default UI',
 
   // ── Next UI (the console, shipped default) ──
   'next.placeholderHint': 'The console is the default dashboard. You can switch to Classic UI anytime.',
@@ -667,7 +671,9 @@ export const en: Record<string, string> = {
   'security.recordOnSound': 'Record on Sound',
   'security.recordOnSoundDesc': 'Sound events start a bounded clip using the motion post-roll duration.',
   'security.ml': 'Object Detection (ML)',
-  'security.mlDesc': 'Verifies motion with an on-device model (person, pet, vehicle); events without a matching object are suppressed.',
+  'security.mlDesc': 'Runs on Motion Detection: verifies its motion with an on-device model (person, pet, vehicle); events without a matching object are suppressed. Turning Motion Detection off pauses it.',
+  'security.mlInactive': 'Object detection is on but inactive — Motion Detection is off.',
+  'security.turnMotionOn': 'Turn on Motion Detection',
   'security.minConfidence': 'Minimum Confidence',
   'security.alertClasses': 'Alert Classes',
   'security.people': 'People',
@@ -776,6 +782,7 @@ export const en: Record<string, string> = {
   'events.viewClip': 'View clip',
   'events.viewClipN': 'Clip {n}',
   'events.playClipTitle': 'Play the clip recorded for this event',
+  'events.viewPhoto': 'View photo',
   'events.snapshotAlt': 'Snapshot for {type} event',
   'events.filter.all': 'All',
   'events.filter.motion': 'Motion',
@@ -803,6 +810,12 @@ export const en: Record<string, string> = {
   'stats.eventCount_other': '{count} events',
   'stats.topZones': 'Top zones',
   'stats.topLabels': 'Top ML labels',
+  'stats.sinceReset': 'Since last reset',
+  'stats.lifetimeDesc': 'Counts every detection since the last reset — the event log’s retention and size cap do not apply.',
+  'stats.reset': 'Reset statistics',
+  'stats.resetConfirm': 'Reset the detection statistics to zero? The event log itself is not touched. This cannot be undone.',
+  'stats.resetFailed': 'Failed to reset the detection statistics',
+  'stats.loadFailed': 'Failed to load detection statistics',
 
   // ── Backup card ──
   'backup.title': 'Backup',
@@ -819,6 +832,7 @@ export const en: Record<string, string> = {
   'storage.title': 'Storage',
   'storage.keepCaptures': 'Keep Captures (days)',
   'storage.keepEvents': 'Keep Detection Events (days)',
+  'storage.keepStats': 'Keep Statistics (days)',
   'storage.quota': 'Storage Quota (MB)',
   'storage.forecast': 'Storage Forecast',
   'storage.forecastTitle': 'Average daily growth over the retained capture history',
@@ -1137,6 +1151,7 @@ export const en: Record<string, string> = {
   'viewer.copied': 'Copied!',
   'viewer.deleting': 'Deleting…',
   'viewer.closeAria': 'Close viewer',
+  'viewer.openInGallery': 'Open in Gallery',
 
   // ── Keyboard shortcuts overlay ──
   'shortcuts.title': 'Keyboard shortcuts',

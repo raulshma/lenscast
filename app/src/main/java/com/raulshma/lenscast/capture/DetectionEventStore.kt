@@ -1,13 +1,13 @@
 package com.raulshma.lenscast.capture
 
-import com.squareup.moshi.JsonClass
-
 import android.content.Context
+import android.util.Log
 import com.raulshma.lenscast.core.AppJson
 import com.raulshma.lenscast.core.StreamDefaults
 import com.raulshma.lenscast.core.readJsonOrDefault
 import com.raulshma.lenscast.core.writeAtomicallyOrWarn
 import com.raulshma.lenscast.data.RetentionPolicy
+import com.squareup.moshi.JsonClass
 import com.squareup.moshi.Types
 import java.io.File
 import kotlinx.coroutines.channels.BufferOverflow
@@ -30,7 +30,8 @@ data class DetectionEventClip(
  * recording finalized. A motion session's clip follows the motion in
  * segments, and each one is listed in [DetectionEvent.clips]; the two
  * original clip fields keep naming the first, for readers that predate the
- * list. Serialized through App Json into
+ * list. An event that auto-captured a photo links it the same way, once it
+ * saves ([DetectionEvent.photoId]). Serialized through App Json into
  * `filesDir/detection_events.json`, newest first, capped by
  * [DetectionEventLogPolicy].
  */
@@ -40,6 +41,11 @@ data class DetectionEvent(
     val type: String,
     val source: String,
     val timestampMs: Long,
+    /**
+     * The snapshot at trigger time, base64 JPEG: the stream's retained frame,
+     * or — on an event the stream had no frame for — the event's own photo,
+     * once it saved. Null on both counts, and on events logged without one.
+     */
     val snapshotJpegBase64: String? = null,
     val dispatchedActions: List<String> = emptyList(),
     /** Labels of the motion zones that fired; empty for whole-frame or non-motion events. */
@@ -56,6 +62,16 @@ data class DetectionEvent(
     val clipFileName: String? = null,
     /** Every clip of the event, oldest first; empty until they finalize — and on events recorded before the list existed. */
     val clips: List<DetectionEventClip> = emptyList(),
+    /**
+     * The photo an event's auto-capture saved, once it saved: the id of its
+     * gallery entry — the gallery's own id space, which `/api/media` and the
+     * gallery page both resolve directly, unlike [clipMediaId]'s MediaStore
+     * number — and its file name, linked together. Null until it saved, and
+     * on events that took no photo or were recorded before the link existed.
+     */
+    val photoId: String? = null,
+    /** File name of the event's photo, linked together with [photoId]. */
+    val photoFileName: String? = null,
     /**
      * Motion diagnostics, for motion events only: null on the other kinds, and
      * on events recorded before them existed. [changedCells] and [threshold]
@@ -100,6 +116,27 @@ data class DetectionEvent(
         return if (clips.any { it.clipMediaId == id }) clips else clips + first
     }
 
+    /**
+     * The event with the photo taken for it linked: its gallery entry [id]
+     * and file name together, the way the clip fields pair. A photo already
+     * linked stands — one event, one photo.
+     */
+    fun withPhoto(id: String, fileName: String): DetectionEvent {
+        if (photoId != null) return this
+        return copy(photoId = id, photoFileName = fileName)
+    }
+
+    /**
+     * The event with [snapshotJpegBase64] — its photo, read back and
+     * downscaled — standing in for a snapshot it has none of. A snapshot the
+     * event already has is kept: that one is the picture at the trigger,
+     * stamps included.
+     */
+    fun withSnapshotIfMissing(snapshotJpegBase64: String?): DetectionEvent {
+        if (this.snapshotJpegBase64 != null || snapshotJpegBase64 == null) return this
+        return copy(snapshotJpegBase64 = snapshotJpegBase64)
+    }
+
     companion object {
         /**
          * The MediaStore numeric id behind a content URI (`.../media/<id>`),
@@ -126,9 +163,17 @@ data class DetectionEvent(
  * ([RetentionPolicy] over the injected days provider — consulted on open and
  * after each append) and the [eventsFlow] hot stream (drop-oldest, no
  * replay) the SSE endpoint tails.
+ *
+ * The log is bounded — [DetectionEventLogPolicy.MAX_EVENTS] entries and the
+ * retention window — so it is a feed, not a history. Whatever must see
+ * everything reads [allEvents] for what is still retained, or, for the
+ * statistics, the [DetectionStatsStore] this log counts every recorded
+ * event into.
  */
 class DetectionEventStore private constructor(
     private val file: File,
+    /** Counts every recorded event, for as long as it is kept; seeded from this log on open. */
+    private val statsStore: DetectionStatsStore,
     /** The live event-retention window in days (0 = keep forever). */
     private val retentionDays: () -> Int = { StreamDefaults.RETENTION_DAYS_DISABLED },
     private val nowMs: () -> Long = System::currentTimeMillis,
@@ -173,6 +218,10 @@ class DetectionEventStore private constructor(
                 persistLocked()
             }
         }
+        // The statistics count what this log records. A store that predates
+        // them — or lost their file — hands over what it still holds, once;
+        // the statistics keep their own when they have any.
+        statsStore.seed(allEvents())
     }
 
     /** Append one event (newest first), evict the oldest past the cap and the window, persist, publish. */
@@ -186,6 +235,11 @@ class DetectionEventStore private constructor(
             persistLocked()
         }
         _eventsFlow.tryEmit(recorded)
+        // Last, and best-effort: the event is persisted and published by now,
+        // and the statistics are only its tally — a failed count must not
+        // turn a dispatched event into a failed one.
+        runCatching { statsStore.record(recorded) }
+            .onFailure { Log.w(TAG, "Failed to count a detection event in the statistics", it) }
     }
 
     /**
@@ -226,11 +280,23 @@ class DetectionEventStore private constructor(
      * optionally narrowed to events whose wire-name [type] matches exactly
      * ("motion"/"sound"/"tamper"). Null or blank reads unfiltered; an
      * unknown type matches nothing — callers validate before they filter.
+     *
+     * A null [limit] is a page, not the whole log: the policy's default,
+     * [DetectionEventLogPolicy.DEFAULT_LIST_LIMIT]. A read that must cover
+     * everything retained — an aggregate, an export — takes [allEvents].
      */
     fun events(limit: Int? = null, type: String? = null): List<DetectionEvent> = synchronized(lock) {
         val filtered = if (type.isNullOrBlank()) events else events.filter { it.type == type }
         DetectionEventLogPolicy.readNewestFirst(filtered, limit)
     }
+
+    /**
+     * The whole retained log, newest first, with the same wire-name [type]
+     * filter [events] applies. Never stops at a page: the log itself is
+     * capped, so the cap is the whole of it.
+     */
+    fun allEvents(type: String? = null): List<DetectionEvent> =
+        events(limit = DetectionEventLogPolicy.MAX_EVENTS, type = type)
 
     /** Entry count, narrowed by the same wire-name [type] filter [events] applies. */
     fun count(type: String? = null): Int = synchronized(lock) {
@@ -279,6 +345,7 @@ class DetectionEventStore private constructor(
 
     companion object {
         private const val FILE_NAME = "detection_events.json"
+        private const val TAG = "DetectionEventStore"
 
         /** Live-stream buffer: a stalled SSE reader drops old events, never blocks a writer. */
         const val SSE_BUFFER_CAPACITY = 16
@@ -289,10 +356,20 @@ class DetectionEventStore private constructor(
         /** The most events whose early updates are kept; one dispatch is in flight at a time, as a rule. */
         private const val PARKED_MAX = 8
 
-        fun get(context: Context, retentionDays: () -> Int = { StreamDefaults.RETENTION_DAYS_DISABLED }): DetectionEventStore =
+        /**
+         * The process's one log. [statsStore] is the one the recorded events
+         * are counted into — every caller must hand the same store, or two
+         * logs would fork the statistics as surely as the list.
+         */
+        fun get(
+            context: Context,
+            statsStore: DetectionStatsStore,
+            retentionDays: () -> Int = { StreamDefaults.RETENTION_DAYS_DISABLED },
+        ): DetectionEventStore =
             instance ?: synchronized(this) {
                 instance ?: DetectionEventStore(
                     File(context.applicationContext.filesDir, FILE_NAME),
+                    statsStore,
                     retentionDays,
                 ).also { instance = it }
             }

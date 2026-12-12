@@ -29,7 +29,11 @@ object DetectionEventLogPolicy {
     fun readNewestFirst(events: List<DetectionEvent>, limit: Int?): List<DetectionEvent> =
         events.take(listLimit(limit))
 
-    /** The API limit clamps into 1..[MAX_EVENTS]; a missing limit means the default. */
+    /**
+     * The API limit clamps into 1..[MAX_EVENTS]; a missing limit means the
+     * default — a page, never the whole log ([DetectionEventStore.allEvents]
+     * is the whole-log read).
+     */
     fun listLimit(limit: Int?): Int =
         (limit ?: DEFAULT_LIST_LIMIT).coerceIn(1, MAX_EVENTS)
 
@@ -43,5 +47,20 @@ object DetectionEventLogPolicy {
         if (frameBytes == null || frameBytes.isEmpty()) return false
         val base64Bytes = 4 * ((frameBytes.size + 2) / 3)
         return base64Bytes <= MAX_SNAPSHOT_BYTES
+    }
+
+    /**
+     * Why an event recorded without a snapshot, as its log line names it —
+     * a thumbnail-less row on a device reads straight back to one of these.
+     * The facts are the dispatch's own: no streaming manager wired, no camera
+     * frame retained (the camera is closed — a sound event with the camera
+     * off — or has not produced a frame yet; the retained-frame store keeps
+     * its first frame at once, viewers or none), or a frame the encoder could
+     * not turn into a snapshot.
+     */
+    fun snapshotAbsenceReason(streamingManagerPresent: Boolean, framePresent: Boolean): String = when {
+        !streamingManagerPresent -> "no streaming manager"
+        !framePresent -> "no camera frame retained"
+        else -> "the retained frame could not be encoded"
     }
 }

@@ -104,7 +104,7 @@ class RecordingSessionsWebHandlerTest {
         // Deliberately unordered: the index orders sessions by start time.
         every { historyStore.history } returns MutableStateFlow(listOf(captureB, photo, captureA))
         val eventStore = mockk<DetectionEventStore>()
-        every { eventStore.events(limit = null, type = null) } returns listOf(
+        every { eventStore.allEvents(type = null) } returns listOf(
             DetectionEvent(
                 id = "evt-sound-902",
                 type = "sound",

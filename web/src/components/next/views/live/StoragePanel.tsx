@@ -15,13 +15,13 @@ interface Props {
 }
 
 /**
- * Retention and quota, ported from the classic StorageCard onto the kit
- * with bindings unchanged: number inputs debounce-save while typing, only
- * when the text parses as an integer, and clamp explicitly (min/max stop
- * the spinners but not free-typed text). The forecast line hides itself
- * when the data is too thin to be honest. The clamps and the forecast
- * fetch/memo are shared with the classic card (lib/storageForecast +
- * createStorageForecast).
+ * Retention (captures, events, statistics) and quota, ported from the
+ * classic StorageCard onto the kit with bindings unchanged: number inputs
+ * debounce-save while typing, only when the text parses as an integer, and
+ * clamp explicitly (min/max stop the spinners but not free-typed text). The
+ * forecast line hides itself when the data is too thin to be honest. The
+ * clamps and the forecast fetch/memo are shared with the classic card
+ * (lib/storageForecast + createStorageForecast).
  */
 
 export default function StoragePanel(props: Props) {
@@ -63,6 +63,22 @@ export default function StoragePanel(props: Props) {
             if (v !== null) saveDebounced({ eventRetentionDays: v })
           }}
           ariaLabel={t('storage.keepEvents')}
+        />
+      </FieldRow>
+
+      <FieldRow label={t('storage.keepStats')}>
+        <TextInput
+          disabled={readOnly()}
+          class="nx-input-num"
+          type="number"
+          small
+          mono
+          value={String(stream()?.statsRetentionDays ?? API_DEFAULTS.statsRetentionDays)}
+          onInput={(raw) => {
+            const v = clampRetentionDays(raw)
+            if (v !== null) saveDebounced({ statsRetentionDays: v })
+          }}
+          ariaLabel={t('storage.keepStats')}
         />
       </FieldRow>
       </SettingItem>

@@ -48,7 +48,9 @@ The mechanism's full story lives in
 | `POST /api/system/restart?mode=soft` | in-process soft-restart ladder, keeps the foreground camera standing; no/other `mode` is the deep restart (Android 11+ blocks background camera until the app is foregrounded) |
 | `POST /api/detection/capture?seconds=20` / `…/capture/stop` | record what the motion detector sees, for an off-phone replay — [Capturing what the detector sees](#capturing-what-the-detector-sees) |
 | `GET /api/detection/motion/live` | the detector's latest sample, for the live overlay: the changed-cell mask (bit-packed, base64), the counts and the threshold it was judged by — `stale` when no sample landed within two seconds |
-| `GET /api/detection/stats` | the event log's aggregates plus the motion pipeline's own counters (`motion`): episodes, the gate's three outcomes, sessions and re-baselines since the app started |
+| `GET /api/detection/stats` | the lifetime detection statistics (kept by their own store since the last reset — the event log's retention and size cap do not reach them) plus the motion pipeline's own counters (`motion`): episodes, the gate's three outcomes, sessions and re-baselines since the app started |
+| `DELETE /api/detection/stats` | reset the statistics to zero; the event log keeps its events (admin) |
+| `GET /api/detection/events` | the on-device event log, newest first (`?type=`, `?limit=`): each event's snapshot, dispatched actions, linked clips, and — once its auto-photo saved — `photoId` / `photoFileName`; `DELETE` clears it |
 | `GET /api/detection/suppressed` | the rolling record of episodes the ML gate suppressed, newest first — what each one's last frame saw, and a snapshot at `/{id}/snapshot`; `DELETE` clears it |
 
 Streams to watch on the wire:
@@ -93,6 +95,14 @@ adb logcat -d | grep -E 'AndroidRuntime|FATAL'   # crash sweep at the end
   `GET /api/detection/stats` and each suppression is on
   `GET /api/detection/suppressed` — see
   [Seeing what the detector sees](motion-detection.md#seeing-what-the-detector-sees).
+- **An event's thumbnail and photo**: an event recorded with no snapshot
+  says why — `adb logcat -s DetectionCoordinator` shows `Event recorded
+  without a snapshot: no camera frame retained` (or `no streaming manager`,
+  or `the retained frame could not be encoded`). Once the event's
+  auto-photo saves, its row on `GET /api/detection/events` carries
+  `photoId` / `photoFileName`, and `snapshotJpegBase64` filled from that
+  photo when no frame was retained; the SSE stream
+  (`/api/detection/events/stream`) pushes the updated event.
 - **Restore state when done**: snapshot `/api/settings` before mutating,
   PUT it back, and stop lanes you started — device-testing sessions share
   the phone with its owner.

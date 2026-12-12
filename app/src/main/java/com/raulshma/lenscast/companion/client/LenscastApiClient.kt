@@ -160,7 +160,7 @@ class LenscastApiClient(
             ),
         )
 
-    /** GET /api/detection/stats — aggregate counts over the persisted event log. */
+    /** GET /api/detection/stats — the lifetime detection statistics, kept by their own store. */
     suspend fun getDetectionStats(): DetectionStats =
         decode(send(Verb.GET, "/api/detection/stats"))
 

@@ -4,6 +4,7 @@ import com.raulshma.lenscast.capture.DetectionEvent
 import com.raulshma.lenscast.capture.DetectionEventLogPolicy
 import com.raulshma.lenscast.capture.DetectionEventStore
 import com.raulshma.lenscast.capture.DetectionStatsPolicy
+import com.raulshma.lenscast.capture.DetectionStatsStore
 import com.raulshma.lenscast.capture.model.DetectionEventDeepLink
 import com.raulshma.lenscast.capture.motion.MotionCounters
 import com.raulshma.lenscast.core.AppJson
@@ -26,11 +27,16 @@ import java.util.TimeZone
  * /api/detection/events — the detection event feed: GET lists the persisted
  * events newest first (bounded by the `limit` query param, narrowed by the
  * `type` and `day` params), DELETE clears the log, GET …/export downloads the
- * log as JSON or CSV, and GET /api/detection/stats aggregates it. Reads and
- * writes go through the shared [DetectionEventStore]; the store's own policy
- * owns the cap and the limit clamp. The per-event JSON serializer
- * ([eventJson]) is the one the SSE stream reuses, so both the polling GET and
- * the live stream carry the exact same event object shape.
+ * log as JSON or CSV, and GET /api/detection/stats reads the lifetime
+ * statistics. Reads and writes go through the shared [DetectionEventStore];
+ * the store's own policy owns the cap and the limit clamp. The per-event JSON
+ * serializer ([eventJson]) is the one the SSE stream reuses, so both the
+ * polling GET and the live stream carry the exact same event object shape.
+ *
+ * The log is a bounded feed, so the list reads page it while the export —
+ * and the day-filtered `total` — cover everything still retained. The
+ * statistics never read the log at all: the log counts each event into
+ * [DetectionStatsStore], which keeps them for as long as the operator does.
  *
  * The export deliberately omits the base64 snapshots — the JSON body would be
  * megabytes and the CSV column meaningless; the fields survive in the
@@ -38,6 +44,7 @@ import java.util.TimeZone
  */
 class DetectionEventsWebHandler(
     private val eventStore: DetectionEventStore,
+    private val statsStore: DetectionStatsStore,
     private val nowMs: () -> Long = System::currentTimeMillis,
     /** The motion pipeline's counters, for the stats' `motion` block; absent when there is no coordinator to ask. */
     private val motionCounters: () -> MotionCounters? = { null },
@@ -67,7 +74,7 @@ class DetectionEventsWebHandler(
         if (window == null && !day.isNullOrBlank()) return dayTypeError(day)
         // Day filter first, limit clamp after: a page must be able to fill
         // its limit from the filtered set, and `total` counts that same set.
-        val dayFiltered = eventStore.events(limit = null, type = kind?.wireName).let { events ->
+        val dayFiltered = eventStore.allEvents(type = kind?.wireName).let { events ->
             if (window == null) {
                 events
             } else {
@@ -89,6 +96,12 @@ class DetectionEventsWebHandler(
         return successAdapter.toJson(SuccessResponse())
     }
 
+    /** DELETE /api/detection/stats — the statistics' own reset; the event log keeps its events. */
+    fun resetStats(): String {
+        statsStore.reset()
+        return successAdapter.toJson(SuccessResponse())
+    }
+
     /**
      * GET /api/detection/events/export — the whole log (type-filtered) as
      * `format=csv` (default) or `format=json`, snapshots omitted in both
@@ -102,7 +115,7 @@ class DetectionEventsWebHandler(
     fun export(format: String?, type: String? = null): ApiResponse {
         val kind = typeFilterOrNull(type)
         if (kind == null && !type.isNullOrBlank()) return ApiResponse.ok(unknownTypeError(type))
-        val events = eventStore.events(limit = null, type = kind?.wireName).map(::toDto)
+        val events = eventStore.allEvents(type = kind?.wireName).map(::toDto)
         return if (format.equals("json", ignoreCase = true)) {
             ApiResponse.ok(exportAdapter.toJson(events.map { it.copy(snapshotJpegBase64 = null) }))
         } else {
@@ -110,9 +123,9 @@ class DetectionEventsWebHandler(
         }
     }
 
-    /** GET /api/detection/stats — the log's aggregate counts, and the motion pipeline's own counters. */
+    /** GET /api/detection/stats — the lifetime statistics' windows, and the motion pipeline's own counters. */
     fun stats(): String {
-        val stats = DetectionStatsPolicy.build(eventStore.events(), nowMs())
+        val stats = DetectionStatsPolicy.build(statsStore.snapshot(), nowMs())
         val motion = motionCounters()?.let {
             MotionCountersDto(
                 sinceMs = it.sinceMs,
@@ -197,6 +210,8 @@ class DetectionEventsWebHandler(
         clipMediaId = event.clipMediaId,
         clipFileName = event.clipFileName,
         clips = event.everyClip().map { DetectionEventClipDto(it.clipMediaId, it.clipFileName) },
+        photoId = event.photoId,
+        photoFileName = event.photoFileName,
         url = DetectionEventDeepLink.forClip(event.clipMediaId),
         changedCells = event.changedCells,
         threshold = event.threshold,

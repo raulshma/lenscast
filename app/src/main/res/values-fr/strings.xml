@@ -152,6 +152,7 @@
     <string name="detection_actions">Actions : %1$s</string>
     <string name="detection_clip">Clip : %1$s</string>
     <string name="detection_clip_n">Clip %1$d : %2$s</string>
+    <string name="detection_photo">Photo : %1$s</string>
 
     <!-- ── Écrans de la galerie ── -->
     <string name="gallery_title">Galerie</string>
@@ -513,7 +514,9 @@
     <string name="detection_push_vapid_subject">Contact VAPID (mailto: ou https:)</string>
     <string name="detection_push_vapid_subject_invalid">Les services push rejettent un contact qui n\'est pas un URI mailto: ou https:</string>
     <string name="detection_ml">Détection d\'objets (ML)</string>
-    <string name="detection_ml_description">S\'applique en plus de la détection de mouvement — les alertes ne se déclenchent que si une personne, un animal ou un véhicule est détecté dans l\'image</string>
+    <string name="detection_ml_description">S\'applique en plus de la détection de mouvement — les alertes ne se déclenchent que si une personne, un animal ou un véhicule est détecté dans l\'image. Sans détection de mouvement, elle est en pause.</string>
+    <string name="detection_ml_inactive">La détection d\'objets est activée mais inactive — la détection de mouvement est désactivée.</string>
+    <string name="detection_ml_turn_motion_on">Activer la détection de mouvement</string>
     <string name="detection_alert_people">Alerter sur les personnes</string>
     <string name="detection_alert_animals">Alerter sur les animaux</string>
     <string name="detection_alert_vehicles">Alerter sur les véhicules</string>

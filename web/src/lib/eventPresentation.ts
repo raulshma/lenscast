@@ -1,11 +1,12 @@
 import type { DetectionEvent, DetectionEventClip, DetectionEventType } from '../types'
 import type { EventFilter } from '../hooks/eventStreamCore'
 import { formatDateTime, t } from './i18n'
-import { openMedia } from './viewerStore'
+import { openMedia, type ViewerTarget } from './viewerStore'
 
 // Presentation helpers shared by the two detection-event journals — the
 // classic EventFeed and the next-skin EventLog render the same rows, so the
-// filter chips, clip opening, labels and action wording live here once.
+// filter chips, clip and photo opening, labels and action wording live here
+// once.
 // This module is the i18n-aware counterpart to hooks/eventStreamCore.ts,
 // whose header pins it pure/no-i18n (only injected primitives); the stream
 // mode's own wording stays per-skin (EventFeed's modeLabel text vs
@@ -38,6 +39,24 @@ export function eventTypeLabel(type: string): string {
  */
 export function openClip(clip: DetectionEventClip): void {
   openMedia(String(clip.clipMediaId), { type: 'VIDEO', fileName: clip.clipFileName })
+}
+
+/**
+ * The photo the event's armed dispatch took, once it has saved and linked
+ * back — or null while it has none. photoId is the gallery's own entry id
+ * (unlike a clip's numeric media id), and the type rides along, so the
+ * viewer opens it at once as a photo: an id with no type would be guessed a
+ * video.
+ */
+export function eventPhoto(event: DetectionEvent): ViewerTarget | null {
+  if (!event.photoId) return null
+  return { id: event.photoId, type: 'PHOTO', fileName: event.photoFileName }
+}
+
+/** Open the event's photo in the shared viewer; nothing happens while it has none. */
+export function openPhoto(event: DetectionEvent): void {
+  const photo = eventPhoto(event)
+  if (photo) openMedia(photo.id, photo)
 }
 
 export function eventLabels(event: DetectionEvent): string[] {

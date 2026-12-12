@@ -400,6 +400,14 @@ data class RemoteDetectionEvent(
     val clipFileName: String? = null,
     /** Every clip of the event, oldest first; absent on devices that predate the list. */
     val clips: List<RemoteDetectionEventClip> = emptyList(),
+    /**
+     * The photo the event's auto-capture saved, once it saved: the id of its gallery entry
+     * (the gallery's own id space, unlike [clipMediaId]'s MediaStore number) and its file name,
+     * linked together; absent until it saved and on events that took no photo.
+     */
+    val photoId: String? = null,
+    /** File name of the event's photo, linked together with [photoId]. */
+    val photoFileName: String? = null,
     /** The dashboard deep link for the event: `#/gallery/<clipMediaId>` once linked, else `#/events`. */
     val url: String? = null,
     /** Changed cells inside the zones when the episode opened; absent when the detector reported none. */
@@ -458,7 +466,7 @@ data class MotionCounters(
     val rebaselines: Long,
 )
 
-/** GET /api/detection/stats — aggregate counts over the persisted event log. */
+/** GET /api/detection/stats — the lifetime detection statistics, kept by their own store. */
 @JsonClass(generateAdapter = true)
 data class DetectionStats(
     val last24h: Map<String, Int>,

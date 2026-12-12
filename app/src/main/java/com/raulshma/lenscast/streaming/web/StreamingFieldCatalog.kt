@@ -41,6 +41,7 @@ import com.raulshma.lenscast.data.detectionNotificationsEnabledPref
 import com.raulshma.lenscast.data.ecoIdleFpsEnabledPref
 import com.raulshma.lenscast.data.encodedAdaptiveBitrateEnabledPref
 import com.raulshma.lenscast.data.eventRetentionDaysPref
+import com.raulshma.lenscast.data.statsRetentionDaysPref
 import com.raulshma.lenscast.data.fsiCameraResumePref
 import com.raulshma.lenscast.data.hlsDvrSegmentsPref
 import com.raulshma.lenscast.data.httpsEnabledPref
@@ -524,6 +525,7 @@ internal object StreamingFieldCatalog {
         Plain(unifiedPushEnabledPref, "unifiedPushEnabled") { it.unifiedPushEnabled },
         Plain(captureRetentionDaysPref, "captureRetentionDays") { it.captureRetentionDays },
         Plain(eventRetentionDaysPref, "eventRetentionDays") { it.eventRetentionDays },
+        Plain(statsRetentionDaysPref, "statsRetentionDays") { it.statsRetentionDays },
         Plain(storageQuotaMbPref, "storageQuotaMb") { it.storageQuotaMb },
         Plain(mediaEncryptionEnabledPref, "mediaEncryptionEnabled") { it.mediaEncryptionEnabled },
         Plain(mlDetectionEnabledPref, "mlDetectionEnabled") { it.mlDetectionEnabled },

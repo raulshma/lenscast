@@ -7,7 +7,8 @@ import org.junit.Test
 
 /**
  * The detection event log's pure decisions: drop-oldest cap eviction,
- * newest-first read order, the API limit clamp, and the snapshot size gate.
+ * newest-first read order, the API limit clamp, the snapshot size gate, and
+ * the reason a missing snapshot names.
  */
 class DetectionEventLogPolicyTest {
 
@@ -84,5 +85,26 @@ class DetectionEventLogPolicyTest {
         // 30_001 raw bytes encode to 40_004 base64 bytes — over the cap.
         val bytes = ByteArray(30_001)
         assertFalse(DetectionEventLogPolicy.acceptsSnapshot(bytes))
+    }
+
+    // ── Why a snapshot is missing ──
+
+    @Test
+    fun `a missing snapshot names the first fact that explains it`() {
+        // No manager wired outranks the frame: nothing could have retained one.
+        assertEquals(
+            "no streaming manager",
+            DetectionEventLogPolicy.snapshotAbsenceReason(streamingManagerPresent = false, framePresent = true),
+        )
+        // The camera is closed or has not produced a frame yet.
+        assertEquals(
+            "no camera frame retained",
+            DetectionEventLogPolicy.snapshotAbsenceReason(streamingManagerPresent = true, framePresent = false),
+        )
+        // A frame was there and the snapshot still did not come out.
+        assertEquals(
+            "the retained frame could not be encoded",
+            DetectionEventLogPolicy.snapshotAbsenceReason(streamingManagerPresent = true, framePresent = true),
+        )
     }
 }

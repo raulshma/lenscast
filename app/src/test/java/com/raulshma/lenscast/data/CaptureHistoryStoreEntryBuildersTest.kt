@@ -7,9 +7,6 @@ import com.raulshma.lenscast.capture.model.RecordingTrigger
 import io.mockk.every
 import io.mockk.mockk
 import java.util.UUID
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -46,35 +43,11 @@ class CaptureHistoryStoreEntryBuildersTest {
         every { context.cacheDir } returns tmp.root
         every { context.contentResolver } returns resolver
         every { context.applicationContext } returns context
-        // The store queues its MediaStore refresh at construction; that
-        // refresh merges the snapshot it took before querying, so entries
-        // added while its query is in flight can be overwritten by the stale
-        // merge. Wait for it to settle before building/adding: the refresh
-        // ends with an enforceRetention sweep, whose retentionDays read is
-        // the second one (the first is the init sweep) — after that read the
-        // merge assignment is already done and later adds are safe.
-        //
-        // Precondition for that counting: this fixture is EMPTY (fresh temp
-        // dir, and the provider below returns 0 = keep forever), so every
-        // sweep takes the victims-empty path in enforceRetention and reads
-        // retentionDays exactly once (CaptureHistoryStore.kt:129). In
-        // production a sweep with victims reads it a second time for the
-        // log line (CaptureHistoryStore.kt:131) — counting would then hit
-        // two during the init sweep alone, settling the latch before the
-        // refresh merge ran and letting a later add be overwritten. The
-        // empty fixture is what makes read #2 the refresh sweep's read.
-        val refreshSettled = CountDownLatch(1)
-        val retentionReads = AtomicInteger(0)
-        val store = CaptureHistoryStore(
-            context = context,
-            retentionDays = {
-                if (retentionReads.incrementAndGet() >= 2) refreshSettled.countDown()
-                0
-            },
-            quotaMb = { 2048 },
-        )
-        assertTrue("init MediaStore refresh settled", refreshSettled.await(10, TimeUnit.SECONDS))
-        return store
+        // The store queues its MediaStore refresh at construction. It merges
+        // into the list as it stands once its query is back
+        // (CaptureHistoryStoreRefreshTest), so nothing has to wait for it:
+        // entries can be added at once.
+        return CaptureHistoryStore(context = context)
     }
 
     @Test
