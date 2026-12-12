@@ -240,7 +240,7 @@ class RtspSessionAuthorizerTest {
 
         now += 5 * 60 * 1000 + 1
         assertEquals(
-            RtspSessionAuthorizer.AuthVerdict.Unauthorized(stale = true),
+            RtspSessionAuthorizer.AuthVerdict.Unauthorized(stale = true, reason = "digest-stale-nonce"),
             authorizer.authorizeVerdict("DESCRIBE", requestUri, header),
         )
         assertTrue(authorizer.challengeHeader(stale = true).contains("stale=TRUE"))
@@ -500,5 +500,144 @@ class RtspSessionAuthorizerTest {
     @Test
     fun `parseDigestParams of empty input is an empty map`() {
         assertTrue(RtspSessionAuthorizer({ null }).parseDigestParams("").isEmpty())
+    }
+
+    // ── rejection reasons (issue #37 field diagnosis: the log line names the rung) ──
+
+    private fun reasonOf(verdict: RtspSessionAuthorizer.AuthVerdict): String =
+        (verdict as RtspSessionAuthorizer.AuthVerdict.Unauthorized).reason
+
+    @Test
+    fun `rejection reasons name the exact ladder rung for Basic presentations`() {
+        val authorizer = basicAuthorizer(StreamAuthCrypto.hashPassword("pw"))
+        assertEquals(
+            "no-header",
+            reasonOf(authorizer.authorizeVerdict("DESCRIBE", requestUri, null)),
+        )
+        assertEquals(
+            "bad-scheme",
+            reasonOf(authorizer.authorizeVerdict("DESCRIBE", requestUri, "Bearer token")),
+        )
+        assertEquals(
+            "basic-empty-payload",
+            reasonOf(authorizer.authorizeVerdict("DESCRIBE", requestUri, "Basic ")),
+        )
+        assertEquals(
+            "basic-malformed",
+            reasonOf(authorizer.authorizeVerdict("DESCRIBE", requestUri, "Basic !!!not-base64!!!")),
+        )
+        assertEquals(
+            "basic-malformed",
+            reasonOf(
+                authorizer.authorizeVerdict(
+                    "DESCRIBE",
+                    requestUri,
+                    "Basic " + Base64.getEncoder().encodeToString("nocolon".toByteArray()),
+                ),
+            ),
+        )
+        assertEquals(
+            "basic-bad-user",
+            reasonOf(authorizer.authorizeVerdict("DESCRIBE", requestUri, basicHeader("other", "pw"))),
+        )
+        assertEquals(
+            "basic-bad-password",
+            reasonOf(authorizer.authorizeVerdict("DESCRIBE", requestUri, basicHeader("cam", "wrong"))),
+        )
+    }
+
+    @Test
+    fun `rejection reasons name the exact ladder rung for Digest presentations`() {
+        val ha1 = StreamAuthCrypto.computeRtspDigestHa1("cam", "pw")
+        val authorizer = digestAuthorizer(ha1) { 1_000L }
+        val nonce = nonceFrom(authorizer.challengeHeader())
+
+        assertEquals(
+            "digest-bad-user",
+            reasonOf(
+                authorizer.authorizeVerdict(
+                    "DESCRIBE",
+                    requestUri,
+                    digestHeader("other", ha1, nonce),
+                ),
+            ),
+        )
+        assertEquals(
+            "digest-bad-realm",
+            reasonOf(
+                authorizer.authorizeVerdict(
+                    "DESCRIBE",
+                    requestUri,
+                    digestHeader("cam", ha1, nonce, realm = "Elsewhere"),
+                ),
+            ),
+        )
+        assertEquals(
+            "digest-bad-opaque",
+            reasonOf(
+                authorizer.authorizeVerdict(
+                    "DESCRIBE",
+                    requestUri,
+                    digestHeader("cam", ha1, nonce, opaque = "wrong"),
+                ),
+            ),
+        )
+        assertEquals(
+            "digest-uri-mismatch",
+            reasonOf(
+                authorizer.authorizeVerdict(
+                    "DESCRIBE",
+                    requestUri,
+                    digestHeader("cam", ha1, nonce, uri = "rtsp://host:8554/other"),
+                ),
+            ),
+        )
+        assertEquals(
+            "digest-bad-response",
+            reasonOf(
+                authorizer.authorizeVerdict(
+                    "DESCRIBE",
+                    requestUri,
+                    digestHeader("cam", md5("cam:LensCast RTSP:wrong"), nonce),
+                ),
+            ),
+        )
+        assertEquals(
+            "digest-unknown-nonce",
+            reasonOf(
+                authorizer.authorizeVerdict(
+                    "DESCRIBE",
+                    requestUri,
+                    digestHeader("cam", ha1, "never-minted"),
+                ),
+            ),
+        )
+        assertEquals(
+            "digest-malformed",
+            reasonOf(authorizer.authorizeVerdict("DESCRIBE", requestUri, "Digest username=\"cam\"")),
+        )
+    }
+
+    @Test
+    fun `advertisedScheme follows the challenge ladder`() {
+        assertEquals("off", RtspSessionAuthorizer({ null }).advertisedScheme())
+        assertEquals(
+            "Basic",
+            basicAuthorizer(StreamAuthCrypto.hashPassword("pw")).advertisedScheme(),
+        )
+        assertEquals(
+            "Digest",
+            digestAuthorizer(StreamAuthCrypto.computeRtspDigestHa1("cam", "pw")) { 0L }
+                .advertisedScheme(),
+        )
+        val compat = RtspSessionAuthorizer({
+            RtspAuthSpec(
+                "cam",
+                StreamAuthCrypto.hashPassword("pw"),
+                StreamAuthCrypto.computeRtspDigestHa1("cam", "pw"),
+                basicAuthCompat = true,
+            )
+        })
+        assertEquals("Basic", compat.advertisedScheme())
     }
 }

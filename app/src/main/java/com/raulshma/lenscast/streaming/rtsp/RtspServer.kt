@@ -138,7 +138,11 @@ class RtspServer(
                 start()
             }
 
-            Log.d(TAG, "RTSP server started on port $port${if (isTls()) " (TLS — clients use rtsps://)" else ""}")
+            Log.d(
+                TAG,
+                "RTSP server started on port $port${if (isTls()) " (TLS — clients use rtsps://)" else ""}" +
+                    " auth=${authorizer.advertisedScheme()}",
+            )
             true
         } catch (e: Exception) {
             Log.e(TAG, "Failed to start RTSP server", e)
@@ -207,6 +211,7 @@ class RtspServer(
      */
     override fun apply(update: RtspConfig) {
         config = normalize(update)
+        Log.d(TAG, "RTSP config applied: auth=${authorizer.advertisedScheme()}")
     }
 
     /**
@@ -608,6 +613,11 @@ class RtspServer(
             when (val verdict = RtspSessionProtocol.cseqVerdict(lastCSeq, request.headers["cseq"])) {
                 is RtspSessionProtocol.CSeqVerdict.Reject -> {
                     cSeq = verdict.cseq
+                    Log.d(
+                        TAG,
+                        "RTSP request rejected: ${request.method} " +
+                            "${RtspUriPolicy.normalizedPath(request.uri)} cseq=${verdict.cseq} reason=${verdict.reason}",
+                    )
                     sendResponse(output, "400 Bad Request")
                     return
                 }
@@ -628,10 +638,24 @@ class RtspServer(
                         // A 401 does not advance the CSeq floor: clients
                         // routinely retry the same request with the same
                         // CSeq after completing the Digest handshake.
+                        Log.d(
+                            TAG,
+                            "RTSP auth rejected: ${request.method} " +
+                                "${RtspUriPolicy.normalizedPath(request.uri)} " +
+                                "scheme=${authSchemeWord(request.headers["authorization"])} " +
+                                "reason=${verdict.reason} stale=${verdict.stale}",
+                        )
                         sendUnauthorized(output, stale = verdict.stale)
                         return
                     }
-                    RtspSessionAuthorizer.AuthVerdict.Allowed -> Unit
+                    RtspSessionAuthorizer.AuthVerdict.Allowed -> {
+                        Log.d(
+                            TAG,
+                            "RTSP auth ok: ${request.method} " +
+                                "${RtspUriPolicy.normalizedPath(request.uri)} " +
+                                "scheme=${authSchemeWord(request.headers["authorization"])}",
+                        )
+                    }
                 }
             }
             lastCSeq = cSeq
@@ -952,6 +976,14 @@ class RtspServer(
                 output, "401 Unauthorized",
                 mapOf("WWW-Authenticate" to authorizer.challengeHeader(stale = stale))
             )
+        }
+
+        /** The Authorization scheme word for auth logging — never the header value itself. */
+        private fun authSchemeWord(authorization: String?): String = when {
+            authorization.isNullOrEmpty() -> "none"
+            authorization.startsWith("Basic ", ignoreCase = true) -> "Basic"
+            authorization.startsWith("Digest ", ignoreCase = true) -> "Digest"
+            else -> "other"
         }
 
         private fun isValidSession(headers: Map<String, String>): Boolean {

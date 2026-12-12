@@ -275,6 +275,25 @@ login section — not userinfo in the URL field):
   fail in tinyCam's TLS handling even though the same URL works in other
   clients — use `rtsp://` (or the HTTPS MJPEG URL) there.
 
+Match the URL scheme to the RTSP TLS toggle: `rtsp://…:8554/…` needs the
+toggle **off** and `rtsps://…:8554/…` needs it **on** (the listener is
+plaintext or TLS on the same port — its own setting, independent of the
+HTTPS dashboard toggle). A mismatched pair fails the handshake before
+authentication even starts, which looks identical to an auth refusal in
+most clients' logs.
+
+If Agent DVR still refuses an RTSP connection with auth on, read the
+**tcp** line of its transport ladder first — the udp `461` (this server
+is TCP-interleaved only) and http-tunneling lines are fallback noise
+after the tcp attempt fails. LensCast logs every RTSP auth verdict on
+the phone (`adb logcat -s RtspServer`): `RTSP auth rejected: DESCRIBE
+/stream scheme=Digest reason=digest-bad-response` names the exact rung
+that refused, and the `RTSP server started … auth=Basic|Digest` line
+shows which scheme the server is actually advertising — check it
+against the **RTSP Basic Auth Compatibility** toggle, re-enter the
+password in Agent DVR and save, and try a plain alphanumeric password
+once to rule credential encoding in or out before reporting.
+
 ## Frigate
 
 An optional low-resolution sub-stream dedicated to detection is available:

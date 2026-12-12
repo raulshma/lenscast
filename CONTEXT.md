@@ -3227,7 +3227,14 @@ challenge advertises Basic by default since issue #37 — the persisted
 `rtspBasicAuthCompat` flag is default-on at read and a one-time
 marker-gated store migration flips installs whose stored `false` was the
 old default materialized by a settings save, while Digest verification
-itself is accepted in either mode),
+itself is accepted in either mode; every rejection carries a stable
+reason token — `no-header`, `basic-bad-password`, `digest-bad-response`,
+`digest-uri-mismatch`, the nonce verdicts — which the server logs per
+request with method, normalized path, and scheme word (never the header
+value), and the advertised scheme rides the start/apply log lines, so a
+field handshake failure names its exact ladder rung from logcat alone;
+the FFmpeg-shaped DESCRIBE→401→retry→SETUP→PLAY sequence is pinned at
+socket level by `RtspServerLoopbackTest` in both advertised modes),
 `RtspUriPolicy` (track-id grammar, path normalization, method allow-list),
 `RtspSessionProtocol` (the SETUP transport verdict, the CSeq monotonicity
 ladder, the Session-header parse, PLAY's RTP-Info, the RTCP sender-report
