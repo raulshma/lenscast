@@ -39,9 +39,14 @@ import {
  * re-docks the same elements with zero renegotiation. The dock itself is
  * always mounted (visibility is a class flip) so its slot element is a
  * stable re-parent target in the same flush as a route flip.
+ *
+ * `monitor` (the viewer shell, issue #40): the player is the monitoring
+ * deck — no camera strip, no picture overlays, no zone-editor gesture lock
+ * — and the dock drops the stop key a viewer could never press.
  */
-export default function StreamPipHost(props: { state: NextState }) {
+export default function StreamPipHost(props: { state: NextState; monitor?: boolean }) {
   const state = props.state
+  const monitor = props.monitor === true
   const router = hashRouter()
 
   const view = (): RouteName => {
@@ -177,8 +182,9 @@ export default function StreamPipHost(props: { state: NextState }) {
   const expandToLive = () => router.navigate({ name: 'live' })
 
   // The motion overlay (motionOverlayStore), on the live stage only — and
-  // its poll for as long as it is up, and no longer.
-  const motionOnStage = createMemo(() => view() === 'live' && motionOverlayShown())
+  // its poll for as long as it is up, and no longer. The monitoring deck
+  // has no overlay key and draws none.
+  const motionOnStage = createMemo(() => !monitor && view() === 'live' && motionOverlayShown())
   const motionPoll = createMotionLivePoll(motionOnStage)
 
   return (
@@ -210,17 +216,19 @@ export default function StreamPipHost(props: { state: NextState }) {
               {t('recording.badge.rec')} <span class="nx-num">{state.recordingTimer.formatElapsed()}</span>
             </span>
           </Show>
-          <button
-            type="button"
-            class="nx-pip-btn nx-pip-btn-stop"
-            onClick={() => { if (canStop()) state.handleStopWebStream() }}
-            disabled={!canStop()}
-            data-tooltip={t('next.pip.stop')}
-            data-tooltip-edge='below'
-            aria-label={t('next.pip.stop')}
-          >
-            <IconStop size={14} />
-          </button>
+          <Show when={!monitor}>
+            <button
+              type="button"
+              class="nx-pip-btn nx-pip-btn-stop"
+              onClick={() => { if (canStop()) state.handleStopWebStream() }}
+              disabled={!canStop()}
+              data-tooltip={t('next.pip.stop')}
+              data-tooltip-edge='below'
+              aria-label={t('next.pip.stop')}
+            >
+              <IconStop size={14} />
+            </button>
+          </Show>
           <button
             type="button"
             class="nx-pip-btn"
@@ -263,22 +271,29 @@ export default function StreamPipHost(props: { state: NextState }) {
           and the same pointer — stands down (an absent slot is how the strip
           is hidden). The motion overlay rides the same slot under the zone
           layer, on the live stage only: the dock's picture is too small to
-          read, and away from Live the poll asks nothing. */}
+          read, and away from Live the poll asks nothing. The monitoring
+          deck (`monitor`) takes none of it: no strip, no overlays, no lock
+          — just the picture and its six keys. */}
       <div class="nx-stream-host" ref={setHostEl}>
         <StreamPreview
           {...streamPreviewProps(state)}
-          compactActions
+          monitor={monitor}
+          compactActions={!monitor}
           interactionVisible={interactionVisible}
-          stripOverlay={zoneEditActive() ? undefined : () => <CameraStrip state={state} />}
-          gesturesLocked={zoneEditActive}
-          pictureOverlay={(media) => (
-            <>
-              <Show when={motionOnStage()}>
-                <MotionOverlayLayer media={media} sample={motionPoll.sample} failing={motionPoll.failing} />
-              </Show>
-              <MaskEditLayer state={state} media={media} />
-            </>
-          )}
+          stripOverlay={monitor || zoneEditActive() ? undefined : () => <CameraStrip state={state} />}
+          gesturesLocked={monitor ? undefined : zoneEditActive}
+          pictureOverlay={
+            monitor
+              ? undefined
+              : (media) => (
+                  <>
+                    <Show when={motionOnStage()}>
+                      <MotionOverlayLayer media={media} sample={motionPoll.sample} failing={motionPoll.failing} />
+                    </Show>
+                    <MaskEditLayer state={state} media={media} />
+                  </>
+                )
+          }
         />
       </div>
     </>

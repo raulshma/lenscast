@@ -1,4 +1,4 @@
-import { createSignal } from 'solid-js'
+import { createEffect, createSignal, type Accessor } from 'solid-js'
 
 export type ToastTone = 'info' | 'success' | 'warning' | 'danger'
 
@@ -31,6 +31,19 @@ export function pushToast(tone: ToastTone, message: string, timeoutMs = 4200): v
   const id = nextId++
   setToasts((list) => [...list, { id, tone, message }].slice(-4))
   setTimeout(() => dismissToast(id), timeoutMs)
+}
+
+/**
+ * Toast every failure a shell's reports announce. Call it in a shell's
+ * component body: it is an effect over the report accessor. The toast keys
+ * on the report, not on its text — `errorReport` is a new object each time,
+ * so an action that fails twice with the same words answers twice.
+ */
+export function toastFailures(report: Accessor<{ message: string } | null>): void {
+  createEffect(() => {
+    const failure = report()
+    if (failure) pushToast('danger', failure.message)
+  })
 }
 
 /**

@@ -220,4 +220,18 @@ describe('catalog integrity', () => {
       }
     }
   })
+
+  it('viewer-shell keys exist in every locale with en-identical placeholders', () => {
+    const viewerKeys = Object.keys(en).filter((key) => key.startsWith('viewer.'))
+    expect(viewerKeys.length, 'the viewer namespace matched nothing').toBeGreaterThanOrEqual(1)
+    for (const [name, catalog] of Object.entries(CATALOGS)) {
+      for (const key of viewerKeys) {
+        expect(key in catalog, `${name} is missing viewer-shell key '${key}'`).toBe(true)
+        expect(
+          placeholders(catalog[key] ?? ''),
+          `${name}['${key}'] placeholders differ from en`,
+        ).toBe(placeholders(en[key]))
+      }
+    }
+  })
 })

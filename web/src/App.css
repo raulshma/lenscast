@@ -12,6 +12,7 @@
 @import "./styles/next/views/media.css";
 @import "./styles/next/pip.css";
 @import "./styles/next/motion.css";
+@import "./styles/next/views/monitor.css";
 @plugin "daisyui";
 
 /* ═══════════════════════════════════════════════

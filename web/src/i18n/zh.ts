@@ -225,6 +225,9 @@ export const zh: Partial<Record<MessageKey, string>> = {
   'preview.fullscreenNeedsHttps': '屏幕常亮需要 HTTPS——请在设备设置中启用 HTTPS 以保持屏幕常亮',
   'preview.fullscreenUnavailable': '此浏览器不支持全屏',
 
+  // ── 观看者界面（只读会话的监控画面） ──
+  'viewer.streamOffHint': '直播由摄像头的操作者开启，开始后会自动显示在这里',
+
   // ── 移动叠加层（检测器所见，叠加于实时画面之上） ──
   'motion.overlay.label': '移动',
   'motion.overlay.labelState': '移动：{state}',
@@ -933,7 +936,7 @@ export const zh: Partial<Record<MessageKey, string>> = {
   'auth.viewerUsername': '观看者用户名',
   'auth.saveViewer': '保存观看者访问',
   'auth.viewerUpdated': '观看者访问已更新',
-  'auth.viewerDesc': '观看者用自己的用户名登录，获得只读访问：实时画面、相册和状态——不能更改设置、拍摄或删除。更改或停用观看者访问只会让观看者会话退出。',
+  'auth.viewerDesc': '观看者用自己的用户名登录，获得只读访问：实时画面、媒体和侦测——不能更改设置、拍摄或删除。更改或停用观看者访问只会让观看者会话退出。',
   'auth.token': 'API 令牌',
   'auth.configured': '已配置',
   'auth.yes': '是',

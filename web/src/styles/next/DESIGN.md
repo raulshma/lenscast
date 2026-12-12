@@ -154,7 +154,10 @@ collapses all of it (base.css).
   `src/components/icons/*`, `src/lib/*`, `src/hooks/*`, the classic
   shell, `App.css`. Restyle them only with `[data-ui='next']`-scoped
   rules inside `styles/next/**`. Need a new icon: inline it in your
-  own file.
+  own file. Read-only goes for restyling: behaviour may be added to
+  them as its own change — the monitoring deck (`StreamPreview`'s
+  `monitor` prop, the viewer shell's player) is one such addition, and
+  its look stays in `views/monitor.css`, scoped as above.
 - **i18n:** reuse existing keys wherever the wording serves. A new key
   goes in the agent's report (proposed en string); the integrator adds
   it to all seven catalogs, so catalogs stay single-owner.

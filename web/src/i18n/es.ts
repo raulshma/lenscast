@@ -225,6 +225,9 @@ export const es: Partial<Record<MessageKey, string>> = {
   'preview.fullscreenNeedsHttps': 'El bloqueo de pantalla necesita HTTPS — activa HTTPS en los ajustes del dispositivo para mantener la pantalla encendida',
   'preview.fullscreenUnavailable': 'La pantalla completa no está disponible en este navegador',
 
+  // ── Shell del espectador (la pantalla de monitorización de la sesión de solo lectura) ──
+  'viewer.streamOffHint': 'La transmisión la inicia quien opera la cámara y aparecerá aquí en cuanto comience',
+
   // ── Superposición de movimiento (lo que ve el detector, sobre la imagen en vivo) ──
   'motion.overlay.label': 'Movimiento',
   'motion.overlay.labelState': 'Movimiento: {state}',
@@ -933,7 +936,7 @@ export const es: Partial<Record<MessageKey, string>> = {
   'auth.viewerUsername': 'Usuario espectador',
   'auth.saveViewer': 'Guardar acceso de espectador',
   'auth.viewerUpdated': 'Acceso de espectador actualizado',
-  'auth.viewerDesc': 'Un espectador inicia sesión con su propio usuario y obtiene acceso de solo lectura: vista en vivo, galería y estado — sin ajustes, capturas ni eliminaciones. Cambiar o desactivar el acceso de espectador solo cierra sesiones de espectador.',
+  'auth.viewerDesc': 'Un espectador inicia sesión con su propio usuario y obtiene acceso de solo lectura: vista en vivo, medios y detección — sin ajustes, capturas ni eliminaciones. Cambiar o desactivar el acceso de espectador solo cierra sesiones de espectador.',
   'auth.token': 'Token de API',
   'auth.configured': 'Configurado',
   'auth.yes': 'Sí',

@@ -8,6 +8,8 @@
  *   ?ui=next|classic  persisted UI mode (default next)
  *   ?theme=dark|light persisted next-UI theme (default dark)
  *   ?view=live|media|detection|system   starting hash route
+ *   ?role=viewer      a signed-in read-only viewer session (implies ?auth=1):
+ *                     the viewer shell, whatever ?ui says
  *
  * Not part of the build (only index.html is an entry) or the test run.
  */
@@ -50,7 +52,9 @@ const params = new URLSearchParams(window.location.search)
 const ui = params.get('ui') === 'classic' ? 'classic' : 'next'
 const nextTheme = params.get('theme') === 'dark' ? 'dark' : params.get('theme') === 'light' ? 'light' : 'dark'
 const startView = params.get('view') ?? 'live'
-const requireAuth = params.get('auth') === '1'
+// A viewer is a signed-in role, so the preset implies the auth gate.
+const role = params.get('role') === 'viewer' ? 'viewer' : 'admin'
+const requireAuth = params.get('auth') === '1' || role === 'viewer'
 try {
   localStorage.setItem('lenscast.ui', ui)
   localStorage.setItem('lenscast.nextTheme', nextTheme)
@@ -107,13 +111,14 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Res
     return json({ success: true })
   }
 
-  // Reads → contract fixtures.
+  // Reads → contract fixtures. The viewer preset arrives already signed in:
+  // its shell follows the session's role, so there is no login to pass.
   if (route('/api/auth/status')) return json({ required: requireAuth })
-  if (route('/api/auth/session')) return json({ authenticated: false, role: 'admin' })
+  if (route('/api/auth/session')) return json({ authenticated: role === 'viewer', role })
   if (route('/api/auth/login')) {
     if (requireAuth) {
       await new Promise((resolve) => setTimeout(resolve, 300))
-      return json({ success: true, role: 'admin' })
+      return json({ success: true, role })
     }
     return json({ success: true, role: 'admin' })
   }

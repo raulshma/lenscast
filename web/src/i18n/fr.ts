@@ -225,6 +225,9 @@ export const fr: Partial<Record<MessageKey, string>> = {
   'preview.fullscreenNeedsHttps': 'Le verrouillage d’écran exige HTTPS — activez HTTPS dans les réglages de l’appareil pour garder l’écran allumé',
   'preview.fullscreenUnavailable': 'Le plein écran n’est pas disponible dans ce navigateur',
 
+  // ── Coque spectateur (l’écran de suivi de la session en lecture seule) ──
+  'viewer.streamOffHint': 'Le flux est démarré par la personne qui opère la caméra et s’affiche ici dès qu’il commence',
+
   // ── Superposition de mouvement (ce que voit le détecteur, sur l’image en direct) ──
   'motion.overlay.label': 'Mouvement',
   'motion.overlay.labelState': 'Mouvement : {state}',
@@ -933,7 +936,7 @@ export const fr: Partial<Record<MessageKey, string>> = {
   'auth.viewerUsername': "Utilisateur spectateur",
   'auth.saveViewer': "Enregistrer l'accès spectateur",
   'auth.viewerUpdated': "Accès spectateur mis à jour",
-  'auth.viewerDesc': "Un spectateur se connecte avec son propre identifiant et obtient un accès en lecture seule : vue en direct, galerie et statut — sans réglages, captures ni suppressions. Modifier ou désactiver l'accès spectateur ne déconnecte que les sessions spectateur.",
+  'auth.viewerDesc': "Un spectateur se connecte avec son propre identifiant et obtient un accès en lecture seule : vue en direct, médias et détection — sans réglages, captures ni suppressions. Modifier ou désactiver l'accès spectateur ne déconnecte que les sessions spectateur.",
   'auth.token': 'Jeton API',
   'auth.configured': 'Configuré',
   'auth.yes': 'Oui',

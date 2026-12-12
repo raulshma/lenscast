@@ -2666,7 +2666,11 @@ API present → needs-HTTPS; no fullscreen at all → unavailable) and stays sil
 for a simply-missing wake-lock API. The hook lifts the active bit to App
 (`onFullscreenChange`) so `overlayActive()` includes it and the gallery defers
 Escape while fullscreen; the in-container exit button and hint ride inside the
-container because the action bar is invisible in native fullscreen.
+container because the action bar is invisible in native fullscreen. On the
+Monitoring Deck the gesture that enters is a double tap or a double-click
+instead of a zoom (see Double Tap): the stage carries `touch-action: none`,
+so the browser's own double-tap zoom stands down, and the request is made
+from the second tap's `touchend`, where user activation still allows it.
 
 ### Masking Zone Editor
 **`web/src/lib/maskingZonePolicy.ts`** — the default console's draw-to-edit mode
@@ -2907,7 +2911,10 @@ decision). Every denial the filter answers 403 is audited as
 `access.denied` — the one audited path outside the router seam. Credentials
 are the optional second pair on the Web Auth Gate (`setViewerCredentials`);
 sessions carry their role, and the token path never mints sessions so it
-has no viewer form.
+has no viewer form. The web client's answer to the role is the Viewer Shell:
+a viewer session is handed that screen instead of the operator console, so
+the keys the gate would refuse are never on screen to be pressed (the gate
+stays the enforcement — the shell is only what the session is shown).
 
 ### Token Write Policy
 **`streaming/web/TokenWritePolicy.kt`** — the exact POST routes a valid API
@@ -3875,8 +3882,101 @@ honest idle convention — nothing fake, nothing frozen); the CL chip stays
 the honest client count (`clientCount + whepClients`, untouched by the
 stats work).
 
+### Monitoring Deck
+**`web/src/components/StreamPreview.tsx`** (the `monitor` prop),
+**`web/src/components/next/StreamPipHost.tsx`** (the same prop, passed
+through), **`web/src/styles/next/views/monitor.css`** — the read-only
+session's player: the one shared `StreamPreview`, mounted once by the stream
+host as ever, rendered as a touch-first deck instead of the operator's
+ledge. `monitor` is read once at mount — the deck is a property of the shell
+that mounts the player, never a state that flips. The bar becomes six keys a
+viewer can use (Preview rung, Stats, Full Screen, Snap, Share, Talk), each
+with its text label beside the icon whatever the stored label mode or the
+phone-width label strip says, and none of the operator's (no shutter, no
+stream lanes, no motion switch, no URL bars, no tap-to-focus); the keys paint
+above the picture (`order: -1` — the DOM keeps the container first) and the
+section takes all the room its shell leaves. Snap is a link to
+`snapshotUrl(false)` that downloads: the device sends the capture inline, so
+the link names the file as it is pressed (`snapshotFileName`, the stamp a
+shared snapshot gets) and a browser honours `download` on a same-origin
+link; one that does not opens the capture in a tab, as the operator's key
+does. The deck never asks the device to keep the capture in its gallery — a
+write. The host takes none of what rides an operator's picture: no camera
+strip, no motion overlay (and so no detector poll), no zone-editor gesture
+lock; the mini-player dock drops the stop key.
+`monitor` outranks `compactActions` when a host passes both. The keys sit in
+full rows — the row is a grid with content-sized columns, six on a wide
+stage, three up to 959px, two up to 599px, so no row ends in a lonely key —
+and a label too long for its column folds at its spaces instead of pushing a
+neighbour off the stage (the long catalogs on a phone); a column never
+narrows below a word, so words hold together on every real stage. The two
+edges are the seven catalogs as rendered (Portuguese holds the record at
+both) with room for other platforms' fonts. The styles live in monitor.css,
+every rule scoped under `[data-ui='next']`.
+
+### Double Tap
+**`web/src/lib/doubleTap.ts`**, **`web/src/hooks/useZoomable.ts`** (the
+`onDoubleTap` option) — a double tap recognized off the touch events, never
+off `dblclick`, whose synthesis from touch is unreliable across browsers
+(Android Chrome fires it only under some conditions, iOS only when a listener
+exists). `createTapWindow` holds the tap waiting for its pair: the second
+press must begin within `DOUBLE_TAP_INTERVAL_MS` of the first tap's end and
+within `DOUBLE_TAP_SLOP_PX` of it, and each press must lift within
+`DOUBLE_TAP_MAX_PRESS_MS`; the pair fires on the second tap's `touchend`,
+inside that tap's user activation — which is what lets `requestFullscreen`
+through. A drag or a long press is no tap and breaks the pair; a completed
+pair is consumed, so a third tap opens a new one. The `dblclick` the browser
+synthesizes afterwards is the same gesture re-reported and is ignored for
+`SYNTHETIC_DBLCLICK_GRACE_MS`. `doubleTapVerdict` says what the gesture means
+on the monitoring deck: zoom is unwound first, and the next double tap
+toggles full screen. With no `onDoubleTap` the hook is what it always was —
+a double-click zooms.
+
+### Viewer Shell
+**`web/src/components/next/ViewerShell.tsx`**,
+**`web/src/lib/uiMode.ts`** (`shellFor`), **`web/src/lib/router.ts`**
+(`VIEWER_ROUTE_NAMES`, `isViewerRoute`, `toViewerRoute`) — the screen a
+read-only session gets instead of the operator console with its keys refused
+one by one (issue #40). The role outranks the stored UI mode: `shellFor`
+answers `'viewer'` whenever `isViewer()` is true, so neither console can be
+reached from a viewer session and the stored `lenscast.ui` choice stands
+untouched for the next operator on that browser. The dispatcher keeps the
+next skin on `<html>` while the shell is mounted (it has no classic form) and
+the classic theme does not write over it. Known wart: index.html's pre-paint
+snippet keys `data-ui` on the stored mode, because the role only arrives
+with the session probe — a viewer on a browser that stores `'classic'` sees
+the classic loading screen until the dispatcher flips the skin. The shell is
+one chrome row — the tabs, a quiet tag naming the role (`auth.viewer`, never
+the read-only warning band), a labelled Logout when a sign-in was required —
+over the Monitoring Deck. The way out says its name because the console's
+utility keys are icons under a hover bubble and a viewer's screen is used on
+touch, where no bubble shows; its visible text is its accessible name. It
+holds three routes: `#/live` (the picture) and the console's own
+`#/media[/<id>]` and `#/detection`, already read-only for the role. Every
+other hash folds onto a tab one hop after it arrives:
+`toViewerRoute` goes through the next-UI mapping first, so an operator's old
+bookmark lands where it would for an operator, and the System settings fold
+onto the picture. The global write shortcuts sit the session out (capture,
+the stream toggles, the shortcuts overlay) and Snap only downloads; the
+viewer's own keys work as ever (the player ladder, the stats overlay, and
+gallery/search, which reach the Media tab). The clip viewer mounts without a
+delete key. The row reuses the console's own vocabulary (`.nx-side-item`,
+`.nx-util-btn`, `.nx-banner-bar`) — whose base rules are global, so the
+shell undoes what the console's responsive rules do to its tabs: between
+768 and 1023px layout.css narrows the sidebar to an icon rail, and there the
+shell's tabs keep their labels (the range is pinned to layout.css's own); up
+to 767px it gives them the bottom tab bar's form (the icon over its label, an
+equal share of the row each), and there no tab shrinks below its own label,
+since a share of what is left beside the way out can be narrower than one.
+The row breaks rather than squeezing the tabs: a line is decided on their
+natural widths, so the way out takes a line of its own only where it cannot
+share theirs (the seven catalogs as rendered stay on one line from 320px up)
+and holds the end of whichever line it lands on. The row's geometry is in
+monitor.css under `.nx-monitor*`. Action failures toast through
+`toastFailures` (`ui/toast.ts`), the one effect both shells share.
+
 ### Web UI Mode
-**`web/src/lib/uiMode.ts`** — the one persisted switch between the two dashboard shells: `'next'` (the operator console, the shipped default) and `'classic'` (the legacy dashboard, still switchable). Stored `lenscast.ui` values are honored — `'classic'` opts out, `'next'` is already home, no stored value takes the default — so promoting the console needed no migration marker: `DEFAULT_UI_MODE` and the `parseUiMode` predicate ("anything but `'classic'` is the default") flipped together. The pre-paint snippet in `web/index.html` mirrors that predicate so `data-ui`/`data-theme` land before first paint; `uiMode.boot.test.ts` pins both halves against a future half-flip. Each shell offers a switch into the other (`nav.newUi` = "Default UI" in the classic navbar, `nav.exitNewUi` = "Classic UI" in the console's utility row) on the same storage key; theme storage stays disjoint (`lenscast.theme` vs `lenscast.nextTheme`), and App's dispatcher applies only the active shell's theme while keeping the browser's `theme-color` in step.
+**`web/src/lib/uiMode.ts`** — the one persisted switch between the two dashboard shells: `'next'` (the operator console, the shipped default) and `'classic'` (the legacy dashboard, still switchable). Stored `lenscast.ui` values are honored — `'classic'` opts out, `'next'` is already home, no stored value takes the default — so promoting the console needed no migration marker: `DEFAULT_UI_MODE` and the `parseUiMode` predicate ("anything but `'classic'` is the default") flipped together. The pre-paint snippet in `web/index.html` mirrors that predicate so `data-ui`/`data-theme` land before first paint; `uiMode.boot.test.ts` pins both halves against a future half-flip. Each shell offers a switch into the other (`nav.newUi` = "Default UI" in the classic navbar, `nav.exitNewUi` = "Classic UI" in the console's utility row) on the same storage key; theme storage stays disjoint (`lenscast.theme` vs `lenscast.nextTheme`), and App's dispatcher applies only the active shell's theme while keeping the browser's `theme-color` in step. The mode is a preference and the session's role outranks it: `Shell` is the two modes plus `'viewer'`, and `shellFor` is the dispatcher's whole decision (see Viewer Shell).
 
 ### Preview Action-Bar Label Mode
 **`web/src/lib/previewActionsMode.ts`** — the default console's action-bar
@@ -3887,7 +3987,9 @@ buttons with styled `data-tooltip` popovers while keeping important actions
 (`Capture`, `Web Stream` / `Stop Web`, `RTSP Stream` / `Stop RTSP`) as
 full-text buttons so the command ledge fits on one row; `'full'` expands all
 labels. Enabled via `compactActions` on `StreamPreview` from `StreamPipHost`
-so the classic shell and existing unit tests stay untouched.
+so the classic shell and existing unit tests stay untouched. The Monitoring
+Deck is always labelled: `monitor` beats `compactActions` and the label-mode
+toggle is not rendered on it.
 
 ### Web UI Tooltip (data-tooltip)
 **`web/src/styles/next/tooltip.css`** — the default console's one tooltip

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createRoot } from 'solid-js'
-import { createHashRouter, formatHash, isNextRoute, isSystemTab, parseHash, sameRoute, toNextRoute, type HashRouterDeps } from './router'
+import { createHashRouter, formatHash, isNextRoute, isSystemTab, isViewerRoute, parseHash, sameRoute, toNextRoute, toViewerRoute, type HashRouterDeps } from './router'
 
 describe('parseHash', () => {
   it('parses every route shape', () => {
@@ -76,6 +76,39 @@ describe('isNextRoute / toNextRoute', () => {
   it('passes next-UI routes through unchanged', () => {
     expect(toNextRoute({ name: 'live' })).toEqual({ name: 'live' })
     expect(toNextRoute({ name: 'media', mediaId: 'x1' })).toEqual({ name: 'media', mediaId: 'x1' })
+  })
+})
+
+// The viewer shell's routes (issue #40): three tabs, and nothing else.
+describe('isViewerRoute / toViewerRoute', () => {
+  it('classifies the three tabs — and not System, nor any legacy name', () => {
+    expect(isViewerRoute('live')).toBe(true)
+    expect(isViewerRoute('media')).toBe(true)
+    expect(isViewerRoute('detection')).toBe(true)
+    expect(isViewerRoute('system')).toBe(false)
+    expect(isViewerRoute('dashboard')).toBe(false)
+    expect(isViewerRoute('settings')).toBe(false)
+    expect(isViewerRoute('events')).toBe(false)
+    expect(isViewerRoute('gallery')).toBe(false)
+  })
+
+  it('passes the tabs through unchanged, media ids included', () => {
+    expect(toViewerRoute({ name: 'live' })).toEqual({ name: 'live' })
+    expect(toViewerRoute({ name: 'media', mediaId: 'x1' })).toEqual({ name: 'media', mediaId: 'x1' })
+    expect(toViewerRoute({ name: 'detection' })).toEqual({ name: 'detection' })
+  })
+
+  it('folds the legacy names onto the tab an operator would land on', () => {
+    expect(toViewerRoute({ name: 'dashboard' })).toEqual({ name: 'live' })
+    expect(toViewerRoute({ name: 'events' })).toEqual({ name: 'detection' })
+    expect(toViewerRoute({ name: 'gallery' })).toEqual({ name: 'media' })
+    expect(toViewerRoute({ name: 'gallery', mediaId: 'x1' })).toEqual({ name: 'media', mediaId: 'x1' })
+  })
+
+  it('the System settings — no viewer key opens them — fold onto the picture', () => {
+    expect(toViewerRoute({ name: 'settings' })).toEqual({ name: 'live' })
+    expect(toViewerRoute({ name: 'system' })).toEqual({ name: 'live' })
+    expect(toViewerRoute({ name: 'system', tab: 'admin' })).toEqual({ name: 'live' })
   })
 })
 

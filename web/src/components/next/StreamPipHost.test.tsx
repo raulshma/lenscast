@@ -82,6 +82,18 @@ function fixtureState(opts: { streamOn?: boolean; isRecording?: boolean; elapsed
   }
 }
 
+function host() {
+  return document.querySelector('.nx-stream-host') as HTMLElement
+}
+
+function dock() {
+  return document.querySelector('.nx-pip') as HTMLElement
+}
+
+function holding() {
+  return document.querySelector('.nx-pip-holding') as HTMLElement
+}
+
 describe('StreamPipHost', () => {
   let stage: HTMLDivElement
 
@@ -104,18 +116,6 @@ describe('StreamPipHost', () => {
     resetMaskEditStoreForTests()
     resetMotionOverlayStoreForTests()
   })
-
-  function host() {
-    return document.querySelector('.nx-stream-host') as HTMLElement
-  }
-
-  function dock() {
-    return document.querySelector('.nx-pip') as HTMLElement
-  }
-
-  function holding() {
-    return document.querySelector('.nx-pip-holding') as HTMLElement
-  }
 
   it('docks the player while away from live with the stream playing', async () => {
     const { state } = fixtureState()
@@ -354,5 +354,98 @@ describe('StreamPipHost', () => {
     endZoneEdit()
     await waitFor(() => expect(document.querySelector('.nx-motion-layer')).toBeNull())
     expect(motionOverlayRequested()).toBe(false)
+  })
+})
+
+// ── The monitoring deck (the viewer shell, issue #40) ──
+// With `monitor` the host mounts the deck (StreamPreview's monitor mode) and
+// takes none of what rides an operator's picture: no camera strip, no motion
+// overlay and its poll, no zone-editor gesture lock. The dock drops the stop
+// key a viewer could never press.
+
+describe('StreamPipHost — the monitoring deck', () => {
+  let stage: HTMLDivElement
+
+  beforeEach(() => {
+    resetPipStoreForTests()
+    resetMaskEditStoreForTests()
+    resetMotionOverlayStoreForTests()
+    vi.mocked(getMotionLive).mockReset()
+    vi.mocked(getMotionLive).mockResolvedValue({ stale: true, detections: [] })
+    document.body.innerHTML = ''
+    stage = document.createElement('div')
+    document.body.appendChild(stage)
+    registerStageSlot(stage)
+    hashRouter().navigate({ name: 'media' })
+  })
+
+  afterEach(() => {
+    cleanup()
+    resetMaskEditStoreForTests()
+    resetMotionOverlayStoreForTests()
+  })
+
+  async function mountDeckOnStage() {
+    const fixture = fixtureState()
+    render(() => <StreamPipHost state={fixture.state} monitor />)
+    hashRouter().navigate({ name: 'live' })
+    await waitFor(() => expect(host().parentElement).toBe(stage))
+    return fixture
+  }
+
+  const deckKeys = () => [...host().querySelectorAll('.preview-actions-left .action-btn')].map((key) => key.textContent?.trim())
+
+  it('mounts the monitoring deck — six labelled keys, no icon-first skin', async () => {
+    await mountDeckOnStage()
+    expect(host().querySelector('.preview-section.preview-section-monitor')).not.toBeNull()
+    expect(deckKeys()).toEqual(['Preview: MJPEG', 'Stats: AUTO', en['preview.fullscreen'], en['preview.snap'], en['preview.share'], en['preview.talk']])
+    expect(host().querySelector('.preview-actions-compact')).toBeNull()
+  })
+
+  it('the dock drops the stop key; expand and dismiss stay', async () => {
+    const { state, stopWebStream } = fixtureState()
+    render(() => <StreamPipHost state={state} monitor />)
+    await waitFor(() => expect(host().parentElement).toBe(document.querySelector('.nx-pip-slot')))
+    expect(document.querySelector('.nx-pip-btn-stop')).toBeNull()
+    const labels = [...document.querySelectorAll('.nx-pip .nx-pip-btn')].map((button) => button.getAttribute('aria-label'))
+    expect(labels).toEqual([en['next.pip.expand'], en['next.pip.close']])
+    fireEvent.click(document.querySelector('.nx-pip-tap') as HTMLElement)
+    await waitFor(() => expect(host().parentElement).toBe(stage))
+    expect(stopWebStream).not.toHaveBeenCalled()
+  })
+
+  it('carries no camera strip — the stage is the picture and its keys', async () => {
+    await mountDeckOnStage()
+    const box = host().querySelector('.preview-container') as HTMLElement
+    expect(document.querySelector('.cam-strip-host')).toBeNull()
+    expect(box.classList.contains('has-cam-strip')).toBe(false)
+  })
+
+  it('draws no motion overlay and asks the detector nothing, however the switch is left', async () => {
+    setMotionOverlay(true)
+    await mountDeckOnStage()
+    expect(document.querySelector('.nx-motion-layer')).toBeNull()
+    await new Promise((done) => setTimeout(done, MOTION_LIVE_POLL_MS * 3))
+    expect(getMotionLive).not.toHaveBeenCalled()
+    // The deck has no motion key to switch it on with either.
+    expect(deckKeys()).not.toContain(en['motion.overlay.label'])
+  })
+
+  it('keeps its gestures free: an armed zone editor cannot lock the picture', async () => {
+    const { state } = fixtureState()
+    render(() => <StreamPipHost state={state} monitor />)
+    hashRouter().navigate({ name: 'live' })
+    await waitFor(() => expect(host().parentElement).toBe(stage))
+    const box = host().querySelector('.preview-container') as HTMLElement
+    const atRest = /^scale\(1\) translate\(0px(?:, 0px)?\)$/
+    const picture = () => (box.querySelector('.preview-img') as HTMLElement).style.transform
+    expect(picture()).toMatch(atRest)
+
+    startMaskEdit()
+    setMaskEditSession(createMaskEditSession(state as unknown as MaskEditState, { focusZoneId: null, commit: async () => {} }))
+    // The wheel over the picture still zooms it: the editor owns nothing here.
+    box.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true }))
+    expect(picture()).not.toMatch(atRest)
+    await waitFor(() => expect(host().querySelector('.nx-mask-layer')).toBeNull())
   })
 })

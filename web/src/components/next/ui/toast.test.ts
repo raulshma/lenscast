@@ -1,5 +1,6 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
-import { pushToast, dismissToast, clearToasts, toastList } from './toast'
+import { createRoot, createSignal } from 'solid-js'
+import { pushToast, dismissToast, clearToasts, toastList, toastFailures } from './toast'
 
 describe('toast store', () => {
   beforeEach(() => {
@@ -62,5 +63,38 @@ describe('toast store', () => {
     expect(vi.getTimerCount()).toBe(scheduled)
     vi.advanceTimersByTime(190)
     expect(toastList()).toHaveLength(0)
+  })
+})
+
+// What the shells hand their failure reports to (the console's and the
+// viewer shell's own suites pin the wiring): an effect over the report.
+describe('toastFailures', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    clearToasts()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('toasts each report as it arrives — nothing for no report', () => {
+    const [report, setReport] = createSignal<{ message: string } | null>(null)
+    const dispose = createRoot((dispose) => {
+      toastFailures(report)
+      return dispose
+    })
+    expect(toastList()).toEqual([])
+    setReport({ message: 'The device refused.' })
+    expect(toastList().map((toast) => [toast.tone, toast.message])).toEqual([['danger', 'The device refused.']])
+    // The report is the event, not its words: the same failure twice is two.
+    setReport({ message: 'The device refused.' })
+    expect(toastList()).toHaveLength(2)
+    setReport(null)
+    expect(toastList()).toHaveLength(2)
+    // The effect belongs to the owner it was created under.
+    dispose()
+    setReport({ message: 'After the shell is gone.' })
+    expect(toastList()).toHaveLength(2)
   })
 })

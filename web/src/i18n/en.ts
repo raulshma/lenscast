@@ -225,6 +225,9 @@ export const en: Record<string, string> = {
   'preview.fullscreenNeedsHttps': 'Screen wake lock needs HTTPS — enable HTTPS in the device settings to keep the screen awake',
   'preview.fullscreenUnavailable': 'Full screen is not available in this browser',
 
+  // ── Viewer shell (the read-only session's monitoring screen) ──
+  'viewer.streamOffHint': 'The stream is started by whoever operates the camera and appears here as soon as it begins',
+
   // ── Motion overlay (what the detector sees, over the live picture) ──
   'motion.overlay.label': 'Motion',
   'motion.overlay.labelState': 'Motion: {state}',
@@ -974,7 +977,7 @@ export const en: Record<string, string> = {
   'auth.viewerUsername': 'Viewer username',
   'auth.saveViewer': 'Save viewer access',
   'auth.viewerUpdated': 'Viewer access updated',
-  'auth.viewerDesc': 'A viewer signs in with their own username and gets read-only access: live view, gallery and status — no settings, captures, or deletions. Changing or disabling viewer access signs out viewer sessions only.',
+  'auth.viewerDesc': 'A viewer signs in with their own username and gets read-only access: live view, media and detection — no settings, captures, or deletions. Changing or disabling viewer access signs out viewer sessions only.',
   'auth.token': 'API Token',
   'auth.configured': 'Configured',
   'auth.yes': 'Yes',

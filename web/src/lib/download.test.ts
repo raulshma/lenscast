@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { downloadBlob, downloadJson, downloadUrl } from './download'
+import { downloadBlob, downloadJson, downloadUrl, snapshotUrl } from './download'
 
 /**
  * The download ladder in jsdom, following the InspectorConfigurator
@@ -131,5 +131,12 @@ describe('downloadUrl', () => {
 
     expect(clicks.map((c) => c.download)).toEqual(['a.jpg', 'b.jpg'])
     expect(document.querySelectorAll('a')).toHaveLength(0)
+  })
+})
+
+describe('snapshotUrl', () => {
+  it('is the high-res route, with the gallery save as the opt-in', () => {
+    expect(snapshotUrl(false)).toBe('/snapshot?highres=1')
+    expect(snapshotUrl(true)).toBe('/snapshot?highres=1&save=1')
   })
 })
