@@ -4,6 +4,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Keeps the [StreamStateJournal] in step with the StreamingManager's live
@@ -28,6 +29,13 @@ import kotlinx.coroutines.launch
  * [hold] freezes the record from the moment the restart is scheduled, so the
  * relaunch lands on what the user actually left live. A plain quit never
  * holds: its teardown is a stop, and the journal says so.
+ *
+ * **The soft restart's hold.** The in-process soft restart is a restart too:
+ * its stop step darkens every output on the way to the start step that runs
+ * them back up, and recorded plainly that reads as the same all-off
+ * transition. The process is meant to survive it, so that hold is scoped —
+ * [holdAcross] stands over the ladder alone and is released however the
+ * ladder ends — since the user's later stops must go on being recorded.
  */
 class StreamStateJournalWriter(
     private val journal: StreamStateJournal,
@@ -37,6 +45,12 @@ class StreamStateJournalWriter(
 ) {
     @Volatile
     private var held = false
+
+    /** The ladders the record is held across right now — a depth, since the dashboard's and the heartbeat's can queue on the ladder's lock. */
+    private val laddersInProgress = AtomicInteger(0)
+
+    private val frozen: Boolean
+        get() = held || laddersInProgress.get() > 0
 
     /**
      * Freezes the record for the rest of this process: no later transition
@@ -48,12 +62,29 @@ class StreamStateJournalWriter(
         held = true
     }
 
+    /**
+     * Holds the record across an in-process soft restart — [ladder] — and
+     * lets transitions through again once it has run, however it ended. The
+     * record the ladder leaves standing is the one it began on: what the
+     * user left live, which is what a relaunch restores should the process
+     * die inside the ladder, or a failed ladder escalate to one. The first
+     * transition after the ladder records the live state as usual.
+     */
+    suspend fun <T> holdAcross(ladder: suspend () -> T): T {
+        laddersInProgress.incrementAndGet()
+        try {
+            return ladder()
+        } finally {
+            laddersInProgress.decrementAndGet()
+        }
+    }
+
     fun start() {
         scope.launch {
             outputStates
                 .drop(1)
                 .collect { states ->
-                    if (held) return@collect
+                    if (frozen) return@collect
                     journal.recordLiveOutputs(
                         web = states[OutputId.WEB] == true,
                         rtsp = states[OutputId.RTSP] == true,

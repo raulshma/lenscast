@@ -93,7 +93,8 @@ object WhepStatsReportParser {
         return WhepVideoOutbound(
             bytesSent = chosen.number(MEMBER_BYTES_SENT)!!.toLong(),
             framesEncoded = chosen.number(MEMBER_FRAMES_ENCODED)!!.toLong(),
-            codec = mimeTypeOf(chosen, byId)?.takeIf { it.isNotBlank() }?.let(::codecWireName),
+            // Blank once the wire name is taken (a mime type with no sub-type) is no codec.
+            codec = mimeTypeOf(chosen, byId)?.let(::codecWireName)?.takeIf { it.isNotBlank() },
             width = chosen.number(MEMBER_FRAME_WIDTH)?.toInt()?.takeIf { it > 0 },
             height = chosen.number(MEMBER_FRAME_HEIGHT)?.toInt()?.takeIf { it > 0 },
             roundTripTimeMs = roundTripTimeMsOf(chosen, receiverReport),
@@ -116,9 +117,16 @@ object WhepStatsReportParser {
         return reports.firstOrNull { (it.members[MEMBER_SSRC] as? Number)?.toLong() == ssrc.toLong() }
     }
 
-    /** The round trip in milliseconds: the receiver report's, else the send row's own should a build carry it there. */
+    /**
+     * The round trip in milliseconds: the receiver report's, else the send
+     * row's own should a build carry it there. Null when neither carries a
+     * usable one — or when the seconds are too large to still be a finite
+     * number of milliseconds.
+     */
     private fun roundTripTimeMsOf(outbound: WhepStatRow, receiverReport: WhepStatRow?): Double? =
-        (receiverReport?.number(MEMBER_ROUND_TRIP_TIME) ?: outbound.number(MEMBER_ROUND_TRIP_TIME))?.times(RTT_SECONDS_TO_MS)
+        (receiverReport?.number(MEMBER_ROUND_TRIP_TIME) ?: outbound.number(MEMBER_ROUND_TRIP_TIME))
+            ?.times(RTT_SECONDS_TO_MS)
+            ?.takeIf { it.isFinite() }
 
     /**
      * The codec's wire name from its mime type: `video/VP8` → `vp8`,

@@ -38,6 +38,19 @@ class DetectionEventPhotoLinkTest {
     }
 
     @Test
+    fun `the link drops as a pair when the photo goes, and the picture it stood in for stays`() {
+        val linked = event().withPhoto("gallery-entry-7", "IMG_7.jpg").withSnapshotIfMissing("cGhvdG8=")
+
+        val unlinked = linked.withoutPhoto()
+
+        assertNull(unlinked.photoId)
+        assertNull(unlinked.photoFileName)
+        assertEquals("cGhvdG8=", unlinked.snapshotJpegBase64)
+        // Unlinked is a clean slate: a later save links again.
+        assertEquals("gallery-entry-8", unlinked.withPhoto("gallery-entry-8", "IMG_8.jpg").photoId)
+    }
+
+    @Test
     fun `a photo stands in as the snapshot only when the event has none`() {
         val bare = event()
 

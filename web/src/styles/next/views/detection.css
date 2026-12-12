@@ -191,11 +191,6 @@
   border-color: var(--color-ink);
 }
 
-[data-ui='next'] .nx-log-thumb-btn:focus-visible {
-  outline: 2px solid var(--color-ink);
-  outline-offset: 2px;
-}
-
 [data-ui='next'] .nx-log-body {
   flex: 1;
   min-width: 0;

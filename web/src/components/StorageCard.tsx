@@ -47,65 +47,29 @@ export default function StorageCard(props: Props) {
       }
       title={t('storage.title')}
     >
-      <div class="field-group">
-        <div class="field-row">
-          <span class="field-label">{t('storage.keepCaptures')}</span>
-          <span class="field-value">{stream()?.captureRetentionDays ?? API_DEFAULTS.captureRetentionDays}</span>
-        </div>
-        <input
-          id="capture-retention-days"
-          type="number"
-          class="field-input field-input-full"
-          min={API_DEFAULTS.retentionMinDays}
-          max={API_DEFAULTS.retentionMaxDays}
-          step={1}
-          value={stream()?.captureRetentionDays ?? API_DEFAULTS.captureRetentionDays}
-          onInput={(e) => {
-            const v = clampRetentionDays(e.currentTarget.value)
-            if (v !== null) props.updateStreamingDebounced({ captureRetentionDays: v })
-          }}
-        />
-      </div>
+      <RetentionDaysField
+        label={t('storage.keepCaptures')}
+        id="capture-retention-days"
+        days={stream()?.captureRetentionDays}
+        fallback={API_DEFAULTS.captureRetentionDays}
+        save={(days) => props.updateStreamingDebounced({ captureRetentionDays: days })}
+      />
 
-      <div class="field-group">
-        <div class="field-row">
-          <span class="field-label">{t('storage.keepEvents')}</span>
-          <span class="field-value">{stream()?.eventRetentionDays ?? API_DEFAULTS.eventRetentionDays}</span>
-        </div>
-        <input
-          id="event-retention-days"
-          type="number"
-          class="field-input field-input-full"
-          min={API_DEFAULTS.retentionMinDays}
-          max={API_DEFAULTS.retentionMaxDays}
-          step={1}
-          value={stream()?.eventRetentionDays ?? API_DEFAULTS.eventRetentionDays}
-          onInput={(e) => {
-            const v = clampRetentionDays(e.currentTarget.value)
-            if (v !== null) props.updateStreamingDebounced({ eventRetentionDays: v })
-          }}
-        />
-      </div>
+      <RetentionDaysField
+        label={t('storage.keepEvents')}
+        id="event-retention-days"
+        days={stream()?.eventRetentionDays}
+        fallback={API_DEFAULTS.eventRetentionDays}
+        save={(days) => props.updateStreamingDebounced({ eventRetentionDays: days })}
+      />
 
-      <div class="field-group">
-        <div class="field-row">
-          <span class="field-label">{t('storage.keepStats')}</span>
-          <span class="field-value">{stream()?.statsRetentionDays ?? API_DEFAULTS.statsRetentionDays}</span>
-        </div>
-        <input
-          id="stats-retention-days"
-          type="number"
-          class="field-input field-input-full"
-          min={API_DEFAULTS.retentionMinDays}
-          max={API_DEFAULTS.retentionMaxDays}
-          step={1}
-          value={stream()?.statsRetentionDays ?? API_DEFAULTS.statsRetentionDays}
-          onInput={(e) => {
-            const v = clampRetentionDays(e.currentTarget.value)
-            if (v !== null) props.updateStreamingDebounced({ statsRetentionDays: v })
-          }}
-        />
-      </div>
+      <RetentionDaysField
+        label={t('storage.keepStats')}
+        id="stats-retention-days"
+        days={stream()?.statsRetentionDays}
+        fallback={API_DEFAULTS.statsRetentionDays}
+        save={(days) => props.updateStreamingDebounced({ statsRetentionDays: days })}
+      />
 
       <div class="field-group">
         <div class="field-row">
@@ -149,5 +113,44 @@ export default function StorageCard(props: Props) {
         <span>{t('storage.retentionDesc')}</span>
       </div>
     </SettingsCard>
+  )
+}
+
+/**
+ * One retention window in days — the same field for captures, detection
+ * events and statistics, each on its own settings key: its label, the
+ * window in force, and the number input that debounce-saves it (clamped;
+ * text that is not a whole number saves nothing).
+ */
+function RetentionDaysField(props: {
+  label: string
+  id: string
+  /** The window in force; undefined until the settings arrive. */
+  days: number | undefined
+  /** What the field shows until they do. */
+  fallback: number
+  save: (days: number) => void
+}) {
+  const value = () => props.days ?? props.fallback
+  return (
+    <div class="field-group">
+      <div class="field-row">
+        <span class="field-label">{props.label}</span>
+        <span class="field-value">{value()}</span>
+      </div>
+      <input
+        id={props.id}
+        type="number"
+        class="field-input field-input-full"
+        min={API_DEFAULTS.retentionMinDays}
+        max={API_DEFAULTS.retentionMaxDays}
+        step={1}
+        value={value()}
+        onInput={(e) => {
+          const v = clampRetentionDays(e.currentTarget.value)
+          if (v !== null) props.save(v)
+        }}
+      />
+    </div>
   )
 }

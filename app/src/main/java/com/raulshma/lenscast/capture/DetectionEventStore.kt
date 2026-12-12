@@ -127,6 +127,13 @@ data class DetectionEvent(
     }
 
     /**
+     * The event with its photo link dropped as a pair — id and file name
+     * together, as they were linked. The picture the photo stood in for
+     * stays: once backfilled, the snapshot is the event's own.
+     */
+    fun withoutPhoto(): DetectionEvent = copy(photoId = null, photoFileName = null)
+
+    /**
      * The event with [snapshotJpegBase64] — its photo, read back and
      * downscaled — standing in for a snapshot it has none of. A snapshot the
      * event already has is kept: that one is the picture at the trigger,
@@ -273,6 +280,27 @@ class DetectionEventStore private constructor(
         // Same publish-outside-the-lock shape as [record] — tryEmit never
         // blocks, but the lock should not span the fan-out.
         updated?.let(_eventsFlow::tryEmit)
+    }
+
+    /**
+     * Drops the photo link of every event whose photo is among [photoIds]:
+     * the gallery has removed the photo — by hand, or aged out — and a key
+     * into a file that is gone is no key. One rewrite for the lot, and each
+     * unlinked event is published like any update, so a feed already showing
+     * it drops the key without a reload. Nothing to unlink writes nothing.
+     */
+    fun unlinkPhotos(photoIds: Collection<String>) {
+        val gone = photoIds.toSet()
+        if (gone.isEmpty()) return
+        val unlinked = mutableListOf<DetectionEvent>()
+        synchronized(lock) {
+            if (events.none { it.photoId != null && it.photoId in gone }) return
+            events = events.map { event ->
+                if (event.photoId != null && event.photoId in gone) event.withoutPhoto().also(unlinked::add) else event
+            }
+            persistLocked()
+        }
+        unlinked.forEach { _eventsFlow.tryEmit(it) }
     }
 
     /**

@@ -77,8 +77,8 @@ class WhepStreamStats(
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val subSampleMs: Long = StreamDefaults.STATS_SUB_SAMPLE_MS,
     private val windowMs: Long = StreamDefaults.STATS_WINDOW_MS,
-    /** How far back the packet-loss reading reaches — five polls' worth at the owner's cadence. */
-    private val lossWindowMs: Long = DEFAULT_LOSS_WINDOW_MS,
+    /** How far back the packet-loss reading reaches — [StreamDefaults.WHEP_LOSS_WINDOW_MS] by default. */
+    private val lossWindowMs: Long = StreamDefaults.WHEP_LOSS_WINDOW_MS,
 ) {
 
     init {
@@ -402,9 +402,4 @@ class WhepStreamStats(
 
     /** The newest cell whose centre has passed by [nowMs] — the last cell a poll could have described by then. */
     private fun newestElapsedCell(nowMs: Long): Long = Math.floorDiv(nowMs - subSampleMs / 2, subSampleMs)
-
-    companion object {
-        /** The default loss window: five of the owner's 2 s polls, enough intervals to average a count that moves in whole packets. */
-        const val DEFAULT_LOSS_WINDOW_MS = 10_000L
-    }
 }

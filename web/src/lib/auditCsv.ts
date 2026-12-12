@@ -22,7 +22,7 @@ export function csvField(value: string): string {
  * error message). A quote in front makes it text; it stays visible, which
  * is the point: the file shows that something was there.
  */
-function asText(value: string): string {
+function asSpreadsheetSafeText(value: string): string {
   return /^[=+\-@\t\r]/.test(value) ? `'${value}` : value
 }
 
@@ -37,7 +37,7 @@ export function auditCsv(entries: readonly AuditEntry[]): string {
     AUDIT_CSV_COLUMNS.join(','),
     ...entries.map((entry) =>
       [csvTimestamp(entry.timestampMs), entry.action, entry.detail, entry.outcome, entry.remoteIp ?? '']
-        .map((value) => csvField(asText(value)))
+        .map((value) => csvField(asSpreadsheetSafeText(value)))
         .join(','),
     ),
   ]

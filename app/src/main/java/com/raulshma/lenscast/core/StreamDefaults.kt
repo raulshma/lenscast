@@ -97,6 +97,12 @@ object StreamDefaults {
     // that does not).
     const val STATS_SUB_SAMPLE_MS = 250L
 
+    // The WHEP lane's packet-loss window: each accounted interval between two
+    // polls adds one (sent, lost) sample to it, and the session's loss is the
+    // window's totals divided. Five of the owner's 2 s polls — enough
+    // intervals to average a count that moves in whole packets.
+    const val WHEP_LOSS_WINDOW_MS = 10_000L
+
     // Storage manager bounds.
     const val STORAGE_QUOTA_MB_MIN = 100
     const val STORAGE_QUOTA_MB_MAX = 32_768
