@@ -44,11 +44,21 @@ class RtspSessionAuthorizer(
      * The auth verdict. [Unauthorized.stale] is true only when a correct
      * Digest response used a nonce this server minted but has since expired —
      * the standard signal telling the client to retry with the fresh nonce
-     * instead of re-prompting the user.
+     * instead of re-prompting the user. [Unauthorized.reason] is a stable
+     * diagnostic token (never credential material) naming the exact ladder
+     * rung that rejected, so a field failure is diagnosable from logcat
+     * alone (issue #37's second round: Agent DVR failed RTSP with auth on
+     * while every local client passed, and the silent 401s named no stage).
      */
     sealed interface AuthVerdict {
         data object Allowed : AuthVerdict
-        data class Unauthorized(val stale: Boolean = false) : AuthVerdict
+        data class Unauthorized(val stale: Boolean = false, val reason: String = "unauthorized") : AuthVerdict
+    }
+
+    /** The scheme the next 401 will advertise, for startup/apply logging: "off", "Basic", or "Digest". */
+    fun advertisedScheme(): String {
+        val spec = specProvider() ?: return "off"
+        return if (spec.digestHa1.isNotBlank() && !spec.basicAuthCompat) "Digest" else "Basic"
     }
 
     /**
@@ -81,36 +91,37 @@ class RtspSessionAuthorizer(
     /** The full verdict, including the stale-nonce signal the transport uses. */
     fun authorizeVerdict(method: String, uri: String, authHeaderValue: String?): AuthVerdict {
         val auth = specProvider() ?: return AuthVerdict.Allowed
-        val authHeader = authHeaderValue ?: return AuthVerdict.Unauthorized()
+        val authHeader = authHeaderValue ?: return AuthVerdict.Unauthorized(reason = "no-header")
 
         if (authHeader.startsWith("Digest ", ignoreCase = true)) {
-            if (auth.digestHa1.isBlank()) return AuthVerdict.Unauthorized()
+            if (auth.digestHa1.isBlank()) return AuthVerdict.Unauthorized(reason = "digest-no-ha1")
             return isAuthorizedDigest(authHeader, auth.username, auth.digestHa1, method, uri)
         }
-        if (!authHeader.startsWith("Basic ", ignoreCase = true)) return AuthVerdict.Unauthorized()
+        if (!authHeader.startsWith("Basic ", ignoreCase = true)) return AuthVerdict.Unauthorized(reason = "bad-scheme")
 
         val payload = authHeader.substringAfter(' ', "").trim()
-        if (payload.isEmpty()) return AuthVerdict.Unauthorized()
+        if (payload.isEmpty()) return AuthVerdict.Unauthorized(reason = "basic-empty-payload")
 
         // Strict RFC 4648 decode — Base64Codec rejects non-alphabet characters
         // and malformed padding instead of skipping them, so a tampered or
         // truncated header can never decode into credentials.
-        val decodedBytes = Base64Codec.decodeOrNull(payload) ?: return AuthVerdict.Unauthorized()
+        val decodedBytes = Base64Codec.decodeOrNull(payload)
+            ?: return AuthVerdict.Unauthorized(reason = "basic-malformed")
         val decoded = String(decodedBytes, Charsets.UTF_8)
 
         val separator = decoded.indexOf(':')
-        if (separator <= 0) return AuthVerdict.Unauthorized()
+        if (separator <= 0) return AuthVerdict.Unauthorized(reason = "basic-malformed")
 
         val providedUser = decoded.substring(0, separator)
         val providedPassword = decoded.substring(separator + 1)
 
         if (!StreamAuthCrypto.constantTimeEquals(providedUser, auth.username)) {
-            return AuthVerdict.Unauthorized()
+            return AuthVerdict.Unauthorized(reason = "basic-bad-user")
         }
         return if (StreamAuthCrypto.verifyPassword(providedPassword, auth.passwordHash)) {
             AuthVerdict.Allowed
         } else {
-            AuthVerdict.Unauthorized()
+            AuthVerdict.Unauthorized(reason = "basic-bad-password")
         }
     }
 
@@ -123,28 +134,38 @@ class RtspSessionAuthorizer(
     ): AuthVerdict {
         val params = parseDigestParams(authHeader.substringAfter(' ', ""))
 
-        val username = params["username"] ?: return AuthVerdict.Unauthorized()
-        val realm = params["realm"] ?: return AuthVerdict.Unauthorized()
-        val nonce = params["nonce"] ?: return AuthVerdict.Unauthorized()
-        val uri = params["uri"] ?: return AuthVerdict.Unauthorized()
-        val response = params["response"]?.lowercase(Locale.US) ?: return AuthVerdict.Unauthorized()
+        fun malformed() = AuthVerdict.Unauthorized(reason = "digest-malformed")
+
+        val username = params["username"] ?: return malformed()
+        val realm = params["realm"] ?: return malformed()
+        val nonce = params["nonce"] ?: return malformed()
+        val uri = params["uri"] ?: return malformed()
+        val response = params["response"]?.lowercase(Locale.US) ?: return malformed()
         val qop = params["qop"]?.lowercase(Locale.US)
         val nc = params["nc"] ?: ""
         val cnonce = params["cnonce"] ?: ""
         val opaque = params["opaque"] ?: ""
 
-        if (!StreamAuthCrypto.constantTimeEquals(username, expectedUser)) return AuthVerdict.Unauthorized()
-        if (!StreamAuthCrypto.constantTimeEquals(realm, AUTH_REALM)) return AuthVerdict.Unauthorized()
+        if (!StreamAuthCrypto.constantTimeEquals(username, expectedUser)) {
+            return AuthVerdict.Unauthorized(reason = "digest-bad-user")
+        }
+        if (!StreamAuthCrypto.constantTimeEquals(realm, AUTH_REALM)) {
+            return AuthVerdict.Unauthorized(reason = "digest-bad-realm")
+        }
         // RFC 2617 says the client should echo opaque, but several NVR/client
         // stacks omit it. A present-but-wrong value is still rejected.
         if (opaque.isNotEmpty() && !StreamAuthCrypto.constantTimeEquals(opaque, AUTH_OPAQUE)) {
-            return AuthVerdict.Unauthorized()
+            return AuthVerdict.Unauthorized(reason = "digest-bad-opaque")
         }
-        if (!isDigestUriMatch(uri, requestUri)) return AuthVerdict.Unauthorized()
+        if (!isDigestUriMatch(uri, requestUri)) {
+            return AuthVerdict.Unauthorized(reason = "digest-uri-mismatch")
+        }
 
         val ha2 = StreamAuthCrypto.md5Hex("$method:$uri")
         val expectedResponse = if (!qop.isNullOrBlank()) {
-            if (cnonce.isBlank() || nc.isBlank()) return AuthVerdict.Unauthorized()
+            if (cnonce.isBlank() || nc.isBlank()) {
+                return AuthVerdict.Unauthorized(reason = "digest-missing-qop-params")
+            }
             StreamAuthCrypto.md5Hex("$digestHa1:$nonce:$nc:$cnonce:$qop:$ha2")
         } else {
             StreamAuthCrypto.md5Hex("$digestHa1:$nonce:$ha2")
@@ -153,12 +174,14 @@ class RtspSessionAuthorizer(
         // Verify the response before touching the nonce's replay counter, so
         // a guessed request cannot consume the legitimate client's next nc.
         if (!StreamAuthCrypto.constantTimeEquals(response, expectedResponse)) {
-            return AuthVerdict.Unauthorized()
+            return AuthVerdict.Unauthorized(reason = "digest-bad-response")
         }
         return when (validateDigestNonce(nonce, username, cnonce, nc, qop)) {
             NonceVerdict.OK -> AuthVerdict.Allowed
-            NonceVerdict.STALE -> AuthVerdict.Unauthorized(stale = true)
-            NonceVerdict.UNKNOWN -> AuthVerdict.Unauthorized()
+            NonceVerdict.STALE -> AuthVerdict.Unauthorized(stale = true, reason = "digest-stale-nonce")
+            NonceVerdict.UNKNOWN -> AuthVerdict.Unauthorized(reason = "digest-unknown-nonce")
+            NonceVerdict.REPLAY -> AuthVerdict.Unauthorized(reason = "digest-nc-replay")
+            NonceVerdict.BAD_NC -> AuthVerdict.Unauthorized(reason = "digest-bad-nc")
         }
     }
 
@@ -209,7 +232,7 @@ class RtspSessionAuthorizer(
         return result
     }
 
-    private enum class NonceVerdict { OK, STALE, UNKNOWN }
+    private enum class NonceVerdict { OK, STALE, UNKNOWN, REPLAY, BAD_NC }
 
     private fun validateDigestNonce(
         nonce: String,
@@ -231,11 +254,11 @@ class RtspSessionAuthorizer(
         val state = digestNonces[nonce] ?: return NonceVerdict.UNKNOWN
 
         if (qop.isNullOrBlank()) return NonceVerdict.OK
-        val nc = ncHex.toLongOrNull(16) ?: return NonceVerdict.UNKNOWN
-        if (cnonce.isBlank()) return NonceVerdict.UNKNOWN
+        val nc = ncHex.toLongOrNull(16) ?: return NonceVerdict.BAD_NC
+        if (cnonce.isBlank()) return NonceVerdict.BAD_NC
         val key = "$username|$cnonce"
         val previous = state.ncTrack[key] ?: 0L
-        if (nc <= previous) return NonceVerdict.UNKNOWN
+        if (nc <= previous) return NonceVerdict.REPLAY
         state.ncTrack[key] = nc
         return NonceVerdict.OK
     }

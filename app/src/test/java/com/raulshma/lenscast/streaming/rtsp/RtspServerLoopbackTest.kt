@@ -1,5 +1,6 @@
 package com.raulshma.lenscast.streaming.rtsp
 
+import com.raulshma.lenscast.core.StreamAuthCrypto
 import com.raulshma.lenscast.core.StreamDefaults
 import com.raulshma.lenscast.streaming.EncodedSource
 import org.junit.Assert.assertArrayEquals
@@ -95,14 +96,26 @@ class RtspServerLoopbackTest {
             reader = BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.US_ASCII))
         }
 
-        fun request(method: String, uri: String, headers: Map<String, String> = emptyMap()): Response {
+        fun request(method: String, uri: String, headers: Map<String, String> = emptyMap()): Response =
+            requestAtCSeq(method, uri, cseq, headers)
+
+        /**
+         * One request at an explicit CSeq (the post-401 same-CSeq retry spelling
+         * some clients use); the auto counter resumes at [cseqValue] + 1.
+         */
+        fun requestAtCSeq(
+            method: String,
+            uri: String,
+            cseqValue: Int,
+            headers: Map<String, String> = emptyMap(),
+        ): Response {
             val request = buildString {
                 append("$method $uri RTSP/1.0\r\n")
-                append("CSeq: $cseq\r\n")
+                append("CSeq: $cseqValue\r\n")
                 headers.forEach { (name, value) -> append("$name: $value\r\n") }
                 append("\r\n")
             }
-            cseq++
+            cseq = cseqValue + 1
             socket.getOutputStream().write(request.toByteArray(Charsets.US_ASCII))
             socket.getOutputStream().flush()
             return readResponse()
@@ -147,7 +160,12 @@ class RtspServerLoopbackTest {
     }
 
     /** Starts a server on a probed-free port; a lost probe race retries instead of flaking. */
-    private fun startServer(source: FakeEncodedSource, subActive: Boolean = true): Pair<RtspServer, Int> {
+    private fun startServer(
+        source: FakeEncodedSource,
+        subActive: Boolean = true,
+        auth: RtspAuthSpec? = null,
+        audioEnabled: Boolean = false,
+    ): Pair<RtspServer, Int> {
         repeat(5) {
             val port = freePort()
             val server = RtspServer(
@@ -155,7 +173,14 @@ class RtspServerLoopbackTest {
                 encodedSource = source,
                 subStreamActive = { subActive },
             )
-            if (server.start(RtspConfig(videoBitrate = StreamDefaults.RTSP_VIDEO_BITRATE, audioEnabled = false))) {
+            if (server.start(
+                    RtspConfig(
+                        videoBitrate = StreamDefaults.RTSP_VIDEO_BITRATE,
+                        audioEnabled = audioEnabled,
+                        auth = auth,
+                    ),
+                )
+            ) {
                 return server to port
             }
             server.stop()
@@ -459,6 +484,202 @@ class RtspServerLoopbackTest {
                 bareOrNull?.close()
             }
         } finally {
+            clientOrNull?.close()
+            server.stop()
+        }
+    }
+
+    // ── auth handshake (issue #37): the FFmpeg-shaped sequence ──
+    //
+    // Captured from real clients (FFmpeg 6.1/9.1, Agent DVR's bundled
+    // FFmpeg 9.1): OPTIONS free, DESCRIBE answered 401, DESCRIBE retry with
+    // Authorization, then SETUP per track and PLAY — every request after the
+    // first carrying Authorization, PLAY addressed at the stream URL with the
+    // trailing slash Content-Base resolution produces. The pure authorizer
+    // tests pin the verifier; these pin the socket wiring around it (CSeq
+    // floor across the 401 retry, per-method authorization on SETUP/PLAY).
+
+    private fun authSpec(basicAdvertised: Boolean) = RtspAuthSpec(
+        username = "cam",
+        passwordHash = StreamAuthCrypto.hashPassword("pw"),
+        digestHa1 = StreamAuthCrypto.computeRtspDigestHa1("cam", "pw"),
+        basicAuthCompat = basicAdvertised,
+    )
+
+    private fun basicAuthHeader(password: String = "pw") =
+        "Basic " + b64("cam:$password".toByteArray(Charsets.UTF_8))
+
+    /** A Digest Authorization built exactly like FFmpeg's httpauth does. */
+    private fun digestAuthHeader(
+        method: String,
+        uri: String,
+        challenge: String,
+        nc: Int,
+    ): String {
+        fun param(name: String): String =
+            Regex("""$name="([^"]+)"""").find(challenge)!!.groupValues[1]
+        val ha1 = StreamAuthCrypto.computeRtspDigestHa1("cam", "pw")
+        val ha2 = StreamAuthCrypto.md5Hex("$method:$uri")
+        val nonce = param("nonce")
+        val ncHex = "%08x".format(nc)
+        val cnonce = "cnonce-$nc"
+        val response = StreamAuthCrypto.md5Hex("$ha1:$nonce:$ncHex:$cnonce:auth:$ha2")
+        return "Digest username=\"cam\", realm=\"${param("realm")}\", nonce=\"$nonce\", " +
+            "uri=\"$uri\", response=\"$response\", algorithm=\"MD5\", " +
+            "opaque=\"${param("opaque")}\", qop=\"auth\", cnonce=\"$cnonce\", nc=$ncHex"
+    }
+
+    /** The full handshake; [authFor] builds the Authorization value per method+uri+nc. */
+    private fun runHandshake(
+        client: RawRtspClient,
+        port: Int,
+        authFor: (method: String, uri: String) -> String,
+    ) {
+        assertTrue(client.request("OPTIONS", streamUrl(port)).ok)
+        val described = client.request(
+            "DESCRIBE",
+            streamUrl(port),
+            mapOf("Authorization" to authFor("DESCRIBE", streamUrl(port))),
+        )
+        assertTrue(described.statusLine, described.ok)
+        val videoSetup = client.request(
+            "SETUP",
+            "${streamUrl(port)}/trackID=0",
+            mapOf(
+                "Authorization" to authFor("SETUP", "${streamUrl(port)}/trackID=0"),
+                "Transport" to "RTP/AVP/TCP;unicast;interleaved=0-1",
+            ),
+        )
+        assertTrue(videoSetup.statusLine, videoSetup.ok)
+        val session = videoSetup.sessionId()
+        assertFalse(session.isNullOrBlank())
+        val audioSetup = client.request(
+            "SETUP",
+            "${streamUrl(port)}/trackID=1",
+            mapOf(
+                "Authorization" to authFor("SETUP", "${streamUrl(port)}/trackID=1"),
+                "Transport" to "RTP/AVP/TCP;unicast;interleaved=2-3",
+                "Session" to session!!,
+            ),
+        )
+        assertTrue(audioSetup.statusLine, audioSetup.ok)
+        val playUri = "${streamUrl(port)}/"
+        val play = client.request(
+            "PLAY",
+            playUri,
+            mapOf(
+                "Authorization" to authFor("PLAY", playUri),
+                "Session" to session,
+            ),
+        )
+        assertTrue(play.statusLine, play.ok)
+    }
+
+    @Test(timeout = 30_000)
+    fun `basic advertised handshake authorizes describe setup and play over the socket`() {
+        val (server, port) = startServer(
+            fakeSource(),
+            auth = authSpec(basicAdvertised = true),
+            audioEnabled = true,
+        )
+        var clientOrNull: RawRtspClient? = null
+        try {
+            val client = RawRtspClient(port).also { clientOrNull = it }
+            val rejected = client.request("DESCRIBE", streamUrl(port))
+            assertEquals("RTSP/1.0 401 Unauthorized", rejected.statusLine)
+            assertTrue(rejected.header("www-authenticate") ?: "", rejected.header("www-authenticate")!!.startsWith("Basic "))
+
+            runHandshake(client, port) { _, _ -> basicAuthHeader() }
+
+            await("authenticated client reports playing") { server.clients().single().playing }
+            assertEquals(listOf("video", "audio"), server.clients().single().media)
+
+            val wrongPassword = client.request(
+                "DESCRIBE",
+                streamUrl(port),
+                mapOf("Authorization" to basicAuthHeader(password = "wrong")),
+            )
+            assertEquals("RTSP/1.0 401 Unauthorized", wrongPassword.statusLine)
+            assertTrue(wrongPassword.header("www-authenticate")!!.startsWith("Basic "))
+        } finally {
+            clientOrNull?.close()
+            server.stop()
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun `digest advertised handshake authorizes describe setup and play over the socket`() {
+        val (server, port) = startServer(
+            fakeSource(),
+            auth = authSpec(basicAdvertised = false),
+            audioEnabled = true,
+        )
+        var clientOrNull: RawRtspClient? = null
+        try {
+            val client = RawRtspClient(port).also { clientOrNull = it }
+            val rejected = client.request("DESCRIBE", streamUrl(port))
+            assertEquals("RTSP/1.0 401 Unauthorized", rejected.statusLine)
+            val challenge = rejected.header("www-authenticate")!!
+            assertTrue(challenge, challenge.startsWith("Digest "))
+
+            var ncCounter = 0
+            runHandshake(client, port) { method, uri ->
+                ncCounter++
+                digestAuthHeader(method, uri, challenge, ncCounter)
+            }
+
+            await("digest-authenticated client reports playing") { server.clients().single().playing }
+            assertEquals(listOf("video", "audio"), server.clients().single().media)
+        } finally {
+            clientOrNull?.close()
+            server.stop()
+        }
+    }
+
+    @Test(timeout = 30_000)
+    fun `same-cseq retry after a 401 authorizes and fresh-connection setup still challenges`() {
+        val (server, port) = startServer(
+            fakeSource(),
+            auth = authSpec(basicAdvertised = true),
+            audioEnabled = true,
+        )
+        var clientOrNull: RawRtspClient? = null
+        var freshOrNull: RawRtspClient? = null
+        try {
+            val client = RawRtspClient(port).also { clientOrNull = it }
+            assertTrue(client.request("OPTIONS", streamUrl(port)).ok)
+            val rejected = client.requestAtCSeq("DESCRIBE", streamUrl(port), 2)
+            assertEquals("RTSP/1.0 401 Unauthorized", rejected.statusLine)
+            // The retry spelling several clients use: same CSeq, now carrying
+            // credentials. The 401 must not have advanced the CSeq floor.
+            val retried = client.requestAtCSeq(
+                "DESCRIBE",
+                streamUrl(port),
+                2,
+                mapOf("Authorization" to basicAuthHeader()),
+            )
+            assertTrue(retried.statusLine, retried.ok)
+            val setup = client.request(
+                "SETUP",
+                "${streamUrl(port)}/trackID=0",
+                mapOf(
+                    "Authorization" to basicAuthHeader(),
+                    "Transport" to "RTP/AVP/TCP;unicast;interleaved=0-1",
+                ),
+            )
+            assertTrue(setup.statusLine, setup.ok)
+
+            // Authorization never leaks across connections: a fresh socket's
+            // SETUP without credentials is challenged, not waved through.
+            val fresh = RawRtspClient(port).also { freshOrNull = it }
+            val freshSetup = fresh.request(
+                "SETUP",
+                "${streamUrl(port)}/trackID=0",
+                mapOf("Transport" to "RTP/AVP/TCP;unicast;interleaved=0-1"),
+            )
+            assertEquals("RTSP/1.0 401 Unauthorized", freshSetup.statusLine)
+        } finally {
+            freshOrNull?.close()
             clientOrNull?.close()
             server.stop()
         }
