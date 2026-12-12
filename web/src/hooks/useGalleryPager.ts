@@ -37,6 +37,25 @@ import { t } from '../lib/i18n'
 export const SEARCH_DEBOUNCE_MS = 300
 export const GALLERY_PAGE_SIZE = 50
 
+// ── The viewer's "Open in Gallery" hand-off ──
+
+// The shared viewer closes and the gallery route opens in its place; the
+// gallery mounts a fresh pager, which takes the search on its way up. A
+// module-level slot is the only thing the two sides share: the viewer knows
+// nothing of the pager (none exists yet), and the shell that navigates knows
+// nothing of the file.
+let handedSearch: string | null = null
+
+/**
+ * Ask the next gallery pager to open searching for [query] — the viewer's
+ * "Open in Gallery", handing over the open media's file name so the gallery
+ * lands on that one tile. The search is the server's own (q=), so the media
+ * is found whatever page it sits on.
+ */
+export function handGallerySearch(query: string): void {
+  handedSearch = query
+}
+
 /**
  * Wire value → i18n key for the gallery filter chips, homed beside the
  * factory that owns the filter state (both skins enumerate this Record
@@ -180,10 +199,15 @@ export function createGalleryPager(deps: GalleryPagerDeps = {}): GalleryPager {
   const [confirmBatch, setConfirmBatch] = createSignal(false)
   const [selectedDay, setSelectedDay] = createSignal('')
   // Filename search: the box owns searchInput; `query` is the debounced
-  // value that both the fetch (q= param — newer servers filter server-side)
-  // and the client-side filterByQuery (works against today's server) key off.
-  const [searchInput, setSearchInput] = createSignal('')
-  const [query, setQuery] = createSignal('')
+  // value that both the fetch (q= param, which the server filters on —
+  // GallerySearchPolicy) and the client-side filterByQuery (the same rule,
+  // keeping a page honest that came back unfiltered) key off.
+  // A handed-over search (the viewer's "Open in Gallery") seeds both, so the
+  // mount fetch already asks for that one file; taken here, once.
+  const handed = handedSearch
+  handedSearch = null
+  const [searchInput, setSearchInput] = createSignal(handed ?? '')
+  const [query, setQuery] = createSignal(handed ?? '')
   let searchTimer: ReturnType<typeof setTimeout> | null = null
 
   function onSearchInput(value: string) {

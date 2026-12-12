@@ -604,8 +604,14 @@ object OpenApiSpec {
             "/api/detection/stats",
             "get" to operation(
                 listOf("detection"),
-                "Aggregate event counts (windows, per-day series, top zones/labels) and the motion pipeline's own counters",
+                "The lifetime detection statistics (windows, per-day series, top zones/labels — kept by their own store, past the event " +
+                    "log's cap) and the motion pipeline's own counters",
                 mapOf("200" to ok("DetectionStatsResponseDto")),
+            ),
+            "delete" to operation(
+                listOf("detection"),
+                "Reset the detection statistics to zero; the event log keeps its events",
+                mapOf("200" to ok("SuccessResponse")),
             ),
         )
         path(
@@ -1612,6 +1618,12 @@ object OpenApiSpec {
             "clipMediaId" to intSchema("MediaStore id once the bounded recording finalized; the first clip on an event with several"),
             "clipFileName" to stringSchema(),
             "clips" to arrayOf(ref("DetectionEventClipDto")),
+            "photoId" to (stringSchema(
+                "Id of the photo the event's auto-capture saved — its gallery entry id, which `/api/media/<id>` and " +
+                    "the gallery page resolve directly (unlike `clipMediaId`); absent until it saved and on events that took no photo",
+            ) + mapOf("nullable" to true)),
+            "photoFileName" to (stringSchema("File name of the event's photo, linked together with `photoId`") +
+                mapOf("nullable" to true)),
             "url" to stringSchema("Dashboard deep link: `#/gallery/<clipMediaId>` or `#/events`"),
             "changedCells" to (intSchema("Motion only: the cells that changed inside the zones in the sample that triggered the event") +
                 mapOf("nullable" to true)),

@@ -443,8 +443,12 @@ export default function NextShell(props: Props) {
       </Show>
 
       {/* The shared clip viewer: deep links and (later) feeds open it above
-          any view. */}
-      <MediaViewerOverlay canDelete={!state.isViewer()} />
+          any view. Its "Open in Gallery" goes to the media view — offered
+          only while that view is not the one underneath. */}
+      <MediaViewerOverlay
+        canDelete={!state.isViewer()}
+        galleryRoute={view() === 'media' ? undefined : 'media'}
+      />
 
       {/* The persistent live-stream host: owns the one StreamPreview
           instance and re-parents it between the live stage and the mini

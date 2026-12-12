@@ -7,9 +7,11 @@ import {
   viewerTarget,
 } from '../lib/viewerStore'
 import { mediaShareUrl } from '../lib/share'
+import { handGallerySearch } from '../hooks/useGalleryPager'
 import { useCopyText } from '../hooks/useCopyText'
 import { useEscapeToClose } from '../hooks/useEscapeToClose'
 import { useZoomable } from '../hooks/useZoomable'
+import { hashRouter } from '../lib/router'
 import * as api from '../api/client'
 import { t } from '../lib/i18n'
 
@@ -46,6 +48,8 @@ function CopyLinkButton(props: { url: () => string }) {
  * (the same useZoomable engine as the live preview), videos with the native
  * player over the ranged /api/media route, plus download, the per-media
  * share-link copy, and an optional delete (the gallery's integration).
+ * "Open in Gallery" is offered only where a shell hands in the way to its
+ * gallery — the gallery's own viewer already is the gallery.
  */
 export function MediaViewer(props: {
   item: ViewerMedia
@@ -53,6 +57,8 @@ export function MediaViewer(props: {
   canDelete?: boolean
   onDelete?: () => void
   deleting?: boolean
+  /** The shell's way to its gallery; absent, the "Open in Gallery" key is not drawn. */
+  onOpenInGallery?: () => void
 }) {
   const [videoLoading, setVideoLoading] = createSignal(false)
   const zoom = useZoomable({ minScale: 1, maxScale: 8, wheelZoomFactor: 0.15 })
@@ -106,6 +112,17 @@ export function MediaViewer(props: {
           <span class="viewer-name">{props.item.fileName}</span>
         </div>
         <div class="viewer-actions flex items-center gap-2">
+          <Show when={props.onOpenInGallery}>
+            <button type="button" class="action-btn action-btn-ghost" onClick={() => props.onOpenInGallery!()}>
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                <rect x="3" y="3" width="7" height="7" rx="1" />
+                <rect x="14" y="3" width="7" height="7" rx="1" />
+                <rect x="3" y="14" width="7" height="7" rx="1" />
+                <rect x="14" y="14" width="7" height="7" rx="1" />
+              </svg>
+              <span>{t('viewer.openInGallery')}</span>
+            </button>
+          </Show>
           <CopyLinkButton url={shareUrl} />
           <a class="action-btn action-btn-ghost" href={props.item.downloadUrl} download="">
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
@@ -137,14 +154,18 @@ export function MediaViewer(props: {
 }
 
 /**
- * The store-driven twin: mounted once in App, it renders MediaViewer for
- * whatever component called openMedia() — the event feed's "View clip", the
- * timeline's segment links, and #/gallery/<id> deep links — without leaving
- * the current tab. A target without a type hint resolves its metadata from
- * the gallery list first (names/thumbnails/typed rows); a hinted target
- * renders straight away with no round-trip.
+ * The store-driven twin: mounted once per shell, it renders MediaViewer for
+ * whatever component called openMedia() — the event feed's "View clip" and
+ * "View photo", the timeline's segment links, and #/gallery/<id> deep links —
+ * without leaving the current tab. A target without a type hint resolves its
+ * metadata from the gallery list first (names/thumbnails/typed rows); a hinted
+ * target renders straight away with no round-trip.
+ *
+ * Given `galleryRoute` — the shell's name for where its gallery lives — the
+ * viewer offers "Open in Gallery": the viewer closes, the media's file name is
+ * handed to the gallery's search (handGallerySearch), and the route opens.
  */
-export function MediaViewerOverlay(props: { canDelete?: boolean }) {
+export function MediaViewerOverlay(props: { canDelete?: boolean; galleryRoute?: 'gallery' | 'media' }) {
   const target = viewerTarget
   const [resolved, setResolved] = createSignal<ViewerMedia | null>(null)
 
@@ -173,9 +194,23 @@ export function MediaViewerOverlay(props: { canDelete?: boolean }) {
     onCleanup(() => { cancelled = true })
   })
 
+  function openInGallery() {
+    const route = props.galleryRoute
+    const item = resolved()
+    if (!route || !item) return
+    closeMedia()
+    handGallerySearch(item.fileName)
+    hashRouter().navigate({ name: route })
+  }
+
   return (
     <Show when={target() && resolved()}>
-      <MediaViewer item={resolved()!} onClose={closeMedia} canDelete={props.canDelete} />
+      <MediaViewer
+        item={resolved()!}
+        onClose={closeMedia}
+        canDelete={props.canDelete}
+        onOpenInGallery={props.galleryRoute ? openInGallery : undefined}
+      />
     </Show>
   )
 }

@@ -4,6 +4,8 @@ import com.raulshma.lenscast.capture.DetectionEvent
 import com.raulshma.lenscast.capture.DetectionEventClip
 import com.raulshma.lenscast.capture.DetectionEventLogPolicy
 import com.raulshma.lenscast.capture.DetectionEventStore
+import com.raulshma.lenscast.capture.DetectionStatsPolicy
+import com.raulshma.lenscast.capture.DetectionStatsStore
 import com.raulshma.lenscast.capture.model.DetectionEventDeepLink
 import com.raulshma.lenscast.capture.motion.MotionCounters
 import com.raulshma.lenscast.core.AppJson
@@ -21,7 +23,10 @@ import io.mockk.verify
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
 
 /**
  * The maximal pass-through of [DetectionEventsWebHandler.toDto]: a fully
@@ -31,8 +36,8 @@ import org.junit.Test
  * ([DetectionEventsWebHandler.eventJson], the one the SSE stream reuses) and
  * the polling GET [DetectionEventsWebHandler.list]. The store is mocked
  * (its constructor is private and file-backed; the handler only reads
- * through `events(limit, type)` here), mirroring the mock-coordinator
- * pattern in `MotionDiagnosticsWebHandlerTest`.
+ * through `allEvents(type)` and `events(limit, type)` here), mirroring the
+ * mock-coordinator pattern in `MotionDiagnosticsWebHandlerTest`.
  *
  * Further tests pin the two remaining maximal surfaces over the same
  * harness: [DetectionEventsWebHandler.stats] (the `DetectionStatsPolicy`
@@ -45,6 +50,9 @@ import org.junit.Test
  * newest-first, limit-truncated read into chronological order.
  */
 class DetectionEventsWebHandlerTest {
+
+    @get:Rule
+    val temp = TemporaryFolder()
 
     private inline fun <reified T> decode(json: String): T =
         AppJson.moshi.adapter(T::class.java).fromJson(json) ?: error("Decoded to null: $json")
@@ -74,6 +82,7 @@ class DetectionEventsWebHandlerTest {
     )
         .withClip(DetectionEventClip(91_001L, "VID_91001.mp4"))
         .withClip(DetectionEventClip(91_002L, "VID_91002.mp4"))
+        .withPhoto("gallery-entry-91", "IMG_91000.jpg")
 
     private fun expectedDto() = DetectionEventDto(
         id = "evt-max-001",
@@ -90,6 +99,8 @@ class DetectionEventsWebHandlerTest {
             DetectionEventClipDto(91_001L, "VID_91001.mp4"),
             DetectionEventClipDto(91_002L, "VID_91002.mp4"),
         ),
+        photoId = "gallery-entry-91",
+        photoFileName = "IMG_91000.jpg",
         // forClip semantics, pinned literally: the gallery viewer on the
         // FIRST clip's media id (not the events feed, not the last clip).
         url = "#/gallery/91001",
@@ -106,12 +117,15 @@ class DetectionEventsWebHandlerTest {
         handlerForEvents(listOf(event))
 
     /**
-     * The multi-event harness: the same `events(limit = null, type = null)`
-     * stub the single-event helper used, now returning [events] in the given
-     * order (the export preserves store order; the real store is
-     * newest-first). [nowMs]/[motionCounters] are the handler's own injected
-     * lambdas, threaded through so `stats()` runs against a fixed clock and
-     * fixed counters instead of the system defaults.
+     * The multi-event harness: the same `allEvents(type = null)` stub the
+     * single-event helper used, now returning [events] in the given order
+     * (the export preserves store order; the real store is newest-first).
+     * The statistics ride the real [DetectionStatsStore], seeded with the
+     * same events the way the log seeds it on open, on the handler's own
+     * clock — so its housekeeping and the policy's windows agree.
+     * [nowMs]/[motionCounters] are the handler's own injected lambdas,
+     * threaded through so `stats()` runs against a fixed clock and fixed
+     * counters instead of the system defaults.
      */
     private fun handlerForEvents(
         events: List<DetectionEvent>,
@@ -119,13 +133,18 @@ class DetectionEventsWebHandlerTest {
         motionCounters: () -> MotionCounters? = { null },
     ): DetectionEventsWebHandler {
         val store = mockk<DetectionEventStore>()
-        every { store.events(limit = null, type = null) } returns events
+        every { store.allEvents(type = null) } returns events
         return DetectionEventsWebHandler(
             eventStore = store,
+            statsStore = seededStats(events, nowMs),
             nowMs = nowMs,
             motionCounters = motionCounters,
         )
     }
+
+    /** A real statistics store over a fresh file, seeded from [events] — the log's open-time hand-over. */
+    private fun seededStats(events: List<DetectionEvent>, nowMs: () -> Long = System::currentTimeMillis): DetectionStatsStore =
+        DetectionStatsStore(File(temp.newFolder(), "detection_stats.json"), nowMs = nowMs).also { it.seed(events) }
 
     /** A minimal stats-only event: `DetectionStatsPolicy` reads type/timestamp/zones/labels, nothing else. */
     private fun statsEvent(
@@ -169,6 +188,9 @@ class DetectionEventsWebHandlerTest {
         assertEquals(2, wire.clips.size)
         assertEquals(DetectionEventClipDto(91_001L, "VID_91001.mp4"), wire.clips[0])
         assertEquals(DetectionEventClipDto(91_002L, "VID_91002.mp4"), wire.clips[1])
+        // The event's auto-photo: its gallery entry, in the gallery's own id space.
+        assertEquals("gallery-entry-91", wire.photoId)
+        assertEquals("IMG_91000.jpg", wire.photoFileName)
         assertEquals(DetectionEventDeepLink.forClip(91_001L), wire.url)
         assertEquals("#/gallery/91001", wire.url)
         assertEquals(27, wire.changedCells)
@@ -186,11 +208,13 @@ class DetectionEventsWebHandlerTest {
             setOf(
                 "id", "type", "source", "timestampMs", "snapshotJpegBase64",
                 "dispatchedActions", "zones", "labels", "clipMediaId", "clipFileName",
-                "clips", "url", "changedCells", "threshold", "durationMs",
+                "clips", "photoId", "photoFileName",
+                "url", "changedCells", "threshold", "durationMs",
                 "peakChangedCells", "gateOutcome", "gateReason", "labelScores",
             ),
             keys,
         )
+        assertTrue(json.contains(""""photoId":"gallery-entry-91","photoFileName":"IMG_91000.jpg""""))
         assertTrue(json.contains("""{"clipMediaId":91001,"clipFileName":"VID_91001.mp4"}"""))
         assertTrue(json.contains("""{"clipMediaId":91002,"clipFileName":"VID_91002.mp4"}"""))
         assertTrue(json.contains(""""url":"#/gallery/91001""""))
@@ -212,6 +236,48 @@ class DetectionEventsWebHandlerTest {
 
         assertEquals(1, response.total)
         assertEquals(listOf(expectedDto()), response.events)
+    }
+
+    /** The handler over a mocked log and a statistics store nobody asks — for the routes that never touch the statistics. */
+    private fun handlerForStore(store: DetectionEventStore): DetectionEventsWebHandler =
+        DetectionEventsWebHandler(store, statsStore = mockk())
+
+    @Test
+    fun `stats count past the log's default page`() {
+        // Issue #42: the statistics were aggregated over `events(limit =
+        // null)` — one default page — so a log of any size reported at most
+        // DEFAULT_LIST_LIMIT events. Sixty events over three hours on a
+        // fixed clock: every one of them is inside every window.
+        val nowMs = 1_789_041_600_000L // 2026-09-10T12:00:00Z
+        val count = DetectionEventLogPolicy.DEFAULT_LIST_LIMIT + 10
+        val events = (1..count).map {
+            statsEvent("evt-page-$it", "motion", nowMs - it * 3 * 60 * 1000L, zones = listOf("Porch"))
+        }
+
+        val decoded = decode<DetectionStatsResponseDto>(handlerForEvents(events, nowMs = { nowMs }).stats())
+
+        assertEquals(count, decoded.totalEvents)
+        assertEquals(mapOf("motion" to count), decoded.allTime)
+        assertEquals(mapOf("motion" to count), decoded.last24h)
+        assertEquals(mapOf("motion" to count), decoded.last7d)
+        assertEquals(listOf(LabeledCountDto("Porch", count)), decoded.topZones)
+        assertEquals(count, decoded.perDay.sumOf { it.count })
+    }
+
+    @Test
+    fun `the export covers the whole log while the list read pages it`() {
+        // The same default-page trap, on the two log reads it shared with
+        // the statistics: the export, and the list's `total`, must cover
+        // everything the log still holds. The list itself stays a feed page.
+        val count = DetectionEventLogPolicy.DEFAULT_LIST_LIMIT + 10
+        val events = (1..count).map { statsEvent("evt-whole-$it", "motion", 1_000_000L + it) }
+        val handler = handlerForEvents(events)
+
+        val csv = handler.export(format = null, type = null).body
+        assertEquals(count, csv.lineSequence().drop(1).count())
+        val page = decode<DetectionEventsResponseDto>(handler.list(limit = null))
+        assertEquals(DetectionEventLogPolicy.DEFAULT_LIST_LIMIT, page.events.size)
+        assertEquals(count, page.total)
     }
 
     @Test
@@ -386,13 +452,13 @@ class DetectionEventsWebHandlerTest {
         )
         var clearCalls = 0
         val store = mockk<DetectionEventStore>()
-        every { store.events(limit = null, type = null) } answers { backing.toList() }
+        every { store.allEvents(type = null) } answers { backing.toList() }
         every { store.clear() } answers {
             clearCalls++
             backing.clear()
             Unit
         }
-        val handler = DetectionEventsWebHandler(store)
+        val handler = handlerForStore(store)
 
         val json = handler.clear()
         val response = decode<SuccessResponse>(json)
@@ -400,13 +466,34 @@ class DetectionEventsWebHandlerTest {
         assertEquals(1, clearCalls)
         verify(exactly = 1) { store.clear() }
         assertTrue(backing.isEmpty())
-        assertTrue(store.events(limit = null, type = null).isEmpty())
+        assertTrue(store.allEvents(type = null).isEmpty())
         // The clear answer is the bare SuccessResponse: success, no error
         // (and no total — that shape belongs to the list read).
         assertEquals(SuccessResponse(), response)
         assertTrue(response.success)
         assertNull(response.error)
         assertEquals("""{"success":true}""", json)
+    }
+
+    @Test
+    fun `resetting the statistics zeroes them and leaves the event log alone`() {
+        val nowMs = 1_789_041_600_000L
+        val events = listOf(
+            statsEvent("evt-reset-1", "motion", nowMs),
+            statsEvent("evt-reset-2", "sound", nowMs - 3_600_000L),
+        )
+        val handler = handlerForEvents(events, nowMs = { nowMs })
+        assertEquals(2, decode<DetectionStatsResponseDto>(handler.stats()).totalEvents)
+
+        val response = decode<SuccessResponse>(handler.resetStats())
+
+        assertEquals(SuccessResponse(), response)
+        val after = decode<DetectionStatsResponseDto>(handler.stats())
+        assertEquals(0, after.totalEvents)
+        assertEquals(emptyMap<String, Int>(), after.allTime)
+        assertEquals(0, after.perDay.sumOf { it.count })
+        // The log is not the statistics' to clear.
+        assertEquals(2, decode<DetectionEventsResponseDto>(handler.list(limit = null)).total)
     }
 
     @Test
@@ -432,7 +519,7 @@ class DetectionEventsWebHandlerTest {
         every { store.events(limit = 2, type = null) } answers {
             DetectionEventLogPolicy.readNewestFirst(backing, 2)
         }
-        val handler = DetectionEventsWebHandler(store)
+        val handler = handlerForStore(store)
 
         // Full backlog: the whole log, chronological (oldest first).
         assertEquals(

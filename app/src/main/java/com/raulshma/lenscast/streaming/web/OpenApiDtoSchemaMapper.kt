@@ -351,6 +351,7 @@ internal object OpenApiDtoSchemaMapper {
         "mqttBrokerPort" to (StreamDefaults.MQTT_PORT_MIN to StreamDefaults.MQTT_PORT_MAX),
         "captureRetentionDays" to (StreamDefaults.RETENTION_DAYS_MIN to StreamDefaults.RETENTION_DAYS_MAX),
         "eventRetentionDays" to (StreamDefaults.RETENTION_DAYS_MIN to StreamDefaults.RETENTION_DAYS_MAX),
+        "statsRetentionDays" to (StreamDefaults.RETENTION_DAYS_MIN to StreamDefaults.RETENTION_DAYS_MAX),
         "storageQuotaMb" to (StreamDefaults.STORAGE_QUOTA_MB_MIN to StreamDefaults.STORAGE_QUOTA_MB_MAX),
         // The overlay block's wire clamps (OverlaySettings.normalized).
         "overlayFontSize" to (OverlaySettings.FONT_SIZE_MIN to OverlaySettings.FONT_SIZE_MAX),

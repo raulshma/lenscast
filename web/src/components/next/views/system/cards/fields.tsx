@@ -43,6 +43,7 @@ import {
 } from '../../../../../lib/cameraControlsPolicy'
 import { maskEditActive } from '../../../../../lib/maskEditStore'
 import { fullSensorCropHint, rawCaptureHint } from '../../../../../lib/photoCapture'
+import { mlMotionState, mlSwitchPatch } from '../../../../../lib/mlMotionPolicy'
 import { intervalVerbState, recordingVerbState, type PendingAction } from '../../../../../lib/recordingSettle'
 import { channelStates, type ChannelState } from '../../../lib/telemetry'
 import {
@@ -937,13 +938,26 @@ export function SoundDetectionField(props: StreamingFieldProps) {
 
 export function MlDetectionField(props: StreamingFieldProps) {
   const f = useFields(props)
+  const motionOn = () => f.streaming()?.motionDetectionEnabled ?? API_DEFAULTS.motionDetectionEnabled
+  const gate = () =>
+    mlMotionState(f.streaming()?.mlDetectionEnabled ?? API_DEFAULTS.mlDetectionEnabled, motionOn())
+  // The switch writes by the shared rule (`lib/mlMotionPolicy`): on with
+  // motion off brings motion on in the same write. On but inactive is said
+  // once — by the builtin SecurityPanel's banner, with the way out, so the
+  // field's own hint steps aside there; a custom-pinned field stands alone,
+  // so its hint says it (issue #42). Off, the builtin hint still explains
+  // the switch, as it always did.
+  const hint = () => {
+    if (props.variant === 'custom') return gate().inactive ? t('security.mlInactive') : undefined
+    return gate().inactive ? undefined : t('security.mlDesc')
+  }
   return (
     <ToggleField
       label={t('security.ml')}
-      hint={props.variant === 'custom' ? undefined : t('security.mlDesc')}
-      checked={f.streaming()?.mlDetectionEnabled ?? API_DEFAULTS.mlDetectionEnabled}
+      hint={hint()}
+      checked={gate().mlOn}
       disabled={f.streamingDisabled()}
-      onChange={(value) => f.saveStreaming({ mlDetectionEnabled: value })}
+      onChange={(value) => f.saveStreaming(mlSwitchPatch(value, motionOn()))}
     />
   )
 }

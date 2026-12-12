@@ -15,7 +15,11 @@ export const zh: Partial<Record<MessageKey, string>> = {
   'nav.logout': '退出登录',
   'nav.language': '语言',
   'nav.newUi': '默认界面',
-  'nav.exitNewUi': '经典界面',
+  'nav.exitNewUi': '经典界面（已弃用）',
+
+  // ── 经典界面提示 (LegacyShell) ──
+  'classic.deprecated': '经典界面已弃用：它只接收维护性修复，不再添加新功能，并将在未来的版本中移除。',
+  'classic.switchDefault': '切换到默认界面',
 
   // ── Next UI (默认控制台) ──
   'next.placeholderHint': '控制台是默认仪表板。你可以随时切换到经典界面。',
@@ -651,7 +655,9 @@ export const zh: Partial<Record<MessageKey, string>> = {
   'security.recordOnSound': '侦测到声音时录像',
   'security.recordOnSoundDesc': '声音事件会按移动侦测的事件后录制时长录一段有限的短片。',
   'security.ml': '物体检测 (ML)',
-  'security.mlDesc': '用设备端模型（人、宠物、车辆）核实移动；没有匹配物体的事件将被抑制。',
+  'security.mlDesc': '基于移动侦测运行：用设备端模型（人、宠物、车辆）核实它报告的移动；没有匹配物体的事件将被抑制。关闭移动侦测后它会暂停。',
+  'security.mlInactive': '物体检测已开启但未生效——移动侦测已关闭。',
+  'security.turnMotionOn': '开启移动侦测',
   'security.minConfidence': '最低置信度',
   'security.alertClasses': '警报类别',
   'security.people': '人',
@@ -758,6 +764,7 @@ export const zh: Partial<Record<MessageKey, string>> = {
   'events.viewClip': '查看短片',
   'events.viewClipN': '短片 {n}',
   'events.playClipTitle': '播放为此事件录制的短片',
+  'events.viewPhoto': '查看照片',
   'events.snapshotAlt': '{type} 事件的快照',
   'events.filter.all': '全部',
   'events.filter.motion': '移动',
@@ -785,6 +792,12 @@ export const zh: Partial<Record<MessageKey, string>> = {
   'stats.eventCount_other': '{count} 个事件',
   'stats.topZones': '热点区域',
   'stats.topLabels': '高频 ML 标签',
+  'stats.sinceReset': '自上次重置以来',
+  'stats.lifetimeDesc': '统计自上次重置以来的每一次侦测——事件日志的保留期和数量上限对其无效。',
+  'stats.reset': '重置统计',
+  'stats.resetConfirm': '将侦测统计清零？事件日志不受影响。此操作无法撤销。',
+  'stats.resetFailed': '重置侦测统计失败',
+  'stats.loadFailed': '加载侦测统计失败',
 
   // ── Backup card ──
   'backup.title': '备份',
@@ -801,6 +814,7 @@ export const zh: Partial<Record<MessageKey, string>> = {
   'storage.title': '存储',
   'storage.keepCaptures': '拍摄内容保留（天）',
   'storage.keepEvents': '侦测事件保留（天）',
+  'storage.keepStats': '统计保留（天）',
   'storage.quota': '存储配额 (MB)',
   'storage.forecast': '存储预测',
   'storage.forecastTitle': '按保留的拍摄历史计算的平均每日增长',
@@ -1096,6 +1110,7 @@ export const zh: Partial<Record<MessageKey, string>> = {
   'viewer.copied': '已复制！',
   'viewer.deleting': '删除中…',
   'viewer.closeAria': '关闭查看器',
+  'viewer.openInGallery': '在相册中打开',
 
   // ── Keyboard shortcuts overlay ──
   'shortcuts.title': '键盘快捷键',

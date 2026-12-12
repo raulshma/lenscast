@@ -148,6 +148,7 @@
     <string name="detection_actions">操作：%1$s</string>
     <string name="detection_clip">片段：%1$s</string>
     <string name="detection_clip_n">片段 %1$d：%2$s</string>
+    <string name="detection_photo">照片：%1$s</string>
 
     <!-- ── 相册界面 ── -->
     <string name="gallery_title">相册</string>
@@ -505,7 +506,9 @@
     <string name="detection_push_vapid_subject">VAPID 联系方式（mailto: 或 https:）</string>
     <string name="detection_push_vapid_subject_invalid">推送服务会拒绝非 mailto: 或 https: URI 的联系方式</string>
     <string name="detection_ml">物体检测 (ML)</string>
-    <string name="detection_ml_description">在移动侦测之上运行 — 只有在画面中检测到人、宠物或车辆时才会触发警报</string>
+    <string name="detection_ml_description">在移动侦测之上运行 — 只有在画面中检测到人、宠物或车辆时才会触发警报。关闭移动侦测后它会暂停。</string>
+    <string name="detection_ml_inactive">物体检测已开启但未生效——移动侦测已关闭。</string>
+    <string name="detection_ml_turn_motion_on">开启移动侦测</string>
     <string name="detection_alert_people">检测到人时警报</string>
     <string name="detection_alert_animals">检测到动物时警报</string>
     <string name="detection_alert_vehicles">检测到车辆时警报</string>

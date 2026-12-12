@@ -3,7 +3,7 @@ import { en } from '../i18n/en'
 import type { DetectionEvent } from '../types'
 import { formatDateTime, setLocale } from './i18n'
 import { closeMedia, viewerTarget } from './viewerStore'
-import { TYPE_FILTERS, actionLabel, eventLabels, eventTypeLabel, exportFilter, openClip, timeLabel } from './eventPresentation'
+import { TYPE_FILTERS, actionLabel, eventLabels, eventPhoto, eventTypeLabel, exportFilter, openClip, openPhoto, timeLabel } from './eventPresentation'
 
 beforeEach(() => {
   setLocale('en')
@@ -91,5 +91,23 @@ describe('openClip', () => {
   it('opens the stringified numeric media id in the shared viewer as a video', () => {
     openClip({ clipMediaId: 42, clipFileName: 'motion-42.mp4' })
     expect(viewerTarget()).toEqual({ id: '42', type: 'VIDEO', fileName: 'motion-42.mp4' })
+  })
+})
+
+describe('eventPhoto / openPhoto', () => {
+  it('names the linked photo by its gallery entry id, typed as a photo', () => {
+    const event = { photoId: '9c1d6e72', photoFileName: 'IMG_20260908_10153000.jpg' } as DetectionEvent
+    expect(eventPhoto(event)).toEqual({ id: '9c1d6e72', type: 'PHOTO', fileName: 'IMG_20260908_10153000.jpg' })
+    // The photo is still in the air, or the event never took one: nothing to open.
+    expect(eventPhoto({ photoId: null } as DetectionEvent)).toBeNull()
+    expect(eventPhoto({} as DetectionEvent)).toBeNull()
+  })
+
+  it('opens the photo in the shared viewer, and opens nothing while there is none', () => {
+    closeMedia()
+    openPhoto({} as DetectionEvent)
+    expect(viewerTarget()).toBeNull()
+    openPhoto({ photoId: 'gallery-7', photoFileName: 'IMG_7.jpg' } as DetectionEvent)
+    expect(viewerTarget()).toEqual({ id: 'gallery-7', type: 'PHOTO', fileName: 'IMG_7.jpg' })
   })
 })

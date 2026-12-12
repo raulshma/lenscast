@@ -3,6 +3,13 @@ package com.raulshma.lenscast.capture
 import android.Manifest
 import android.app.Application
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.net.Uri
+import androidx.camera.core.ImageCapture
+import com.raulshma.lenscast.capture.DetectionEventStore
+import com.raulshma.lenscast.capture.DetectionStatsStore
 import com.raulshma.lenscast.capture.ml.AnalysisFrame
 import com.raulshma.lenscast.capture.ml.AudioModelSpec
 import com.raulshma.lenscast.capture.ml.DetectionModelSpec
@@ -12,6 +19,7 @@ import com.raulshma.lenscast.capture.ml.ObjectDetectionEngine
 import com.raulshma.lenscast.capture.ml.SoundClassifier
 import com.raulshma.lenscast.capture.model.DetectionClassPolicy
 import com.raulshma.lenscast.capture.model.DetectionEventDeepLink
+import com.raulshma.lenscast.capture.model.CaptureType
 import com.raulshma.lenscast.capture.model.RecordingConfig
 import com.raulshma.lenscast.capture.model.RecordingTrigger
 import com.raulshma.lenscast.camera.CameraService
@@ -30,7 +38,9 @@ import com.raulshma.lenscast.core.push.WebPushSender
 import com.raulshma.lenscast.data.CaptureHistoryStore
 import com.raulshma.lenscast.data.SettingsDataStore
 import com.raulshma.lenscast.streaming.StreamingManager
+import io.mockk.Runs
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
@@ -42,6 +52,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -52,11 +63,15 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLog
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.util.Base64
 import java.util.Calendar
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executor
 import java.util.concurrent.PriorityBlockingQueue
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicInteger
@@ -92,7 +107,11 @@ import java.util.concurrent.atomic.AtomicInteger
  * - the arm schedule: a disarmed motion dispatches nothing and logs
  *   nothing, while tamper bypasses the schedule and never records or
  *   auto-photos;
- * - the sound-classification seam feed gating.
+ * - the sound-classification seam feed gating;
+ * - the auto-photo's link back to its event: the saved photo names the event
+ *   (by its gallery entry) once it lands, stands in as the snapshot only when
+ *   the stream had no frame, and a missing snapshot logs which fact explains
+ *   it.
  *
  * The coordinator's dispatch scope is injected as `Dispatchers.Unconfined`,
  * so the whole fan-out runs synchronously on the caller up to the first
@@ -140,7 +159,10 @@ class DetectionCoordinatorTest {
                 shareInScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
             )
         }
-        eventStore = DetectionEventStore.get(context)
+        eventStore = DetectionEventStore.get(
+            context,
+            statsStore = DetectionStatsStore(java.io.File(context.filesDir, "test_detection_stats.json")),
+        )
         eventStore.clear()
         recordingController = RecordingController(context)
         nowMsValue = BASE_NOW_MS
@@ -1721,6 +1743,144 @@ class DetectionCoordinatorTest {
         assertTrue(started.usePreRollMuxer)
     }
 
+    // ── the auto-photo links back to its event ──
+
+    /** A motion event whose auto-photo is still in the air, over a camera the test saves through. */
+    private fun photoEvent(
+        streaming: StreamingManager?,
+        history: CaptureHistoryStore,
+        camera: RiggedPhotoCamera,
+    ): DetectionCoordinator {
+        val coordinator = coordinator(
+            sinks = emptyList(),
+            streamingManager = streaming,
+            photoCaptureManager = PhotoCaptureManager(context, camera.service, history),
+            captureHistoryStore = history,
+        )
+        coordinator.onMotion(20.0) // ML gate off, motion recording off: the event takes a photo
+        awaitUntil { eventStore.count() == 1 }
+        return coordinator
+    }
+
+    /** A genuinely decodable JPEG file on disk, as a saved capture would be. */
+    private fun realJpeg(name: String, width: Int, height: Int): File {
+        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(Color.rgb(41, 120, 186))
+        val out = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.JPEG, 90, out)
+        bitmap.recycle()
+        return File(context.cacheDir, name).apply { writeBytes(out.toByteArray()) }
+    }
+
+    @Test
+    fun `the auto-photo links back to its event and stands in as the snapshot when the stream had no frame`() {
+        val streaming = mockk<StreamingManager>()
+        every { streaming.latestSnapshotJpeg() } returns null // the camera closed, or nothing retained yet
+        val history = CaptureHistoryStore(context)
+        val camera = RiggedPhotoCamera()
+        photoEvent(streaming, history, camera)
+
+        val recorded = eventStore.events().single()
+        assertEquals(listOf("photo"), recorded.dispatchedActions)
+        assertNull("the stream retained no frame for it", recorded.snapshotJpegBase64)
+        assertNull("the photo is still in the air", recorded.photoId)
+
+        camera.saves(realJpeg("event-photo.jpg", width = 1280, height = 960))
+        awaitUntil("the photo link never reached the event") { eventStore.events().single().photoId != null }
+
+        val linked = eventStore.events().single()
+        // The gallery entry the capture just recorded — its id, its name.
+        val photo = history.history.value.single { it.type == CaptureType.PHOTO }
+        assertEquals(photo.id, linked.photoId)
+        assertEquals(photo.fileName, linked.photoFileName)
+        // The photo is the snapshot: a complete JPEG, down the snapshot's own
+        // ladder (1280 at the 640 target → a 640x480 frame).
+        val snapshot = Base64.getDecoder().decode(linked.snapshotJpegBase64)
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(snapshot, 0, snapshot.size, bounds)
+        assertEquals(640, bounds.outWidth)
+        assertEquals(480, bounds.outHeight)
+    }
+
+    @Test
+    fun `the stream's own frame stays the event's snapshot - the photo only links`() {
+        val streaming = mockk<StreamingManager>()
+        every { streaming.latestSnapshotJpeg() } returns realJpeg("stream-frame.jpg", 1280, 960).readBytes()
+        val camera = RiggedPhotoCamera()
+        photoEvent(streaming, CaptureHistoryStore(context), camera)
+
+        val fromStream = eventStore.events().single().snapshotJpegBase64
+        assertNotNull(fromStream)
+
+        camera.saves(realJpeg("event-photo.jpg", width = 1280, height = 960))
+        awaitUntil("the photo link never reached the event") { eventStore.events().single().photoId != null }
+
+        assertEquals("the frame the event was caught on is worth more than its photo", fromStream, eventStore.events().single().snapshotJpegBase64)
+        assertNotNull(eventStore.events().single().photoFileName)
+    }
+
+    @Test
+    fun `a save that reports nothing landed links no photo`() {
+        val history = CaptureHistoryStore(context)
+        val camera = RiggedPhotoCamera()
+        photoEvent(null, history, camera)
+        val recorded = eventStore.events().single()
+
+        camera.savesNothing()
+        Thread.sleep(300)
+
+        // The capture still recorded a gallery entry with an empty path: a
+        // photo that points nowhere is not one the event may name.
+        assertEquals(1, history.history.value.count { it.type == CaptureType.PHOTO && it.filePath.isEmpty() })
+        assertEquals(recorded, eventStore.events().single())
+    }
+
+    @Test
+    fun `a photo that cannot be read back still links - only the snapshot is given up`() {
+        val history = CaptureHistoryStore(context)
+        val camera = RiggedPhotoCamera()
+        photoEvent(null, history, camera)
+
+        // Saved, recorded in the gallery, and gone before the event reads it.
+        camera.saves(File(context.cacheDir, "vanished-photo.jpg"))
+        awaitUntil("the photo link never reached the event") { eventStore.events().single().photoId != null }
+
+        val linked = eventStore.events().single()
+        assertEquals(history.history.value.single { it.type == CaptureType.PHOTO }.id, linked.photoId)
+        assertNull(linked.snapshotJpegBase64)
+    }
+
+    @Test
+    fun `an event recorded without a snapshot logs which of the three facts explains it`() {
+        fun snapshotAbsenceLogs(streaming: StreamingManager?, frame: ByteArray?): List<String> {
+            eventStore.clear()
+            if (streaming != null) every { streaming.latestSnapshotJpeg() } returns frame
+            val logged = ShadowLog.getLogsForTag("DetectionCoordinator").size
+            coordinator(sinks = emptyList(), streamingManager = streaming).onSound(10.0)
+            awaitUntil { eventStore.count() == 1 }
+            return ShadowLog.getLogsForTag("DetectionCoordinator")
+                .drop(logged)
+                .map { it.msg }
+                .filter { it.startsWith("Event recorded without a snapshot: ") }
+        }
+
+        // Nothing is wired to hand the dispatch a frame.
+        assertEquals(listOf("Event recorded without a snapshot: no streaming manager"), snapshotAbsenceLogs(null, null))
+        // Wired, but the camera retained no frame (closed, or nothing produced yet).
+        val streaming = mockk<StreamingManager>()
+        assertEquals(
+            listOf("Event recorded without a snapshot: no camera frame retained"),
+            snapshotAbsenceLogs(streaming, null),
+        )
+        // A frame was there and no snapshot came out of it — here a frame
+        // with no bytes in it (Robolectric's default graphics decode any
+        // other byte array into a picture).
+        assertEquals(
+            listOf("Event recorded without a snapshot: the retained frame could not be encoded"),
+            snapshotAbsenceLogs(streaming, ByteArray(0)),
+        )
+    }
+
     // ── harness ──
 
     private fun coordinator(
@@ -1737,6 +1897,10 @@ class DetectionCoordinatorTest {
         suppressedStore: SuppressedEpisodeStore? = null,
         motionOverlay: (() -> MotionLiveView)? = null,
         streamingManager: StreamingManager? = null,
+        /** A capture manager of the test's own — the one with the rigged camera; the default's camera never answers. */
+        photoCaptureManager: PhotoCaptureManager? = null,
+        /** The capture history the coordinator reads photo entries back from; unwired, it links neither clips nor photos. */
+        captureHistoryStore: CaptureHistoryStore? = null,
     ): DetectionCoordinator {
         val handler = CoroutineExceptionHandler { _, throwable -> uncaught?.add(throwable) }
         // The real stores with an offline connection factory: the gated
@@ -1746,11 +1910,12 @@ class DetectionCoordinatorTest {
         return DetectionCoordinator(
             settingsDataStore = store,
             recordingController = recorder ?: recordingController,
-            photoCaptureManager = PhotoCaptureManager(
+            photoCaptureManager = photoCaptureManager ?: PhotoCaptureManager(
                 context,
                 CameraService(context),
                 CaptureHistoryStore(context),
             ),
+            captureHistoryStore = captureHistoryStore,
             // Inert: willDispatch answers no, so the notifier never queues
             // a real POST behind the fake-sink fan-outs.
             webhookNotifier = WebhookNotifier({ false to "" }),
@@ -2112,6 +2277,40 @@ class DetectionCoordinatorTest {
 
         override fun feed(pcm16: ByteArray, sampleRateHz: Int, channelCount: Int) {
             synchronized(feeds) { feeds += Triple(pcm16, sampleRateHz, channelCount) }
+        }
+    }
+
+    /**
+     * A camera whose photo use case is a mock that never saves on its own: a
+     * test fires the save through [saves], and the real capture path runs in
+     * between — the MediaStore destination, the gallery entry, the use-case
+     * release, and the save callback the coordinator links the event from.
+     */
+    private class RiggedPhotoCamera {
+        private val imageCapture: ImageCapture = mockk(relaxed = true)
+        private val pending = slot<ImageCapture.OnImageSavedCallback>()
+
+        val service: CameraService = mockk<CameraService>(relaxed = true)
+
+        init {
+            every { service.acquirePhotoCapture() } returns imageCapture
+            every {
+                imageCapture.takePicture(
+                    any<ImageCapture.OutputFileOptions>(),
+                    any<Executor>(),
+                    capture(pending),
+                )
+            } just Runs
+        }
+
+        /** The capture in flight saves [file]. */
+        fun saves(file: File) {
+            pending.captured.onImageSaved(mockk<ImageCapture.OutputFileResults> { every { savedUri } returns Uri.fromFile(file) })
+        }
+
+        /** The capture in flight ends the way a rejected save does: nothing to show for it. */
+        fun savesNothing() {
+            pending.captured.onImageSaved(mockk<ImageCapture.OutputFileResults> { every { savedUri } returns null })
         }
     }
 

@@ -14,7 +14,7 @@
  * Not part of the build (only index.html is an entry) or the test run.
  */
 import { render } from 'solid-js/web'
-import type { AllSettings, AutomationStateDto, DeviceStatus } from '../types'
+import type { AllSettings, AutomationStateDto, DetectionStats, DeviceStatus } from '../types'
 import settingsFixture from '../../contract/settings.json'
 import statusFixture from '../../contract/status.json'
 import lensesFixture from '../../contract/lenses.json'
@@ -70,6 +70,7 @@ if (!window.location.hash) {
 // ── Mutable in-memory state ──
 const settings = structuredClone(settingsFixture) as unknown as AllSettings
 const status = structuredClone(statusFixture) as unknown as DeviceStatus
+const stats = structuredClone(detectionStatsFixture) as unknown as DetectionStats
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -147,19 +148,30 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Res
   }
   if (route('/api/gallery')) return json(galleryFixture)
   if (route('/api/detection/events')) return json(detectionEventsFixture)
+  // The reset zeroes the in-memory statistics, so the card reads them back.
+  if (route('/api/detection/stats') && method === 'DELETE') {
+    stats.last24h = {}
+    stats.last7d = {}
+    stats.allTime = {}
+    stats.perDay = []
+    stats.totalEvents = 0
+    stats.topZones = []
+    stats.topLabels = []
+    return json({ success: true })
+  }
   if (route('/api/detection/stats')) {
     // The contract fixture's perDay dates are fixed in time, so the seven-day
     // chart zero-fills to an all-quiet week whenever the harness runs later
     // than the fixture was written. Anchor the series to today instead — a
     // fixed shape (one quiet day) whose total still matches last7d (30).
-    const counts = [4, 6, 0, 2, 7, 3, 8]
+    const counts = stats.totalEvents > 0 ? [4, 6, 0, 2, 7, 3, 8] : [0, 0, 0, 0, 0, 0, 0]
     const now = new Date()
     const perDay = counts.map((count, i) => {
       const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (counts.length - 1 - i))
       const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
       return { day: key, count }
     })
-    return json({ ...structuredClone(detectionStatsFixture), perDay })
+    return json({ ...structuredClone(stats), perDay })
   }
   if (route('/api/audit')) return json(auditFixture)
   if (route('/api/system')) return json(systemFixture)

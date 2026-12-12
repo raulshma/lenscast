@@ -10,6 +10,7 @@ import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.core.content.ContextCompat
 import com.raulshma.lenscast.capture.model.CaptureMediaFormat
+import com.raulshma.lenscast.core.StreamDefaults
 import com.raulshma.lenscast.data.CaptureHistoryStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -117,6 +118,23 @@ class PhotoCaptureManager(
         }
         return fileName
     }
+
+    /**
+     * A saved photo as an event-log snapshot — the backfill for an event the
+     * stream had no frame for: the photo taken for it, read back through the
+     * transparent decrypt and sent down the same ladder as a frame
+     * ([StreamDefaults.SNAPSHOT_TARGET_WIDTH_PX], the log policy's size cap).
+     * Null when the photo cannot be read or decoded. Blocking, so callers
+     * read off their own thread — the save callback arrives on the main one.
+     */
+    fun readEventSnapshot(filePath: String, recordedSizeBytes: Long): ByteArray? = readDownscaledCapture(
+        mediaResolver = mediaResolver,
+        filePath = filePath,
+        recordedSizeBytes = recordedSizeBytes,
+        targetMaxPx = StreamDefaults.SNAPSHOT_TARGET_WIDTH_PX,
+        quality = StreamDefaults.SNAPSHOT_JPEG_QUALITY,
+        accepts = DetectionEventLogPolicy::acceptsSnapshot,
+    )
 
     sealed class GalleryCaptureResult {
         data class Success(val fileName: String) : GalleryCaptureResult()

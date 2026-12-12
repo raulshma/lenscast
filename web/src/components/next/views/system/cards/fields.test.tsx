@@ -9,7 +9,7 @@ import { t } from '../../../../../lib/i18n'
 import type { AllSettings, CameraSettings, DeviceStatus } from '../../../../../types'
 import ExposurePanel from './ExposurePanel'
 import FocusPanel from './FocusPanel'
-import { SirenField } from './fields'
+import { MlDetectionField, SirenField } from './fields'
 import ZoomFramePanel from './ZoomFramePanel'
 
 afterEach(cleanup)
@@ -185,5 +185,52 @@ describe('deterrence fields over the host bundle', () => {
 
     fireEvent.click(button)
     expect(toggleSiren).toHaveBeenCalledTimes(1)
+  })
+})
+
+// Object detection's switch is the field both console skins write through
+// (issue #42, lib/mlMotionPolicy): on with motion off, its write brings
+// motion on. "On but inactive" is said once — the builtin SecurityPanel's
+// banner, with the way out; a custom-pinned field stands alone, so its own
+// hint says it there.
+describe('MlDetectionField (issue #42)', () => {
+  const hint = (view: { container: HTMLElement }) => view.container.querySelector('.nx-field-hint')?.textContent ?? null
+
+  function mountField(streaming: Partial<AllSettings['streaming']>, variant: 'builtin' | 'custom' = 'custom') {
+    const base = cloneSettings()
+    const [settings] = createSignal<AllSettings | null>({ ...base, streaming: { ...base.streaming, ...streaming } })
+    const updateStreamingAndSave = vi.fn()
+    const view = render(() => (
+      <MlDetectionField
+        settings={settings}
+        status={() => null}
+        updateStreamingAndSave={updateStreamingAndSave}
+        variant={variant}
+      />
+    ))
+    return { view, updateStreamingAndSave }
+  }
+
+  it('on with motion off, the switch’s write brings motion on with it', () => {
+    const { view, updateStreamingAndSave } = mountField({ motionDetectionEnabled: false, mlDetectionEnabled: false })
+
+    fireEvent.click(view.getByRole('checkbox', { name: t('security.ml') }))
+    expect(updateStreamingAndSave).toHaveBeenCalledTimes(1)
+    expect(updateStreamingAndSave).toHaveBeenCalledWith({ mlDetectionEnabled: true, motionDetectionEnabled: true })
+  })
+
+  it('custom-pinned and on but inactive, its own hint says so — no banner follows it there', () => {
+    expect(hint(mountField({ motionDetectionEnabled: false, mlDetectionEnabled: true }).view)).toBe(t('security.mlInactive'))
+  })
+
+  it('custom-pinned, it hints nothing while the gate runs or is off — as it always did', () => {
+    expect(hint(mountField({ motionDetectionEnabled: true, mlDetectionEnabled: true }).view)).toBeNull()
+    expect(hint(mountField({ motionDetectionEnabled: false, mlDetectionEnabled: false }).view)).toBeNull()
+  })
+
+  it('builtin, the hint steps aside while inactive — the panel’s banner says it — and explains the switch otherwise', () => {
+    expect(hint(mountField({ motionDetectionEnabled: false, mlDetectionEnabled: true }, 'builtin').view)).toBeNull()
+    expect(hint(mountField({ motionDetectionEnabled: true, mlDetectionEnabled: true }, 'builtin').view)).toBe(t('security.mlDesc'))
+    expect(hint(mountField({ motionDetectionEnabled: false, mlDetectionEnabled: false }, 'builtin').view)).toBe(t('security.mlDesc'))
   })
 })

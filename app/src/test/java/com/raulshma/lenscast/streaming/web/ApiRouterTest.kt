@@ -350,10 +350,12 @@ class ApiRouterTest {
     @Test
     fun `the clear deletes dispatch to their handlers`() {
         coEvery { detectionEvents.clear() } returns """{"cleared":true}"""
+        coEvery { detectionEvents.resetStats() } returns """{"reset":true}"""
         coEvery { audit.clear() } returns """{"cleared":true}"""
         coEvery { motionDiagnostics.clearSuppressed() } returns """{"cleared":true}"""
 
         assertEquals("""{"cleared":true}""", dispatch(ApiRequest(ApiMethod.DELETE, "/api/detection/events")).body)
+        assertEquals("""{"reset":true}""", dispatch(ApiRequest(ApiMethod.DELETE, "/api/detection/stats")).body)
         assertEquals("""{"cleared":true}""", dispatch(ApiRequest(ApiMethod.DELETE, "/api/audit")).body)
         assertEquals("""{"cleared":true}""", dispatch(ApiRequest(ApiMethod.DELETE, "/api/detection/suppressed")).body)
     }

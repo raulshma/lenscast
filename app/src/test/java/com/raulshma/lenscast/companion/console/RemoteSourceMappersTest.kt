@@ -96,6 +96,8 @@ class RemoteSourceMappersTest {
                 RemoteDetectionEventClip(918_273L, "clip-0042.mp4"),
                 RemoteDetectionEventClip(918_274L, "clip-0043.mp4"),
             ),
+            photoId = "gallery-entry-7",
+            photoFileName = "photo-0042.jpg",
             url = "#/gallery/918273",
             changedCells = 14,
             threshold = 13.5f,
@@ -121,6 +123,9 @@ class RemoteSourceMappersTest {
             listOf(DetectionEventClip(918_273L, "clip-0042.mp4"), DetectionEventClip(918_274L, "clip-0043.mp4")),
             mapped.clips,
         )
+        // The event's photo rides along the same way.
+        assertEquals("gallery-entry-7", mapped.photoId)
+        assertEquals("photo-0042.jpg", mapped.photoFileName)
         // The motion diagnostics ride along: the episode's verdict, the session's run, the gate's ruling.
         assertEquals(14, mapped.changedCells)
         assertEquals(13.5f, mapped.threshold ?: 0f, 0.0f)
@@ -143,6 +148,8 @@ class RemoteSourceMappersTest {
         assertNull(mapped.snapshotJpegBase64)
         assertNull(mapped.clipMediaId)
         assertNull(mapped.clipFileName)
+        assertNull(mapped.photoId)
+        assertNull(mapped.photoFileName)
         assertEquals(emptyList<DetectionEventClip>(), mapped.clips)
         assertEquals(emptyList<String>(), mapped.dispatchedActions)
         assertEquals(emptyList<String>(), mapped.zones)

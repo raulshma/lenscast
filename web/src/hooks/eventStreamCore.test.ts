@@ -79,6 +79,19 @@ describe('mergeEvents dedupe/cap', () => {
     expect(merged).toHaveLength(2)
   })
 
+  it('lets a pushed update replace the stale row already on screen', () => {
+    // The event lands without its photo; the server pushes it again once the
+    // photo saves. The row on screen has to follow, or the link never shows
+    // until the dashboard is reopened.
+    const stale = event('a', 100)
+    const updated = { ...stale, photoId: 'gallery-1', photoFileName: 'IMG_1.jpg', snapshotJpegBase64: '/9j/' }
+    expect(mergeEvents([stale, event('b', 50)], [updated], 10)).toEqual([updated, event('b', 50)])
+    // The same for a poll's fresh read.
+    expect(mergeEvents([stale], [stale, updated], 10)).toEqual([updated])
+    // And it stays newest-first: the update is not a new event.
+    expect(mergeEvents([event('b', 50), stale], [updated], 10).map((e) => e.id)).toEqual(['a', 'b'])
+  })
+
   it('falls back to the timestamp as identity when the id is empty', () => {
     expect(eventKey({ ...event('', 100) })).toBe('t:100')
     const merged = mergeEvents([], [event('', 100), event('', 100), event('', 90)], 10)

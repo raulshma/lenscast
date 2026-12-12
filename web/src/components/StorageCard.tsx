@@ -14,12 +14,13 @@ interface Props {
 }
 
 /**
- * Capture and detection-event retention windows, in days, plus the storage
- * quota in MB. 0 keeps everything; items older than the window are deleted,
- * and media past the quota ages out oldest-first. Number inputs follow the
- * MQTT card's broker-port pattern: debounce-save while typing, only when the
- * text parses as an integer — the input's min/max stop the spinners but not
- * free-typed text, so each save clamps explicitly.
+ * Capture, detection-event and statistics retention windows, in days, plus
+ * the storage quota in MB. 0 keeps everything; items older than the window
+ * are deleted (for the statistics: counted out), and media past the quota
+ * ages out oldest-first. Number inputs follow the MQTT card's broker-port
+ * pattern: debounce-save while typing, only when the text parses as an
+ * integer — the input's min/max stop the spinners but not free-typed text,
+ * so each save clamps explicitly.
  *
  * Below the inputs, a best-effort "days until quota" forecast averages the
  * daily growth (used bytes from /api/system spread over the oldest→newest
@@ -82,6 +83,26 @@ export default function StorageCard(props: Props) {
           onInput={(e) => {
             const v = clampRetentionDays(e.currentTarget.value)
             if (v !== null) props.updateStreamingDebounced({ eventRetentionDays: v })
+          }}
+        />
+      </div>
+
+      <div class="field-group">
+        <div class="field-row">
+          <span class="field-label">{t('storage.keepStats')}</span>
+          <span class="field-value">{stream()?.statsRetentionDays ?? API_DEFAULTS.statsRetentionDays}</span>
+        </div>
+        <input
+          id="stats-retention-days"
+          type="number"
+          class="field-input field-input-full"
+          min={API_DEFAULTS.retentionMinDays}
+          max={API_DEFAULTS.retentionMaxDays}
+          step={1}
+          value={stream()?.statsRetentionDays ?? API_DEFAULTS.statsRetentionDays}
+          onInput={(e) => {
+            const v = clampRetentionDays(e.currentTarget.value)
+            if (v !== null) props.updateStreamingDebounced({ statsRetentionDays: v })
           }}
         />
       </div>

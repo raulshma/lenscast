@@ -183,7 +183,7 @@ fun DetectionEventsScreen(
     }
 }
 
-/** One event: snapshot thumbnail, kind, time, zone/ML labels, actions, clip name. */
+/** One event: snapshot thumbnail, kind, time, zone/ML labels, actions, clip names, the photo it took. */
 @Composable
 private fun DetectionEventRow(event: DetectionEvent) {
     val timestampFormat = remember { SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()) }
@@ -262,6 +262,17 @@ private fun DetectionEventRow(event: DetectionEvent) {
                     }
                     Text(
                         text = label,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                // The photo the event took, once it has saved and linked back.
+                val photoFileName = event.photoFileName
+                if (photoFileName != null) {
+                    Text(
+                        text = stringResource(R.string.detection_photo, photoFileName),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary,
                         maxLines = 1,

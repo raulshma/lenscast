@@ -1,8 +1,9 @@
 import { createSignal, For, Show } from 'solid-js'
+import type { DetectionEvent } from '../types'
 import { useEventStream } from '../hooks/useEventStream'
 import { detectionEventsExportUrl } from '../api/client'
 import { collectLabels, eventClips, filterEvents, type EventFilter } from '../hooks/eventStreamCore'
-import { TYPE_FILTERS, actionLabel, eventLabels, exportFilter, openClip, timeLabel } from '../lib/eventPresentation'
+import { TYPE_FILTERS, actionLabel, eventLabels, exportFilter, openClip, openPhoto, timeLabel } from '../lib/eventPresentation'
 import SettingsCard from './SettingsCard'
 import { t, tCount } from '../lib/i18n'
 
@@ -14,16 +15,28 @@ function modeLabel(mode: 'connecting' | 'live' | 'polling'): string {
   }
 }
 
+/** One event's snapshot thumbnail. */
+function SnapshotImage(props: { event: DetectionEvent }) {
+  return (
+    <img
+      class="event-thumb"
+      alt={t('events.snapshotAlt', { type: props.event.type })}
+      src={`data:image/jpeg;base64,${props.event.snapshotJpegBase64}`}
+    />
+  )
+}
+
 /**
  * Recent detection events, pushed live over SSE (GET
  * /api/detection/events/stream) with automatic polling fallback — see
  * useEventStream. Each row shows time, type badge, the snapshot taken at
- * trigger time, dispatched actions, triggered zones / ML labels, and a link
- * to the recorded clip when one exists. A filter row (type chips + label
- * chips over the union of known ML labels, pure logic in eventStreamCore's
- * filterEvents) narrows the visible rows without dropping the buffer. Clips
- * open the shared in-dashboard media viewer (lib/viewerStore) — the same
- * overlay the gallery and the recording timeline use.
+ * trigger time, dispatched actions, triggered zones / ML labels, a link to
+ * the recorded clip when one exists, and the photo the event took once it
+ * has saved. A filter row (type chips + label chips over the union of known
+ * ML labels, pure logic in eventStreamCore's filterEvents) narrows the
+ * visible rows without dropping the buffer. Clips and photos open the
+ * shared in-dashboard media viewer (lib/viewerStore) — the same overlay the
+ * gallery and the recording timeline use.
  */
 export default function EventFeed(props: { readOnly?: () => boolean } = {}) {
   const { events, mode, clear } = useEventStream()
@@ -144,11 +157,17 @@ export default function EventFeed(props: { readOnly?: () => boolean } = {}) {
           {(event) => (
             <div class="event-feed-row">
               <Show when={event.snapshotJpegBase64} fallback={<div class="event-thumb event-thumb-empty" aria-hidden="true" />}>
-                <img
-                  class="event-thumb"
-                  alt={t('events.snapshotAlt', { type: event.type })}
-                  src={`data:image/jpeg;base64,${event.snapshotJpegBase64}`}
-                />
+                <Show when={event.photoId} fallback={<SnapshotImage event={event} />}>
+                  <button
+                    type="button"
+                    class="event-thumb-btn"
+                    onClick={() => openPhoto(event)}
+                    title={t('events.viewPhoto')}
+                    aria-label={t('events.viewPhoto')}
+                  >
+                    <SnapshotImage event={event} />
+                  </button>
+                </Show>
               </Show>
               <div class="event-feed-body">
                 <div class="event-feed-line">
@@ -176,6 +195,21 @@ export default function EventFeed(props: { readOnly?: () => boolean } = {}) {
                       </button>
                     )}
                   </For>
+                  <Show when={event.photoId}>
+                    <button
+                      type="button"
+                      class="event-clip-btn"
+                      onClick={() => openPhoto(event)}
+                      title={event.photoFileName || t('events.viewPhoto')}
+                    >
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <rect x="3" y="5" width="18" height="14" rx="2" />
+                        <circle cx="8.5" cy="10" r="1.5" />
+                        <path d="M21 16l-5-5-9 8" />
+                      </svg>
+                      <span>{t('events.viewPhoto')}</span>
+                    </button>
+                  </Show>
                 </div>
                 <Show when={event.zones.length > 0 || eventLabels(event).length > 0}>
                   <div class="event-feed-line">

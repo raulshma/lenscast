@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
@@ -179,6 +181,147 @@ describe('SecurityPanel — motion diagnostics', () => {
   it('hides with its inspector item', () => {
     mount(false, ['security.diag'], null, [], gateOn)
     expect(block()).toBeNull()
+  })
+})
+
+// Object detection is a filter on motion (lib/mlMotionPolicy, issue #42): the
+// gate's switch on with motion off brings motion on in the same write, and
+// motion off under it leaves it on but inactive. The rule is the form's
+// (useSecurityForm.test); what this file owns is the panel around the shared
+// switch field — its write, the banner that says inactive with the way out,
+// and what stands under the switch while the gate cannot run.
+describe('SecurityPanel — object detection and motion (issue #42)', () => {
+  const gateOn: Partial<AllSettings['streaming']> = { mlDetectionEnabled: true }
+  const motionOff: Partial<AllSettings['streaming']> = { motionDetectionEnabled: false }
+  const mlSwitch = () => screen.getByRole('checkbox', { name: en['security.ml'] }) as HTMLInputElement
+  const wayOut = () => screen.getByRole('button', { name: en['security.turnMotionOn'] }) as HTMLButtonElement
+  const inactiveBanner = () => document.querySelector<HTMLElement>('.nx-banner-with-action')
+  /** The gate's own settings: what it alerts on, and how surely. */
+  const gateSettings = () =>
+    [
+      screen.getByRole('slider', { name: en['security.minConfidence'] }),
+      screen.getByRole('checkbox', { name: en['security.people'] }),
+      screen.getByRole('checkbox', { name: en['security.animals'] }),
+      screen.getByRole('checkbox', { name: en['security.vehicles'] }),
+    ] as HTMLInputElement[]
+
+  beforeEach(() => {
+    readStats.mockReset().mockResolvedValue(detectionStatsFixture as DetectionStats)
+    readRecord.mockReset().mockResolvedValue(suppressedEpisodesFixture as SuppressedEpisodesResponse)
+    vi.mocked(getSuppressedSnapshot).mockReset().mockResolvedValue({ snapshotJpegBase64: null })
+  })
+
+  it('switching object detection on with motion off brings motion on in the same write', () => {
+    const { updateStreamingAndSave } = mount(false, [], null, [], { ...motionOff, mlDetectionEnabled: false })
+
+    fireEvent.click(mlSwitch())
+    expect(updateStreamingAndSave).toHaveBeenCalledTimes(1)
+    expect(updateStreamingAndSave).toHaveBeenCalledWith({ mlDetectionEnabled: true, motionDetectionEnabled: true })
+  })
+
+  it('switching it on with motion already on writes the switch alone', () => {
+    const { updateStreamingAndSave } = mount(false, [], null, [], { motionDetectionEnabled: true, mlDetectionEnabled: false })
+
+    fireEvent.click(mlSwitch())
+    expect(updateStreamingAndSave).toHaveBeenCalledTimes(1)
+    expect(updateStreamingAndSave).toHaveBeenCalledWith({ mlDetectionEnabled: true })
+  })
+
+  it('switching it off writes the switch alone — motion stays as it stands', () => {
+    const { updateStreamingAndSave } = mount(false, [], null, [], { ...motionOff, ...gateOn })
+
+    fireEvent.click(mlSwitch())
+    expect(updateStreamingAndSave).toHaveBeenCalledTimes(1)
+    expect(updateStreamingAndSave).toHaveBeenCalledWith({ mlDetectionEnabled: false })
+  })
+
+  it('motion’s switch writes motion alone — under the gate, the preference stands through the pause', () => {
+    const { updateStreamingAndSave } = mount(false, [], null, [], { motionDetectionEnabled: true, ...gateOn })
+
+    fireEvent.click(screen.getByRole('checkbox', { name: en['security.motion'] }))
+    expect(updateStreamingAndSave).toHaveBeenCalledTimes(1)
+    expect(updateStreamingAndSave).toHaveBeenCalledWith({ motionDetectionEnabled: false })
+  })
+
+  it('motion off under the gate says "on but inactive" — once, under the switch — with the way out', () => {
+    const { updateStreamingAndSave } = mount(false, [], null, [], { ...motionOff, ...gateOn })
+
+    const banner = inactiveBanner()
+    expect(banner).not.toBeNull()
+    expect(banner!.classList.contains('nx-banner-warning')).toBe(true)
+    expect(banner!.getAttribute('role')).toBe('status')
+    // Said once: the switch's own hint steps aside where the banner follows.
+    expect(screen.getAllByText(en['security.mlInactive'])).toHaveLength(1)
+    expect(screen.queryByText(en['security.mlDesc'])).toBeNull()
+    // Under the switch, in the switch's own section.
+    const section = banner!.closest('.nx-security-section')!
+    expect(section.firstElementChild!.textContent).toContain(en['security.ml'])
+    expect(section.firstElementChild).toBe(banner!.previousElementSibling)
+
+    fireEvent.click(wayOut())
+    expect(updateStreamingAndSave).toHaveBeenCalledTimes(1)
+    expect(updateStreamingAndSave).toHaveBeenCalledWith({ motionDetectionEnabled: true })
+  })
+
+  it('with the gate running the description stands, nothing warns, and the gate’s settings are live', () => {
+    mount(false, [], null, [], { motionDetectionEnabled: true, ...gateOn })
+
+    expect(screen.getByText(en['security.mlDesc'])).toBeTruthy()
+    expect(inactiveBanner()).toBeNull()
+    expect(screen.queryByText(en['security.mlInactive'])).toBeNull()
+    for (const control of gateSettings()) expect(control.disabled).toBe(false)
+  })
+
+  it('with the gate off the description still explains the switch, and its settings stand disabled', () => {
+    mount(false, [], null, [], { ...motionOff, mlDetectionEnabled: false })
+
+    expect(screen.getByText(en['security.mlDesc'])).toBeTruthy()
+    expect(inactiveBanner()).toBeNull()
+    for (const control of gateSettings()) expect(control.disabled).toBe(true)
+  })
+
+  it('while the gate is on but inactive: its settings stand disabled, the diagnostics stand down, the model download stays open', () => {
+    mount(false, [], null, [], { ...motionOff, ...gateOn })
+
+    for (const control of gateSettings()) expect(control.disabled).toBe(true)
+    expect(document.querySelector('.nx-motion-diag')).toBeNull()
+    expect(readStats).not.toHaveBeenCalled()
+    expect((screen.getByRole('button', { name: en['security.modelDownload'] }) as HTMLButtonElement).disabled).toBe(false)
+  })
+
+  it('the warning hides with the switch’s inspector item', () => {
+    mount(false, ['security.ml'], null, [], { ...motionOff, ...gateOn })
+    expect(inactiveBanner()).toBeNull()
+    expect(screen.queryByText(en['security.mlInactive'])).toBeNull()
+  })
+
+  it('a read-only inspector disables the way out too, and it writes nothing', () => {
+    const { updateStreamingAndSave } = mount(true, [], null, [], { ...motionOff, ...gateOn })
+
+    expect(wayOut().disabled).toBe(true)
+    fireEvent.click(wayOut())
+    expect(updateStreamingAndSave).not.toHaveBeenCalled()
+  })
+})
+
+// jsdom lays nothing out, so where the way out sits is pinned where it is
+// written: the detection view's stylesheet.
+describe('the warning’s layout, as written in detection.css', () => {
+  const css = readFileSync(
+    resolve(process.cwd(), 'src/styles/next/views/detection.css'),
+    'utf8',
+  ).replace(/\/\*[\s\S]*?\*\//g, '')
+  const body = (selector: string): string => {
+    const found = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find((match) => match[1].trim() === selector)
+    expect(found, `no rule for ${selector} in detection.css`).toBeDefined()
+    return found![2]
+  }
+
+  it('the verb sits at the right, and the banner wraps under it when there is no room', () => {
+    expect(body("[data-ui='next'] .nx-banner-with-action")).toMatch(/flex-wrap:\s*wrap/)
+    const verb = body("[data-ui='next'] .nx-banner-with-action > .nx-btn")
+    expect(verb).toMatch(/margin-left:\s*auto/)
+    expect(verb).toMatch(/flex-shrink:\s*0/)
   })
 })
 

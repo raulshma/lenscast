@@ -52,10 +52,14 @@ export function eventKey(event: DetectionEvent): string {
 /**
  * Merge replayed + live events into one newest-first list: dedupe by
  * eventKey, sort by timestampMs (stable for equal stamps), cap to `cap`.
+ * An event arrives more than once — the server pushes an event again when
+ * it is updated after the fact (a clip or photo linked to it, a snapshot
+ * backfilled) — so for a repeated key the incoming copy, the later word from
+ * the server, replaces the one already held.
  */
 export function mergeEvents(existing: DetectionEvent[], incoming: DetectionEvent[], cap: number): DetectionEvent[] {
   const byKey = new Map<string, DetectionEvent>()
-  for (const event of [...incoming, ...existing]) {
+  for (const event of [...existing, ...incoming]) {
     byKey.set(eventKey(event), event)
   }
   const merged = [...byKey.values()]

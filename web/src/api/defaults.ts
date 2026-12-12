@@ -206,10 +206,11 @@ export const API_DEFAULTS = {
   maskingEnabled: false,
   soundTriggerEnabled: false,
 
-  // Retention windows in days; 0 keeps captures/events forever.
+  // Retention windows in days; 0 keeps captures/events/statistics forever.
   captureRetentionDays: 0,
   eventRetentionDays: 0,
-  // Shared 0–365 bound for both retention number inputs (0 = forever).
+  statsRetentionDays: 0,
+  // Shared 0–365 bound for the three retention number inputs (0 = forever).
   retentionMinDays: 0,
   retentionMaxDays: 365,
 

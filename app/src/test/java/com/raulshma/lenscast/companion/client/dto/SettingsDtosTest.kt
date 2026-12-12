@@ -133,6 +133,7 @@ class SettingsDtosTest {
         assertFalse(streaming.rawCaptureEnabled)
         assertEquals(30, streaming.captureRetentionDays)
         assertEquals(14, streaming.eventRetentionDays)
+        assertEquals(21, streaming.statsRetentionDays)
         assertEquals(8_192, streaming.storageQuotaMb)
 
         // Zones decode whole (they are echoed back untouched on PUT) —

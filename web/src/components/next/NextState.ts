@@ -11,7 +11,9 @@ export type NextState = ReturnType<typeof useAppState>
  * The state accessors StreamPreview always reads — spelled once so the two
  * mounting sites (the legacy shell's stage and the next shell's persistent
  * re-parenting host) cannot drift apart in the player plumbing. The shells
- * add only their own skin: `stripOverlay` and, in legacy, the fullscreen lift.
+ * add only their own skin: `stripOverlay`, the motion overlay
+ * (`MotionOverlayPicture`, in both — only its `active` verdict differs), and,
+ * in legacy, the fullscreen lift.
  */
 export function streamPreviewProps(state: NextState) {
   return {

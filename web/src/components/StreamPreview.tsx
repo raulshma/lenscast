@@ -79,10 +79,10 @@ interface Props {
    */
   interactionVisible?: () => boolean
   /**
-   * A layer over the picture, as a slot (the masking-zone editor): it
-   * receives the accessor for the mounted media element of the rung on
-   * stage — the box zones are mapped onto — and renders as the container's
-   * last child, above its overlays. Absent: nothing is rendered.
+   * A layer over the picture, as a slot (the masking-zone editor, the motion
+   * overlay): it receives the accessor for the mounted media element of the
+   * rung on stage — the box zones are mapped onto — and renders as the
+   * container's last child, above its overlays. Absent: nothing is rendered.
    */
   pictureOverlay?: (media: () => PreviewMedia | undefined) => JSX.Element
   /**
@@ -717,8 +717,9 @@ export default function StreamPreview(props: Props) {
             <span>{t('preview.statsLabel', { state: statsLabel().state })}</span>
           </button>
           {/* The motion overlay's switch: what the detector sees, drawn over
-              the picture (motionOverlayStore — the stream host owns the
-              picture and reads it there). A motion-zone edit has the overlay
+              the picture by whichever shell mounts this preview (both do —
+              MotionOverlayPicture reads motionOverlayStore in the console and
+              the classic dashboard alike). A motion-zone edit has the overlay
               on its own, so the switch stands down until the edit ends: a
               click that could change nothing is no click to offer. */}
           <Show when={!monitor}>

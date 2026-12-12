@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { cleanup, render, screen } from '@solidjs/testing-library'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
 import { MediaViewerOverlay } from './MediaViewer'
 import { closeMedia, openMedia, viewerTarget } from '../lib/viewerStore'
+import { createGalleryPager, type GalleryPager } from '../hooks/useGalleryPager'
+import { hashRouter } from '../lib/router'
 
 // Light integration test for the shared viewer store: any component can
 // openMedia(id) and the single App-mounted overlay renders it. The type
@@ -37,5 +39,57 @@ describe('MediaViewerOverlay + viewer store', () => {
     expect(screen.getByText('Copy link')).toBeTruthy()
     const download = screen.getByText('Download').closest('a') as HTMLAnchorElement
     expect(download.getAttribute('href')).toBe('/api/media/x1?download=1')
+  })
+})
+
+describe('MediaViewerOverlay "Open in Gallery"', () => {
+  // The router is a browser singleton; every test starts from a known route.
+  beforeEach(() => hashRouter().navigate({ name: 'dashboard' }))
+  afterEach(() => hashRouter().navigate({ name: 'dashboard' }))
+
+  it('is offered only where the shell names its gallery', async () => {
+    render(() => <MediaViewerOverlay />)
+    openMedia('p1', { type: 'PHOTO', fileName: 'photo-1.jpg' })
+    await screen.findByText('photo-1.jpg')
+    expect(screen.queryByText('Open in Gallery')).toBeNull()
+    cleanup()
+
+    render(() => <MediaViewerOverlay galleryRoute="media" />)
+    openMedia('p1', { type: 'PHOTO', fileName: 'photo-1.jpg' })
+    await screen.findByText('photo-1.jpg')
+    expect(screen.getByText('Open in Gallery').closest('button')).toBeTruthy()
+  })
+
+  it('closes the viewer, hands the file name to the gallery search, and opens the gallery route', async () => {
+    render(() => <MediaViewerOverlay galleryRoute="media" />)
+    openMedia('p1', { type: 'PHOTO', fileName: 'photo-1.jpg' })
+    await screen.findByText('photo-1.jpg')
+
+    fireEvent.click(screen.getByText('Open in Gallery'))
+    expect(viewerTarget()).toBeNull()
+    expect(screen.queryByText('photo-1.jpg')).toBeNull()
+    expect(hashRouter().route().name).toBe('media')
+    expect(location.hash).toBe('#/media')
+
+    // The gallery mounts a pager of its own, which takes the handed search.
+    const getGallery = vi.fn(async () => ({ items: [], total: 0, page: 0, pageSize: 50, hasMore: false }))
+    let pager!: GalleryPager
+    render(() => {
+      pager = createGalleryPager({ getGallery })
+      return <div />
+    })
+    expect(pager.searchInput()).toBe('photo-1.jpg')
+    await vi.waitFor(() => expect(getGallery).toHaveBeenCalledTimes(1))
+    expect(getGallery).toHaveBeenCalledWith(undefined, 0, 50, 'photo-1.jpg')
+  })
+
+  it('names the shell its own route — the classic gallery overlay', async () => {
+    render(() => <MediaViewerOverlay galleryRoute="gallery" />)
+    openMedia('c1', { type: 'VIDEO', fileName: 'clip-1.mp4' })
+    await screen.findByText('clip-1.mp4')
+
+    fireEvent.click(screen.getByText('Open in Gallery'))
+    expect(viewerTarget()).toBeNull()
+    expect(hashRouter().route().name).toBe('gallery')
   })
 })

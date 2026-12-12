@@ -24,6 +24,7 @@ import com.raulshma.lenscast.capture.DecryptedPhotoCache
 import com.raulshma.lenscast.capture.CaptureMediaResolver
 import com.raulshma.lenscast.capture.DetectionCoordinator
 import com.raulshma.lenscast.capture.DetectionEventStore
+import com.raulshma.lenscast.capture.DetectionStatsStore
 import com.raulshma.lenscast.capture.DetectionNotifier
 import com.raulshma.lenscast.capture.EventsSource
 import com.raulshma.lenscast.capture.LocalEventsSource
@@ -709,13 +710,26 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
     val sirenAutoStop: SirenAutoStop by lazy {
         SirenAutoStop(appScope)
     }
+    // Lifetime detection statistics (issue #42): one file-backed tally per
+    // process, counting every recorded event for as long as the statistics
+    // retention keeps them. The retention provider is read per pass, like the
+    // log's.
+    override val detectionStatsStore: DetectionStatsStore by lazy {
+        DetectionStatsStore.get(this, retentionDays = { settingsDataStore.statsRetentionDays.value })
+    }
     // Process-singleton via [DetectionEventStore.get] — the writer (the
     // coordinator) and the reader (the Web API handler) must share one
     // in-memory list — owned here like every other collaborator. The
     // retention provider is read per sweep, so a settings change takes
-    // effect on the next open/append without re-creating the store.
+    // effect on the next open/append without re-creating the store. The log
+    // counts each recorded event into the statistics, and seeds them from
+    // what it still holds when they have no file of their own.
     override val detectionEventStore: DetectionEventStore by lazy {
-        DetectionEventStore.get(this, retentionDays = { settingsDataStore.eventRetentionDays.value })
+        DetectionEventStore.get(
+            this,
+            statsStore = detectionStatsStore,
+            retentionDays = { settingsDataStore.eventRetentionDays.value },
+        )
     }
     // One toggle over one transports adapter — the boot receiver and the
     // quick-settings tile start/stop through the same ladder the camera

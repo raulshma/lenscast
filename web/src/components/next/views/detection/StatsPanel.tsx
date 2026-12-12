@@ -1,27 +1,39 @@
-import { createResource, createSignal, For, Show } from 'solid-js'
+import { createSignal, For, Show } from 'solid-js'
+import type { Accessor } from 'solid-js'
 import type { DailyCount } from '../../../../types'
-import { getDetectionStats } from '../../../../api/client'
 import { STATS_WINDOWS, isAllTimeWindow, sevenDaySeries, weekdayLabel, windowCounts, windowTotal, type StatsWindow } from '../../../../lib/detectionStats'
 import { todayKey } from '../../../../lib/timeline'
 import { t, tCount } from '../../../../lib/i18n'
 import { eventTypeLabel } from '../../../../lib/eventPresentation'
-import { Panel, Segmented, Skeleton, FieldRow, Empty } from '../../ui'
-import { SettingItem } from '../../ui/SettingItem'
+import { createDetectionStats } from '../../../../hooks/useDetectionStats'
+import { Panel, Segmented, Skeleton, FieldRow, Empty, Button, ConfirmDialog } from '../../ui'
+import { SettingItem, useInspectorReadOnly } from '../../ui/SettingItem'
 
 /**
- * Aggregate detection statistics — the context the event journal reads
- * against: a 24h/7d/all-time window over the per-type counts, the
- * zero-filled seven-day bar chart, and the top zones / ML labels. The
- * payload carries all three windows at once, so the toggle never
+ * Detection statistics — the context the event journal reads against: the
+ * device's lifetime counts since their last reset over a 24h/7d/all-time
+ * window, the zero-filled seven-day bar chart, and the top zones / ML
+ * labels. The payload carries all three windows at once, so the toggle never
  * refetches.
  *
  * The recipe per metric: ONE big tabular numeral leads (the reading is
  * the headline, the instrument's cool voice), the label quiet underneath.
  * The lead metric takes the largest step, the remaining types share the
- * second, and the total runs quiet under a hairline.
+ * second, and the total runs quiet under a hairline. The lifetime total
+ * follows it with the reset verb — a ConfirmDialog guard, hidden for a
+ * viewer session — which leaves the event log alone. The fetch/reset
+ * choreography is shared with the classic DetectionStatsCard
+ * (createDetectionStats).
+ *
+ * `readOnly` is optional: inside the Live inspector the verdict comes from
+ * the section context; standalone in the detection view the parent passes
+ * the session's role. Either source alone gates.
  */
-export default function StatsPanel() {
-  const [stats] = createResource(() => getDetectionStats())
+export default function StatsPanel(props: { readOnly?: Accessor<boolean> } = {}) {
+  const readOnly = useInspectorReadOnly(props.readOnly)
+  const {
+    stats, busy, error, confirmReset, setConfirmReset, requestReset, confirmResetStats,
+  } = createDetectionStats({ readOnly })
   const [window, setWindow] = createSignal<StatsWindow>('7d')
 
   const counts = () => (stats() ? windowCounts(stats()!, window()) : [])
@@ -52,13 +64,16 @@ export default function StatsPanel() {
       <Show
         when={stats()}
         fallback={
-          <Show when={stats.error} fallback={
+          <Show when={error()} fallback={
             <>
               <Skeleton h="52px" />
               <Skeleton h="72px" />
             </>
           }>
             <Empty title={t('stats.unavailable')} />
+            <span class="nx-field-hint" role="alert">
+              {error()}
+            </span>
           </Show>
         }
       >
@@ -73,6 +88,31 @@ export default function StatsPanel() {
               )}
             </For>
             <div class="nx-stats-total nx-mono">{t('stats.total', { count: windowTotal(stats()!, window()) })}</div>
+            {/* The lifetime total, with the verb that returns it to zero. */}
+            <div class="nx-stats-lifetime">
+              <div class="nx-stats-lifetime-row">
+                <span class="nx-stats-lifetime-text">
+                  <span class="nx-label">{t('stats.sinceReset')}</span>
+                  <span class="nx-mono">{tCount('stats.eventCount', stats()!.totalEvents)}</span>
+                </span>
+                <Show when={!readOnly()}>
+                  <Button
+                    size="sm"
+                    variant="danger-soft"
+                    disabled={busy() || stats()!.totalEvents === 0}
+                    onClick={requestReset}
+                  >
+                    {t('stats.reset')}
+                  </Button>
+                </Show>
+              </div>
+              <span class="nx-field-hint">{t('stats.lifetimeDesc')}</span>
+              <Show when={error()}>
+                <span class="nx-field-hint" role="alert">
+                  {error()}
+                </span>
+              </Show>
+            </div>
           </div>
 
           <div class="nx-bars-block">
@@ -128,6 +168,15 @@ export default function StatsPanel() {
           </div>
         </Show>
       </Show>
+      <ConfirmDialog
+        open={confirmReset()}
+        title={t('stats.reset')}
+        message={t('stats.resetConfirm')}
+        danger
+        busy={busy()}
+        onConfirm={confirmResetStats}
+        onClose={() => setConfirmReset(false)}
+      />
       </SettingItem>
     </Panel>
   )

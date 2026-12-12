@@ -54,7 +54,7 @@ export default function SecurityCard(props: Props) {
           id="motion-toggle"
           label={t('security.motion')}
           checked={form.motionOn()}
-          onToggle={() => form.save({ motionDetectionEnabled: !form.motionOn() })}
+          onToggle={() => form.setMotionDetection(!form.motionOn())}
         />
       </div>
 
@@ -294,18 +294,40 @@ export default function SecurityCard(props: Props) {
         </Show>
       </div>
 
-      {/* Object detection (ML) */}
+      {/* Object detection (ML) — a filter on motion. The switch writes by the
+          shared rule (lib/mlMotionPolicy), and what stands under it keys on
+          the gate running (`mlActive`), not on its switch: motion off under
+          it leaves it on but inactive, and the banner says so with the way
+          back. The model download stays open either way (issue #42). */}
       <div class="field-group">
         <ToggleRow
           id="ml-detection-toggle"
           label={t('security.ml')}
           checked={form.mlOn()}
-          onToggle={() => form.save({ mlDetectionEnabled: !form.mlOn() })}
+          onToggle={() => form.setMlDetection(!form.mlOn())}
         />
-        <div class="status-banner status-banner-info stream-mode-hint" role="note" aria-live="polite">
-          <span class="status-banner-dot" aria-hidden="true" />
-          <span>{t('security.mlDesc')}</span>
-        </div>
+        <Show
+          when={!form.mlInactive()}
+          fallback={
+            <div class="status-banner status-banner-warning stream-mode-hint stream-mode-hint-with-action" role="note" aria-live="polite">
+              <span class="status-banner-dot" aria-hidden="true" />
+              <span>{t('security.mlInactive')}</span>
+              <button
+                type="button"
+                class="action-btn action-btn-ghost"
+                id="ml-turn-motion-on"
+                onClick={form.turnMotionOn}
+              >
+                {t('security.turnMotionOn')}
+              </button>
+            </div>
+          }
+        >
+          <div class="status-banner status-banner-info stream-mode-hint" role="note" aria-live="polite">
+            <span class="status-banner-dot" aria-hidden="true" />
+            <span>{t('security.mlDesc')}</span>
+          </div>
+        </Show>
         <div class="field-row">
           <span class="field-label">{t('security.minConfidence')}</span>
           <span class="field-value">{form.mlMinScorePercent()}%</span>
@@ -317,7 +339,7 @@ export default function SecurityCard(props: Props) {
           min={API_DEFAULTS.mlMinScoreMinPercent}
           max={API_DEFAULTS.mlMinScoreMaxPercent}
           step={5}
-          disabled={!form.mlOn()}
+          disabled={!form.mlActive()}
           value={form.mlMinScorePercent()}
           onInput={(e) => form.saveDebounced({ mlMinScorePercent: parseInt(e.currentTarget.value) })}
         />
@@ -329,21 +351,21 @@ export default function SecurityCard(props: Props) {
             id="ml-person-toggle"
             label={t('security.people')}
             checked={form.mlPersonOn()}
-            disabled={!form.mlOn()}
+            disabled={!form.mlActive()}
             onToggle={() => form.save({ mlIncludePerson: !form.mlPersonOn() })}
           />
           <ToggleRow
             id="ml-pets-toggle"
             label={t('security.animals')}
             checked={form.mlPetsOn()}
-            disabled={!form.mlOn()}
+            disabled={!form.mlActive()}
             onToggle={() => form.save({ mlIncludePets: !form.mlPetsOn() })}
           />
           <ToggleRow
             id="ml-vehicles-toggle"
             label={t('security.vehicles')}
             checked={form.mlVehiclesOn()}
-            disabled={!form.mlOn()}
+            disabled={!form.mlActive()}
             onToggle={() => form.save({ mlIncludeVehicles: !form.mlVehiclesOn() })}
           />
         </div>

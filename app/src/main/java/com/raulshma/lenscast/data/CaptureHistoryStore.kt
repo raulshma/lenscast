@@ -18,6 +18,7 @@ import com.squareup.moshi.Types
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.updateAndGet
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -158,11 +159,17 @@ class CaptureHistoryStore(
     fun refreshFromMediaStore() {
         ioExecutor.execute {
             try {
-                val merged = mergeWithDeviceMedia(_history.value, queryCapturedMedia())
-                if (merged != _history.value) {
-                    _history.value = merged
-                    save()
-                }
+                val deviceMedia = queryCapturedMedia()
+                // Merge against the list as it stands once the query is back,
+                // and swap the result in atomically. The merge was taken from
+                // the list as it was *before* the query and written over
+                // whatever stood after it: a capture recorded while the query
+                // was out — the gallery refreshes on reopen, and a detection
+                // photo saves in about a second — was dropped, and with it the
+                // gallery entry an event's photo link names.
+                val before = _history.value
+                val merged = _history.updateAndGet { current -> mergeWithDeviceMedia(current, deviceMedia) }
+                if (merged != before) save()
                 // The MediaStore reconciliation is also the periodic prune
                 // point: aged-out entries lose their backing media here too.
                 enforceRetention()

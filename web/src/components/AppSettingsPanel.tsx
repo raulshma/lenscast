@@ -109,7 +109,7 @@ export default function AppSettingsPanel(props: Props) {
         <EventFeed readOnly={props.readOnly} />
       </div>
 
-      <DetectionStatsCard />
+      <DetectionStatsCard readOnly={props.readOnly} />
 
       <BackupCard
         settings={props.settings}

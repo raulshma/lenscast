@@ -1033,6 +1033,7 @@
   }
 
   [data-ui='next'] .nx-inspector .nx-log-thumb,
+  [data-ui='next'] .nx-inspector .nx-log-thumb-btn,
   [data-ui='next'] .nx-inspector .nx-log-clip,
   [data-ui='next'] .nx-inspector .nx-log-chip-label {
     display: none;

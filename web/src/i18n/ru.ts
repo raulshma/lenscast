@@ -16,7 +16,11 @@ export const ru: Partial<Record<MessageKey, string>> = {
   'nav.logout': 'Выйти',
   'nav.language': 'Язык',
   'nav.newUi': 'Интерфейс по умолчанию',
-  'nav.exitNewUi': 'Классический интерфейс',
+  'nav.exitNewUi': 'Классический интерфейс (устарел)',
+
+  // ── Уведомление классического интерфейса (LegacyShell) ──
+  'classic.deprecated': 'Классический интерфейс устарел: он получает только исправления при обслуживании, без новых возможностей, и будет удалён в одной из будущих версий.',
+  'classic.switchDefault': 'Перейти на интерфейс по умолчанию',
 
   // ── Next UI (консоль по умолчанию) ──
   'next.placeholderHint': 'Консоль — панель по умолчанию. Вы можете в любой момент переключиться на классический интерфейс.',
@@ -652,7 +656,9 @@ export const ru: Partial<Record<MessageKey, string>> = {
   'security.recordOnSound': 'Записывать при звуке',
   'security.recordOnSoundDesc': 'Звуковые события запускают ограниченный клип с длительностью пост-ролла движения.',
   'security.ml': 'Детекция объектов (ML)',
-  'security.mlDesc': 'Проверяет движение моделью на устройстве (человек, питомец, транспорт); события без совпадения с объектом подавляются.',
+  'security.mlDesc': 'Работает поверх детекции движения: проверяет её движение моделью на устройстве (человек, питомец, транспорт); события без совпадения с объектом подавляются. Без детекции движения — на паузе.',
+  'security.mlInactive': 'Детекция объектов включена, но неактивна — детекция движения выключена.',
+  'security.turnMotionOn': 'Включить детекцию движения',
   'security.minConfidence': 'Минимальная достоверность',
   'security.alertClasses': 'Классы оповещения',
   'security.people': 'Люди',
@@ -759,6 +765,7 @@ export const ru: Partial<Record<MessageKey, string>> = {
   'events.viewClip': 'Открыть клип',
   'events.viewClipN': 'Клип {n}',
   'events.playClipTitle': 'Воспроизвести клип, записанный для этого события',
+  'events.viewPhoto': 'Открыть фото',
   'events.snapshotAlt': 'Снапшот события «{type}»',
   'events.filter.all': 'Все',
   'events.filter.motion': 'Движение',
@@ -786,6 +793,12 @@ export const ru: Partial<Record<MessageKey, string>> = {
   'stats.eventCount_other': '{count} событий',
   'stats.topZones': 'Топ зон',
   'stats.topLabels': 'Топ ML-меток',
+  'stats.sinceReset': 'С последнего сброса',
+  'stats.lifetimeDesc': 'Считает каждую детекцию с последнего сброса — хранение и лимит размера журнала событий на них не действуют.',
+  'stats.reset': 'Сбросить статистику',
+  'stats.resetConfirm': 'Обнулить статистику детекции? Журнал событий остаётся без изменений. Это нельзя отменить.',
+  'stats.resetFailed': 'Не удалось сбросить статистику детекции',
+  'stats.loadFailed': 'Не удалось загрузить статистику детекции',
 
   // ── Backup card ──
   'backup.title': 'Резервное копирование',
@@ -802,6 +815,7 @@ export const ru: Partial<Record<MessageKey, string>> = {
   'storage.title': 'Хранилище',
   'storage.keepCaptures': 'Хранить снимки (дней)',
   'storage.keepEvents': 'Хранить события детекции (дней)',
+  'storage.keepStats': 'Хранить статистику (дней)',
   'storage.quota': 'Квота хранилища (МБ)',
   'storage.forecast': 'Прогноз хранилища',
   'storage.forecastTitle': 'Среднесуточный рост по истории хранимых снимков',
@@ -1097,6 +1111,7 @@ export const ru: Partial<Record<MessageKey, string>> = {
   'viewer.copied': 'Скопировано!',
   'viewer.deleting': 'Удаление…',
   'viewer.closeAria': 'Закрыть просмотрщик',
+  'viewer.openInGallery': 'Открыть в галерее',
 
   // ── Keyboard shortcuts overlay ──
   'shortcuts.title': 'Горячие клавиши',

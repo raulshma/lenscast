@@ -419,7 +419,10 @@ Payload shape (current fields):
   cap. Detection events
   are also kept in an on-device log served by `GET /api/detection/events`
   (clearable with `DELETE`), so the dashboard's event feed can show them
-  even without a webhook endpoint.
+  even without a webhook endpoint. That log's `snapshotJpegBase64` is this
+  same frame — and, on an event the stream had no frame for, the photo the
+  event's auto-capture took, filled in once it saves. The webhook and MQTT
+  payloads go out at dispatch and carry the frame or nothing.
 
 Recipe — ntfy: point `webhookUrl` at a topic URL, e.g.
 `https://ntfy.example.com/lenscast`. The JSON body arrives as the message
@@ -474,6 +477,11 @@ Assistant `binary_sensor` entities via MQTT discovery:
   segments at three minutes. Every segment of a session is listed on its
   event (`clips` in the feed's JSON; the CSV export joins them in its
   `clipFileName` cell).
+- The photo an event's auto-capture takes is linked on its event too, once
+  it saves: `photoId` — the photo's gallery entry id, which
+  `/api/media/<id>` serves — and `photoFileName` travel together in the
+  feed's JSON, absent until the save lands and on events that took no
+  photo. The CSV export carries neither.
 - Availability `<discoveryPrefix>/lenscast/<deviceId>/status` is retained
   (`online`), with a retained `offline` last will — so a device that dies
   without a goodbye shows unavailable in HA, and a broker restart replays

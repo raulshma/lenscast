@@ -118,8 +118,13 @@ export default function ViewerShell(props: { state: NextState }) {
         </Show>
       </div>
 
-      {/* The shared clip viewer: #/media/<id> deep links open it above the view. */}
-      <MediaViewerOverlay canDelete={false} />
+      {/* The shared clip viewer: #/media/<id> deep links open it above the view.
+          Its "Open in Gallery" goes to the Media tab — offered only while
+          that tab is not the one underneath. */}
+      <MediaViewerOverlay
+        canDelete={false}
+        galleryRoute={view() === 'media' ? undefined : 'media'}
+      />
 
       <StreamPipHost state={state} monitor />
 

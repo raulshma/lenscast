@@ -287,6 +287,7 @@ class OpenApiSpecParityTest {
         "DELETE /api/detection/events" to "SuccessResponse",
         "GET /api/detection/events/export" to "DetectionEventDto[]",
         "GET /api/detection/stats" to "DetectionStatsResponseDto",
+        "DELETE /api/detection/stats" to "SuccessResponse",
         "GET /api/detection/motion/live" to "MotionLiveDto",
         "GET /api/detection/suppressed" to "SuppressedEpisodesResponseDto",
         "DELETE /api/detection/suppressed" to "SuccessResponse",
@@ -917,6 +918,7 @@ class OpenApiSpecParityTest {
                 "mqttBrokerPort" to (1 to 65535),
                 "captureRetentionDays" to (0 to 365),
                 "eventRetentionDays" to (0 to 365),
+                "statsRetentionDays" to (0 to 365),
                 "storageQuotaMb" to (100 to 32768),
                 "overlayFontSize" to (8 to 120),
                 "overlayPadding" to (0 to 48),
@@ -994,17 +996,17 @@ class OpenApiSpecParityTest {
             accountedCells,
             actualCells,
         )
-        // Census pin: 38 distinct numericBounds wire fields (32 streaming
+        // Census pin: 39 distinct numericBounds wire fields (33 streaming
         // settings + x/y/width/height/pixelateSize/blurRadius), served on
-        // 44 schema cells (x/y repeat across the zone schemas and points);
-        // the global census collects those 44 plus illuminanceLux = 45.
+        // 45 schema cells (x/y repeat across the zone schemas and points);
+        // the global census collects those 45 plus illuminanceLux = 46.
         assertEquals(
             "Distinct bound fields pinned changed — update the table (and this census) with the mapper",
-            38,
+            39,
             expected.values.flatMap { it.keys }.toSet().size,
         )
-        assertEquals(44, expectedCells.size)
-        assertEquals(45, actualCells.size)
+        assertEquals(45, expectedCells.size)
+        assertEquals(46, actualCells.size)
     }
 
     // ── meta-assertion: every schema is accounted for ──

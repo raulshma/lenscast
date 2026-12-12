@@ -8,8 +8,8 @@ import com.raulshma.lenscast.capture.CaptureMediaResolver
 import com.raulshma.lenscast.capture.DetectionEvent
 import com.raulshma.lenscast.capture.model.CaptureMediaFormat
 import com.raulshma.lenscast.capture.model.CaptureType
+import com.raulshma.lenscast.capture.readDownscaledCapture
 import com.raulshma.lenscast.core.AppJson
-import com.raulshma.lenscast.core.JpegDownscaler
 import com.raulshma.lenscast.core.StreamDefaults
 import com.raulshma.lenscast.data.CaptureHistoryStore
 import com.raulshma.lenscast.streaming.model.BatchDeleteRequest
@@ -167,9 +167,11 @@ class GalleryWebHandler(
     }
 
     /**
-     * The photo thumbnail: the photo's bytes through the shared
-     * [JpegDownscaler] ladder at [StreamDefaults.PHOTO_THUMBNAIL_MAX_PX] —
-     * null for videos (the retriever owns those) and unreadable photos.
+     * The photo thumbnail: the photo's bytes through the shared JPEG
+     * downscale ladder at [StreamDefaults.PHOTO_THUMBNAIL_MAX_PX] — null for
+     * videos (the retriever owns those) and unreadable photos. The read is
+     * [readDownscaledCapture], the same one an event's auto-photo stands in
+     * as its snapshot on.
      */
     fun resolvePhotoThumbnail(id: String): ByteArray? {
         val history = captureHistoryStore.history.value
@@ -177,15 +179,10 @@ class GalleryWebHandler(
         if (entry.type != CaptureType.PHOTO) {
             return null
         }
-        val opened = mediaResolver.openMedia(entry.filePath, entry.fileSizeBytes) ?: return null
-        val bytes = try {
-            opened.stream.use { it.readBytes() }
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to read photo for thumbnail $id", e)
-            return null
-        }
-        return JpegDownscaler.downscale(
-            jpeg = bytes,
+        return readDownscaledCapture(
+            mediaResolver = mediaResolver,
+            filePath = entry.filePath,
+            recordedSizeBytes = entry.fileSizeBytes,
             targetMaxPx = StreamDefaults.PHOTO_THUMBNAIL_MAX_PX,
             quality = StreamDefaults.PHOTO_THUMBNAIL_JPEG_QUALITY,
         )

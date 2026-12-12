@@ -15,7 +15,11 @@ export const fr: Partial<Record<MessageKey, string>> = {
   'nav.logout': 'Se déconnecter',
   'nav.language': 'Langue',
   'nav.newUi': 'Interface par défaut',
-  'nav.exitNewUi': 'Interface classique',
+  'nav.exitNewUi': 'Interface classique (obsolète)',
+
+  // ── Avis de l’interface classique (LegacyShell) ──
+  'classic.deprecated': 'L’interface classique est obsolète : elle ne reçoit que des correctifs de maintenance, pas de nouvelles fonctionnalités, et sera supprimée dans une version future.',
+  'classic.switchDefault': 'Passer à l’interface par défaut',
 
   // ── Next UI (console par défaut) ──
   'next.placeholderHint': 'La console est le tableau de bord par défaut. Vous pouvez passer à l’interface classique à tout moment.',
@@ -651,7 +655,9 @@ export const fr: Partial<Record<MessageKey, string>> = {
   'security.recordOnSound': "Enregistrer lors d'un son",
   'security.recordOnSoundDesc': "Les événements sonores démarrent un clip borné en utilisant la durée du post-roll du mouvement.",
   'security.ml': "Détection d'objets (ML)",
-  'security.mlDesc': "Vérifie le mouvement avec un modèle sur l'appareil (personne, animal, véhicule) ; les événements sans objet correspondant sont supprimés.",
+  'security.mlDesc': "Repose sur la détection de mouvement : vérifie son mouvement avec un modèle sur l'appareil (personne, animal, véhicule) ; les événements sans objet correspondant sont supprimés. Sans détection de mouvement, elle est en pause.",
+  'security.mlInactive': "La détection d'objets est activée mais inactive — la détection de mouvement est désactivée.",
+  'security.turnMotionOn': 'Activer la détection de mouvement',
   'security.minConfidence': 'Confiance minimale',
   'security.alertClasses': 'Classes d’alerte',
   'security.people': 'Personnes',
@@ -758,6 +764,7 @@ export const fr: Partial<Record<MessageKey, string>> = {
   'events.viewClip': 'Voir le clip',
   'events.viewClipN': 'Clip {n}',
   'events.playClipTitle': "Lire le clip enregistré pour cet événement",
+  'events.viewPhoto': 'Voir la photo',
   'events.snapshotAlt': 'Cliché de l’événement {type}',
   'events.filter.all': 'Tous',
   'events.filter.motion': 'Mouvement',
@@ -785,6 +792,12 @@ export const fr: Partial<Record<MessageKey, string>> = {
   'stats.eventCount_other': '{count} événements',
   'stats.topZones': 'Zones principales',
   'stats.topLabels': 'Libellés ML principaux',
+  'stats.sinceReset': 'Depuis la dernière remise à zéro',
+  'stats.lifetimeDesc': 'Compte chaque détection depuis la dernière remise à zéro — la rétention et la limite de taille du journal des événements ne s’appliquent pas ici.',
+  'stats.reset': 'Remettre les statistiques à zéro',
+  'stats.resetConfirm': 'Remettre à zéro les statistiques de détection ? Le journal des événements n’est pas modifié. Cette action est irréversible.',
+  'stats.resetFailed': 'Impossible de remettre à zéro les statistiques de détection',
+  'stats.loadFailed': 'Impossible de charger les statistiques de détection',
 
   // ── Backup card ──
   'backup.title': 'Sauvegarde',
@@ -801,6 +814,7 @@ export const fr: Partial<Record<MessageKey, string>> = {
   'storage.title': 'Stockage',
   'storage.keepCaptures': 'Conserver les captures (jours)',
   'storage.keepEvents': 'Conserver les événements de détection (jours)',
+  'storage.keepStats': 'Conserver les statistiques (jours)',
   'storage.quota': 'Quota de stockage (Mo)',
   'storage.forecast': 'Prévision de stockage',
   'storage.forecastTitle': 'Croissance quotidienne moyenne sur l’historique des captures conservées',
@@ -1096,6 +1110,7 @@ export const fr: Partial<Record<MessageKey, string>> = {
   'viewer.copied': 'Copié !',
   'viewer.deleting': 'Suppression…',
   'viewer.closeAria': 'Fermer la visionneuse',
+  'viewer.openInGallery': 'Ouvrir dans la galerie',
 
   // ── Keyboard shortcuts overlay ──
   'shortcuts.title': 'Raccourcis clavier',
