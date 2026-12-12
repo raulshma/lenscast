@@ -240,8 +240,10 @@ class WhepServer internal constructor(
     /**
      * The WHEP lane's measured-stream status (issue #25): the preview's own
      * bitrate, frame rate, codec and encoded frame size, summed over the
-     * live viewers. Null until a viewer's first stats report — the caller
-     * omits the wire block then, exactly while `encodedStream` is absent.
+     * live viewers — and, from what the viewers' receivers report back, the
+     * path's round trip, packet loss and quality level (issue #41). Null
+     * until a viewer's first stats report — the caller omits the wire block
+     * then, exactly while `encodedStream` is absent.
      */
     fun whepStreamStatus(): WhepStreamStats.Snapshot? = streamStats.snapshot()
 
@@ -281,19 +283,25 @@ class WhepServer internal constructor(
             val rows = report.statsMap.values.map { WhepStatRow(it.type, it.id, it.members) }
             if (session.markStatsShapeLogged()) {
                 // Once per session: what this libwebrtc build actually
-                // reports — the row types, and every RTP send row's media
-                // and member names — and where from, in case the parser's
-                // reading of it is ever wrong or the delivery thread is not
-                // the expected one. Member names only; the video row's
-                // values are on the line every report logs.
+                // reports — the row types, every RTP send row's media and
+                // member names, the receiver reports' member names (the
+                // path's facts are read off those — issue #41) — and where
+                // from, in case the parser's reading of it is ever wrong or
+                // the delivery thread is not the expected one. Member names
+                // only; the video row's values are on the line every report
+                // logs.
                 val census = rows.groupingBy { it.type }.eachCount().entries.sortedBy { it.key }
                 val sends = rows.filter { it.type == WhepStatsReportParser.TYPE_OUTBOUND_RTP }.joinToString { row ->
                     "${row.id}[${row.members["kind"] ?: "?"}]: ${row.members.keys.sorted()}"
                 }
+                val receivers = rows.filter { it.type == WhepStatsReportParser.TYPE_REMOTE_INBOUND_RTP }.joinToString { row ->
+                    "${row.id}: ${row.members.keys.sorted()}"
+                }
                 Log.d(
                     TAG,
                     "WHEP stats ${session.id}: first report on ${Thread.currentThread().name}: " +
-                        "timestampUs=${report.timestampUs} rows=${rows.size} types=$census sends={$sends}",
+                        "timestampUs=${report.timestampUs} rows=${rows.size} types=$census " +
+                        "sends={$sends} receivers={$receivers}",
                 )
             }
             val video = WhepStatsReportParser.videoOutbound(rows)
@@ -309,6 +317,9 @@ class WhepServer internal constructor(
                 video.codec,
                 video.width,
                 video.height,
+                packetsSent = video.packetsSent,
+                packetsLost = video.packetsLost,
+                roundTripTimeMs = video.roundTripTimeMs,
             )
             val delta = accounted?.let { "+${it.bytes} B / ${it.frames} frames over ${it.intervalMs} ms" } ?: "baseline"
             Log.d(TAG, "WHEP stats ${session.id}: $delta -> ${describe(video)}")
@@ -322,13 +333,18 @@ class WhepServer internal constructor(
 
     private fun describe(video: WhepVideoOutbound): String =
         "${video.bytesSent} B, ${video.framesEncoded} frames, ${video.codec ?: "?"}, " +
-            "${video.width ?: "?"}x${video.height ?: "?"}"
+            "${video.width ?: "?"}x${video.height ?: "?"}, " +
+            "rtt ${video.roundTripTimeMs?.let { "%.0f".format(Locale.ROOT, it) + " ms" } ?: "?"}, " +
+            "packets ${video.packetsSent ?: "?"} sent / ${video.packetsLost ?: "?"} lost"
 
     /** The lane's reading for the device log; "no measurement" until a viewer has reported. */
     private fun describe(snapshot: WhepStreamStats.Snapshot?): String {
         val measured = snapshot ?: return "no measurement"
         return "${measured.measuredBitrateKbps} kbps, ${"%.1f".format(Locale.ROOT, measured.fps)} fps, " +
-            "${measured.codec ?: "?"}, ${measured.width ?: "?"}x${measured.height ?: "?"}"
+            "${measured.codec ?: "?"}, ${measured.width ?: "?"}x${measured.height ?: "?"}, " +
+            "rtt ${measured.roundTripTimeMs?.let { "%.0f".format(Locale.ROOT, it) + " ms" } ?: "?"}, " +
+            "loss ${measured.packetLossPercent?.let { "%.1f".format(Locale.ROOT, it) + " %" } ?: "?"}, " +
+            "level=${measured.qualityLevel ?: "?"}"
     }
 
     // ── the WHEP handshake ──

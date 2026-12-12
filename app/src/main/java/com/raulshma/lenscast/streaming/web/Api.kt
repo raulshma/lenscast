@@ -12,7 +12,9 @@ enum class ApiMethod { GET, PUT, POST, DELETE }
  * (nanohttpd sessions, headers, streaming bodies) stay in StreamingServer.
  * [sessionRole] is the authenticated caller's role — ADMIN for API-token and
  * auth-off requests, since a token holder is admin and the role gate runs
- * only on the cookie path.
+ * only on the cookie path. [remoteIp] is the caller's address as the
+ * transport saw it, for the audit trail alone (issue #41); empty when the
+ * transport has none.
  */
 data class ApiRequest(
     val method: ApiMethod,
@@ -20,6 +22,7 @@ data class ApiRequest(
     val body: String = "",
     val query: Map<String, String> = emptyMap(),
     val sessionRole: SessionRole = SessionRole.ADMIN,
+    val remoteIp: String = "",
 )
 
 /**

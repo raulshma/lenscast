@@ -10,7 +10,20 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 
 /** The five live outputs the manager fans lifecycle out to — one identity per transport. */
-enum class OutputId { WEB, RTSP, RTMP, SRT, WHIP }
+enum class OutputId {
+    WEB, RTSP, RTMP, SRT, WHIP;
+
+    companion object {
+        /**
+         * The three push outputs, in the manager's lifecycle order (WHIP
+         * before SRT, as the fan-outs run them). A push output's enable only
+         * arms it — the start is always an explicit action — so "was it
+         * live" has no persisted-setting equivalent: the resume paths read
+         * it off the journal and name these by id.
+         */
+        val PUSH: List<OutputId> = listOf(RTMP, WHIP, SRT)
+    }
+}
 
 /**
  * One live output behind the narrow seam [OutputSet] drives: the enabled gate,

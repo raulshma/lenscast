@@ -377,13 +377,16 @@ class CoreDtosFixtureTest {
         assertEquals(1, clients.rtmpCount)
         assertEquals(0, clients.whipCount)
         assertEquals(1, clients.srtCount)
+        // Each viewer's address by its id (issue #41) — no port on this lane.
+        assertEquals(mapOf("mjpeg_1" to "192.0.2.10"), clients.httpClientAddresses)
     }
 
     @Test
     fun `stream clients fixture re-encodes to the fixture map`() {
         // Same fixture-map lockstep over GET /api/stream/clients: the
-        // `rtspClients` entries and every lane count must survive a
-        // companion decode→encode round trip (no declared exclusions).
+        // `rtspClients` entries, every lane count, and the viewers'
+        // addresses must survive a companion decode→encode round trip (no
+        // declared exclusions).
         val adapter = moshi.adapter(StreamClientsInfo::class.java)
         val clients = adapter.fromJson(fixtureFile("stream-clients.json").readText())
             ?: error("stream-clients.json decode failed")
@@ -558,10 +561,12 @@ class CoreDtosFixtureTest {
         assertEquals("PUT /api/settings", ok.action)
         assertEquals("", ok.detail)
         assertEquals("ok", ok.outcome)
+        assertEquals("192.0.2.10", ok.remoteIp)
         val failed = audit.entries[1]
         assertEquals("login.failed", failed.action)
         assertEquals("192.168.1.20", failed.detail)
         assertEquals("error", failed.outcome)
+        assertEquals("198.51.100.25", failed.remoteIp)
         assertEquals(1_788_825_540_000L, failed.timestampMs)
     }
 
@@ -648,6 +653,8 @@ class CoreDtosFixtureTest {
         assertEquals("viewer", config.viewerUsername)
         assertEquals("", config.viewerPassword)
         assertEquals(true, config.viewerConfigured)
+        assertEquals(true, config.sessionsExpire)
+        assertEquals(false, config.viewerSessionsExpire)
     }
 
     @Test
@@ -664,13 +671,16 @@ class CoreDtosFixtureTest {
         assertEquals(2, sessions.count)
         assertEquals(2, sessions.sessions.size)
         val admin = sessions.sessions[0]
-        assertEquals("3f9a1c2e", admin.tokenPrefix)
+        assertEquals("3f9a1c2e5b7d", admin.tokenPrefix)
         assertEquals(1_788_825_600_000L, admin.expiresAtMs)
         assertEquals("admin", admin.role)
+        assertEquals("192.0.2.10", admin.remoteIp)
         val viewer = sessions.sessions[1]
-        assertEquals("7b4d8e01", viewer.tokenPrefix)
-        assertEquals(1_788_912_000_000L, viewer.expiresAtMs)
+        assertEquals("7b4d8e019a6c", viewer.tokenPrefix)
+        // Minted for an account whose sessions never run out (issue #41).
+        assertNull(viewer.expiresAtMs)
         assertEquals("viewer", viewer.role)
+        assertEquals("198.51.100.25", viewer.remoteIp)
     }
 
     @Test
@@ -968,9 +978,13 @@ class CoreDtosFixtureTest {
     @Test
     fun `auth config put request body decodes field-by-field and omitted passwords read as empty`() {
         // Server AuthConfigDto also carries viewerConfigured (response-only
-        // derived flag, never read on PUT — declared exclusion); a null
-        // companion password is omitted and decodes server-side as ""
-        // (keep the stored hash), the write-only-secret contract.
+        // derived flag, never read on PUT — declared exclusion) and the two
+        // expiry flags (issue #41). The companion's PUT deliberately never
+        // sets those: left out, the device keeps the stored value, so an
+        // echo of a GET that has since gone stale cannot undo a dashboard's
+        // change. A null companion password is omitted and decodes
+        // server-side as "" (keep the stored hash), the write-only-secret
+        // contract.
         val serverJson = moshi.adapter(ServerAuthConfigDto::class.java).toJson(
             ServerAuthConfigDto(
                 enabled = true,
@@ -980,6 +994,8 @@ class CoreDtosFixtureTest {
                 viewerUsername = "viewer",
                 viewerPassword = "viewsecret",
                 viewerConfigured = true,
+                sessionsExpire = false,
+                viewerSessionsExpire = false,
             ),
         )
         assertCompanionDecodesServerRequest(
@@ -993,7 +1009,7 @@ class CoreDtosFixtureTest {
                 viewerUsername = "viewer",
                 viewerPassword = "viewsecret",
             ),
-            excludedKeys = setOf("viewerConfigured"),
+            excludedKeys = setOf("viewerConfigured", "sessionsExpire", "viewerSessionsExpire"),
         )
 
         val omitted = moshi.adapter(AuthConfigPutRequest::class.java).toJson(
@@ -1010,6 +1026,9 @@ class CoreDtosFixtureTest {
         assertEquals("", serverRead.password)
         assertEquals("", serverRead.viewerPassword)
         assertEquals(false, serverRead.viewerConfigured)
+        // No expiry flag rides a companion write: the device keeps its own.
+        assertNull(serverRead.sessionsExpire)
+        assertNull(serverRead.viewerSessionsExpire)
     }
 
     @Test

@@ -133,6 +133,12 @@ object StatusSnapshotBuilder {
         val codec: String,
         val width: Int,
         val height: Int,
+        /**
+         * The lane's quality level (issue #41) — the adaptation ladder's name
+         * (`NetworkQualityLevel`). Read only while [running]: the wire block
+         * is absent otherwise.
+         */
+        val qualityLevelName: String,
     )
 
     /**
@@ -142,7 +148,10 @@ object StatusSnapshotBuilder {
      * is independent of `encodedStream` (WHEP never crosses the shared
      * encoder, so both blocks may be present at once) and has no configured
      * target or geometry to ride along: codec and frame size are whatever
-     * the negotiation produced, null until a report resolved them.
+     * the negotiation produced, null until a report resolved them. The path
+     * facts (issue #41) are the describing viewer's: its last reported round
+     * trip, its loss over the window, and the level they grade to — each
+     * null until a report established it.
      */
     data class WhepStreamInputs(
         val measuredBitrateKbps: Int,
@@ -150,6 +159,9 @@ object StatusSnapshotBuilder {
         val codec: String?,
         val width: Int?,
         val height: Int?,
+        val roundTripTimeMs: Double? = null,
+        val packetLossPercent: Double? = null,
+        val qualityLevelName: String? = null,
     )
 
     data class AdaptiveInputs(
@@ -204,6 +216,8 @@ object StatusSnapshotBuilder {
             codec = "",
             width = 0,
             height = 0,
+            // Never read: the wire block is absent while the lane is stopped.
+            qualityLevelName = "",
         ),
         // Null (absent on the wire) while no viewer session has reported —
         // the lane's presence IS its running fact, like encodedStream's.
@@ -328,13 +342,15 @@ object StatusSnapshotBuilder {
                     codec = encodedStream.codec,
                     width = encodedStream.width,
                     height = encodedStream.height,
+                    qualityLevel = encodedStream.qualityLevelName,
                 )
             } else {
                 null
             },
             // Emitted only when a measurement exists. Its nullable members
-            // (codec, width, height) are omitted on the wire while unknown —
-            // the same serializeNulls-off rule as every other nullable here.
+            // (codec, width, height, and the path facts) are omitted on the
+            // wire while unknown — the same serializeNulls-off rule as every
+            // other nullable here.
             whepStream = whepStream?.let {
                 WhepStreamStatusDto(
                     measuredBitrateKbps = it.measuredBitrateKbps,
@@ -342,6 +358,9 @@ object StatusSnapshotBuilder {
                     codec = it.codec,
                     width = it.width,
                     height = it.height,
+                    roundTripTimeMs = it.roundTripTimeMs,
+                    packetLossPercent = it.packetLossPercent,
+                    qualityLevel = it.qualityLevelName,
                 )
             },
         )

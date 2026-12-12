@@ -85,8 +85,11 @@ function mountPreview(initialMode: PlayerMode = 'mjpeg') {
   }
 }
 
-const RESET_TRANSFORM = 'scale(1) translate(0px)'
-const ZOOMED_AT_ORIGIN = 'scale(1.15) translate(0px)'
+// The hook's own spelling of the transform (useZoomable's zoomTransform):
+// the pan outside the scale. jsdom has no layout, so the pan clamps to
+// (0, 0); cssstyle serializes the zero translate in its one-argument form.
+const RESET_TRANSFORM = 'translate(0px) scale(1)'
+const ZOOMED_AT_ORIGIN = 'translate(0px) scale(1.15)'
 
 afterEach(() => cleanup())
 
@@ -100,8 +103,6 @@ describe('StreamPreview gesture zoom', () => {
     const preview = mountPreview(mode)
     expect(preview.media().tagName.toLowerCase()).toBe(tag)
     expect(preview.wheel().defaultPrevented).toBe(true)
-    // jsdom has no layout, so the pan clamps to (0, 0); cssstyle serializes
-    // the zero translate in its one-argument form.
     expect(preview.media().style.transform).toBe(ZOOMED_AT_ORIGIN)
     if (mode === 'hls') {
       // The one rung that used to carry native controls drops them: the zoom

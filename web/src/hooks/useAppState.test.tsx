@@ -6,6 +6,9 @@ import { t } from '../lib/i18n'
 import ExposureCard from '../components/ExposureCard'
 import type { SettingsPatch } from '../api/client'
 import type { AllSettings, CameraSettings, MaskingZone } from '../types'
+import { PLAYER_MODE_STORAGE_KEY, bestPlayerMode, resetPlayerModeStoreForTests } from '../lib/playerModeStore'
+import { hlsSupported, whepSupported } from '../video/playerLadder'
+import { h264Supported } from '../video/h264Player'
 
 // The REAL useAppState is mounted — no module is mocked; only fetch is
 // stubbed, behind a scriptable fake server below. The poll lanes are the
@@ -909,5 +912,56 @@ describe('useAppState recording and interval pending settlement', () => {
     await settle()
     expect(app.intervalPending()).toBeNull()
     expect(app.intervalRunning()).toBe(false)
+  })
+})
+
+// ── the remembered preview stream (issue #41) ──
+// The rung a visit starts on is read once, when the hook is created; the
+// choice is written through choosePlayerMode alone.
+describe('useAppState player mode — the remembered preview stream', () => {
+  const support = () => ({ whep: whepSupported(), h264: h264Supported(), hls: hlsSupported() })
+
+  it('starts on the best rung when nothing is remembered', async () => {
+    localStorage.removeItem(PLAYER_MODE_STORAGE_KEY)
+    resetPlayerModeStoreForTests()
+    const app = await mount()
+    expect(app.playerMode()).toBe(bestPlayerMode(support()))
+    expect(localStorage.getItem(PLAYER_MODE_STORAGE_KEY)).toBeNull()
+  })
+
+  it('a choice is remembered, and the next visit starts on it', async () => {
+    localStorage.removeItem(PLAYER_MODE_STORAGE_KEY)
+    resetPlayerModeStoreForTests()
+    const app = await mount()
+    app.choosePlayerMode('mjpeg')
+    expect(app.playerMode()).toBe('mjpeg')
+    expect(localStorage.getItem(PLAYER_MODE_STORAGE_KEY)).toBe('mjpeg')
+
+    cleanup()
+    resetPlayerModeStoreForTests()
+    const nextVisit = await mount()
+    expect(nextVisit.playerMode()).toBe('mjpeg')
+  })
+
+  it("the ladder's own move is not remembered", async () => {
+    localStorage.setItem(PLAYER_MODE_STORAGE_KEY, 'mjpeg')
+    resetPlayerModeStoreForTests()
+    const app = await mount()
+    expect(app.playerMode()).toBe('mjpeg')
+    // A rung giving up, the zone editor's switch: this session's business.
+    app.setPlayerMode('hls')
+    expect(app.playerMode()).toBe('hls')
+    expect(localStorage.getItem(PLAYER_MODE_STORAGE_KEY)).toBe('mjpeg')
+  })
+
+  it('a remembered rung this browser cannot run gives way to the best one it can', async () => {
+    // jsdom has neither Media Source nor native HLS: the choice cannot be honoured.
+    localStorage.setItem(PLAYER_MODE_STORAGE_KEY, 'hls')
+    resetPlayerModeStoreForTests()
+    expect(hlsSupported()).toBe(false)
+    const app = await mount()
+    expect(app.playerMode()).toBe(bestPlayerMode(support()))
+    // The choice itself is left standing for a browser that can run it.
+    expect(localStorage.getItem(PLAYER_MODE_STORAGE_KEY)).toBe('hls')
   })
 })

@@ -10,8 +10,8 @@ import java.io.File
 
 /**
  * One audited action: a mutating Web API dispatch (`PUT /api/settings`) or an
- * auth outcome (`login.failed` from 192.168.1.20). Newest first, capped — the
- * same shape the detection event log popularized, minus the snapshots.
+ * auth outcome (`login.failed`). Newest first, capped — the same shape the
+ * detection event log popularized, minus the snapshots.
  */
 @JsonClass(generateAdapter = true)
 data class AuditEntry(
@@ -20,6 +20,13 @@ data class AuditEntry(
     val action: String,
     val detail: String = "",
     val outcome: String = OUTCOME_OK,
+    /**
+     * The address the request came from (issue #41) — the "who" beside the
+     * "what", so a config change or a refused access can be traced to a
+     * machine. Empty where none is known, and on every entry recorded before
+     * the field existed (a log read back keeps them).
+     */
+    val remoteIp: String = "",
 ) {
     companion object {
         const val OUTCOME_OK = "ok"
@@ -57,10 +64,18 @@ class AuditLog(
     private var entries: List<AuditEntry> = load()
 
     /** Append newest-first, evict past the cap, persist. */
-    fun record(action: String, detail: String = "", outcome: String = AuditEntry.OUTCOME_OK) {
+    fun record(
+        action: String,
+        detail: String = "",
+        outcome: String = AuditEntry.OUTCOME_OK,
+        remoteIp: String = "",
+    ) {
         synchronized(lock) {
-            entries = (listOf(AuditEntry(timestampMs = nowMs(), action = action, detail = detail, outcome = outcome)) + entries)
-                .take(maxEntries)
+            entries = (
+                listOf(
+                    AuditEntry(timestampMs = nowMs(), action = action, detail = detail, outcome = outcome, remoteIp = remoteIp),
+                ) + entries
+                ).take(maxEntries)
             persistLocked()
         }
     }

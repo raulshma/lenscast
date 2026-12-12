@@ -6,7 +6,7 @@ import { useSignalHistory } from '../hooks/useSignalHistory'
 import { formatBytes } from '../format'
 import Sparkline from './Sparkline'
 import { t } from '../lib/i18n'
-import { encodedLane, finiteOrNull, pickPreviewLane, type LaneStats } from '../lib/streamStats'
+import { encodedLane, finiteOrNull, pickPreviewLane, previewQualityLevel, type LaneStats } from '../lib/streamStats'
 
 interface Props {
   /** The full device status: the picked lane drives the readout, battery feeds the trend sparkline. */
@@ -50,9 +50,17 @@ export default function ConnectionQualityIndicator(props: Props) {
   const isMjpegLane = () => lane()?.lane === 'mjpeg'
   const isWhepLane = () => lane()?.lane === 'whep'
   const clientDetails = () => conn()?.clientDetails ?? {}
-  const qualityLevel = () => conn()?.qualityLevel ?? 'GOOD'
-  const colors = () => QUALITY_COLORS[qualityLevel()] ?? QUALITY_COLORS.GOOD
-  const label = () => QUALITY_LABELS[qualityLevel()] ?? 'N/A'
+  // The preview's network verdict, on its own lane (issue #41): the MJPEG
+  // lane's monitor, the WHEP lane's ladder, the encoded lane's send side for
+  // the H264 rung — and none for HLS, for a lane not measured yet, or on an
+  // older device's wire. Null renders as the honest dash, never a level.
+  const verdict = () => previewQualityLevel(props.previewMode?.(), props.status())
+  const colors = () => QUALITY_COLORS[verdict() ?? ''] ?? QUALITY_COLORS.GOOD
+  // The verdict's short label; the panel's dash when the lane has none, N/A for a level this build does not know.
+  const label = () => {
+    const level = verdict()
+    return level ? QUALITY_LABELS[level] ?? 'N/A' : '—'
+  }
   const encoded = () => props.status()?.encodedStream
   const hasClients = () => Object.keys(clientDetails()).length > 0
 
@@ -118,9 +126,11 @@ export default function ConnectionQualityIndicator(props: Props) {
           'min-width': '80px',
         }}
       >
-        {/* The quality verdict belongs to the MJPEG lane's network monitor;
-            the WHEP and encoded lanes' badges show numbers only. */}
-        <Show when={isMjpegLane()}>
+        {/* The network verdict wherever the preview's lane has one (issue
+            #41): the MJPEG lane's monitor, the WHEP lane's ladder, the
+            encoded lane's send side. A lane with none — HLS, a lane not
+            measured yet, an older device — shows numbers only. */}
+        <Show when={verdict()}>
           {/* Spans, not divs: a <button> may only carry phrasing content.
               The outer span keeps the div's display:flex; the dot span is
               display:block (and a flex item, so blockified anyway) so its
@@ -189,26 +199,34 @@ export default function ConnectionQualityIndicator(props: Props) {
             {t('cq.title')}
           </div>
 
-          {/* Preview — the active lane's measured numbers. */}
-          <Show when={lane()}>
-            <PanelSection title={t('cq.section.preview')}>
-              <Show when={isMjpegLane()} fallback={<LaneStatRows lane={lane} />}>
-                <div style={{ display: 'flex', 'flex-direction': 'column', gap: '4px' }}>
-                  <CqStatRow label={t('cq.quality')} value={label()} valueColor={colors().dot} />
-                  <CqStatRow label={t('cq.avgThroughput')} value={`${num(conn()?.avgThroughputKbps)} kbps`} />
-                  <CqStatRow label={t('cq.minThroughput')} value={`${num(conn()?.minThroughputKbps)} kbps`} />
-                  {/* worstLatencyMs is the worst client's last frame send
-                      duration (the send loop's stopwatch), not network
-                      latency — the label says so now. */}
-                  <CqStatRow label={t('cq.sendTime')} value={`${num(conn()?.worstLatencyMs)} ms`} />
-                  <CqStatRow label={t('cq.avgFrame')} value={`${(num(conn()?.avgFrameSizeBytes) / 1024).toFixed(1)} KB`} />
-                  <CqStatRow label={t('cq.fps')} value={num(conn()?.framesPerSecond).toFixed(1)} />
-                  <CqStatRow label={t('cq.clients')} value={`${num(conn()?.activeClients)}`} />
-                  <CqStatRow label={t('cq.totalSent')} value={formatBytes(num(conn()?.totalBytesSent))} />
+          {/* Preview — the selected stream and its network verdict, then the
+              lane's measured numbers (issue #41). The two rows stay while the
+              lane has nothing measured yet: which stream is selected is the
+              fact the operator asked for, and a dash says the rest is owed. */}
+          <PanelSection title={t('cq.section.preview')}>
+            <div style={{ display: 'flex', 'flex-direction': 'column', gap: '4px' }}>
+              <Show when={props.previewMode}>
+                <CqStatRow label={t('cq.stream')} value={props.previewMode!().toUpperCase()} />
+              </Show>
+              <CqStatRow label={t('cq.quality')} value={label()} valueColor={verdict() ? colors().dot : undefined} />
+              <Show when={lane()}>
+                <div style={{ display: 'flex', 'flex-direction': 'column', gap: '4px', 'margin-top': '4px' }}>
+                  <Show when={isMjpegLane()} fallback={<LaneStatRows lane={lane} />}>
+                    <CqStatRow label={t('cq.avgThroughput')} value={`${num(conn()?.avgThroughputKbps)} kbps`} />
+                    <CqStatRow label={t('cq.minThroughput')} value={`${num(conn()?.minThroughputKbps)} kbps`} />
+                    {/* worstLatencyMs is the worst client's last frame send
+                        duration (the send loop's stopwatch), not network
+                        latency — the label says so now. */}
+                    <CqStatRow label={t('cq.sendTime')} value={`${num(conn()?.worstLatencyMs)} ms`} />
+                    <CqStatRow label={t('cq.avgFrame')} value={`${(num(conn()?.avgFrameSizeBytes) / 1024).toFixed(1)} KB`} />
+                    <CqStatRow label={t('cq.fps')} value={num(conn()?.framesPerSecond).toFixed(1)} />
+                    <CqStatRow label={t('cq.clients')} value={`${num(conn()?.activeClients)}`} />
+                    <CqStatRow label={t('cq.totalSent')} value={formatBytes(num(conn()?.totalBytesSent))} />
+                  </Show>
                 </div>
               </Show>
-            </PanelSection>
-          </Show>
+            </div>
+          </PanelSection>
 
           {/* Encoded stream — the shared encoder's measured output whenever
               the block exists (presence IS the running fact). Shown even
@@ -294,16 +312,24 @@ function LaneStatRows(props: { lane: () => LaneStats | null }) {
 }
 
 /**
- * The WHEP lane's row set — measured bitrate, fps, then codec and
- * resolution only while the viewer session reported them. No target row:
- * libwebrtc negotiates this lane per viewer, so the wire block carries no
- * target and none is invented here.
+ * The WHEP lane's row set — measured bitrate, fps, the network facts of the
+ * busiest viewer's session (round-trip time and packet loss, issue #41, only
+ * once a report measured them), then codec and resolution only while the
+ * viewer session reported them. No target row: libwebrtc negotiates this
+ * lane per viewer, so the wire block carries no target and none is invented
+ * here.
  */
 function WhepStatRows(props: { lane: () => LaneStats | null }) {
   return (
     <div style={{ display: 'flex', 'flex-direction': 'column', gap: '4px' }}>
       <CqStatRow label={t('cq.encoded.bitrate')} value={`${num(props.lane()?.bitrateKbps)} kbps`} />
       <CqStatRow label={t('cq.fps')} value={num(props.lane()?.fps).toFixed(1)} />
+      <Show when={props.lane()?.roundTripTimeMs != null}>
+        <CqStatRow label={t('cq.rtt')} value={`${Math.round(num(props.lane()?.roundTripTimeMs))} ms`} />
+      </Show>
+      <Show when={props.lane()?.packetLossPercent != null}>
+        <CqStatRow label={t('cq.packetLoss')} value={`${num(props.lane()?.packetLossPercent).toFixed(1)} %`} />
+      </Show>
       <Show when={props.lane()?.codec}>
         <CqStatRow label={t('cq.encoded.codec')} value={props.lane()?.codec ?? ''} />
       </Show>

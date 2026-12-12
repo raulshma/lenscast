@@ -46,6 +46,8 @@ class AuthWebHandlerTest {
         rtspDigestHa1: String = "stored-ha1",
         viewerUsername: String? = null,
         viewerPasswordHash: String? = null,
+        sessionsExpire: Boolean = true,
+        viewerSessionsExpire: Boolean = true,
     ) = StreamAuthSettings(
         enabled = enabled,
         username = username,
@@ -53,6 +55,8 @@ class AuthWebHandlerTest {
         rtspDigestHa1 = rtspDigestHa1,
         viewerUsername = viewerUsername,
         viewerPasswordHash = viewerPasswordHash,
+        sessionsExpire = sessionsExpire,
+        viewerSessionsExpire = viewerSessionsExpire,
     )
 
     private fun handlerWith(current: StreamAuthSettings): AuthWebHandler {
@@ -344,15 +348,17 @@ class AuthWebHandlerTest {
     @Test
     fun `listSessions matches the auth-sessions fixture text and map`() {
         every { webAuthGate.sessionsInfo() } returns listOf(
-            WebAuthGate.SessionInfo("3f9a1c2e", 1_788_825_600_000L, SessionRole.ADMIN),
-            WebAuthGate.SessionInfo("7b4d8e01", 1_788_912_000_000L, SessionRole.VIEWER),
+            WebAuthGate.SessionInfo("3f9a1c2e5b7d", 1_788_825_600_000L, SessionRole.ADMIN, remoteIp = "192.0.2.10"),
+            // Minted for an account whose sessions never run out: no expiry to send.
+            WebAuthGate.SessionInfo("7b4d8e019a6c", null, SessionRole.VIEWER, remoteIp = "198.51.100.25"),
         )
         val handler = handlerWith(stored())
         val json = handler.listSessions()
         val fixtureText = fixtureFile("auth-sessions.json").readText().trim()
 
         // Byte-exact: the Moshi DTO order (sessions/count, then
-        // tokenPrefix/expiresAtMs/role per entry) is the served order.
+        // tokenPrefix/expiresAtMs/role/remoteIp per entry) is the served
+        // order, and a null expiry is left out rather than sent as null.
         assertEquals(fixtureText, json)
         // Map equality too, so the pin reads as decoded keys, not only bytes.
         assertEquals(
@@ -362,6 +368,62 @@ class AuthWebHandlerTest {
         val decoded = AppJson.moshi.adapter(AuthWebHandler.SessionsResponseDto::class.java).fromJson(json)!!
         assertEquals(2, decoded.count)
         assertEquals(listOf("admin", "viewer"), decoded.sessions.map { it.role })
+        assertEquals(listOf("192.0.2.10", "198.51.100.25"), decoded.sessions.map { it.remoteIp })
+        assertEquals(1_788_825_600_000L, decoded.sessions[0].expiresAtMs)
+        assertNull(decoded.sessions[1].expiresAtMs)
+    }
+
+    // ── the per-account expiry flags (issue #41) ──
+
+    @Test
+    fun `the config read carries both expiry flags as stored`() {
+        val handler = handlerWith(stored(sessionsExpire = false, viewerSessionsExpire = true))
+
+        val config = parse(handler.get())
+
+        assertEquals(false, config.sessionsExpire)
+        assertEquals(true, config.viewerSessionsExpire)
+    }
+
+    @Test
+    fun `a write that leaves the expiry flags out keeps the stored values`() {
+        // The shape every client sent before the flags existed.
+        val response = put(
+            stored(sessionsExpire = false, viewerSessionsExpire = false),
+            """{"enabled":true,"username":"dash","password":""}""",
+        )
+
+        assertTrue(successOf(response))
+        assertEquals(false, saved.captured.sessionsExpire)
+        assertEquals(false, saved.captured.viewerSessionsExpire)
+    }
+
+    @Test
+    fun `a write that names an expiry flag saves it and leaves the other alone`() {
+        // The admin section's own save: it speaks for its account only.
+        val response = put(
+            stored(sessionsExpire = true, viewerSessionsExpire = false),
+            """{"enabled":true,"username":"dash","password":"","sessionsExpire":false}""",
+        )
+
+        assertTrue(successOf(response))
+        assertEquals(false, saved.captured.sessionsExpire)
+        assertEquals(false, saved.captured.viewerSessionsExpire)
+    }
+
+    @Test
+    fun `the viewer section's save turns viewer expiry off without touching the admin flag`() {
+        val response = put(
+            stored(viewerUsername = "doorbell", viewerPasswordHash = "viewer-hash", sessionsExpire = false),
+            """{"enabled":true,"username":"dash","password":"","viewerEnabled":true,"viewerUsername":"doorbell","viewerPassword":"","viewerSessionsExpire":false}""",
+        )
+
+        assertTrue(successOf(response))
+        assertEquals(false, saved.captured.viewerSessionsExpire)
+        assertEquals(false, saved.captured.sessionsExpire)
+        // A flag is not a credential: nobody is logged out over it.
+        verify(exactly = 0) { webAuthGate.revokeViewerSessions() }
+        verify(exactly = 0) { webAuthGate.revokeAllSessions() }
     }
 
     @Test

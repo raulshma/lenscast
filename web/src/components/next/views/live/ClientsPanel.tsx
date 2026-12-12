@@ -1,6 +1,7 @@
 import { For, onCleanup, Show } from 'solid-js'
 import { t, tCount } from '../../../../lib/i18n'
 import { createClientsList } from '../../../../hooks/useClientsList'
+import { clientLabel } from '../../../../lib/clientAddress'
 import { observeChildTransitions } from '../../lib/animateList'
 import { Panel, Badge, Empty, Button } from '../../ui'
 import { SettingItem, useInspectorReadOnly } from '../../ui/SettingItem'
@@ -74,7 +75,8 @@ export default function ClientsPanel(props: { readOnly?: () => boolean } = {}) {
             }>
               {(id) => (
                 <li class="nx-clients-row">
-                  <span class="nx-clients-id nx-mono" title={id}>{id}</span>
+                  {/* The host each viewer connected from, beside its id (issue #41). */}
+                  <span class="nx-clients-id nx-mono" title={id}>{clientLabel(id, clients()!.httpClientAddresses?.[id])}</span>
                   <Show when={kicked() === id} fallback={
                     <Button
                       size="sm"

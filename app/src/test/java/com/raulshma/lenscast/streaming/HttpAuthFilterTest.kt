@@ -462,9 +462,10 @@ class HttpAuthFilterTest {
             cookieFor(gate.login("1.2.3.4", "door", "viewer-pw").token!!),
             "x-requested-with" to "XMLHttpRequest", // CSRF cover: the denial is the role gate's, not CSRF's
         )
-        filter.authorize("PUT", "/whep", viewer)
+        // The refusal names the address it came from (issue #41).
+        filter.authorize("PUT", "/whep", viewer, remoteIp = "192.0.2.10")
         io.mockk.verify(exactly = 1) {
-            auditLog.record("access.denied", "PUT /whep", "error")
+            auditLog.record("access.denied", "PUT /whep", "error", "192.0.2.10")
         }
     }
 
@@ -519,6 +520,34 @@ class HttpAuthFilterTest {
             .substringAfter("${WebAuthGate.COOKIE_NAME}=")
             .substringBefore(';')
         assertNull(filter.authorize("GET", "/api/settings", mapOf(cookieFor(cookie))))
+    }
+
+    @Test
+    fun `the login cookie lives exactly as long as its session`() {
+        val filter = HttpAuthFilter(adminGate(), port = 8080)
+        val body = """{"username":"admin","password":"admin-pw"}""".toByteArray()
+
+        val cookie = filter.handleLogin("1.2.3.4", body.size, body).headers["Set-Cookie"]!!
+
+        assertTrue(cookie, cookie.endsWith("; Max-Age=${WebAuthGate.SESSION_MAX_AGE_SEC}; HttpOnly; SameSite=Lax"))
+        assertEquals(24 * 60 * 60, WebAuthGate.SESSION_MAX_AGE_SEC)
+    }
+
+    @Test
+    fun `a never-expiring login cookie asks the browser to keep it as long as browsers keep any`() {
+        val gate = adminGate()
+        gate.setSessionExpiryPolicy(adminSessionsExpire = false, viewerSessionsExpire = true)
+        val filter = HttpAuthFilter(gate, port = 8080)
+        val body = """{"username":"admin","password":"admin-pw"}""".toByteArray()
+
+        val cookie = filter.handleLogin("1.2.3.4", body.size, body).headers["Set-Cookie"]!!
+
+        // The shared 400-day ceiling: a longer Max-Age is cut to it, not refused.
+        assertEquals(400 * 24 * 60 * 60, WebAuthGate.SESSION_PERSISTENT_MAX_AGE_SEC)
+        assertTrue(
+            cookie,
+            cookie.endsWith("; Max-Age=${WebAuthGate.SESSION_PERSISTENT_MAX_AGE_SEC}; HttpOnly; SameSite=Lax"),
+        )
     }
 
     @Test

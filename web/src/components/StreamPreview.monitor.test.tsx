@@ -9,19 +9,22 @@ import { tapToFocus } from '../api/client'
 import { previewActionsModeStore } from '../lib/previewActionsMode'
 import { streamStatsOverlayStore } from '../lib/streamStatsOverlay'
 import { resetMotionOverlayStoreForTests } from '../lib/motionOverlayStore'
+import { previewFullscreenActive, requestFullscreenToggle, resetFullscreenBridgeForTests } from '../lib/fullscreenBridge'
+import { STREAM_TOGGLE_NOTICE_MS, announceStreamToggle, resetStreamToggleNoticeForTests } from '../lib/streamToggleNotice'
 import { en } from '../i18n/en'
 import type { PlayerMode } from '../video/playerLadder'
 
 // The monitoring deck (issue #40): StreamPreview's `monitor` mode — what a
 // read-only viewer session gets. Six labelled keys a viewer can use and
 // nothing of the operator's (no shutter, no stream lanes, no motion switch,
-// no URL bars, no tap-to-focus), a Snap that only downloads, and a double
-// tap or double-click that toggles full screen instead of zooming. With the
+// no URL bars, no tap-to-focus), and a Snap that only downloads. With the
 // prop absent the preview is exactly what it was (StreamPreview.compact /
 // .zoom / .fullscreen pin that deck; the operator half of each pair below is
-// the control). jsdom has no fullscreen or touch primitives: the request is
-// stubbed like StreamPreview.fullscreen does, and touches are bare events
-// carrying the two lists useZoomable reads.
+// the control). One gesture is now shared by both decks (issue #41): a
+// double tap or double-click toggles full screen instead of zooming, and
+// the F key asks for the same through a bridge. jsdom has no fullscreen or
+// touch primitives: the request is stubbed like StreamPreview.fullscreen
+// does, and touches are bare events carrying the two lists useZoomable reads.
 
 vi.mock('../api/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api/client')>()),
@@ -78,7 +81,7 @@ const bar = () => document.querySelector('.preview-actions')!
 const keys = () => [...document.querySelectorAll('.preview-actions-left .action-btn')]
 const labels = () => keys().map((key) => key.textContent?.trim())
 const container = () => document.querySelector('.preview-container') as HTMLElement
-const atRest = /^scale\(1\) translate\(0px(?:, 0px)?\)$/
+const atRest = /^translate\(0px(?:, 0px)?\) scale\(1\)$/
 const pictureTransform = () => (container().querySelector('.preview-img') as HTMLElement).style.transform
 
 const DECK_KEYS = ['Preview: MJPEG', 'Stats: AUTO', en['preview.fullscreen'], en['preview.snap'], en['preview.share'], en['preview.talk']]
@@ -316,17 +319,172 @@ describe('double tap and double-click toggle full screen', () => {
     expect(requestFullscreen).toHaveBeenCalledTimes(1)
   })
 
-  it('the operator deck still zooms on a double-click, and a double tap still does', () => {
+  it('the operator deck makes the same gesture (issue #41): a double tap and a double-click go full screen, not into zoom', () => {
     const requestFullscreen = installFullscreen()
     renderDeck({ live: true })
 
     doubleTap(container())
+    expect(requestFullscreen).toHaveBeenCalledTimes(1)
+    expect(pictureTransform()).toMatch(atRest)
+    // The dblclick the browser synthesizes behind the tap pair is swallowed.
+    fireEvent.dblClick(container())
+    expect(requestFullscreen).toHaveBeenCalledTimes(1)
+
+    // And the request resolved: the in-container exit appeared.
+    vi.waitFor(() => expect(document.querySelector('.preview-fullscreen-exit')).not.toBeNull())
+  })
+
+  it('on the operator deck too a magnified picture comes back to the full frame first', () => {
+    const requestFullscreen = installFullscreen()
+    renderDeck({ live: true })
+
+    fireEvent.wheel(container(), { deltaY: -100 })
+    expect(pictureTransform()).toContain('scale(1.15)')
+
+    fireEvent.dblClick(container())
+    expect(pictureTransform()).toMatch(atRest)
+    expect(requestFullscreen).not.toHaveBeenCalled()
+
+    fireEvent.dblClick(container())
+    expect(requestFullscreen).toHaveBeenCalledTimes(1)
+  })
+
+  it('one tap on the operator picture still focuses the camera there', () => {
+    renderDeck({ live: true })
+    vi.mocked(tapToFocus).mockClear()
+    fireEvent.click(container().querySelector('img.preview-img')!)
+    expect(tapToFocus).toHaveBeenCalledTimes(1)
+    // The second click of a double-click is half of the full-screen gesture,
+    // not another tap: the first click already focused.
+    fireEvent.click(container().querySelector('img.preview-img')!, { detail: 2 })
+    expect(tapToFocus).toHaveBeenCalledTimes(1)
+  })
+
+  it('the gesture belongs to the picture: a double-click on something riding above it is no full-screen gesture', () => {
+    const requestFullscreen = installFullscreen()
+    renderDeck({ live: true })
+    const rider = document.createElement('div')
+    rider.dataset.testid = 'overlay'
+    container().append(rider)
+
+    fireEvent.dblClick(rider)
     expect(requestFullscreen).not.toHaveBeenCalled()
     expect(pictureTransform()).toMatch(atRest)
 
-    fireEvent.dblClick(container())
-    expect(pictureTransform()).toContain('scale(2.5)')
+    // A tap pair begun on the overlay is no pair either.
+    touch(rider, 'touchstart', [[100, 100]])
+    touch(rider, 'touchend', [], [[100, 100]])
+    touch(rider, 'touchstart', [[100, 100]])
+    touch(rider, 'touchend', [], [[100, 100]])
     expect(requestFullscreen).not.toHaveBeenCalled()
+  })
+})
+
+describe('the F key asks through the bridge (issue #41)', () => {
+  beforeEach(() => {
+    resetFullscreenBridgeForTests()
+    Object.defineProperty(window, 'isSecureContext', { configurable: true, value: true })
+  })
+
+  afterEach(() => {
+    // After the preview is gone: a counter reset under a mounted preview
+  // would be one more request to it.
+    cleanup()
+    resetFullscreenBridgeForTests()
+    delete (document as any).fullscreenElement
+    delete (document as any).exitFullscreen
+  })
+
+  it('each request the bridge counts is one full-screen toggle on the mounted preview', async () => {
+    const requestFullscreen = installFullscreen()
+    const exitFullscreen = vi.fn(async () => {})
+    Object.defineProperty(document, 'exitFullscreen', { configurable: true, writable: true, value: exitFullscreen })
+    renderDeck({ live: true })
+
+    requestFullscreenToggle()
+    await vi.waitFor(() => expect(requestFullscreen).toHaveBeenCalledTimes(1))
+    // The preview reports its state back: the app knows only the container shows.
+    await vi.waitFor(() => expect(previewFullscreenActive()).toBe(true))
+
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => container() })
+    requestFullscreenToggle()
+    await vi.waitFor(() => expect(exitFullscreen).toHaveBeenCalledTimes(1))
+    await vi.waitFor(() => expect(previewFullscreenActive()).toBe(false))
+    expect(requestFullscreen).toHaveBeenCalledTimes(1)
+  })
+
+  it('mounting the preview answers nothing: requests made before it existed are not toggles', () => {
+    const requestFullscreen = installFullscreen()
+    requestFullscreenToggle()
+    requestFullscreenToggle()
+    renderDeck({ live: true })
+    expect(requestFullscreen).not.toHaveBeenCalled()
+  })
+
+  it('the preview leaving resets the state it reported', async () => {
+    installFullscreen()
+    const view = renderDeck({ live: true })
+    requestFullscreenToggle()
+    await vi.waitFor(() => expect(previewFullscreenActive()).toBe(true))
+    view.unmount()
+    expect(previewFullscreenActive()).toBe(false)
+  })
+})
+
+describe('a stream toggle made by key is answered inside the container', () => {
+  beforeEach(() => resetFullscreenBridgeForTests())
+
+  afterEach(() => {
+    cleanup()
+    resetFullscreenBridgeForTests()
+    resetStreamToggleNoticeForTests()
+  })
+
+  // The toggle's own element: the container's full-screen degradation hint
+  // wears the same styling class and can be on screen at the same time.
+  const answer = () => document.querySelector('.preview-container .stream-toggle-notice-overlay') as HTMLElement
+
+  it('nothing is said while there is nothing to say', () => {
+    renderDeck({ live: true })
+    expect(answer().hidden).toBe(true)
+    expect(answer().textContent).toBe('')
+  })
+
+  it('outside full screen the container stays quiet — the toast at the app edge says it there', async () => {
+    renderDeck({ live: true })
+    announceStreamToggle('rtmp', true)
+    await vi.waitFor(() => expect(answer().textContent).toBe('RTMP stream: ON'))
+    expect(answer().hidden).toBe(true)
+  })
+
+  it('in full screen the container says it: that is all that is on screen', async () => {
+    installFullscreen()
+    renderDeck({ live: true })
+    requestFullscreenToggle()
+    await vi.waitFor(() => expect(previewFullscreenActive()).toBe(true))
+    announceStreamToggle('web', false)
+    await vi.waitFor(() => expect(answer().textContent).toBe('Web stream: OFF'))
+    expect(answer().hidden).toBe(false)
+  })
+
+  it('the answer goes away by itself', async () => {
+    vi.useFakeTimers()
+    try {
+      installFullscreen()
+      renderDeck({ live: true })
+      requestFullscreenToggle()
+      await vi.advanceTimersByTimeAsync(0)
+      expect(previewFullscreenActive()).toBe(true)
+      announceStreamToggle('rtsp', true)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(answer().hidden).toBe(false)
+      await vi.advanceTimersByTimeAsync(STREAM_TOGGLE_NOTICE_MS - 1)
+      expect(answer().hidden).toBe(false)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(answer().hidden).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 

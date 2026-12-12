@@ -43,6 +43,8 @@ class AuthWebHandler(
                 viewerEnabled = viewerConfigured,
                 viewerUsername = auth.viewerUsername,
                 viewerConfigured = viewerConfigured,
+                sessionsExpire = auth.sessionsExpire,
+                viewerSessionsExpire = auth.viewerSessionsExpire,
             ),
         )
     }
@@ -170,6 +172,12 @@ class AuthWebHandler(
                     },
                     viewerUsername = nextViewerUsername,
                     viewerPasswordHash = nextViewerHash,
+                    // Each account's expiry flag keeps its stored value unless
+                    // the write names it (issue #41): a client that predates
+                    // the flags, or a save speaking for the other account,
+                    // cannot clear one by saying nothing.
+                    sessionsExpire = request.sessionsExpire ?: current.sessionsExpire,
+                    viewerSessionsExpire = request.viewerSessionsExpire ?: current.viewerSessionsExpire,
                 )
                 adminCredentialsChanged = request.password.isNotEmpty() || username != current.username
                 disabledNow = current.enabled && !request.enabled
@@ -201,6 +209,7 @@ class AuthWebHandler(
                         tokenPrefix = it.tokenPrefix,
                         expiresAtMs = it.expiresAtMs,
                         role = it.role.wireName,
+                        remoteIp = it.remoteIp,
                     )
                 },
                 count = sessions.size,
@@ -228,13 +237,25 @@ class AuthWebHandler(
         val viewerUsername: String? = null,
         val viewerPassword: String = "",
         val viewerConfigured: Boolean = false,
+        /**
+         * Whether sign-ins for each account run out after a day (issue #41).
+         * The GET always sends both. On a write, null — or an absent field, as
+         * from a client that predates them — keeps the stored value, so the
+         * admin section's save cannot speak for the viewer account's choice
+         * by leaving it out.
+         */
+        val sessionsExpire: Boolean? = null,
+        val viewerSessionsExpire: Boolean? = null,
     )
 
     @JsonClass(generateAdapter = true)
     data class SessionDto(
         val tokenPrefix: String,
-        val expiresAtMs: Long,
+        /** Absent on the wire for a session that never runs out (issue #41). */
+        val expiresAtMs: Long?,
         val role: String = SessionRole.ADMIN.wireName,
+        /** The address the session was signed in from; empty where none was kept. */
+        val remoteIp: String = "",
     )
 
     @JsonClass(generateAdapter = true)

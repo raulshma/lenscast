@@ -3,6 +3,8 @@ import * as api from '../api/client'
 import type { AuditLogResponse } from '../types'
 import { t } from '../lib/i18n'
 import { runGuarded } from '../lib/runGuarded'
+import { auditCsv, auditCsvFileName } from '../lib/auditCsv'
+import { downloadCsv } from '../lib/download'
 
 /**
  * The audit trail's behavior, one factory consumed by two thin skins:
@@ -51,6 +53,10 @@ export interface AuditLogDeps {
    */
   confirm?: () => boolean
   limit?: number
+  /** Where the downloaded file lands — production default saves it through the browser. */
+  saveCsv?: (text: string, fileName: string) => void
+  /** The clock the downloaded file is named by. */
+  now?: () => number
 }
 
 export interface AuditLog {
@@ -71,6 +77,13 @@ export interface AuditLog {
   requestClear: () => void
   /** The next panel's dialog-confirmed clear: same choreography as `clear`, minus the prompt. */
   confirmClearLog: () => Promise<boolean>
+  /**
+   * The whole trail as a CSV file (issue #41) — everything the device keeps,
+   * not the page on screen, which is capped at [AUDIT_LOG_LIMIT]. A read:
+   * open to a viewer as far as the device allows one. Resolves false when
+   * it failed, with the reason in `error`.
+   */
+  download: () => Promise<boolean>
 }
 
 export function createAuditLog(deps: AuditLogDeps = {}): AuditLog {
@@ -78,6 +91,8 @@ export function createAuditLog(deps: AuditLogDeps = {}): AuditLog {
   const clearAuditLogApi = deps.clearAuditLog ?? api.clearAuditLog
   const confirmFn = deps.confirm ?? (() => window.confirm(t('audit.clearConfirm')))
   const limit = deps.limit ?? AUDIT_LOG_LIMIT
+  const saveCsv = deps.saveCsv ?? ((text: string, fileName: string) => downloadCsv(text, fileName))
+  const now = deps.now ?? (() => Date.now())
 
   const readOnly: Accessor<boolean> = () => deps.readOnly?.() ?? false
 
@@ -148,6 +163,25 @@ export function createAuditLog(deps: AuditLogDeps = {}): AuditLog {
     return performClear()
   }
 
+  async function download(): Promise<boolean> {
+    // runGuarded resolves void, so the verdict rides a local (as performClear's does).
+    let saved = false
+    await runGuarded(
+      {
+        busy,
+        setBusy,
+        onError: (e: unknown) => setError(e instanceof Error ? e.message : t('audit.downloadFailed')),
+      },
+      async () => {
+        // No limit: the device's whole trail, whatever the list on screen shows.
+        const whole = await getAuditLogApi()
+        saveCsv(auditCsv(whole.entries), auditCsvFileName(now()))
+        saved = true
+      },
+    )
+    return saved
+  }
+
   onMount(() => {
     void refresh()
   })
@@ -161,5 +195,6 @@ export function createAuditLog(deps: AuditLogDeps = {}): AuditLog {
     clear,
     requestClear,
     confirmClearLog,
+    download,
   }
 }

@@ -25,6 +25,7 @@ export function streamPreviewProps(state: NextState) {
     recordingTimer: state.recordingTimer,
     playerMode: state.playerMode,
     setPlayerMode: state.setPlayerMode,
+    choosePlayerMode: state.choosePlayerMode,
     handleCapture: state.handleCapture,
     handleStartWebStream: state.handleStartWebStream,
     handleStopWebStream: state.handleStopWebStream,

@@ -2,13 +2,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
-import type { ShortcutHandlers } from './hooks/useKeyboardShortcuts'
+import type { ShortcutHandlers, useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
 import { useAppState } from './hooks/useAppState'
 import { downloadUrl } from './lib/download'
+import { fullscreenRequests, resetFullscreenBridgeForTests, setPreviewFullscreenActive } from './lib/fullscreenBridge'
+import { DEFAULT_KEYMAP } from './lib/shortcuts'
+import { resetShortcutStoreForTests, shortcutStore } from './lib/shortcutStore'
+import { TOGGLE_WAIT_MS, resetStreamToggleNoticeForTests } from './lib/streamToggleNotice'
 import { hashRouter } from './lib/router'
 import { streamStatsOverlayStore } from './lib/streamStatsOverlay'
 import { uiModeStore } from './lib/uiMode'
 import type { NextState } from './components/next/NextState'
+import type { DeviceStatus } from './types'
 import App from './App'
 
 // The shell dispatcher (issue #40): which screen a session gets. The state
@@ -16,11 +21,18 @@ import App from './App'
 // is under test is the policy: the role outranks the stored UI mode, the next
 // skin follows the viewer shell while the stored choice stands untouched,
 // and the write shortcuts sit a viewer session out.
+//
+// The keys issue #41 asks for — M on the RTMP lane, F for full screen, U to
+// switch consoles, and the on-screen answer to a toggle made by key — are
+// the same shape: the handlers are captured straight from the hook, the
+// status is a signal the test flips, and the answer is read off the DOM.
 
 let handlers: ShortcutHandlers = {}
+let hookOptions: NonNullable<Parameters<typeof useKeyboardShortcuts>[1]> = {}
 vi.mock('./hooks/useKeyboardShortcuts', () => ({
-  useKeyboardShortcuts: (next: ShortcutHandlers) => {
+  useKeyboardShortcuts: (next: ShortcutHandlers, options: NonNullable<Parameters<typeof useKeyboardShortcuts>[1]> = {}) => {
     handlers = next
+    hookOptions = options
   },
 }))
 vi.mock('./hooks/useAppState', () => ({ useAppState: vi.fn() }))
@@ -34,7 +46,9 @@ vi.mock('./components/next/NextShell', () => ({ default: () => <div data-shell="
 vi.mock('./components/next/NxLogin', () => ({ default: () => <div data-shell="login-next" /> }))
 vi.mock('./components/next/ViewerShell', () => ({ default: () => <div data-shell="viewer" /> }))
 
-function session(opts: { viewer?: boolean; signedIn?: boolean } = {}) {
+function session(
+  opts: { viewer?: boolean; signedIn?: boolean; busy?: boolean; streaming?: Partial<DeviceStatus['streaming']> } = {},
+) {
   const [isViewer] = createSignal(opts.viewer ?? false)
   const [showShortcuts, setShowShortcuts] = createSignal(false)
   const [showGallery, setShowGallery] = createSignal(false)
@@ -43,35 +57,63 @@ function session(opts: { viewer?: boolean; signedIn?: boolean } = {}) {
   const handleStopWebStream = vi.fn()
   const handleStartRtspStream = vi.fn()
   const handleStopRtspStream = vi.fn()
+  const handleStartRtmp = vi.fn()
+  const handleStopRtmp = vi.fn()
   const setPlayerMode = vi.fn()
+  const choosePlayerMode = vi.fn()
+  // The web and RTSP streams live, RTMP armed but off — the state an
+  // operator's console is usually in. A test's `streaming` overrides it.
+  const [status, setStatus] = createSignal<DeviceStatus | null>({
+    streaming: {
+      isActive: true,
+      webStreamingEnabled: true,
+      webStreamingActive: true,
+      rtspEnabled: true,
+      rtspStreamingActive: true,
+      rtmpEnabled: true,
+      rtmpActive: false,
+      ...opts.streaming,
+    },
+  } as DeviceStatus)
   const state = {
     isViewer,
     authChecked: () => true,
     authRequired: () => true,
     authenticated: () => opts.signedIn ?? true,
-    status: () => ({
-      streaming: {
-        isActive: true,
-        webStreamingEnabled: true,
-        webStreamingActive: true,
-        rtspEnabled: true,
-        rtspStreamingActive: true,
-      },
-    }),
-    streamActionLoading: () => false,
+    status,
+    streamActionLoading: () => opts.busy ?? false,
     handleCapture,
     handleStartWebStream,
     handleStopWebStream,
     handleStartRtspStream,
     handleStopRtspStream,
+    handleStartRtmp,
+    handleStopRtmp,
     playerMode: () => 'whep',
     setPlayerMode,
+    choosePlayerMode,
     showGallery,
     setShowGallery,
     showShortcuts,
     setShowShortcuts,
   } as unknown as NextState
-  return { state, handleCapture, handleStartWebStream, handleStopWebStream, handleStartRtspStream, handleStopRtspStream, setPlayerMode, showShortcuts }
+  /** The device's next status: what the keypress is waiting to hear. */
+  const confirm = (streaming: Partial<DeviceStatus['streaming']>) =>
+    setStatus((current) => (current ? { ...current, streaming: { ...current.streaming, ...streaming } } : current))
+  return {
+    state,
+    confirm,
+    handleCapture,
+    handleStartWebStream,
+    handleStopWebStream,
+    handleStartRtspStream,
+    handleStopRtspStream,
+    handleStartRtmp,
+    handleStopRtmp,
+    setPlayerMode,
+    choosePlayerMode,
+    showShortcuts,
+  }
 }
 
 function mount(state: NextState) {
@@ -89,6 +131,11 @@ beforeEach(() => {
   uiModeStore().set('next')
   hashRouter().navigate({ name: 'live' })
   streamStatsOverlayStore().set('auto')
+  // So are the keymap, the full-screen bridge and the toggle answer — and
+  // the keymap reads its storage once, when it is first asked for.
+  resetShortcutStoreForTests()
+  resetFullscreenBridgeForTests()
+  resetStreamToggleNoticeForTests()
   vi.mocked(downloadUrl).mockReset()
   const meta = document.createElement('meta')
   meta.name = 'theme-color'
@@ -173,9 +220,20 @@ describe('App — the shortcuts in a viewer session', () => {
     handlers.capture?.()
     handlers['toggle-web']?.()
     handlers['toggle-rtsp']?.()
-    for (const action of [viewer.handleCapture, viewer.handleStartWebStream, viewer.handleStopWebStream, viewer.handleStartRtspStream, viewer.handleStopRtspStream]) {
-      expect(action).not.toHaveBeenCalled()
-    }
+    handlers['toggle-rtmp']?.()
+    handlers['toggle-ui']?.()
+    const writes = [
+      viewer.handleCapture,
+      viewer.handleStartWebStream,
+      viewer.handleStopWebStream,
+      viewer.handleStartRtspStream,
+      viewer.handleStopRtspStream,
+      viewer.handleStartRtmp,
+      viewer.handleStopRtmp,
+    ]
+    for (const action of writes) expect(action).not.toHaveBeenCalled()
+    // The viewer shell is the role's screen: there is no console to switch to.
+    expect(shell()).toBe('viewer')
 
     cleanup()
     // The control: an operator's keys reach the same actions.
@@ -184,9 +242,11 @@ describe('App — the shortcuts in a viewer session', () => {
     handlers.capture?.()
     handlers['toggle-web']?.()
     handlers['toggle-rtsp']?.()
+    handlers['toggle-rtmp']?.()
     expect(operator.handleCapture).toHaveBeenCalledTimes(1)
     expect(operator.handleStopWebStream).toHaveBeenCalledTimes(1)
     expect(operator.handleStopRtspStream).toHaveBeenCalledTimes(1)
+    expect(operator.handleStartRtmp).toHaveBeenCalledTimes(1)
   })
 
   it('the gallery and search shortcuts reach the Media tab the viewer holds', () => {
@@ -197,6 +257,36 @@ describe('App — the shortcuts in a viewer session', () => {
     expect(hashRouter().route()).toEqual({ name: 'live' })
     handlers.search?.()
     expect(hashRouter().route()).toEqual({ name: 'media' })
+  })
+
+  it('the search key focuses the box once the gallery has rendered — and its wait ends with the app', () => {
+    // The next skin keeps the box in its Media view (the stub shell here
+    // renders none): a stand-in input carries its id.
+    const input = document.createElement('input')
+    input.id = 'gallery-search-input'
+    document.body.appendChild(input)
+    try {
+      vi.useFakeTimers()
+      mount(session({ viewer: true }).state)
+      // The key opens the Media view: the focus waits for the render…
+      handlers.search?.()
+      expect(document.activeElement).not.toBe(input)
+      vi.advanceTimersByTime(50)
+      expect(document.activeElement).toBe(input)
+
+      // …and a wait still pending at teardown is dropped with the app: it
+      // must never run against a document that is gone.
+      hashRouter().navigate({ name: 'live' })
+      handlers.search?.()
+      cleanup()
+      const byId = vi.spyOn(document, 'getElementById')
+      vi.runAllTimers()
+      expect(byId).not.toHaveBeenCalled()
+      byId.mockRestore()
+    } finally {
+      vi.useRealTimers()
+      input.remove()
+    }
   })
 
   it('the shortcuts overlay never opens — and never waits for the next operator', () => {
@@ -216,10 +306,158 @@ describe('App — the shortcuts in a viewer session', () => {
     const viewer = session({ viewer: true })
     mount(viewer.state)
     handlers['cycle-player']?.()
-    expect(viewer.setPlayerMode).toHaveBeenCalledTimes(1)
-    expect(viewer.setPlayerMode.mock.calls[0][0]).not.toBe('whep')
+    // One step down the ladder, as a choice the next visit remembers.
+    expect(viewer.choosePlayerMode.mock.calls).toEqual([['h264']])
+    expect(viewer.setPlayerMode).not.toHaveBeenCalled()
     handlers.stats?.()
     // auto → on: the button's own cycle.
     expect(streamStatsOverlayStore().mode()).toBe('on')
+  })
+})
+
+describe('App — the keys issue #41 asks for', () => {
+  const answer = () => document.querySelector('.app .stream-toggle-notice') as HTMLElement
+  /** Let the signal changes run their effects and the DOM catch up. */
+  const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
+
+  it('M is the RTMP lane: start when it is armed and off, stop when it is live', () => {
+    const off = session({ streaming: { rtmpEnabled: true, rtmpActive: false } })
+    mount(off.state)
+    handlers['toggle-rtmp']?.()
+    expect(off.handleStartRtmp).toHaveBeenCalledTimes(1)
+    expect(off.handleStopRtmp).not.toHaveBeenCalled()
+
+    cleanup()
+    const on = session({ streaming: { rtmpEnabled: true, rtmpActive: true } })
+    mount(on.state)
+    handlers['toggle-rtmp']?.()
+    expect(on.handleStopRtmp).toHaveBeenCalledTimes(1)
+    expect(on.handleStartRtmp).not.toHaveBeenCalled()
+  })
+
+  it('W and R keep their lanes', () => {
+    // The web stream live, RTSP armed and off.
+    const operator = session({ streaming: { rtspEnabled: true, rtspStreamingActive: false } })
+    mount(operator.state)
+    handlers['toggle-web']?.()
+    handlers['toggle-rtsp']?.()
+    expect(operator.handleStopWebStream).toHaveBeenCalledTimes(1)
+    expect(operator.handleStartWebStream).not.toHaveBeenCalled()
+    expect(operator.handleStartRtspStream).toHaveBeenCalledTimes(1)
+    expect(operator.handleStopRtspStream).not.toHaveBeenCalled()
+  })
+
+  it('a lane that is neither live nor armed ignores its key — and so does a busy device', () => {
+    const disarmed = session({ streaming: { rtmpEnabled: false, rtmpActive: false } })
+    mount(disarmed.state)
+    handlers['toggle-rtmp']?.()
+    expect(disarmed.handleStartRtmp).not.toHaveBeenCalled()
+
+    cleanup()
+    const busy = session({ busy: true })
+    mount(busy.state)
+    handlers['toggle-web']?.()
+    handlers['toggle-rtmp']?.()
+    expect(busy.handleStopWebStream).not.toHaveBeenCalled()
+    expect(busy.handleStartRtmp).not.toHaveBeenCalled()
+  })
+
+  it('the toggle is answered once the device confirms it — ON after a start, OFF after a stop', async () => {
+    const operator = session()
+    mount(operator.state)
+    expect(answer().hidden).toBe(true)
+
+    handlers['toggle-rtmp']?.()
+    // The key has been pressed; the device has not answered yet — a poll
+    // that only repeats the state it was in says nothing.
+    operator.confirm({ clientCount: 2 })
+    await settle()
+    expect(answer().hidden).toBe(true)
+
+    operator.confirm({ rtmpActive: true })
+    await vi.waitFor(() => expect(answer().textContent).toBe('RTMP stream: ON'))
+    expect(answer().hidden).toBe(false)
+
+    // And back off.
+    handlers['toggle-rtmp']?.()
+    operator.confirm({ rtmpActive: false })
+    await vi.waitFor(() => expect(answer().textContent).toBe('RTMP stream: OFF'))
+  })
+
+  it('a toggle the device never confirms is not answered — the wait forgets itself', async () => {
+    vi.useFakeTimers()
+    try {
+      const operator = session()
+      mount(operator.state)
+      handlers['toggle-rtmp']?.()
+      await vi.advanceTimersByTimeAsync(TOGGLE_WAIT_MS + 1)
+      // The lane changes long after the keypress: a change of its own, and
+      // not the answer to a key nobody is waiting on any more.
+      operator.confirm({ rtmpActive: true })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(answer().hidden).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('in full screen the edge says nothing — the preview container says it there', async () => {
+    const operator = session()
+    mount(operator.state)
+    handlers['toggle-rtmp']?.()
+    operator.confirm({ rtmpActive: true })
+    await vi.waitFor(() => expect(answer().hidden).toBe(false))
+    setPreviewFullscreenActive(true)
+    await vi.waitFor(() => expect(answer().hidden).toBe(true))
+  })
+
+  it('U switches the console, both ways', async () => {
+    mount(session().state)
+    expect(shell()).toBe('next')
+    handlers['toggle-ui']?.()
+    await vi.waitFor(() => expect(shell()).toBe('classic'))
+    handlers['toggle-ui']?.()
+    await vi.waitFor(() => expect(shell()).toBe('next'))
+  })
+
+  it('in a viewer session U leaves the stored choice alone', () => {
+    uiModeStore().set('classic')
+    mount(session({ viewer: true }).state)
+    handlers['toggle-ui']?.()
+    expect(uiModeStore().mode()).toBe('classic')
+  })
+
+  it('F asks the mounted preview through the bridge — a viewer may ask too', () => {
+    mount(session().state)
+    expect(fullscreenRequests()).toBe(0)
+    handlers['toggle-fullscreen']?.()
+    handlers['toggle-fullscreen']?.()
+    expect(fullscreenRequests()).toBe(2)
+
+    cleanup()
+    mount(session({ viewer: true }).state)
+    handlers['toggle-fullscreen']?.()
+    expect(fullscreenRequests()).toBe(3)
+  })
+
+  it('the listener is given the keymap in force — a rebind lands on the next key, no reload', () => {
+    mount(session().state)
+    expect(hookOptions.keymap?.()).toEqual(DEFAULT_KEYMAP)
+    const shortcuts = shortcutStore()
+
+    // While a row waits for its key, the listener stands down.
+    shortcuts.startListening('capture')
+    expect(hookOptions.suspended?.()).toBe(true)
+    shortcuts.commit('g')
+    expect(hookOptions.suspended?.()).toBe(false)
+    // A trade: the gallery takes the key Capture gave up.
+    expect(hookOptions.keymap?.().capture).toBe('g')
+    expect(hookOptions.keymap?.().gallery).toBe('c')
+
+    shortcuts.unbind('toggle-rtmp')
+    expect(hookOptions.keymap?.()['toggle-rtmp']).toBeNull()
+
+    shortcuts.reset()
+    expect(hookOptions.keymap?.()).toEqual(DEFAULT_KEYMAP)
   })
 })

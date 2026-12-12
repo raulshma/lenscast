@@ -4,13 +4,15 @@
       "timestampMs": 1788825600000,
       "action": "PUT /api/settings",
       "detail": "",
-      "outcome": "ok"
+      "outcome": "ok",
+      "remoteIp": "192.0.2.10"
     },
     {
       "timestampMs": 1788825540000,
       "action": "login.failed",
       "detail": "192.168.1.20",
-      "outcome": "error"
+      "outcome": "error",
+      "remoteIp": "198.51.100.25"
     }
   ],
   "total": 2

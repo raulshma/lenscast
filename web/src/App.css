@@ -383,6 +383,29 @@ html, body {
   backdrop-filter: blur(8px);
 }
 
+/* The answer to a stream toggle made by key (issue #41), at the app's edge:
+   on screen whatever view is showing, above every panel, and never in the
+   way of a pointer. Inside the preview container the same words wear the
+   full-screen hint's class above. */
+.stream-toggle-notice {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 2000;
+  max-width: calc(100vw - 32px);
+  padding: 8px 14px;
+  font-size: 13px;
+  color: var(--lc-text);
+  text-align: center;
+  pointer-events: none;
+  background: var(--lc-surface);
+  border: 1px solid var(--lc-border);
+  border-radius: var(--lc-radius);
+  box-shadow: var(--lc-shadow-lg);
+  animation: fade-in 0.2s ease;
+}
+
 /* ── Camera controls strip (floating over the preview's bottom edge) ──
    Glass-pill recipe shared with .zoom-indicator / .preview-fullscreen-exit.
    z-ladder inside the container: media < zoom-indicator 10 < strip 12 <
@@ -3614,6 +3637,8 @@ html, body {
 }
 
 .shortcuts-label {
+  flex: 1;
+  min-width: 0;
   font-size: 13px;
   color: var(--lc-text-dim);
 }
@@ -3623,6 +3648,124 @@ html, body {
   padding: 0 16px 14px;
   font-size: 11px;
   color: var(--lc-text-muted);
+}
+
+/* The key is a button (issue #41): select it, press the key you want. The
+   look of the keycap stays; only the hand's answers are added. */
+.shortcuts-key-cell,
+.shortcuts-remove-cell {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.shortcuts-key-button {
+  appearance: none;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.shortcuts-key-button:hover {
+  color: var(--lc-accent);
+  border-color: var(--lc-border-hover);
+}
+
+.shortcuts-key-button:focus-visible,
+.shortcuts-remove:focus-visible,
+.shortcuts-reset:focus-visible {
+  outline: 2px solid var(--lc-accent);
+  outline-offset: 2px;
+}
+
+/* The row waiting for its key says so where the key was. */
+.shortcuts-key-button.shortcuts-key-listening {
+  min-width: 96px;
+  color: var(--lc-surface);
+  background: var(--lc-accent);
+  border-color: var(--lc-accent);
+}
+
+.shortcuts-key-button.shortcuts-key-unbound {
+  color: var(--lc-text-muted);
+  background: transparent;
+  border-style: dashed;
+}
+
+.shortcuts-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: var(--lc-radius-sm);
+  background: transparent;
+  color: var(--lc-text-muted);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.shortcuts-remove svg {
+  width: 14px;
+  height: 14px;
+}
+
+.shortcuts-remove:hover:not(:disabled) {
+  color: var(--lc-text);
+  background: var(--lc-surface-3);
+}
+
+.shortcuts-remove:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+/* Where a change is spoken: which action moved, and where. Always in the
+   document, so a screen reader hears each new message as it arrives. */
+.shortcuts-notice {
+  min-height: 18px;
+  margin: 0;
+  padding: 6px 16px 0;
+  font-size: 12px;
+  color: var(--lc-text);
+}
+
+.shortcuts-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 16px;
+}
+
+.shortcuts-footer .shortcuts-hint {
+  padding: 0;
+}
+
+.shortcuts-reset {
+  flex-shrink: 0;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--lc-border);
+  border-radius: var(--lc-radius-sm);
+  background: transparent;
+  color: var(--lc-text-dim);
+  font-family: var(--lc-font);
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.shortcuts-reset:hover:not(:disabled) {
+  color: var(--lc-text);
+  background: var(--lc-surface-2);
+  border-color: var(--lc-border-hover);
+}
+
+.shortcuts-reset:disabled {
+  opacity: 0.45;
+  cursor: default;
 }
 
 /* Gallery filename search bar (debounced; '/' focuses it). */

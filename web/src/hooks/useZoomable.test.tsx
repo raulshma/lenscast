@@ -46,7 +46,9 @@ function fire<T extends Event>(target: Element, event: T): T {
   return event
 }
 
-const wheel = (target: Element) => fire(target, new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true }))
+const wheel = (target: Element) => wheelAt(target, 0, 0)
+const wheelAt = (target: Element, clientX: number, clientY: number) =>
+  fire(target, new WheelEvent('wheel', { deltaY: -100, clientX, clientY, bubbles: true, cancelable: true }))
 const mouse = (target: Element, type: string, init: MouseEventInit = {}) =>
   fire(target, new MouseEvent(type, { button: 0, bubbles: true, cancelable: true, ...init }))
 
@@ -250,5 +252,161 @@ describe('useZoomable double tap', () => {
     touch(box(), 'touchstart', [spot])
     touch(box(), 'touchend', [], [spot])
     expect(onDoubleTap).not.toHaveBeenCalled()
+  })
+
+  it('only the touchend that fires the gesture cancels its click — an ordinary tap still clicks', () => {
+    // The operator deck's single tap focuses the camera there; the click
+    // behind the second tap of the gesture would focus it a second time.
+    const { box, onDoubleTap } = mountTaps()
+    touch(box(), 'touchstart', [spot])
+    expect(touch(box(), 'touchend', [], [spot]).defaultPrevented).toBe(false)
+    touch(box(), 'touchstart', [spot])
+    expect(touch(box(), 'touchend', [], [spot]).defaultPrevented).toBe(true)
+    expect(onDoubleTap).toHaveBeenCalledTimes(1)
+  })
+
+  it('a slow pair is two taps — both of them keep their click', () => {
+    const { box, onDoubleTap, at } = mountTaps()
+    touch(box(), 'touchstart', [spot])
+    touch(box(), 'touchend', [], [spot])
+    at(400)
+    touch(box(), 'touchstart', [spot])
+    expect(touch(box(), 'touchend', [], [spot]).defaultPrevented).toBe(false)
+    expect(onDoubleTap).not.toHaveBeenCalled()
+  })
+})
+
+// The picture's gestures belong to the picture (issue #41): the container
+// carries overlays — a camera strip, the stats panel, the full-screen exit —
+// and what lands on one of them is that control's business. A tap pair or a
+// double-click on an overlay is neither counted nor zoomed; the container's
+// own ground is still picture.
+describe('the gesture belongs to the picture', () => {
+  const spot: Finger = [100, 100]
+
+  /** A box built as the preview is: the picture in its zoomable wrapper, a control riding above it. */
+  function mountWithOverlay(handler: boolean) {
+    let clock = 0
+    const onDoubleTap = vi.fn()
+    const mounted = mountZoom(handler ? { onDoubleTap, now: () => clock } : {})
+    mounted.box().innerHTML = '<div class="zoomable-content"><img class="pic" /></div><div class="cam-strip"><button class="cam">1</button></div>'
+    return {
+      ...mounted,
+      onDoubleTap,
+      at: (now: number) => { clock = now },
+      pic: () => mounted.box().querySelector('.pic')!,
+      control: () => mounted.box().querySelector('.cam')!,
+    }
+  }
+
+  it('the picture, inside its wrapper, is the picture', () => {
+    const { pic, onDoubleTap, at } = mountWithOverlay(true)
+    touch(pic(), 'touchstart', [spot])
+    touch(pic(), 'touchend', [], [spot])
+    touch(pic(), 'touchstart', [spot])
+    touch(pic(), 'touchend', [], [spot])
+    expect(onDoubleTap).toHaveBeenCalledTimes(1)
+    at(SYNTHETIC_DBLCLICK_GRACE_MS + 1)
+    mouse(pic(), 'dblclick', { clientX: 100, clientY: 50 })
+    expect(onDoubleTap).toHaveBeenCalledTimes(2)
+  })
+
+  it('a double tap on a control riding above the picture belongs to the control', () => {
+    const { control, onDoubleTap } = mountWithOverlay(true)
+    touch(control(), 'touchstart', [spot])
+    expect(touch(control(), 'touchend', [], [spot]).defaultPrevented).toBe(false)
+    touch(control(), 'touchstart', [spot])
+    expect(touch(control(), 'touchend', [], [spot]).defaultPrevented).toBe(false)
+    expect(onDoubleTap).not.toHaveBeenCalled()
+  })
+
+  it('a tap on a control breaks a pair in the making', () => {
+    const { pic, control, onDoubleTap } = mountWithOverlay(true)
+    touch(pic(), 'touchstart', [spot])
+    touch(pic(), 'touchend', [], [spot])
+    touch(control(), 'touchstart', [spot])
+    touch(control(), 'touchend', [], [spot])
+    touch(pic(), 'touchstart', [spot])
+    touch(pic(), 'touchend', [], [spot])
+    expect(onDoubleTap).not.toHaveBeenCalled()
+  })
+
+  it('a double-click on a control neither fires the gesture nor zooms — and is left to the control', () => {
+    const withHandler = mountWithOverlay(true)
+    const event = mouse(withHandler.control(), 'dblclick', { clientX: 100, clientY: 50 })
+    expect(event.defaultPrevented).toBe(false)
+    expect(withHandler.onDoubleTap).not.toHaveBeenCalled()
+    cleanup()
+
+    // A double-click on the picture in the same breath is a gesture: it was
+    // the target that kept the one above out.
+    const onPicture = mountWithOverlay(true)
+    mouse(onPicture.pic(), 'dblclick', { clientX: 100, clientY: 50 })
+    expect(onPicture.onDoubleTap).toHaveBeenCalledTimes(1)
+    cleanup()
+
+    const { zoom, control } = mountWithOverlay(false)
+    expect(mouse(control(), 'dblclick', { clientX: 100, clientY: 50 }).defaultPrevented).toBe(false)
+    expect(zoom().scale()).toBe(1)
+  })
+})
+
+// The anchor (issue #41): a picture point sits `p` from the box's center and
+// lands at `s·p + t` on screen — the convention zoomTransform spells and
+// every gesture here is solved for. So "the point under the cursor stays
+// there" is one line of arithmetic per gesture, and a pan spelled inside the
+// scale, or an anchor with its sign flipped, cannot hide behind it.
+describe('useZoomable keeps its anchor', () => {
+  /** A box laid out at (100, 50), 200 × 100: its center is the page point (200, 100). */
+  function mountLaidOut() {
+    const mounted = mountZoom()
+    mounted.box().getBoundingClientRect = () => ({ left: 100, top: 50, width: 200, height: 100 }) as DOMRect
+    return mounted
+  }
+  /** Where picture point `p` lands on screen, relative to the box's center. */
+  const landsAt = (zoom: Zoom, point: number) => zoom.scale() * point + zoom.translateX()
+
+  it('the transform spells the pan outside the scale', () => {
+    const { zoom, box } = mountLaidOut()
+    expect(zoom().transform()).toBe('translate(0px, 0px) scale(1)')
+    wheelAt(box(), 150, 100)
+    const parts = /^translate\((.+)px, (.+)px\) scale\((.+)\)$/.exec(zoom().transform())
+    expect(parts, zoom().transform()).not.toBeNull()
+    const [, tx, ty, s] = parts!.map(Number)
+    expect(s).toBeCloseTo(1.1, 12)
+    expect(tx).toBeCloseTo(5, 9)
+    expect(ty).toBe(0)
+  })
+
+  it('the wheel keeps the point under the cursor there, tick after tick', () => {
+    const { zoom, box } = mountLaidOut()
+    // A quarter of the way in from the left edge: picture point −50.
+    const under = -50
+    for (let tick = 1; tick <= 6; tick++) {
+      wheelAt(box(), 150, 100)
+      expect(landsAt(zoom(), under), `tick ${tick}`).toBeCloseTo(under, 9)
+    }
+    expect(zoom().scale()).toBeGreaterThan(1.5)
+  })
+
+  it('a double-click magnifies about the clicked point — not the mirrored one across the center', () => {
+    const { zoom, box } = mountLaidOut()
+    mouse(box(), 'dblclick', { clientX: 150, clientY: 75 })
+    expect(zoom().scale()).toBe(2.5)
+    // (150, 75) is (−50, −25) from the center, and stays exactly there.
+    expect(zoom().translateX()).toBe(75)
+    expect(zoom().translateY()).toBe(37.5)
+    expect(landsAt(zoom(), -50)).toBeCloseTo(-50, 9)
+    expect(zoom().scale() * -25 + zoom().translateY()).toBeCloseTo(-25, 9)
+  })
+
+  it('a double-click on the very corner keeps its point too — the anchor never needs the clamp', () => {
+    const { zoom, box } = mountLaidOut()
+    // The top-left corner itself: (−100, −50) from the center.
+    mouse(box(), 'dblclick', { clientX: 100, clientY: 50 })
+    expect(zoom().translateX()).toBe(150)
+    expect(zoom().translateY()).toBe(75)
+    expect(landsAt(zoom(), -100)).toBeCloseTo(-100, 9)
+    expect(zoom().scale() * -50 + zoom().translateY()).toBeCloseTo(-50, 9)
   })
 })

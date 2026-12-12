@@ -19,5 +19,6 @@
   "hlsCount": 3,
   "rtmpCount": 1,
   "whipCount": 0,
-  "srtCount": 1
+  "srtCount": 1,
+  "httpClientAddresses": {"mjpeg_1": "192.0.2.10"}
 }

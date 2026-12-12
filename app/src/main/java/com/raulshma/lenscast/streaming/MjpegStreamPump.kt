@@ -84,6 +84,13 @@ class MjpegStreamPump(
     fun clientIds(): List<String> = liveStreams.keys().toList()
 
     /**
+     * Each live viewer's address, by client id — the Web API's clients list
+     * (issue #41). A viewer opened without a known address has no entry.
+     */
+    fun clientAddresses(): Map<String, String> =
+        liveStreams.values.filter { it.remoteAddress.isNotEmpty() }.associate { it.clientId to it.remoteAddress }
+
+    /**
      * True kick: terminates the stream abruptly (see
      * [MjpegInputStream.terminateAbruptly]) so the client treats the drop as
      * a failed load and its retry ladder reconnects, instead of a clean
@@ -96,7 +103,11 @@ class MjpegStreamPump(
         return true
     }
 
-    fun openStream(maxClients: Int = StreamDefaults.MAX_HTTP_CLIENTS): HttpResult {
+    /** [remoteAddress] is the caller's address as the server reports it; empty where none is known. */
+    fun openStream(
+        maxClients: Int = StreamDefaults.MAX_HTTP_CLIENTS,
+        remoteAddress: String = "",
+    ): HttpResult {
         if (!enabled) {
             return HttpResult.streamingDisabled()
         }
@@ -111,7 +122,7 @@ class MjpegStreamPump(
 
         networkQualityMonitor.registerClient(clientId)
 
-        val stream = MjpegInputStream(clientId)
+        val stream = MjpegInputStream(clientId, remoteAddress)
         liveStreams[clientId] = stream
         return HttpResult(
             statusCode = 200,
@@ -124,7 +135,7 @@ class MjpegStreamPump(
         )
     }
 
-        private inner class MjpegInputStream(val clientId: String) : InputStream() {
+        private inner class MjpegInputStream(val clientId: String, val remoteAddress: String) : InputStream() {
             private var currentFrame: ByteArray? = null
             private var currentFrameVersion = -1L
             private var frameOffset = 0

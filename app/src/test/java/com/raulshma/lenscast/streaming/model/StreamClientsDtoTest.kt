@@ -92,4 +92,25 @@ class StreamClientsDtoTest {
         assertEquals(0, legacy.whipCount)
         assertEquals(0, legacy.srtCount)
     }
+
+    @Test
+    fun `viewer addresses round-trip by id and a legacy payload decodes with none`() {
+        // Issue #41: each MJPEG viewer's address, keyed by the id it is
+        // listed under. A viewer with no known address has no entry — the
+        // map is sparse on purpose, never padded with blanks.
+        val dto = StreamClientsResponseDto(
+            httpClients = listOf("mjpeg_1", "mjpeg_2"),
+            httpCount = 2,
+            rtspCount = 0,
+            httpClientAddresses = mapOf("mjpeg_1" to "192.0.2.10"),
+        )
+        val parsed = adapter.fromJson(adapter.toJson(dto))!!
+        assertEquals(mapOf("mjpeg_1" to "192.0.2.10"), parsed.httpClientAddresses)
+        assertTrue(adapter.toJson(dto).contains("\"httpClientAddresses\":{\"mjpeg_1\":\"192.0.2.10\"}"))
+
+        val legacy = adapter.fromJson(
+            """{"httpClients":["mjpeg_1"],"httpCount":1,"rtspCount":0}"""
+        )!!
+        assertEquals(emptyMap<String, String>(), legacy.httpClientAddresses)
+    }
 }

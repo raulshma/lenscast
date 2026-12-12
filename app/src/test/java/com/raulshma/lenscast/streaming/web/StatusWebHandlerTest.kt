@@ -141,12 +141,20 @@ class StatusWebHandlerTest {
             width = 1920,
             height = 1080,
         )
+        // GOOD: the encoded drain ladder's rung, distinct from the adaptive
+        // state's FAIR and the MJPEG ladder's POOR (issue #41).
+        every { streaming.encodedQualityLevel() } returns NetworkQualityMonitor.NetworkQualityLevel.GOOD
         every { streaming.whepStreamStatus() } returns WhepStreamStats.Snapshot(
             measuredBitrateKbps = 850,
             fps = 14.5,
             codec = "vp8",
             width = 640,
             height = 360,
+            // The viewers' receivers' report: a round trip past every rung but
+            // the last, 6.5% of the packets lost (issue #41).
+            roundTripTimeMs = 812.5,
+            packetLossPercent = 6.5,
+            qualityLevel = NetworkQualityMonitor.NetworkQualityLevel.CRITICAL,
         )
         every { streaming.sirenController() } returns siren
         every { siren.isRunning() } returns sirenRunning
@@ -403,6 +411,10 @@ class StatusWebHandlerTest {
         assertEquals("h264", encoded.codec)
         assertEquals(1920, encoded.width)
         assertEquals(1080, encoded.height)
+        // The lane's own rung on the quality ladder (issue #41) — read off
+        // the encoded drain ladder, not the adaptive state's FAIR nor the
+        // MJPEG ladder's POOR.
+        assertEquals("GOOD", encoded.qualityLevel)
         val whep = response.whepStream
         assertNotNull(whep)
         assertEquals(850, whep!!.measuredBitrateKbps)
@@ -410,6 +422,10 @@ class StatusWebHandlerTest {
         assertEquals("vp8", whep.codec)
         assertEquals(640, whep.width)
         assertEquals(360, whep.height)
+        // What the viewers' receivers reported back (issue #41).
+        assertEquals(812.5, whep.roundTripTimeMs!!, 0.0)
+        assertEquals(6.5, whep.packetLossPercent!!, 0.0)
+        assertEquals("CRITICAL", whep.qualityLevel)
     }
 
     @Test

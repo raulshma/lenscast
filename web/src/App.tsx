@@ -1,4 +1,4 @@
-import { ErrorBoundary, Match, Show, Switch, createEffect, createMemo } from 'solid-js'
+import { ErrorBoundary, Match, Show, Switch, createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
 import { useAppState } from './hooks/useAppState'
 import { useTheme } from './hooks/useTheme'
 import { useNextTheme } from './hooks/useNextTheme'
@@ -8,9 +8,13 @@ import LegacyShell from './components/legacy/LegacyShell'
 import NextShell from './components/next/NextShell'
 import NxLogin from './components/next/NxLogin'
 import ViewerShell from './components/next/ViewerShell'
+import StreamToggleNotice from './components/StreamToggleNotice'
 import { cyclePlayerMode } from './video/playerLadder'
-import { shellFor, uiModeStore } from './lib/uiMode'
+import { otherUiMode, shellFor, uiModeStore } from './lib/uiMode'
 import { streamStatsOverlayStore } from './lib/streamStatsOverlay'
+import { shortcutStore } from './lib/shortcutStore'
+import { previewFullscreenActive, requestFullscreenToggle } from './lib/fullscreenBridge'
+import { TOGGLE_WAIT_MS, announceStreamToggle, toggleConfirmed, toggleVerdict, type ToggleLane } from './lib/streamToggleNotice'
 import { hashRouter } from './lib/router'
 import { downloadUrl, snapshotUrl } from './lib/download'
 import { t } from './lib/i18n'
@@ -25,6 +29,20 @@ import './App.css'
  * classic UI, still switchable). Only one mounts at a time; the shared
  * state instance means the switch is instant and nothing re-polls.
  */
+
+/**
+ * How long the search key's focus waits for the gallery to render. Solid
+ * renders the view synchronously with the route or signal flip; one
+ * macrotask later the input exists.
+ */
+const SEARCH_FOCUS_WAIT_MS = 50
+
+/** The gallery's search box, whichever skin keeps it; nothing to focus while it is not on screen. */
+function focusSearchInput(): void {
+  const input = document.getElementById('gallery-search-input') as HTMLInputElement | null
+  input?.focus()
+}
+
 function App() {
   const state = useAppState()
   const ui = uiModeStore()
@@ -61,11 +79,66 @@ function App() {
     }
   })
 
+  // ── Stream toggles by key, and their answer on screen (issue #41) ──
+  // A key has no button to change under the hand, so each toggle is
+  // confirmed out loud: the keypress remembers the lane's confirmed state,
+  // and the first status that differs from it is the answer ("Web stream:
+  // ON"). The rules — what a key asks for on a given status, and what
+  // counts as confirmation — are lib/streamToggleNotice's; a toggle the
+  // device refuses shows its error as ever and never earns a notice, and the
+  // wait forgets itself, so a stale one cannot answer for a later change.
+  const [toggleWait, setToggleWait] = createSignal<{ lane: ToggleLane; before: boolean } | null>(null)
+  let toggleWaitTimer: ReturnType<typeof setTimeout> | null = null
+  onCleanup(() => {
+    if (toggleWaitTimer) clearTimeout(toggleWaitTimer)
+  })
+  createEffect(() => {
+    const wait = toggleWait()
+    if (wait && toggleConfirmed(wait, state.status()?.streaming)) {
+      announceStreamToggle(wait.lane, !wait.before)
+      setToggleWait(null)
+    }
+  })
+  function toggleStream(lane: ToggleLane) {
+    if (state.isViewer() || state.streamActionLoading()) return
+    const verdict = toggleVerdict(lane, state.status()?.streaming)
+    if (verdict === 'none') return
+    setToggleWait({ lane, before: verdict === 'stop' })
+    if (toggleWaitTimer) clearTimeout(toggleWaitTimer)
+    toggleWaitTimer = setTimeout(() => setToggleWait(null), TOGGLE_WAIT_MS)
+    if (lane === 'web') {
+      if (verdict === 'stop') state.handleStopWebStream()
+      else state.handleStartWebStream()
+    } else if (lane === 'rtsp') {
+      if (verdict === 'stop') state.handleStopRtspStream()
+      else state.handleStartRtspStream()
+    } else if (verdict === 'stop') {
+      state.handleStopRtmp()
+    } else {
+      state.handleStartRtmp()
+    }
+  }
+
   // One global keydown listener; every guard (editable focus, modifier keys,
-  // the key map) is the pure lib/shortcuts module. Write shortcuts skip
-  // viewer sessions — the same POSTs the buttons fire would 403 — and the
-  // gating mirrors the buttons exactly (stream enabled flags, action busy,
-  // active stream for capture).
+  // the key map) is the pure lib/shortcuts module. The map is the operator's
+  // own (lib/shortcutStore — remappable in the shortcuts overlay, issue #41),
+  // and the listener stands down while that overlay is waiting for a key.
+  // Write shortcuts skip viewer sessions — the same POSTs the buttons fire
+  // would 403 — and the gating mirrors the buttons exactly (stream enabled
+  // flags, action busy, active stream for capture).
+  const shortcuts = shortcutStore()
+  // The search key can ask for the gallery's search box while opening the
+  // gallery: the focus then waits one macrotask for the render. The waits are
+  // the app's own — they end with it, so none outlives the document it aims at.
+  const searchFocusWaits = new Set<ReturnType<typeof setTimeout>>()
+  onCleanup(() => searchFocusWaits.forEach((wait) => clearTimeout(wait)))
+  const focusSearchOnceRendered = () => {
+    const wait = setTimeout(() => {
+      searchFocusWaits.delete(wait)
+      focusSearchInput()
+    }, SEARCH_FOCUS_WAIT_MS)
+    searchFocusWaits.add(wait)
+  }
   useKeyboardShortcuts({
     capture: () => {
       if (state.isViewer()) return
@@ -75,23 +148,16 @@ function App() {
       // The gallery save is an operator's write: a viewer only downloads.
       downloadUrl(snapshotUrl(!state.isViewer()))
     },
-    'toggle-web': () => {
-      if (state.isViewer() || state.streamActionLoading()) return
-      const s = state.status()?.streaming
-      if (!s) return
-      if (s.webStreamingActive) state.handleStopWebStream()
-      else if (s.webStreamingEnabled) state.handleStartWebStream()
-    },
-    'toggle-rtsp': () => {
-      if (state.isViewer() || state.streamActionLoading()) return
-      const s = state.status()?.streaming
-      if (!s) return
-      if (s.rtspStreamingActive) state.handleStopRtspStream()
-      else if (s.rtspEnabled) state.handleStartRtspStream()
-    },
+    'toggle-web': () => toggleStream('web'),
+    'toggle-rtsp': () => toggleStream('rtsp'),
+    'toggle-rtmp': () => toggleStream('rtmp'),
     'cycle-player': () => {
-      state.setPlayerMode(cyclePlayerMode(state.playerMode()))
+      // The operator choosing a rung: remembered for the next visit.
+      state.choosePlayerMode(cyclePlayerMode(state.playerMode()))
     },
+    // Full screen is a viewer's key too: it asks through the bridge, and the
+    // mounted preview answers. None mounted: nothing happens.
+    'toggle-fullscreen': () => requestFullscreenToggle(),
     stats: () => {
       streamStatsOverlayStore().cycle()
     },
@@ -106,25 +172,18 @@ function App() {
       state.setShowGallery(!state.showGallery())
     },
     search: () => {
-      const focus = () => {
-        (document.getElementById('gallery-search-input') as HTMLInputElement | null)?.focus()
-      }
       if (shell() !== 'classic') {
-        if (hashRouter().route().name === 'media') focus()
+        if (hashRouter().route().name === 'media') focusSearchInput()
         else {
           hashRouter().navigate({ name: 'media' })
-          // Solid renders the view synchronously with the hash flip; one
-          // macrotask later the input exists.
-          setTimeout(focus, 50)
+          focusSearchOnceRendered()
         }
         return
       }
-      if (state.showGallery()) focus()
+      if (state.showGallery()) focusSearchInput()
       else {
         state.setShowGallery(true)
-        // Solid renders the gallery synchronously with the signal flip; one
-        // macrotask later the input exists.
-        setTimeout(focus, 50)
+        focusSearchOnceRendered()
       }
     },
     help: () => {
@@ -134,8 +193,16 @@ function App() {
       if (state.isViewer()) return
       state.setShowShortcuts(!state.showShortcuts())
     },
+    'toggle-ui': () => {
+      // The viewer shell is the role's screen, not one of the two consoles:
+      // it has no other side to switch to.
+      if (state.isViewer()) return
+      ui.set(otherUiMode(ui.mode()))
+    },
   }, {
     enabled: () => state.authChecked() && (!state.authRequired() || state.authenticated()),
+    suspended: () => shortcuts.listening() !== null,
+    keymap: shortcuts.keymap,
   })
 
   return (
@@ -197,6 +264,10 @@ function App() {
           </div>
         </div>
       </Show>
+      {/* A stream toggle made by key is answered here on every view (issue
+          #41) — except in full screen, where the preview draws the answer
+          inside its container, the only thing on screen. */}
+      <StreamToggleNotice hidden={previewFullscreenActive()} />
     </div>
   )
 }

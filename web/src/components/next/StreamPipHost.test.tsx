@@ -255,7 +255,7 @@ describe('StreamPipHost', () => {
     box.dispatchEvent(event)
     expect(event.defaultPrevented).toBe(false)
     const transform = (box.querySelector('img.preview-img') as HTMLElement).style.transform
-    expect(transform).toMatch(/^scale\(1\) translate\(0px(?:, 0px)?\)$/)
+    expect(transform).toMatch(/^translate\(0px(?:, 0px)?\) scale\(1\)$/)
 
     // Done: the strip is back and the layer is gone, with nothing remounted.
     const player = box.querySelector('img.preview-img')
@@ -437,7 +437,7 @@ describe('StreamPipHost — the monitoring deck', () => {
     hashRouter().navigate({ name: 'live' })
     await waitFor(() => expect(host().parentElement).toBe(stage))
     const box = host().querySelector('.preview-container') as HTMLElement
-    const atRest = /^scale\(1\) translate\(0px(?:, 0px)?\)$/
+    const atRest = /^translate\(0px(?:, 0px)?\) scale\(1\)$/
     const picture = () => (box.querySelector('.preview-img') as HTMLElement).style.transform
     expect(picture()).toMatch(atRest)
 

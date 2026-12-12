@@ -97,9 +97,7 @@ export function MediaViewer(props: {
             alt={props.item.fileName}
             class="gallery-viewer-media zoomable-content"
             draggable={false}
-            style={{
-              transform: `scale(${zoom.scale()}) translate(${zoom.translateX()}px, ${zoom.translateY()}px)`,
-            }}
+            style={{ transform: zoom.transform() }}
           />
         </Show>
       </div>

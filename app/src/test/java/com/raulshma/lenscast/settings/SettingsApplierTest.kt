@@ -683,6 +683,52 @@ private val rtspTlsEnabled = MutableStateFlow(false)
         }
     }
 
+    @Test
+    fun `push settings applied now land each output's target first and then its gate`() {
+        // Disk truth the collectors have NOT seen — their flows still hold
+        // the descriptor defaults (disabled, blank target) — so every call
+        // verified below is this landing's own. The resume re-arm depends on
+        // both halves being on the manager before a push start (issue #41).
+        coEvery { settingsDataStore.rtmpEnabledFromDisk() } returns true
+        coEvery { settingsDataStore.rtmpUrlFromDisk() } returns "rtmp://broker/live/key"
+        coEvery { settingsDataStore.whipEnabledFromDisk() } returns true
+        coEvery { settingsDataStore.whipUrlFromDisk() } returns "https://whip.example/live"
+        coEvery { settingsDataStore.whipTokenFromDisk() } returns "token-1"
+        coEvery { settingsDataStore.whipStunServerFromDisk() } returns "stun:stun.example:3478"
+        coEvery { settingsDataStore.srtEnabledFromDisk() } returns true
+        coEvery { settingsDataStore.srtUrlFromDisk() } returns "srt://host:9000"
+
+        kotlinx.coroutines.runBlocking {
+            applier.applyPushSettingsNow(OutputId.RTMP)
+            applier.applyPushSettingsNow(OutputId.WHIP)
+            applier.applyPushSettingsNow(OutputId.SRT)
+        }
+
+        verifyOrder {
+            streamingManager.setRtmpUrl("rtmp://broker/live/key")
+            streamingManager.setRtmpEnabled(true)
+            streamingManager.setWhipUrl("https://whip.example/live")
+            streamingManager.setWhipToken("token-1")
+            streamingManager.setWhipStunServer("stun:stun.example:3478")
+            streamingManager.setWhipEnabled(true)
+            streamingManager.setSrtUrl("srt://host:9000")
+            streamingManager.setSrtEnabled(true)
+        }
+    }
+
+    @Test
+    fun `push settings applied now land nothing for a toggle kind`() {
+        // The store mock is not relaxed: had this call read any push twin,
+        // the unstubbed suspend would throw before an assertion ran.
+        kotlinx.coroutines.runBlocking {
+            applier.applyPushSettingsNow(OutputId.WEB)
+            applier.applyPushSettingsNow(OutputId.RTSP)
+        }
+        verify(exactly = 0) { streamingManager.setRtmpEnabled(true) }
+        verify(exactly = 0) { streamingManager.setWhipEnabled(true) }
+        verify(exactly = 0) { streamingManager.setSrtEnabled(true) }
+    }
+
     // ── photo capture config ──
 
     @Test

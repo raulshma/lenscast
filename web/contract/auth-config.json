@@ -5,5 +5,7 @@
   "viewerEnabled": true,
   "viewerUsername": "viewer",
   "viewerPassword": "",
-  "viewerConfigured": true
+  "viewerConfigured": true,
+  "sessionsExpire": true,
+  "viewerSessionsExpire": false
 }

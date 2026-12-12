@@ -14,11 +14,12 @@ interface UseZoomableOptions {
   enabled?: () => boolean
   /**
    * A double tap on the picture (touch), and the double-click with it: the
-   * monitoring deck's full-screen toggle. It fires on the second tap's
-   * touchend — inside that tap's user activation, where `requestFullscreen`
-   * is allowed — and the browser's own synthesized `dblclick` is ignored
-   * for a moment after, so one gesture never fires twice. Absent: no
-   * handler, and double-click zooms as it always did.
+   * live preview's full-screen toggle (issue #41; the monitoring deck since
+   * issue #40). It fires on the second tap's touchend — inside that tap's
+   * user activation, where `requestFullscreen` is allowed — and the
+   * browser's own synthesized `dblclick` is ignored for a moment after, so
+   * one gesture never fires twice. Absent: no handler, and double-click
+   * zooms as it always did (the media viewer).
    */
   onDoubleTap?: () => void
   /** The clock the tap window reads (ms, monotonic). Default: `performance.now`. */
@@ -31,8 +32,23 @@ interface UseZoomableReturn {
   translateX: () => number
   translateY: () => number
   isZoomed: () => boolean
+  /** The style value the zoomed element carries — [zoomTransform], already applied. */
+  transform: () => string
   containerRef: (el: HTMLElement | null) => void
   resetZoom: () => void
+}
+
+/**
+ * The one CSS transform every zoomable surface carries, on the element the
+ * hook's pan is measured against. The translate is written OUTSIDE the scale:
+ * the pan is in screen pixels — content point `p` lands at `s·p + t`, which
+ * is the convention the wheel / pinch anchor and the pan clamp are solved
+ * for. Spelled the other way round (`scale() translate()`) the browser
+ * multiplies the pan by the scale, and a picture zoomed at a corner slides
+ * away from under the cursor as it magnifies (issue #41).
+ */
+export function zoomTransform(scale: number, translateX: number, translateY: number): string {
+  return `translate(${translateX}px, ${translateY}px) scale(${scale})`
 }
 
 export function useZoomable(options: UseZoomableOptions = {}): UseZoomableReturn {
@@ -84,6 +100,19 @@ export function useZoomable(options: UseZoomableOptions = {}): UseZoomableReturn
       width: container.clientWidth,
       height: container.clientHeight,
     }
+  }
+
+  /**
+   * True when an event landed on the picture itself — the container or the
+   * zoomable content — and not on something riding above it. The container
+   * carries overlays (a camera strip, the stats panel, the full-screen exit),
+   * and a double-click on one of those is that control's business, not the
+   * picture's gesture.
+   */
+  function onPicture(target: EventTarget | null): boolean {
+    const element = target as Element | null
+    if (!element || element === container) return true
+    return typeof element.closest === 'function' && element.closest('.zoomable-content') !== null
   }
 
   function clampTranslate(tx: number, ty: number, currentScale: number) {
@@ -144,7 +173,9 @@ export function useZoomable(options: UseZoomableOptions = {}): UseZoomableReturn
       // A pinch is no tap pair in the making.
       taps.cancel()
     } else if (e.touches.length === 1) {
-      taps.start(e.touches[0].clientX, e.touches[0].clientY, now())
+      // A tap pair in the making — only on the picture, never on an overlay.
+      if (onPicture(e.target)) taps.start(e.touches[0].clientX, e.touches[0].clientY, now())
+      else taps.cancel()
       if (isZoomed()) {
         isPanning = true
         startX = e.touches[0].clientX
@@ -200,8 +231,12 @@ export function useZoomable(options: UseZoomableOptions = {}): UseZoomableReturn
       isPanning = false
       // The double tap is judged as the last finger lifts — and fires right
       // here, on that touchend, while the tap's user activation is current.
+      // The click it would synthesize is cancelled: the gesture has had its
+      // effect, and the click would act a second time on whatever the
+      // picture does with a tap (the operator deck's tap-to-focus).
       const lifted = e.changedTouches[0]
       if (lifted && taps.end(lifted.clientX, lifted.clientY, now()) && options.onDoubleTap) {
+        e.preventDefault()
         lastDoubleTapAt = now()
         options.onDoubleTap()
       }
@@ -244,6 +279,7 @@ export function useZoomable(options: UseZoomableOptions = {}): UseZoomableReturn
 
   function handleDblClick(e: MouseEvent) {
     if (locked()) return
+    if (!onPicture(e.target)) return
     e.preventDefault()
     // With a double-tap handler aboard, the double-click is the same
     // gesture — and a dblclick the browser synthesizes from a touch double
@@ -262,7 +298,9 @@ export function useZoomable(options: UseZoomableOptions = {}): UseZoomableReturn
       const clickX = e.clientX - rect.left - rect.width / 2
       const clickY = e.clientY - rect.top - rect.height / 2
       const newScale = 2.5
-      const clamped = clampTranslate(clickX * (newScale - 1), clickY * (newScale - 1), newScale)
+      // The clicked point stays under the cursor: it sits `c` from the
+      // center and must land there again at the new scale, so `s·c + t = c`.
+      const clamped = clampTranslate(clickX * (1 - newScale), clickY * (1 - newScale), newScale)
       setScale(newScale)
       setTranslateX(clamped.x)
       setTranslateY(clamped.y)
@@ -305,6 +343,7 @@ export function useZoomable(options: UseZoomableOptions = {}): UseZoomableReturn
     translateX,
     translateY,
     isZoomed,
+    transform: () => zoomTransform(scale(), translateX(), translateY()),
     containerRef,
     resetZoom,
   }

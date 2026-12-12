@@ -70,6 +70,10 @@ import kotlinx.coroutines.flow.stateIn
  * The optional viewer pair is null when no read-only viewer access is
  * configured; both fields are set/cleared together by the auth handler. The
  * viewer hash rides the same PBKDF2 pipeline as the admin hash.
+ *
+ * Each account's sign-ins run out after a day unless its expiry flag is off
+ * (issue #41): a session then lasts until it is revoked, the credentials
+ * change, or the browser forgets its cookie.
  */
 @JsonClass(generateAdapter = true)
 data class StreamAuthSettings(
@@ -79,6 +83,8 @@ data class StreamAuthSettings(
     val rtspDigestHa1: String = "",
     val viewerUsername: String? = null,
     val viewerPasswordHash: String? = null,
+    val sessionsExpire: Boolean = true,
+    val viewerSessionsExpire: Boolean = true,
 )
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "camera_settings")
@@ -131,6 +137,8 @@ private object Keys {
     val AUTH_RTSP_DIGEST_HA1 = stringPreferencesKey("auth_rtsp_digest_ha1")
     val AUTH_VIEWER_USERNAME = stringPreferencesKey("auth_viewer_username")
     val AUTH_VIEWER_PASSWORD_HASH = stringPreferencesKey("auth_viewer_password_hash")
+    val AUTH_SESSIONS_EXPIRE = stringPreferencesKey("auth_sessions_expire")
+    val AUTH_VIEWER_SESSIONS_EXPIRE = stringPreferencesKey("auth_viewer_sessions_expire")
     val SHOW_PREVIEW = stringPreferencesKey("show_preview")
     val DYNAMIC_THEMING_ENABLED = stringPreferencesKey("dynamic_theming_enabled")
     val RTSP_ENABLED = stringPreferencesKey("rtsp_enabled")
@@ -437,6 +445,9 @@ internal val authSettingsPref = SettingPref(
             rtspDigestHa1 = prefs[Keys.AUTH_RTSP_DIGEST_HA1] ?: "",
             viewerUsername = prefs[Keys.AUTH_VIEWER_USERNAME],
             viewerPasswordHash = prefs[Keys.AUTH_VIEWER_PASSWORD_HASH],
+            // Default-true: a record from before the flags existed expires.
+            sessionsExpire = readBool(prefs, Keys.AUTH_SESSIONS_EXPIRE, defaultTrue = true),
+            viewerSessionsExpire = readBool(prefs, Keys.AUTH_VIEWER_SESSIONS_EXPIRE, defaultTrue = true),
         )
     },
     encode = { prefs, settings ->
@@ -459,6 +470,8 @@ internal val authSettingsPref = SettingPref(
             prefs.remove(Keys.AUTH_VIEWER_USERNAME)
             prefs.remove(Keys.AUTH_VIEWER_PASSWORD_HASH)
         }
+        writeBool(prefs, Keys.AUTH_SESSIONS_EXPIRE, settings.sessionsExpire)
+        writeBool(prefs, Keys.AUTH_VIEWER_SESSIONS_EXPIRE, settings.viewerSessionsExpire)
     },
 )
 
@@ -1983,6 +1996,22 @@ class SettingsDataStore(
 
     /** The RTSP enable's disk value — the relaunch re-arm's other persisted gate. */
     suspend fun rtspEnabledFromDisk(): Boolean = disk(rtspEnabledPref)
+
+    /**
+     * The push outputs' disk values — enable and target for each of RTMP,
+     * WHIP and SRT — for the resume re-arm's push landing
+     * ([com.raulshma.lenscast.settings.SettingsApplier.applyPushSettingsNow]).
+     * A push output cannot start ahead of either, and in a fresh process the
+     * applier's collectors may not have landed them yet.
+     */
+    suspend fun rtmpEnabledFromDisk(): Boolean = disk(rtmpEnabledPref)
+    suspend fun rtmpUrlFromDisk(): String = disk(rtmpUrlPref)
+    suspend fun whipEnabledFromDisk(): Boolean = disk(whipEnabledPref)
+    suspend fun whipUrlFromDisk(): String = disk(whipUrlPref)
+    suspend fun whipTokenFromDisk(): String = disk(whipTokenPref)
+    suspend fun whipStunServerFromDisk(): String = disk(whipStunServerPref)
+    suspend fun srtEnabledFromDisk(): Boolean = disk(srtEnabledPref)
+    suspend fun srtUrlFromDisk(): String = disk(srtUrlPref)
 
     val keepAwakeEnabled: StateFlow<Boolean> = keepAwakeEnabledPref.shared()
 

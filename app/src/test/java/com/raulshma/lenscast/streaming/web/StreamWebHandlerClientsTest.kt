@@ -50,6 +50,7 @@ class StreamWebHandlerClientsTest {
             srtClients = 2,
         )
         every { manager.getHttpClientIds() } returns listOf("mjpeg_alpha", "mjpeg_beta")
+        every { manager.getHttpClientAddresses() } returns mapOf("mjpeg_alpha" to "192.0.2.10", "mjpeg_beta" to "198.51.100.25")
         every { manager.getRtspClients() } returns listOf(
             RtspClientDescriptor(
                 id = "rtsp-session-alpha",
@@ -107,12 +108,15 @@ class StreamWebHandlerClientsTest {
                 rtmpCount = 8,
                 whipCount = 1,
                 srtCount = 2,
+                httpClientAddresses = mapOf("mjpeg_alpha" to "192.0.2.10", "mjpeg_beta" to "198.51.100.25"),
             ),
             decoded,
         )
 
         // …then per-field, so a failure names the exact swapped source.
         assertEquals(listOf("mjpeg_alpha", "mjpeg_beta"), decoded.httpClients)
+        // Each viewer's address, keyed by the id it is listed under (issue #41).
+        assertEquals(mapOf("mjpeg_alpha" to "192.0.2.10", "mjpeg_beta" to "198.51.100.25"), decoded.httpClientAddresses)
         assertEquals(3, decoded.httpCount)
         assertEquals(4, decoded.rtspCount)
         assertEquals(StreamDefaults.MAX_HTTP_CLIENTS, decoded.maxHttp)
@@ -148,6 +152,7 @@ class StreamWebHandlerClientsTest {
         // One snapshot read answers the whole roster.
         verify(exactly = 1) { manager.getConnectInfo() }
         verify(exactly = 1) { manager.getHttpClientIds() }
+        verify(exactly = 1) { manager.getHttpClientAddresses() }
         verify(exactly = 1) { manager.getRtspClients() }
     }
 }

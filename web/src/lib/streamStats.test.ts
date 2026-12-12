@@ -10,6 +10,7 @@ import {
   laneForMode,
   mjpegLane,
   pickPreviewLane,
+  previewQualityLevel,
   whepLane,
   type LaneStats,
 } from './streamStats'
@@ -144,6 +145,49 @@ describe('whepLane', () => {
     const lane = whepLane(whep({ measuredBitrateKbps: Number.NaN }))
     expect(lane?.bitrateKbps).toBeNull()
     expect(lane?.fps).toBe(24)
+  })
+
+  it("carries the busiest viewer session's round-trip time and packet loss once a report measured them (issue #41)", () => {
+    const lane = whepLane(whep({ roundTripTimeMs: 45.4, packetLossPercent: 0.52 }))
+    expect(lane?.roundTripTimeMs).toBe(45.4)
+    expect(lane?.packetLossPercent).toBe(0.52)
+  })
+
+  it('leaves the network facts absent until a report measured them, and reads a non-finite one as absence', () => {
+    expect(whepLane(whep())?.roundTripTimeMs).toBeUndefined()
+    expect(whepLane(whep())?.packetLossPercent).toBeUndefined()
+    const lane = whepLane(whep({ roundTripTimeMs: Number.POSITIVE_INFINITY, packetLossPercent: Number.NaN }))
+    expect(lane?.roundTripTimeMs).toBeUndefined()
+    expect(lane?.packetLossPercent).toBeUndefined()
+  })
+})
+
+describe('previewQualityLevel — the network verdict for every preview type (issue #41)', () => {
+  const status = {
+    connectionQuality: quality({ qualityLevel: 'FAIR' }),
+    encodedStream: encoded({ qualityLevel: 'GOOD' }),
+    whepStream: whep({ qualityLevel: 'POOR' }),
+  } as DeviceStatus
+
+  it('each rung reads its own lane: the MJPEG monitor, the WHEP ladder, the encoded sinks for H264', () => {
+    expect(previewQualityLevel('mjpeg', status)).toBe('FAIR')
+    expect(previewQualityLevel('whep', status)).toBe('POOR')
+    expect(previewQualityLevel('h264', status)).toBe('GOOD')
+    // A host with no rung reads the encoded lane, as its numbers do.
+    expect(previewQualityLevel(undefined, status)).toBe('GOOD')
+  })
+
+  it('HLS has no verdict — a stream fetched in segments is not described by what the sink measured', () => {
+    expect(previewQualityLevel('hls', status)).toBeNull()
+  })
+
+  it('null is the honest answer for a lane without a verdict: never another lane, never a default level', () => {
+    expect(previewQualityLevel('whep', { encodedStream: encoded({ qualityLevel: 'GOOD' }) } as DeviceStatus)).toBeNull()
+    // An older device's wire carries no verdict on these blocks.
+    expect(previewQualityLevel('whep', { whepStream: whep() } as DeviceStatus)).toBeNull()
+    expect(previewQualityLevel('h264', { encodedStream: encoded() } as DeviceStatus)).toBeNull()
+    expect(previewQualityLevel('mjpeg', {} as DeviceStatus)).toBeNull()
+    expect(previewQualityLevel('mjpeg', null)).toBeNull()
   })
 })
 

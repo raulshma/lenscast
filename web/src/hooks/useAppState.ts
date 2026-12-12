@@ -19,8 +19,9 @@ import {
   type PendingAction,
 } from '../lib/recordingSettle'
 import { recordingStartRefusalDisplay } from '../lib/recordingStartRefusal'
-import { hlsSupported, nextPlayerMode, whepSupported, type PlayerMode } from '../video/playerLadder'
+import { hlsSupported, whepSupported, type PlayerMode } from '../video/playerLadder'
 import { h264Supported } from '../video/h264Player'
+import { initialPlayerMode, playerModeStore } from '../lib/playerModeStore'
 import { t } from '../lib/i18n'
 import type {
   AllSettings, LensInfo, CameraSettings, StreamingSettings,
@@ -59,9 +60,20 @@ export function useAppState() {
   // it — StreamPreview consumes it as props and keeps its ladder fall-down
   // logic untouched. It is the ONE preview-mode signal: NextShell's TX/FPS
   // chips read the same one, so they always follow the rung being shown.
+  // A visit starts on the rung remembered for this browser (issue #41), or
+  // the best one it can run when nothing is or it no longer can.
   const [playerMode, setPlayerMode] = createSignal<PlayerMode>(
-    nextPlayerMode('mjpeg', !whepSupported(), !h264Supported(), false, hlsSupported()),
+    initialPlayerMode(playerModeStore().remembered(), {
+      whep: whepSupported(), h264: h264Supported(), hls: hlsSupported(),
+    }),
   )
+  // The operator's own choice — the P key, the player button — is shown now
+  // and remembered for the next visit. The ladder's own moves go straight to
+  // setPlayerMode and are forgotten with the session.
+  function choosePlayerMode(mode: PlayerMode) {
+    setPlayerMode(mode)
+    playerModeStore().remember(mode)
+  }
 
   // ── Interval capture ──
   const [intervalConfig, setIntervalConfig] = createSignal<IntervalCaptureConfig>({
@@ -664,7 +676,7 @@ export function useAppState() {
     settings, status, lenses, error, errorReport, captureMsg, saving,
     previewVisible, setPreviewVisible, streamActionLoading, streamNonce, showGallery, setShowGallery,
     showShortcuts, setShowShortcuts,
-    playerMode, setPlayerMode,
+    playerMode, setPlayerMode, choosePlayerMode,
     connectionLost,
     // Camera
     updateCamera,

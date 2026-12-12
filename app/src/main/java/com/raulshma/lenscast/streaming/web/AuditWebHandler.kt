@@ -29,6 +29,7 @@ class AuditWebHandler(private val auditLog: AuditLog) {
                         action = entry.action,
                         detail = entry.detail,
                         outcome = entry.outcome,
+                        remoteIp = entry.remoteIp,
                     )
                 },
                 total = auditLog.count(),

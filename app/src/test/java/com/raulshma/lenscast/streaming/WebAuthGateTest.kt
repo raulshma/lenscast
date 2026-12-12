@@ -302,6 +302,263 @@ class WebAuthGateTest {
     }
 
     @Test
+    fun `the roster spells twelve characters of each token and no more`() {
+        val gate = gateWithViewer()
+        val adminToken = gate.loginAs().token!!
+        // The roster reads soonest end first; the second sign-in lands a
+        // tick later, so its deadline really is the later one — under a
+        // frozen clock the two tie and the order is the map's, not the sign-in's.
+        nowMs += 1
+        val viewerToken = gate.login(CLIENT_IP, VIEWER_USER, VIEWER_PASSWORD).token!!
+
+        val roster = gate.sessionsInfo()
+        assertEquals(listOf(adminToken.take(12), viewerToken.take(12)), roster.map { it.tokenPrefix })
+        assertTrue(adminToken.length > 12)
+    }
+
+    @Test
+    fun `sessions info carries the address each session signed in from`() {
+        val gate = gateWithViewer()
+        gate.loginAs(ip = "192.0.2.10")
+        // Distinct deadlines, or the roster order of the two is the map's.
+        nowMs += 1
+        gate.login("198.51.100.25", VIEWER_USER, VIEWER_PASSWORD)
+
+        assertEquals(
+            listOf("192.0.2.10", "198.51.100.25"),
+            gate.sessionsInfo().map { it.remoteIp },
+        )
+    }
+
+    @Test
+    fun `a session minted for a caller with no known address carries none`() {
+        val gate = gate()
+        gate.login(clientIp = null, username = USER, password = PASSWORD)
+
+        assertEquals("", gate.sessionsInfo().single().remoteIp)
+    }
+
+    // ── revoking by the id the roster spells ──
+
+    /**
+     * A persistence hook preloaded with [tokens] — real minting cannot be
+     * made to produce a shared prefix, and these tests need two. It keeps
+     * whatever the gate saves, so a removal is seen in both places.
+     */
+    private class PreloadedSessions(vararg tokens: String) : WebAuthGate.SessionPersistence {
+        val saved = LinkedHashMap<String, WebAuthGate.StoredSession>()
+
+        init {
+            tokens.forEachIndexed { index, token ->
+                saved[token] = WebAuthGate.StoredSession(expiresAtMs = 2_000_000L + index, role = SessionRole.ADMIN)
+            }
+        }
+
+        override fun loadSessions(): Map<String, WebAuthGate.StoredSession> = saved
+
+        override fun saveSessions(sessions: Map<String, WebAuthGate.StoredSession>) {
+            saved.clear()
+            saved.putAll(sessions)
+        }
+    }
+
+    @Test
+    fun `revoking by prefix removes every session that shares it`() {
+        val sharedPrefix = "abcd1234ef56"
+        val store = PreloadedSessions(sharedPrefix + "0".repeat(52), sharedPrefix + "1".repeat(52))
+        val gate = WebAuthGate(clock = { nowMs }, sessionPersistence = store)
+
+        // Two sessions under one roster id: one revoke clears the id.
+        assertEquals(listOf(sharedPrefix, sharedPrefix), gate.sessionsInfo().map { it.tokenPrefix })
+        assertTrue(gate.revokeSessionByPrefix(sharedPrefix))
+        assertTrue(gate.sessionsInfo().isEmpty())
+        assertTrue(store.saved.isEmpty())
+    }
+
+    @Test
+    fun `a shorter prefix still revokes the session it names`() {
+        val token = "abcd1234ef56" + "0".repeat(52)
+        val store = PreloadedSessions(token)
+        val gate = WebAuthGate(clock = { nowMs }, sessionPersistence = store)
+
+        // A page that loaded before the roster widened still holds eight characters.
+        assertTrue(gate.revokeSessionByPrefix(token.take(8)))
+        assertTrue(store.saved.isEmpty())
+    }
+
+    @Test
+    fun `a prefix naming no live session revokes nothing`() {
+        val token = "abcd1234ef56" + "0".repeat(52)
+        val gate = WebAuthGate(clock = { nowMs }, sessionPersistence = PreloadedSessions(token))
+
+        assertFalse(gate.revokeSessionByPrefix("ffff0000ffff"))
+        assertEquals(1, gate.sessionsInfo().size)
+    }
+
+    @Test
+    fun `an empty prefix revokes nothing`() {
+        val token = "abcd1234ef56" + "0".repeat(52)
+        val gate = WebAuthGate(clock = { nowMs }, sessionPersistence = PreloadedSessions(token))
+
+        // Every token starts with the empty string; none may go for it.
+        assertFalse(gate.revokeSessionByPrefix(""))
+        assertEquals(1, gate.sessionsInfo().size)
+    }
+
+    // ── the per-account expiry policy (issue #41) ──
+
+    @Test
+    fun `a sign-in for an account whose sessions never expire gets no expiry`() {
+        val gate = gateWithViewer()
+        gate.setSessionExpiryPolicy(adminSessionsExpire = false, viewerSessionsExpire = true)
+
+        val admin = gate.loginAs()
+        val viewer = gate.login(CLIENT_IP, VIEWER_USER, VIEWER_PASSWORD)
+
+        // Each flag speaks for its own account's sign-ins.
+        assertTrue(admin.neverExpires)
+        assertFalse(viewer.neverExpires)
+        val roster = gate.sessionsInfo()
+        assertNull(roster.single { it.role == SessionRole.ADMIN }.expiresAtMs)
+        assertEquals(
+            nowMs + WebAuthGate.SESSION_DURATION_MS,
+            roster.single { it.role == SessionRole.VIEWER }.expiresAtMs,
+        )
+    }
+
+    @Test
+    fun `a never-expiring session outlives the day and the year`() {
+        val gate = gateWithViewer()
+        gate.setSessionExpiryPolicy(adminSessionsExpire = false, viewerSessionsExpire = false)
+        val adminToken = gate.loginAs().token!!
+        val viewerToken = gate.login(CLIENT_IP, VIEWER_USER, VIEWER_PASSWORD).token!!
+
+        nowMs += 400L * 24 * 60 * 60 * 1000
+
+        assertTrue(gate.authenticate(cookie(adminToken)))
+        assertTrue(gate.authenticate(cookie(viewerToken)))
+    }
+
+    @Test
+    fun `turning expiry back on gives that account's live sessions a day from now`() {
+        val gate = gateWithViewer()
+        gate.setSessionExpiryPolicy(adminSessionsExpire = false, viewerSessionsExpire = false)
+        val adminToken = gate.loginAs().token!!
+        val viewerToken = gate.login(CLIENT_IP, VIEWER_USER, VIEWER_PASSWORD).token!!
+        nowMs += 3_600_000L
+        val tightenedAtMs = nowMs
+
+        gate.setSessionExpiryPolicy(adminSessionsExpire = true, viewerSessionsExpire = false)
+
+        val deadlineMs = tightenedAtMs + WebAuthGate.SESSION_DURATION_MS
+        val roster = gate.sessionsInfo()
+        assertEquals(deadlineMs, roster.single { it.role == SessionRole.ADMIN }.expiresAtMs)
+        // The viewer account kept its rule: its session still never runs out.
+        assertNull(roster.single { it.role == SessionRole.VIEWER }.expiresAtMs)
+        nowMs = deadlineMs
+        assertTrue(gate.authenticate(cookie(adminToken)))
+        nowMs = deadlineMs + 1
+        assertFalse(gate.authenticate(cookie(adminToken)))
+        assertTrue(gate.authenticate(cookie(viewerToken)))
+    }
+
+    @Test
+    fun `turning expiry off leaves live sessions their deadline and the next sign-in none`() {
+        val gate = gate()
+        val signedInAtMs = nowMs
+        val oldToken = gate.loginAs().token!!
+
+        nowMs += 3_600_000L
+        gate.setSessionExpiryPolicy(adminSessionsExpire = false, viewerSessionsExpire = true)
+
+        // Its cookie was minted to die with it, so the record keeps that end.
+        assertEquals(
+            signedInAtMs + WebAuthGate.SESSION_DURATION_MS,
+            gate.sessionsInfo().single { it.expiresAtMs != null }.expiresAtMs,
+        )
+        val fresh = gate.loginAs()
+        assertTrue(fresh.neverExpires)
+
+        nowMs = signedInAtMs + WebAuthGate.SESSION_DURATION_MS + 1
+        assertFalse(gate.authenticate(cookie(oldToken)))
+        assertTrue(gate.authenticate(cookie(fresh.token!!)))
+    }
+
+    /**
+     * A gate's sessions as a restart hands them back: it keeps whatever the
+     * gate saves, and counts the saves.
+     */
+    private class RestartedStore(vararg records: Pair<String, WebAuthGate.StoredSession>) :
+        WebAuthGate.SessionPersistence {
+
+        val saved = LinkedHashMap<String, WebAuthGate.StoredSession>(records.toMap())
+        var saves = 0
+
+        override fun loadSessions(): Map<String, WebAuthGate.StoredSession> = saved
+
+        override fun saveSessions(sessions: Map<String, WebAuthGate.StoredSession>) {
+            saves++
+            saved.clear()
+            saved.putAll(sessions)
+        }
+    }
+
+    private val immortalToken = "abcd1234ef56" + "0".repeat(52)
+
+    private fun restartedGate(): Pair<WebAuthGate, RestartedStore> {
+        val store = RestartedStore(
+            immortalToken to WebAuthGate.StoredSession(expiresAtMs = null, role = SessionRole.ADMIN),
+        )
+        return WebAuthGate(clock = { nowMs }, sessionPersistence = store) to store
+    }
+
+    @Test
+    fun `the first policy a gate hears is its baseline not a change`() {
+        // The settings store replays its defaults until the first disk read
+        // lands, and the applier hands that placeholder to the gate before
+        // the saved flag follows it: expiry "on", then the saved "off".
+        val (gate, store) = restartedGate()
+
+        gate.setSessionExpiryPolicy(adminSessionsExpire = true, viewerSessionsExpire = true)
+        assertNull(
+            "the placeholder must not cut a restored session down",
+            gate.sessionsInfo().single().expiresAtMs,
+        )
+        gate.setSessionExpiryPolicy(adminSessionsExpire = false, viewerSessionsExpire = true)
+        assertNull(gate.sessionsInfo().single().expiresAtMs)
+        assertEquals("nothing moved, so nothing was written", 0, store.saves)
+    }
+
+    @Test
+    fun `a real switch back to expiry after the baseline still tightens and persists`() {
+        val (gate, store) = restartedGate()
+        gate.setSessionExpiryPolicy(adminSessionsExpire = false, viewerSessionsExpire = true)
+
+        nowMs += 3_600_000L
+        gate.setSessionExpiryPolicy(adminSessionsExpire = true, viewerSessionsExpire = true)
+
+        assertEquals(nowMs + WebAuthGate.SESSION_DURATION_MS, store.saved.getValue(immortalToken).expiresAtMs)
+        assertEquals(1, store.saves)
+    }
+
+    @Test
+    fun `the roster lists sessions that never run out last oldest sign-in first`() {
+        val gate = gateWithViewer()
+        gate.setSessionExpiryPolicy(adminSessionsExpire = false, viewerSessionsExpire = true)
+        val older = gate.loginAs().token!!
+        nowMs += 1_000L
+        val withDeadline = gate.login(CLIENT_IP, VIEWER_USER, VIEWER_PASSWORD).token!!
+        nowMs += 1_000L
+        val newer = gate.loginAs().token!!
+
+        // Signed in before both, yet after the one that has an end.
+        assertEquals(
+            listOf(withDeadline.take(12), older.take(12), newer.take(12)),
+            gate.sessionsInfo().map { it.tokenPrefix },
+        )
+    }
+
+    @Test
     fun `clearing viewer credentials stops viewer logins but keeps admin`() {
         val gate = gateWithViewer()
         gate.setViewerCredentials(null, null)

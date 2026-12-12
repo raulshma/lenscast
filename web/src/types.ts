@@ -537,7 +537,12 @@ export interface DeviceStatus {
  * geometry to carry — libwebrtc negotiates per viewer — so `codec` (the
  * lowercase wire name, e.g. `vp8`/`h264`), `width` and `height` are what the
  * busiest viewer's session reported, and are omitted until a report resolved
- * them.
+ * them. The network facts (issue #41) — `roundTripTimeMs` and
+ * `packetLossPercent` (packets lost over the last polls, of sent + lost) —
+ * are that session's too, and `qualityLevel`
+ * (`EXCELLENT`|`GOOD`|`FAIR`|`POOR`|`CRITICAL`) is the device's verdict over
+ * the two; all three are omitted until a report measured them, and absent on
+ * pre-issue-41 firmware.
  */
 export interface WhepStreamStatus {
   measuredBitrateKbps: number
@@ -545,6 +550,9 @@ export interface WhepStreamStatus {
   codec?: string
   width?: number
   height?: number
+  roundTripTimeMs?: number
+  packetLossPercent?: number
+  qualityLevel?: string
 }
 
 /**
@@ -553,6 +561,8 @@ export interface WhepStreamStatus {
  * drain-rate artifact or an invented default), while `targetBitrateKbps` is
  * the configured target the adaptive ladder drives. Presence is the running
  * fact — the device omits the whole block when nothing encodes.
+ * `qualityLevel` (issue #41) is the encoded sinks' send-side verdict on the
+ * MJPEG lane's ladder; absent on pre-issue-41 firmware.
  */
 export interface EncodedStreamStatus {
   measuredBitrateKbps: number
@@ -561,6 +571,7 @@ export interface EncodedStreamStatus {
   codec: string
   width: number
   height: number
+  qualityLevel?: string
 }
 
 /** One connected RTSP session, additive to the /api/stream/clients payload. */
@@ -582,6 +593,13 @@ export interface StreamClients {
   rtspCount: number
   maxHttp: number
   rtspClients?: RtspClient[]
+  /**
+   * Each HTTP (MJPEG) viewer's address, by the id it is listed under (issue
+   * #41). The device's HTTP server reports no port, so this is the bare
+   * address — unlike the RTSP roster's `host:port`. Absent on older firmware;
+   * a viewer the device has no address for is simply missing from it.
+   */
+  httpClientAddresses?: Record<string, string>
   /** The remaining lanes; absent on older firmware, whose badges withhold themselves. */
   whepCount?: number
   h264Count?: number
@@ -1078,6 +1096,11 @@ export interface AuditEntry {
   action: string
   detail: string
   outcome: 'ok' | 'error'
+  /**
+   * The address the request came from (issue #41). Empty on entries written
+   * before the device recorded it, and absent from an older device's wire.
+   */
+  remoteIp?: string
 }
 
 /** The role a web session was minted with; viewer is the read-only pair. */
@@ -1096,6 +1119,14 @@ export interface AuthConfig {
   viewerUsername?: string | null
   viewerPassword?: string
   viewerConfigured: boolean
+  /**
+   * Whether each account's sign-ins run out (issue #41). Absent from an
+   * older device's wire — the 24-hour session, as `true` reads. Off, a
+   * sign-in lasts until it is revoked, the password changes, or the browser
+   * forgets its cookie.
+   */
+  sessionsExpire?: boolean
+  viewerSessionsExpire?: boolean
 }
 
 export interface AuditLogResponse {

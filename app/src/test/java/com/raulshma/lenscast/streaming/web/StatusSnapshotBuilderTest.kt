@@ -372,6 +372,7 @@ class StatusSnapshotBuilderTest {
                 codec = "h264",
                 width = 1280,
                 height = 720,
+                qualityLevelName = "GOOD",
             ),
         )
 
@@ -385,6 +386,9 @@ class StatusSnapshotBuilderTest {
         assertEquals("h264", encoded.codec)
         assertEquals(1280, encoded.width)
         assertEquals(720, encoded.height)
+        // The lane's own rung on the quality ladder (issue #41) — always
+        // present with the block, the dashboard shows it beside the rates.
+        assertEquals("GOOD", encoded.qualityLevel)
     }
 
     @Test
@@ -416,6 +420,7 @@ class StatusSnapshotBuilderTest {
                 codec = "h264",
                 width = 1280,
                 height = 720,
+                qualityLevelName = "GOOD",
             ),
         )
         assertNull(stopped.encodedStream)
@@ -427,12 +432,18 @@ class StatusSnapshotBuilderTest {
         codec: String? = "vp8",
         width: Int? = 600,
         height: Int? = 800,
+        roundTripTimeMs: Double? = 45.0,
+        packetLossPercent: Double? = 0.4,
+        qualityLevelName: String? = "EXCELLENT",
     ) = StatusSnapshotBuilder.WhepStreamInputs(
         measuredBitrateKbps = 1700,
         fps = 24.0,
         codec = codec,
         width = width,
         height = height,
+        roundTripTimeMs = roundTripTimeMs,
+        packetLossPercent = packetLossPercent,
+        qualityLevelName = qualityLevelName,
     )
 
     @Test
@@ -454,6 +465,10 @@ class StatusSnapshotBuilderTest {
         assertEquals("vp8", whep.codec)
         assertEquals(600, whep.width)
         assertEquals(800, whep.height)
+        // What the viewer's receiver reported back (issue #41).
+        assertEquals(45.0, whep.roundTripTimeMs!!, 0.0)
+        assertEquals(0.4, whep.packetLossPercent!!, 0.0)
+        assertEquals("EXCELLENT", whep.qualityLevel)
     }
 
     @Test
@@ -494,6 +509,29 @@ class StatusSnapshotBuilderTest {
     }
 
     @Test
+    fun `a WHEP block with no path facts reported yet keeps them null`() {
+        // Until the viewer's receiver reports back there is no round trip, no
+        // loss and so no verdict (issue #41): each stays null, and the wire
+        // omits it — the dashboard shows a dash, never an assumed level.
+        val response = StatusSnapshotBuilder.build(
+            streaming = streaming(active = true),
+            thermal = thermal(),
+            battery = battery(),
+            watchdog = watchdog(),
+            adaptive = adaptive(enabled = true),
+            network = network(),
+            whepStream = whepStream(roundTripTimeMs = null, packetLossPercent = null, qualityLevelName = null),
+        )
+
+        val whep = response.whepStream!!
+        assertNull(whep.roundTripTimeMs)
+        assertNull(whep.packetLossPercent)
+        assertNull(whep.qualityLevel)
+        // The measured rates ride regardless.
+        assertEquals(1700, whep.measuredBitrateKbps)
+    }
+
+    @Test
     fun `neither measured lane gates the other`() {
         // WHEP never crosses the shared encoder: a WHEP preview alone must
         // publish its block while encodedStream is absent, and an encoded
@@ -525,11 +563,16 @@ class StatusSnapshotBuilderTest {
                 codec = "h264",
                 width = 1280,
                 height = 720,
+                qualityLevelName = "FAIR",
             ),
             whepStream = whepStream(),
         )
         assertNotNull(both.encodedStream)
         assertNotNull(both.whepStream)
+        // Each lane carries its own rung: the encoded lane's (from the drain
+        // ladder) is not the WHEP viewers' (from the path).
+        assertEquals("FAIR", both.encodedStream!!.qualityLevel)
+        assertEquals("EXCELLENT", both.whepStream!!.qualityLevel)
     }
 
     @Test

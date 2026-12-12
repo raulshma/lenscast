@@ -1,4 +1,4 @@
-import { Show, createSignal, createEffect, onCleanup } from 'solid-js'
+import { Show, createSignal, createEffect, on, onCleanup } from 'solid-js'
 import type { JSX } from 'solid-js'
 import type { DeviceStatus } from '../types'
 import type { LiveAudioStatus } from '../audio/LiveAudioPlayer'
@@ -7,6 +7,8 @@ import { useFullscreen } from '../hooks/useFullscreen'
 import { createPushToTalk } from '../hooks/usePushToTalk'
 import { flashLater } from '../lib/flashLater'
 import ConnectionQualityIndicator from './ConnectionQualityIndicator'
+import StreamToggleNotice from './StreamToggleNotice'
+import { fullscreenRequests, setPreviewFullscreenActive } from '../lib/fullscreenBridge'
 import { pickPreviewLane } from '../lib/streamStats'
 import {
   nextStreamStatsOverlayMode,
@@ -43,7 +45,14 @@ interface Props {
   recordingTimer: { formatElapsed: () => string }
   /** The live preview's player rung, owned by useAppState so the P shortcut cycles it. */
   playerMode: () => PlayerMode
+  /** Moves the rung without remembering it — the ladder's own demotions and recoveries. */
   setPlayerMode: (mode: PlayerMode) => void
+  /**
+   * The operator's own choice (the player button): shown now and remembered
+   * for the next visit (issue #41). Absent, the button falls back to
+   * [setPlayerMode] and nothing is remembered.
+   */
+  choosePlayerMode?: (mode: PlayerMode) => void
   handleCapture: () => void
   handleStartWebStream: () => void
   handleStopWebStream: () => void
@@ -91,11 +100,11 @@ interface Props {
    * The monitoring deck (issue #40): what a read-only viewer session gets.
    * Only the actions a viewer can use — player rung, stats, full screen,
    * snap, share, talk — each with its text label beside the icon, the bar
-   * leading the section above the picture, a double tap or double-click
-   * toggling full screen instead of zooming, no tap-to-focus, and a Snap
-   * that never asks the device to save. Read once at mount: the deck is a
+   * leading the section above the picture, no tap-to-focus, and a Snap that
+   * never asks the device to save. Read once at mount: the deck is a
    * property of the shell that mounts the player, not a state that flips.
-   * Absent: the operator deck as ever.
+   * Absent: the operator deck as ever. On both decks a double tap or a
+   * double-click toggles full screen instead of zooming (issue #41).
    */
   monitor?: boolean
 }
@@ -197,11 +206,13 @@ export default function StreamPreview(props: Props) {
   const tipAttr = (text: string) => (speaksTooltips() ? text : undefined)
   const titleAttr = (text: string) => (speaksTooltips() ? undefined : text)
 
-  // Double tap or double-click on the monitoring deck: full screen, the
-  // gesture a viewer reaches for on a phone — zoom comes back to the full
-  // frame first (lib/doubleTap's verdict). The tap itself is recognized in
-  // useZoomable, off the touch events, and fires on the second tap's
-  // touchend, where requestFullscreen is allowed.
+  // Double tap or double-click on the picture, on either deck (the
+  // monitoring deck since issue #40, the operator's since #41): full screen,
+  // the gesture a hand reaches for on a phone — and zoom comes back to the
+  // full frame first (lib/doubleTap's verdict). The tap itself is recognized
+  // in useZoomable, off the touch events, and fires on the second tap's
+  // touchend, where requestFullscreen is allowed. Pinch, wheel and pan stay
+  // the way in to a magnified picture.
   function handleDoubleTap() {
     const verdict = doubleTapVerdict(zoom.isZoomed(), fullscreen.active())
     if (verdict === 'reset-zoom') zoom.resetZoom()
@@ -231,6 +242,10 @@ export default function StreamPreview(props: Props) {
   // adapters adapt the props to the accessor/setter shape the rung hook takes.
   const playerMode = () => props.playerMode()
   const setPlayerMode = (mode: PlayerMode) => props.setPlayerMode(mode)
+  // The player button is the operator choosing: it goes through the
+  // remembering setter, where the ladder's moves above never do.
+  const choosePlayerMode = (mode: PlayerMode) =>
+    (props.choosePlayerMode ? props.choosePlayerMode(mode) : setPlayerMode(mode))
 
   // ── Preview rungs (hooks/usePreviewRungs — the WHEP/H264/HLS/MJPEG
   // players, their memo gates and teardowns, and the MJPEG error ladder,
@@ -280,7 +295,11 @@ export default function StreamPreview(props: Props) {
     await urlCopy.copy(url, which)
   }
 
+  // One tap on the picture focuses the camera there. The second click of a
+  // double-click is not a tap but half of the full-screen gesture (which
+  // fires on the dblclick that follows): the first click already focused.
   const handleStreamClick = async (e: MouseEvent) => {
+    if (e.detail > 1) return
     const container = e.currentTarget as HTMLElement
     const rect = container.getBoundingClientRect()
     const x = (e.clientX - rect.left) / rect.width
@@ -301,7 +320,7 @@ export default function StreamPreview(props: Props) {
     maxScale: 10,
     wheelZoomFactor: 0.15,
     enabled: () => !props.gesturesLocked?.() && stageLive(),
-    onDoubleTap: monitor ? handleDoubleTap : undefined,
+    onDoubleTap: handleDoubleTap,
   })
   // Zoom belongs to one picture: locks, mode changes (manual or fallback),
   // stage loss and stream replacements all start from the full frame again.
@@ -321,11 +340,10 @@ export default function StreamPreview(props: Props) {
     lastZoomedNonce = nonce
   })
   // The one transform string every zoomable surface carries (image, WHEP,
-  // HLS and WebCodecs elements alike) — one spelling of "how the stage is
-  // magnified" instead of four, so a future transform change cannot leave a
-  // player behind.
-  const zoomTransform = () =>
-    `scale(${zoom.scale()}) translate(${zoom.translateX()}px, ${zoom.translateY()}px)`
+  // HLS and WebCodecs elements alike) — the hook's own spelling of "how the
+  // stage is magnified" (useZoomable's zoomTransform), so a future transform
+  // change cannot leave a player behind.
+  const zoomTransform = zoom.transform
 
   // ── Fullscreen preview + screen wake lock (issue #17) ──
   // The container is shared with useZoomable (same geometry-aware clamps); a
@@ -338,9 +356,19 @@ export default function StreamPreview(props: Props) {
   const fullscreen = useFullscreen({
     container: previewContainer,
     streamActive: () => webActive() && props.previewVisible(),
-    onActiveChange: (active) => props.onFullscreenChange?.(active),
+    onActiveChange: (active) => {
+      // The bridge's other half: the app asks for a toggle from the F key
+      // (lib/fullscreenBridge), and reads the state back here.
+      setPreviewFullscreenActive(active)
+      props.onFullscreenChange?.(active)
+    },
     onHint: (key) => flashFullscreenMsg(t(key)),
   })
+  // The F key (issue #41): each request the bridge counts is one toggle,
+  // answered here where the full-screen hook lives. Deferred, so mounting
+  // the preview never answers requests made before it existed.
+  createEffect(on(fullscreenRequests, () => fullscreen.toggle(), { defer: true }))
+  onCleanup(() => setPreviewFullscreenActive(false))
 
   // Stage loss mid-hold while this component stays mounted (the persistent
   // next-shell host re-parents the player and an error retry hid the stage,
@@ -615,6 +643,11 @@ export default function StreamPreview(props: Props) {
           <div class="preview-fullscreen-hint" role="status">{fullscreenMsg()}</div>
         </Show>
 
+        {/* The answer to a stream toggle made by key (issue #41) — inside the
+            container for the same reason: in native full screen nothing
+            outside it is visible, and that is where a keyboard is used. */}
+        <StreamToggleNotice variant="overlay" hidden={!fullscreen.active()} />
+
         {/* Camera controls strip — the per-skin renderer (classic markup or
             the nx kit) arrives through the slot; the host owns only the
             geometry (container bottom edge, inside native fullscreen too) and
@@ -648,7 +681,7 @@ export default function StreamPreview(props: Props) {
           <button
             type="button"
             class="action-btn action-btn-ghost action-btn-icon"
-            onClick={() => setPlayerMode(cyclePlayerMode(playerMode()))}
+            onClick={() => choosePlayerMode(cyclePlayerMode(playerMode()))}
             disabled={props.gesturesLocked?.() === true}
             data-tooltip={tipAttr(t('preview.playerTitle', { mode: playerMode().toUpperCase(), next: cyclePlayerMode(playerMode()).toUpperCase() }))}
             data-tooltip-edge={tipAttr('left')}

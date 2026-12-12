@@ -1095,6 +1095,13 @@ class StreamingManager(
         emptyList()
     }
 
+    /** The MJPEG viewers' addresses by id (issue #41); empty while the server cannot answer. */
+    fun getHttpClientAddresses(): Map<String, String> = try {
+        webTransport.liveHttpClientAddresses()
+    } catch (_: Exception) {
+        emptyMap()
+    }
+
     // ── Detection events: each detector hands its event to its typed listener ──
     private val motionDetector = com.raulshma.lenscast.capture.MotionDetector(
         onMotion = { delta, zones, facts -> motionListener?.invoke(delta, zones, facts) },
@@ -1566,6 +1573,39 @@ class StreamingManager(
      * with HARD's startStreaming without double-starts.
      */
     fun restoreLiveOutputs(snapshot: LiveOutputSnapshot) = outputSet.restore(snapshot)
+
+    // ── the push outputs by id: the resume paths' seams ──
+
+    /**
+     * Starts one push output (RTMP, WHIP, SRT) by id through its own start —
+     * the seam the resume paths' push ladder runs, so a caller that names
+     * outputs by [OutputId] never re-assembles the three by hand. False for
+     * any other id: web and RTSP start through their own ladders.
+     */
+    fun startPushOutput(id: OutputId): Boolean = when (id) {
+        OutputId.RTMP -> startRtmpStreaming()
+        OutputId.WHIP -> startWhipStreaming()
+        OutputId.SRT -> startSrtStreaming()
+        OutputId.WEB, OutputId.RTSP -> false
+    }
+
+    /** Stops one push output by id — the same seam's rollback half; a no-op for any other id. */
+    fun stopPushOutput(id: OutputId) {
+        when (id) {
+            OutputId.RTMP -> stopRtmpStreaming()
+            OutputId.WHIP -> stopWhipStreaming()
+            OutputId.SRT -> stopSrtStreaming()
+            OutputId.WEB, OutputId.RTSP -> Unit
+        }
+    }
+
+    /**
+     * The push outputs live right now, in [OutputId.PUSH] order — the
+     * soft-restart ladder's re-arm record (issue #41): taken before the
+     * ladder's stop step darkens them, because an enabled push is only armed
+     * and nothing else in-process says one was live.
+     */
+    fun livePushOutputs(): Set<OutputId> = OutputId.PUSH.filter { outputSet.isActive(it) }.toSet()
 
     fun startWebStreaming(): Boolean {
         if (!webStreamingEnabled.get()) {
@@ -2102,6 +2142,8 @@ class StreamingManager(
             if (settings.enabled) settings.passwordHash else null,
         )
         webAuthGate.setViewerCredentials(settings.viewerUsername, settings.viewerPasswordHash)
+        // The per-account expiry flags ride the same live swap (issue #41).
+        webAuthGate.setSessionExpiryPolicy(settings.sessionsExpire, settings.viewerSessionsExpire)
         // The RTSP authorizer reads the (possibly restarted) auth spec live —
         // a hot-swap through the output, no restart owed.
         rtspOutput.setAuth()
@@ -2199,6 +2241,15 @@ class StreamingManager(
 
     /** The encoded lane's measured-stream status — StatusWebHandler projects it onto its /api/status inputs (issue #25). */
     internal fun encodedStreamStatus(): EncodedStreamHub.EncodedStreamStatus = encodedHub.encodedStreamStatus()
+
+    /**
+     * The encoded lane's quality level (issue #41) — the rung the encoded
+     * adaptive ladder adapts through, graded over the drain rate the encoded
+     * sinks report. Default-aware exactly as the ladder reads it: with no
+     * sample yet the answer is EXCELLENT, the level the target bitrate holds.
+     */
+    internal fun encodedQualityLevel(): NetworkQualityMonitor.NetworkQualityLevel =
+        networkQualityMonitor.getEncodedQualityLevel()
 
     /**
      * The WHEP lane's measured-stream status — the same pass-through for the

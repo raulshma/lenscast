@@ -120,6 +120,15 @@ toggle landing between the disk read and the subscription) nor a value
 skip (`dropWhile`, which re-applies the descriptor default when the two
 reads interleave the other way). Emission position and value are never
 hydration signals; the disk read is.
+The push outputs' apply-now seam (issue #41) is the fourth application
+path: the RTMP/WHIP/SRT collectors' bodies live in three private named
+applies (`applyRtmp`/`applyWhip`/`applySrt` — the target, and WHIP's token
+and STUN, land first and the enable after), and
+`applyPushSettingsNow(id)` runs the same function over the store's disk
+twins (`rtmpUrlFromDisk()`, `whipTokenFromDisk()`, `srtEnabledFromDisk()`,
+…). It is the resume's push landing: a push start is refused unless the
+output's enable AND its target are already on the manager, and in a fresh
+process neither is (see Stream State Journal).
 
 ### Settings Store
 **`data/SettingsDataStore.kt`** — persistence for camera, streaming, watchdog,
@@ -1519,7 +1528,11 @@ through the same gated starts. Iteration order is the historical start/stop
 order (WHIP before SRT). Pinned by `OutputSetTest` over fake outputs
 (including per-output `activeStates` flips with `anyLive` as their OR), and
 the Refused→OFF retained publish by `SettingsApplierTest`'s MQTT
-stream-state sequence.
+stream-state sequence. `OutputId.PUSH` (RTMP, WHIP, SRT — the lifecycle
+order above) is the list the push restore ladders iterate (`executePush`,
+the soft restart's re-arm); a push output's enable gate here only arms it,
+which is why a restore is keyed on the journal and not on this matrix
+(Stream State Journal).
 
 ### Web Transport
 **`streaming/WebTransport.kt`** — the web transport: the phone's HTTP/HTTPS
@@ -2523,7 +2536,12 @@ wins, with two recorded exceptions:
   (`saveStreamingPatch` partial saves preserved exactly: generate PUTs
   `{apiToken, apiTokenEnabled: true}` and shows the token once, the
   pairing JSON only in a secure context after a best-effort VAPID read;
-  the toggle PUTs `{apiTokenEnabled}`). `createAuthForm` owns all of it,
+  the toggle PUTs `{apiTokenEnabled}`). Each account's "Sessions expire"
+  switch (issue #41) belongs to its own group — `sessionsExpire` rides the
+  admin save, `viewerSessionsExpire` the viewer save alone, so one save
+  never speaks for the other account — a wire without the flags reads as
+  expiring (the device's default), and the hint under the roster says the
+  rule applies to new sign-ins. `createAuthForm` owns all of it,
   including the 10 s visible poll and the dirty-marking field mutators
   (a skin can no longer forget the dirty bit and let the poll revert a
   mid-keystroke edit); the next panel's readOnly gate is a factory
@@ -2899,6 +2917,36 @@ string-matches the human-readable message. Credentials are read live through
 the gate (the manager-owned reference *is* the provider); no auth snapshot is
 re-applied when the server is recreated.
 
+**Per-account expiry (issue #41).** `StreamAuthSettings.sessionsExpire` /
+`viewerSessionsExpire` — switches only the dashboard offers, both default
+on — reach the gate through `StreamingManager.updateAuthSettings` →
+`setSessionExpiryPolicy`. On, a sign-in lives `SESSION_DURATION_MS` and its
+cookie carries `Max-Age=SESSION_MAX_AGE_SEC`. Off, the session is minted
+with `expiresAtMs = null` — no date at all, never a far one that could come
+due — and the cookie asks for `SESSION_PERSISTENT_MAX_AGE_SEC` (400 days,
+the ceiling every browser shares; a longer Max-Age is cut to it, not
+refused — once the browser forgets the cookie the record stands, harmless,
+until revoked). The nullable expiry is what `isExpiredAt` judges everywhere
+a record is read, the restore included; `AuthSessionStore` persists it as
+an absent `e`, whose default is load-bearing (the writer omits nulls, so a
+required `e` would fail the whole file on the next start). The roster and
+the cap's eviction read one order, `sessionOrder`: soonest end first — the
+sign-in order while every session lived a day — then the sessions that
+never run out, oldest sign-in first (`createdAtMs`, the `c` field). A flip
+back to expiry is heard at once: that account's live no-expiry sessions get
+a day from now, persisted with the flip. A flip to never-expire waits for
+the next sign-in, because an expiring session's cookie was minted to die
+with it. **The first policy a gate hears is its baseline, never a change:**
+`authSettings` is a shared flow, so the Settings Applier hands the gate the
+store's placeholder (expiry on) before the saved flag follows it — read as
+a change, that placeholder would cut every never-expiring session restored
+from disk down to a day at each start. Nothing is left behind by skipping
+it: a session the saved flag forbids cannot be on disk, since the tightening
+persisted before that flag could be saved. Writes fold flag-wise — the
+handler (`AuthWebHandler`) keeps the stored value for a flag a write leaves
+out, so a client that predates the flags and a save speaking for the other
+account cannot clear one, and the companion's PUT never names either.
+
 ### Viewer Role Gate
 **`streaming/web/RoleGatePolicy.kt`** — the pure viewer-verdict matrix
 behind `HttpAuthFilter`'s role gate: ADMIN (and the API token, and
@@ -3243,7 +3291,8 @@ teardown shares (never on a disposed connection), at the cadence
 stats (issue #25), the pure rate accounting behind `whepStreamStatus()`.
 The input is libwebrtc's CUMULATIVE counters per viewer session
 (`onStats(sessionId, atMs, bytesSent, framesEncoded, codec?, width?,
-height?)`), so the rate is a delta against that session's previous totals:
+height?, packetsSent?, packetsLost?, roundTripTimeMs?)`), so the rate is a
+delta against that session's previous totals:
 the first observation only stores a baseline, and a delta that did not
 advance (a stalled send) or went backwards (libwebrtc replaced the
 outbound stream) is accounted as silence and re-baselines — never a
@@ -3267,8 +3316,23 @@ interval: the reading decays to 0, never freezes. **Sessions are summed**
 most bytes describes the lane — the last-known codec and frame size, null
 until a report carried them (libwebrtc omits them until a frame was
 encoded). `snapshot()` is null until a session has reported, which is
-exactly when the wire block appears. Pure, injected clock, thread-safe;
-JVM-tested (`WhepStreamStatsTest`).
+exactly when the wire block appears.
+**The path's verdict (issue #41):** a report also carries what the
+viewer's own receiver reported back. The round trip is a last-known fact
+like the codec — a report without one, or with an unusable one, leaves the
+previous value standing. The packet counters are differenced like the
+bytes: each accounted interval adds one loss sample (what it sent, and
+what the viewer reported lost on top) to a window of
+`DEFAULT_LOSS_WINDOW_MS` (10 s — five polls), and the session's loss is the
+window's lost total over its sent total. No sample is recorded when either
+counter is unknown at either end of the interval (the first receiver report
+lands after the stream began: what was lost before it was never sampled and
+is not charged to the first interval), when a counter went backwards (the
+send was replaced), or when the interval sent nothing. `snapshot()` reports
+the describing session's `roundTripTimeMs`, `packetLossPercent` and the
+`qualityLevel` that [WHEP Quality Policy](#whep-quality-policy) grades them
+to — each null until a report established it. Pure, injected clock,
+thread-safe; JVM-tested (`WhepStreamStatsTest`).
 
 ### WHEP Stats Report Parser
 **`streaming/whep/WhepStatsReportParser.kt`** — the pure reading of a
@@ -3277,14 +3341,37 @@ says. `videoOutbound(rows)` picks the `kind == "video"` `outbound-rtp` row
 (the largest by `bytesSent` if a build ever reports several; a build
 without `kind` is recognized by the codec's mime type), reads
 `bytesSent`/`framesEncoded` (a row without both is no observation) and
-the nullable `frameWidth`/`frameHeight` (absent or 0 = unknown), and
-resolves `codecId` to the codec's `mimeType`, lowered to the wire name
-(`video/VP8` → `vp8`, the encoded lane's `h264`/`h265` vocabulary). The
-members arrive boxed as Integer/Long/Double exactly as the JNI glue builds
-them, so every numeric member is read as any `Number`. JVM-tested
+`packetsSent`, the nullable `frameWidth`/`frameHeight` (absent or 0 =
+unknown), and resolves `codecId` to the codec's `mimeType`, lowered to the
+wire name (`video/VP8` → `vp8`, the encoded lane's `h264`/`h265`
+vocabulary). **What the receiver reported (issue #41):** the
+`remote-inbound-rtp` row describing that send — found by `localId`, else by
+ssrc, since a build may carry only one — supplies `roundTripTime` (seconds
+on the wire, answered as `roundTripTimeMs`; the send row's own member is
+the fallback where no receiver report is in the report) and the cumulative
+`packetsLost`; each null until a report carried it. The members arrive
+boxed as Integer/Long/Double exactly as the JNI glue builds them, so every
+numeric member is read as any `Number`. JVM-tested
 (`WhepStatsReportParserTest`) without libwebrtc; the endpoint logs each
-session's first report as a type census and every report as the delta it
-accounted, so a parser mismatch is visible in logcat.
+session's first report as a type census with the send rows' and the
+receiver reports' member names, and every report as the delta it accounted
+with its path facts, so a parser mismatch is visible in logcat.
+
+### WHEP Quality Policy
+**`streaming/whep/WhepQualityPolicy.kt`** — the WHEP lane's network
+verdict, pure and JVM-tested (`WhepQualityPolicyTest`).
+`levelFor(roundTripTimeMs, packetLossPercent)` grades each known fact on
+its own ladder — round trip 100/200/350/600 ms, loss 1/3/5/10 %, each rung
+inclusive at its top — and answers the worse of the two rungs, in the
+`NetworkQualityLevel` vocabulary every other lane's level uses. A fact that
+was not reported, or is unusable (not finite, negative), is skipped rather
+than assumed good; with neither there is no verdict (null), which the wire
+omits. Sibling of `NetworkAdaptationPolicy`, which grades throughput for
+the MJPEG and encoded lanes: the WebRTC preview has no throughput sample of
+its own (libwebrtc paces its own sends), so its ladder runs on the two
+facts only the viewer's receiver can tell the sender. `WhepStreamStats`
+calls it per snapshot; `/api/status`'s `whepStream.qualityLevel` carries
+the name.
 
 ### WHEP Stats Poll Guard
 **`streaming/whep/WhepStatsPollGuard.kt`** — one viewer session's
@@ -3631,7 +3718,15 @@ snapshot; the Stream Handler's start-all runs web+RTSP through the toggle's
 extends the same ladder to the whole-server toggle — CameraViewModel's server
 entry is one outcome-mapped call (a null-kind outcome is the server), and the
 old inline begin→rollback tail with its bespoke error string is gone. The
-record button's sibling verdict is Recording Toggle.
+push ladder (`startPush(start, stop)`, issue #41) is the same start →
+session-begin → rollback shape with the gate stripped off: a push output's
+enabled flag is its gate and its caller has checked it, and no `StreamKind`
+names a push, so both failure outcomes carry a null kind. The Web API
+Stream Handler's RTMP/WHIP/SRT starts and the resume's push restore
+(`BootResumePolicy.executePush`) both run it — a restored push attaches to
+the session through the same begin that re-asserts the foreground type an
+audio-carrying output needs, which the Output Set's `restore` alone would
+skip. The record button's sibling verdict is Recording Toggle.
 
 ### Recording Toggle
 **`camera/model/RecordingToggle.kt`** — the record button's verdict, the
@@ -3826,10 +3921,12 @@ was present, else MJPEG) is gone. A block that reads 0 is data (the honest
 idle — a viewer connected but not encoding yet); only a non-finite wire
 value reads as absence, never NaN. The consumer is the lane-aware
 `ConnectionQualityIndicator`: the badge shows the picked lane's measured
-numbers (the quality dot stays MJPEG-only — it is that lane's network
-verdict), and the detail panel is three sections — "Preview" (the active
-lane's rows: the MJPEG set, the WHEP set — bitrate and fps, codec and
-resolution only while known, no Target row — or the encoded set),
+numbers under the lane's own network verdict where it has one (see Stream
+Network Verdict), and the detail panel is three sections — "Preview" (the
+selected stream's name and its verdict, then the active lane's rows: the
+MJPEG set, the WHEP set — bitrate, fps, round-trip time and packet loss once
+measured, codec and resolution only while known, no Target row — or the
+encoded set),
 "Encoded stream" (measured vs target, fps, codec, resolution, shown only
 while `encodedStream` exists — presence is the running fact), and "MJPEG
 viewers" (the per-client rows); both places the encoded lane renders share
@@ -3914,6 +4011,30 @@ edges are the seven catalogs as rendered (Portuguese holds the record at
 both) with room for other platforms' fonts. The styles live in monitor.css,
 every rule scoped under `[data-ui='next']`.
 
+### Zoomable Picture
+**`web/src/hooks/useZoomable.ts`** — the one zoom engine under the live
+preview (`StreamPreview`, both decks) and the gallery's `MediaViewer`: wheel,
+pinch and a one-finger / one-button pan, clamped to the frame. Its convention
+is the whole contract: a picture point `p`, measured from the element's
+center, lands at `s·p + t` on screen — so the pan `t` is in *screen* pixels
+and is written **outside** the scale. `zoomTransform(scale, tx, ty)` spells
+the one style value both consumers carry (`translate(tx, ty) scale(s)`);
+spelled the other way round the browser multiplies the pan by the scale, and
+a picture zoomed at a corner slides away from under the cursor. Every gesture
+is solved against that one line: the wheel and the pinch keep the point under
+the cursor there (`t' = c − r·(c − t)`), the double-click anchor is
+`t = c·(1 − s)` (issue #41 fixed its mirrored sign), and `clampTranslate`
+bounds the pan to `W(s−1)/2`, `H(s−1)/2` so the frame never leaves the
+element. `enabled` is the gesture lock, read at event time: false means
+another surface owns the pointer (the masking-zone editor), every handler
+returns before its `preventDefault`, and the page scrolls as if the listeners
+were not there. The gestures belong to the picture: a tap or a double-click
+counts only when it began on the container or inside `.zoomable-content`,
+never on something riding above it (the camera strip, the stats panel, the
+full-screen exit). Behaviour is locked by `useZoomable.test.tsx` (the anchor
+tests lay a box out at a known rect and assert `s·p + t` per gesture) and the
+`StreamPreview.zoom` / `MediaViewer` tests.
+
 ### Double Tap
 **`web/src/lib/doubleTap.ts`**, **`web/src/hooks/useZoomable.ts`** (the
 `onDoubleTap` option) — a double tap recognized off the touch events, never
@@ -3927,10 +4048,190 @@ inside that tap's user activation — which is what lets `requestFullscreen`
 through. A drag or a long press is no tap and breaks the pair; a completed
 pair is consumed, so a third tap opens a new one. The `dblclick` the browser
 synthesizes afterwards is the same gesture re-reported and is ignored for
-`SYNTHETIC_DBLCLICK_GRACE_MS`. `doubleTapVerdict` says what the gesture means
-on the monitoring deck: zoom is unwound first, and the next double tap
-toggles full screen. With no `onDoubleTap` the hook is what it always was —
-a double-click zooms.
+`SYNTHETIC_DBLCLICK_GRACE_MS`. `doubleTapVerdict` says what the gesture
+means: zoom is unwound first, and the next double tap toggles full screen —
+for a viewer on the monitoring deck since issue #40, and since issue #41 for
+the operator too, whose double-click used to zoom. A mouse double-click is
+the same gesture on either deck. The `touchend` that fires the pair cancels
+its default, so no click follows it — the operator deck's single tap focuses
+the camera there, and the gesture must not focus a second time; an ordinary
+tap keeps its click. With no `onDoubleTap` — the gallery's `MediaViewer` —
+the hook is what it always was: a double-click zooms about the clicked point,
+and the next one restores the frame.
+
+### Shortcut Keymap
+**`web/src/lib/shortcuts.ts`** (the pure rules), **`web/src/lib/shortcutStore.ts`**
+(the persisted state), **`web/src/hooks/useKeyboardShortcuts.ts`** (the one
+listener), **`web/src/components/ShortcutsOverlay.tsx`** (the help list and
+the editor) — the dashboard's keyboard shortcuts, remappable since issue #41.
+Twelve actions (`SHORTCUT_ACTIONS`, the help overlay's display order) with
+`DEFAULT_KEYMAP` `C S W R M P F T G / U ?`. A bindable key is one character
+above space: every letter of every layout, and no chords — Ctrl/Alt/Meta
+never fire (they are the browser's) and Shift is no part of a binding ('?' is
+shift+/). Storage `lenscast.shortcuts` holds only the differences
+(`KeymapOverrides`): an absent action keeps its default, `null` is unbound.
+`help` can move but never lose its key, and has no remove button — the
+overlay is the way back to the list. A rebind onto a taken key is a trade
+(`applyRebind`): the key's previous owner takes the key the action is giving
+up, or loses its own if there was none. `sanitizeKeymap` makes whatever was
+read injective — explicit claims in display order, the first keeps a key, and
+an untouched action whose default was just claimed gets no key at all. The
+listener reads the map at each keypress (`keymap`), so a rebind lands on the
+very next key, and `suspended` stands it down while the overlay waits for
+one: the overlay's capture-phase `window` listener swallows that key first,
+and its Escape cancels the wait instead of closing (`useEscapeToClose` never
+hears it). App owns the handlers: the stream toggles go through Stream
+Toggle Notice, `toggle-fullscreen` through the Fullscreen Bridge (a viewer's
+key too), `toggle-ui` through `otherUiMode` (an operator's key only), and
+LiveView's zone-edit capture listener consults the same map for
+`cycle-player`. Behaviour is locked by `shortcuts.test.ts`,
+`shortcutStore.test.ts`, `useKeyboardShortcuts.test.tsx`,
+`ShortcutsOverlay.test.tsx` and the catalogs parity test.
+
+### Fullscreen Bridge
+**`web/src/lib/fullscreenBridge.ts`** — where the F key meets the preview
+(issue #41). The key's handler runs in App, where no preview is in scope, and
+the full-screen hook lives inside `StreamPreview`. `requestFullscreenToggle()`
+counts the asks (`fullscreenRequests()`) and the mounted preview toggles once
+per ask, off a change-gated effect on the counter — a counter rather than a
+flag, so two presses are two toggles and nobody has to remember to put a flag
+back; with no preview mounted an ask simply goes unanswered. The preview
+reports back through `setPreviewFullscreenActive`, which is how the rest of
+the app knows that only what is inside the container is on screen (App's edge
+toast stands down for it), and it clears its report as it unmounts.
+
+### Stream Toggle Notice
+**`web/src/lib/streamToggleNotice.ts`**, **`web/src/components/StreamToggleNotice.tsx`**
+— the answer to a stream toggle made by key (issue #41): a key has no button
+to change under the hand, so the toggle is confirmed out loud. The ask is
+`toggleVerdict(lane, flags)` — a live lane stops, an armed one starts, a lane
+that is neither ignores the key, reading the six flags exactly as the
+Start/Stop buttons do; the confirmation is `toggleConfirmed(wait, flags)` —
+the lane's active flag has moved off the one the keypress remembered, while
+a status that merely repeats it (every poll in between) is no answer. The
+wait forgets itself after `TOGGLE_WAIT_MS`, so a lane changing later is a
+change of its own and is not announced. `announceStreamToggle(lane, on)`
+puts a new object in the module-level store each time (the same verdict twice
+is still news) and clears it after `STREAM_TOGGLE_NOTICE_MS`. The component
+draws that one store in two always-mounted `role="status"` regions: the toast
+at App's edge (`.stream-toggle-notice`, hidden while the preview is in full
+screen) and the answer inside the preview container
+(`.stream-toggle-notice-overlay`, wearing `.preview-fullscreen-hint` so each
+skin seats it the same way, shown only in full screen — outside it nothing
+else is visible). App's wiring skips viewer sessions and a busy device.
+Behaviour is locked by `streamToggleNotice.test.ts`, `App.test.tsx` and the
+notice block of `StreamPreview.monitor.test.tsx`.
+
+### Remembered Preview Stream
+**`web/src/lib/playerModeStore.ts`**, **`web/src/hooks/useAppState.ts`**
+(`choosePlayerMode`), **`web/src/components/StreamPreview.tsx`** (the
+`choosePlayerMode` prop) — the preview rung a visit starts on, since
+issue #41. `useAppState` still owns the one preview-mode signal, and it is
+created from `initialPlayerMode(remembered, support)`: the rung remembered
+for this browser (`localStorage` key `lenscast.playerMode`) when the browser
+can still run it, else `bestPlayerMode(support)` — the ladder's own first
+choice, as before. Only an explicit choice is remembered, through
+`choosePlayerMode` (the P key and the player button): the ladder's own moves
+— a rung giving up in `usePreviewRungs` and StreamPreview's element
+backstop, the HLS recovery, the zone editor's switch to MJPEG and back — keep
+calling `setPlayerMode` and are forgotten with the session, so one bad
+evening for WebRTC does not demote every visit after it. A preference is not
+a promise: a remembered rung this browser cannot run gives way to the best
+one, and the stored choice stands for a browser that can. `streamPreviewProps`
+hands both setters to the preview; a host that passes no `choosePlayerMode`
+gets the old button (plain `setPlayerMode`, nothing remembered). Behaviour is
+locked by `playerModeStore.test.ts`, the player-mode block of
+`useAppState.test.tsx` and `StreamPreview.player.test.tsx`.
+
+### Stream Network Verdict
+**`web/src/lib/streamStats.ts`** (`previewQualityLevel`; the WHEP lane's
+`roundTripTimeMs`/`packetLossPercent`), **`web/src/components/ConnectionQualityIndicator.tsx`**
+— the stats overlay's answer to "which stream am I on, and how is its
+network" for every rung (issue #41). The Preview section opens with two rows
+that stay even while the lane has nothing measured: `Stream` — the rung's
+name, `playerMode().toUpperCase()`, and no row on a host that passes no rung
+— and `Quality`. `previewQualityLevel(mode, status)` is the verdict, pure and
+on the preview's own lane like every number here: the MJPEG rung reads
+`connectionQuality.qualityLevel` (the network monitor's), the WHEP rung
+`whepStream.qualityLevel` (the device's [WHEP Quality
+Policy](#whep-quality-policy) over the round-trip time and the packet loss
+its busiest viewer session reported — `RTT` and `Packet loss` are rows
+beside it once measured), the H264 rung
+`encodedStream.qualityLevel` (the encoded sinks' send-side level —
+`StreamingManager.encodedQualityLevel()`, the same default-aware rung the
+encoded adaptive ladder adapts through), and the HLS rung null, as its
+numbers are. Null is an honest "no
+verdict" — the HLS rung (fetched in segments: nothing a sink measured
+describes its playback), a lane not measured yet, an older device's wire —
+and renders as the panel's dash and a numbers-only badge: never a default
+level, never another lane's. The device writes the three fields, so the
+contract is pinned through `web/contract/status.json` on all three sides.
+Locked by `streamStats.test.ts` and the verdict block of
+`ConnectionQualityIndicator.test.tsx`.
+
+### Audit Trail File
+**`web/src/lib/auditCsv.ts`**, **`web/src/lib/download.ts`**
+(`downloadCsv`), **`web/src/hooks/useAuditLog.ts`** (`download`),
+**`web/src/lib/format.ts`** (`formatMoment`) — the audit trail as issue #41
+asked to read it: exactly when, from where, and all of it in a file.
+`formatMoment` gives the day down to the second (a bare `formatDateTime` is
+date-only, so the old rows showed no time at all). `auditCsv(entries)` is the
+trail as pure text: a header row, one row per entry, RFC 4180 quoting, CRLF
+line ends, the moment as ISO 8601 in UTC, and the requesting address in its
+own `ip` column. A cell that a spreadsheet would open as a formula (`=`,
+`+`, `-`, `@`, a leading tab or return) gets a quote in front, because the
+trail records text other people sent. `createAuditLog().download()` fetches
+with NO limit — the page on screen stays capped at `AUDIT_LOG_LIMIT` — and
+hands the document to `saveCsv` under `auditCsvFileName(now)`
+(`lenscast-audit-20261213-140509.csv`); it is a read, so a viewer session may
+use it as far as the device allows one, and a failure answers false with the
+reason in `error`. `downloadCsv` is `downloadBlob` with `text/csv` and a
+byte-order mark in front, so a spreadsheet reads the file as UTF-8 instead of
+the system's legacy code page. Both skins (`AuditCard`, `AuditPanel`) show
+`formatMoment`, the address and a Download button. The device caps what it
+keeps, so "the whole trail" is everything it has. Locked by
+`auditCsv.test.ts`, the download block of `useAuditLog.test.tsx` and the CSV
+case of `download.test.ts`.
+
+### Session Rows
+**`web/src/lib/sessionPresentation.ts`** (`sessionLabel`),
+**`web/src/lib/format.ts`** (`formatExpiry`), **`web/src/lib/cachedByKey.ts`**
+(`withRowKeys`) — what one active session says in either skin (issue #41):
+its name, ` · viewer` for the read-only role, when it runs out, and where it
+signed in from. `formatExpiry` is the day and the minute — a session outlives
+the night it was minted in, and the old row showed a bare clock — with the
+year only when it is not this year's. The address (`remoteIp`) is optional on
+the wire: an older device sends none, and the row then reads exactly as it
+did. `expiresAtMs` is optional the same way, for the opposite reason: a
+session minted while its account's "Sessions expire" switch was off carries
+none, and the row reads `no expiry` where a time would stand (Web Auth
+Gate). The device (`WebAuthGate`) names a session by the first twelve hex
+characters of its token (`SESSION_TOKEN_PREFIX_CHARS`), and `DELETE
+/api/auth/sessions/{sessionId}` revokes every live session whose token
+starts with that id — so what the row names is what the button ends. The
+next panel's list keys its rows by prefix so they survive a refresh
+and their own removal transition; `withRowKeys` keeps that true where the
+device reports one prefix twice — the first of a kind keeps the key, each
+later one carries its rank (`#1`, `#2`) — where a bare key resolved every
+repeat to the first entry. `keyOf` must not yield a key holding `#` (a
+session prefix is hex). Locked by `sessionPresentation.test.ts`,
+`format.test.ts` and `cachedByKey.test.ts`.
+
+### Client Address
+**`web/src/lib/clientAddress.ts`** — the address beside each viewer on the
+connected-clients roster (issue #41). The wire adds
+`httpClientAddresses`, each listed viewer's address by its id
+(`web/contract/stream-clients.json`); it is optional, so an older device's
+roster lists ids as before. The address is bare — no port — because the
+device's HTTP server (`MjpegStreamPump`, fed the server session's remote
+address) reports none, unlike the RTSP roster's `host:port`
+`remoteAddress`; `clientHost` accepts either shape and drops a port where
+one rides along (the browser's ephemeral one — two tabs of one device differ
+by it and nobody looks for it), keeping an IPv6 address's own colons and
+unbracketing its bracketed form; `clientLabel` joins it to the id with
+` · `. Both skins (`ClientsCard`, `ClientsPanel`) render the label and keep
+the bare id as the row's `title`. Locked by `clientAddress.test.ts` and the
+host block of `ClientsCard.test.tsx`.
 
 ### Viewer Shell
 **`web/src/components/next/ViewerShell.tsx`**,
@@ -3957,8 +4258,10 @@ other hash folds onto a tab one hop after it arrives:
 `toViewerRoute` goes through the next-UI mapping first, so an operator's old
 bookmark lands where it would for an operator, and the System settings fold
 onto the picture. The global write shortcuts sit the session out (capture,
-the stream toggles, the shortcuts overlay) and Snap only downloads; the
-viewer's own keys work as ever (the player ladder, the stats overlay, and
+the stream toggles, the UI switch, the shortcuts overlay) and Snap only
+downloads; the
+viewer's own keys work as ever (the player ladder, the stats overlay,
+full screen, and
 gallery/search, which reach the Media tab). The clip viewer mounts without a
 delete key. The row reuses the console's own vocabulary (`.nx-side-item`,
 `.nx-util-btn`, `.nx-banner-bar`) — whose base rules are global, so the
@@ -4125,9 +4428,41 @@ stand-down decision. `State.fsiResumePrompted` is the same flag family for
 the FSI Resume Prompt: set when that prompt posts, cleared by
 `recordLiveOutputs` when an output goes live again — the same
 "cleared-by-the-next-live-output, preserved-through-stop-transitions"
-lifetime rule. The writer (`StreamStateJournalWriter`) observes the
-web/RTSP active flows and persists through `recordLiveOutputs` so the
+lifetime rule. The writer (`StreamStateJournalWriter`) observes the Output
+Set's per-output liveness inventory (`StreamingManager.outputActiveStates`,
+keyed by `OutputId`) and persists through `recordLiveOutputs` so the
 flags' clearing lives in exactly one method.
+
+**The push outputs (issue #41).** `State` carries RTMP, WHIP and SRT beside
+web/RTSP (`rtmp`/`whip`/`srt`), because the journal is the one record that
+a push output was live: a push output's enable only arms it (`PushOutput`
+defaults disabled, and SRT/WHIP never resume on enable), unlike web/RTSP,
+whose persisted enables the relaunch verdict keys on. `pushLive` names the
+recorded-live push outputs and `anyOutputLive` is the OR over all five;
+`anyLive` stays web/RTSP — the terms the Toggle kinds and `tileStart`
+judge. A push-only record decides NONE on both verdict entries (no Toggle
+kind was live — never a fall-through to RTSP) and is restored by
+`pushToRestore` alone, under the boot variant's resume setting
+(`bootPushToRestore`); both honor `userStopped`. `executePush` then runs
+each restored output through the Toggle's push ladder (Stream Toggle) in
+`OutputId.PUSH` order, and a refused or rolled-back push stands alone —
+the next one still goes up. The restore's precondition is the Settings
+Applier's `applyPushSettingsNow`, landed while nothing is live and read
+from the store's disk twins like every resume read (Store Hydration). The
+soft restart re-arms the same way inside one process: its `stopServer` step
+notes the live push outputs (`StreamingManager.livePushOutputs`) and its
+`startServer` step runs them back through the push ladder, ahead of the
+ladder's nothing-live check. `cameraBearing` is true for a push-only record
+too — a push output binds the camera through the session like the others.
+
+**The restart hold.** An in-app restart (the dashboard's App-Restart) used
+to lose every push output: the quit ladder took the outputs down, the
+writer recorded the all-off transition, and the relaunch landed on a
+journal that said nothing was live. `hold()` freezes the record for the
+rest of the process — called once the relaunch is registered, never
+released — so what the relaunch reads is the record as the user left it.
+Web/RTSP never noticed the loss because their relaunch verdict reads the
+persisted enables, not the journal.
 
 ### Boot Receiver Gate
 **`streaming/BootReceiverGate.kt`** — the one writer of the manifest-
@@ -5190,8 +5525,10 @@ App-Restart's relaunch half (issue #18 item 4b): one AlarmManager
 `setAndAllowWhileIdle` on `ELAPSED_REALTIME_WAKEUP` two seconds out, firing
 the package's launch intent through an immutable `PendingIntent` — the only
 mechanism that survives `quitApplication`'s process exit.
-`MainApplication.restartApplication` schedules, waits a fixed 300 ms
-response-flush settle, then reuses the existing quit ladder; the handler
+`MainApplication.restartApplication` schedules, holds the Stream State
+Journal's writer (its "restart hold" — the quit ladder's all-off transition
+must not read as "nothing was live"), waits a fixed 300 ms response-flush
+settle, then reuses the existing quit ladder; the handler
 answers OK first, and the dashboard swaps its button for a "restarting"
 note while the server comes back with reset uptime.
 
@@ -5677,7 +6014,12 @@ worked example is the rules mirror's readiness latch:
 deletion wedge) before collapsing to the disk-twin anchor;
 `LocalAutomationSourceTest` pins the value contract (a placeholder
 replay never arms; an empty persisted list is a hydrated verdict; the
-deletion window arms through the disk re-consult).
+deletion window arms through the disk re-consult). Where a consumer's only
+harmful act on a value is a *change*, the baseline is the cheaper anchor:
+the Web Auth Gate's expiry policy takes the first value it is handed as
+its starting point and tightens sessions only on a later off → on flip —
+sound there because a session the saved flag forbids cannot be on disk
+(Web Auth Gate, "Per-account expiry").
 
 ### Onboarding
 **`onboarding/` (OnboardingGate, OnboardingPolicy, OnboardingViewModel,
@@ -5936,7 +6278,7 @@ contracts.
 | ClientSession `isPlaying` | `RtspServer.ClientSession` (private `SessionState`) | `streaming/rtsp/RtspServer.kt` | INIT / READY / PLAYING | `isPlaying` is derived (`state == PLAYING`); teardown and write failure drop to INIT so the send gates stop; the sub SETUP write is demote-safe (INIT→READY only — a SETUP during PLAYING used to demote it and freeze the main stream until a re-PLAY) and TEARDOWN clears the sub SETUP gate, so describe() stops advertising a torn-down /sub |
 | `RtspSendPolicy.OfferVerdict` | `RtspServer.ClientSession.enqueueAu` (drain thread, per offer) | `streaming/rtsp/RtspSendPolicy.kt` | (dropCount, rearmKeyframe, requestKeyframe) | drop-oldest whole AUs at the 8-AU bound, never the incoming AU; re-arm on drop except when the incoming AU is the keyframe itself; keyframe requests under the 1000 ms cooldown (sustained congestion must not drive the encoder all-intra) |
 | ClientSession writer lifecycle | `RtspServer.ClientSession.writerThread` (@Volatile `Thread?`) | `streaming/rtsp/RtspServer.kt` | absent / alive / dead-until-re-PLAY | `ensureWriter` (both PLAY paths) replaces a dead writer via `isAlive`; `stopWriter` (TEARDOWN/close) nulls + clears + interrupts; a write failure drops the session to INIT and exits the loop — the socket stays for the read loop's timeout/EOF to close (see Deliberately implicit) |
-| `BootResumePolicy.Verdict` | `BootResumePolicy.decide` | `streaming/StreamStateJournal.kt` | NONE / WEB / RTSP / BOTH | boot resume over the persisted journal's web/rtsp flags; `userStopped` forces NONE for exactly one boot (the flag is consumed by the receiver after the read) and is cleared by the next live-output record — tileStart ignores it |
+| `BootResumePolicy.Verdict` | `BootResumePolicy.decide` | `streaming/StreamStateJournal.kt` | NONE / WEB / RTSP / BOTH | boot resume over the persisted journal's web/rtsp flags; `userStopped` forces NONE for exactly one boot (the flag is consumed by the receiver after the read) and is cleared by the next live-output record; a push-only record decides NONE — the push outputs are restored beside the verdict (`pushToRestore`); tileStart ignores both |
 | `State.userStopped` | `StreamStateJournal` (persisted flag) | `streaming/StreamStateJournal.kt` | false / true (written by `markUserStopped`, spent by `clearUserStopped`, superseded by any live-output record) | the swipe-kill intent (`onTaskRemoved`, record only): gates boot resume one boot and wave 2's heartbeat stand-down; never blocks forever, never gates a manual start |
 | `StreamWatchdog.LoopOwner` | `StreamWatchdog.loopOwner` (@Volatile, lifecycle-lock guarded) | `core/StreamWatchdog.kt` | NONE / SESSION / SERVER | one loop, two arming seams; the owner decides what a stop may tear down (session end hands off to SERVER when the server survives) and sets `HealthSnapshot.serverOnlyMode` |
 | `CameraErrorPolicy.Verdict` | `CameraService.observeCameraOpenState`'s error branch (attempts on `errorRebindAttempts`, reset on observed OPEN) | `camera/model/CameraErrorPolicy.kt` | CAMERAX_HANDLES / REBIND / WAIT_CAMERA_ADDED / REBOOT_REQUIRED | bounded lever (≤3) spent through `rebindUseCases`, posted off the LiveData dispatch; REMOVED waits on `CameraManager.onCameraAvailable`; FATAL never rebinds and publishes `CameraState.Error(message, recovery)` so the wire can tell reboot-required from self-healing |
@@ -6021,7 +6363,7 @@ Machines that stay implicit on purpose — do not re-flag them:
 - The eco-idle monitor's `Job?` null-sentinel (`StreamingManager.ecoIdleMonitorJob`): null = the loop is not running; each toggle flip restarts or cancels it, so a poll loop exists only while its mode is on.
 - SirenAutoStop's armed-timer overlap: an already-armed stop stays armed across a null-delay start ("run until stopped" must not touch the timer) — documented in `automation/AutomationActionExecutor.kt`'s siren path.
 - `AutomationScheduler`'s `rulesCache`/`enabledCache` and the startup event-loss window: an event arriving before the first rules emission evaluates against empty caches — documented in its KDoc (`automation/schedule/AutomationScheduler.kt`).
-- `StreamStateJournalWriter`'s `drop(1)` first-emission gap (`streaming/StreamStateJournalWriter.kt`): the combine's initial value is skipped, so a state equal to the journal's pre-existing contents is never re-saved — the journal already holds it.
+- `StreamStateJournalWriter`'s `drop(1)` first-emission gap (`streaming/StreamStateJournalWriter.kt`): the liveness inventory's initial value is skipped — a fresh process's first emission is its all-off startup snapshot, which must not erase the record the previous run left (a state equal to the journal's pre-existing contents is likewise never re-saved: the journal already holds it).
 - ForegroundNotifications' runtime mic re-checks (`core/ForegroundNotifications.kt`): the typed startForeground re-checks RECORD_AUDIO at promote time, alongside MicGate's consult-time check — two checks on purpose (notification type vs feature start).
 - The wear PhotoButton's confirming timer (`wear/WearRemoteScreen.kt`): a `LaunchedEffect` retires the green "Captured" phase after an auto-clear delay — display-only, no persistence.
 - `UpdateViewModel`'s `downloadJob: Job?` sentinel (`update/UpdateViewModel.kt`): null vs an in-flight job gates download re-entry; the machine states themselves live in UpdateState.

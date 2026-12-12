@@ -203,4 +203,99 @@ class WhepStatsReportParserTest {
         )
         assertEquals(300, WhepStatsReportParser.videoOutbound(tied)!!.width)
     }
+
+    // ── what the viewer's receiver reported back (issue #41) ──
+
+    /** A `remote-inbound-rtp` row: the viewer's receiver report for the video send, as the collector fills it. */
+    private fun receiverReport(
+        localId: String? = "T01_outbound_111",
+        ssrc: Any? = 111,
+        roundTripTime: Any? = 0.045,
+        packetsLost: Any? = 3,
+    ) = WhepStatRow(
+        type = "remote-inbound-rtp",
+        id = "T01_remote_inbound_111",
+        members = buildMap {
+            localId?.let { put("localId", it) }
+            ssrc?.let { put("ssrc", it) }
+            put("kind", "video")
+            roundTripTime?.let { put("roundTripTime", it) }
+            packetsLost?.let { put("packetsLost", it) }
+        },
+    )
+
+    /** The parser's reading of the video send, with [rows] added to its codec and send row. */
+    private fun video(vararg rows: WhepStatRow): WhepVideoOutbound =
+        WhepStatsReportParser.videoOutbound(listOf(codec("C_vp8", "video/VP8"), outbound("T01_outbound_111")) + rows)!!
+
+    @Test
+    fun `the receiver report supplies the round trip in milliseconds and the packets it never got`() {
+        val video = video(receiverReport())
+
+        // libwebrtc speaks seconds; the lane's wire speaks milliseconds.
+        assertEquals(45.0, video.roundTripTimeMs!!, 1e-9)
+        assertEquals(3L, video.packetsLost)
+        // The sent count is the send row's own member.
+        assertEquals(741L, video.packetsSent)
+    }
+
+    @Test
+    fun `the receiver report is found by the send it names, else by ssrc`() {
+        // By the id of the send it describes…
+        assertEquals(45.0, video(receiverReport(ssrc = null)).roundTripTimeMs!!, 1e-9)
+        // …or, on a build without that member, by the send's ssrc.
+        assertEquals(45.0, video(receiverReport(localId = null)).roundTripTimeMs!!, 1e-9)
+        // A row naming this send by id is this send's report, whatever ssrc it carries.
+        assertEquals(45.0, video(receiverReport(ssrc = 999)).roundTripTimeMs!!, 1e-9)
+    }
+
+    @Test
+    fun `a receiver report for another send is not this send's`() {
+        val video = video(receiverReport(localId = "T01_outbound_333", ssrc = 333))
+        assertNull(video.roundTripTimeMs)
+        assertNull(video.packetsLost)
+        assertEquals(741L, video.packetsSent)
+    }
+
+    @Test
+    fun `before the first receiver report nothing is known about the path`() {
+        // No remote-inbound row at all…
+        var video = video()
+        assertNull(video.roundTripTimeMs)
+        assertNull(video.packetsLost)
+        assertEquals(741L, video.packetsSent)
+
+        // …or a row carrying neither member yet.
+        video = video(receiverReport(roundTripTime = null, packetsLost = null))
+        assertNull(video.roundTripTimeMs)
+        assertNull(video.packetsLost)
+    }
+
+    @Test
+    fun `a send row carrying its own round trip answers where there is no receiver report`() {
+        val row = outbound("T01_outbound_111")
+        val withRoundTrip = WhepStatRow(row.type, row.id, row.members + ("roundTripTime" to 0.08))
+        assertEquals(80.0, WhepStatsReportParser.videoOutbound(listOf(withRoundTrip))!!.roundTripTimeMs!!, 1e-9)
+        // The receiver report's reading wins where there is one.
+        assertEquals(45.0, WhepStatsReportParser.videoOutbound(listOf(withRoundTrip, receiverReport()))!!.roundTripTimeMs!!, 1e-9)
+    }
+
+    @Test
+    fun `an unusable path member reads as not reported`() {
+        val video = video(receiverReport(roundTripTime = Double.NaN, packetsLost = -1))
+        assertNull(video.roundTripTimeMs)
+        assertNull(video.packetsLost)
+        // The counters are read whatever their boxed type.
+        assertEquals(3L, video(receiverReport(packetsLost = 3)).packetsLost)
+        assertEquals(3L, video(receiverReport(packetsLost = 3L)).packetsLost)
+    }
+
+    @Test
+    fun `a send row without a packetsSent member leaves it unknown`() {
+        val row = outbound("T01_outbound_111")
+        val withoutCount = WhepStatRow(row.type, row.id, row.members - "packetsSent")
+        val video = WhepStatsReportParser.videoOutbound(listOf(withoutCount))!!
+        assertNull(video.packetsSent)
+        assertEquals(1_062_500L, video.bytesSent)
+    }
 }

@@ -9,7 +9,8 @@ package com.raulshma.lenscast.camera.model
  * rolled back so no orphaned live stream survives a failed session. The
  * whole server runs the same tail through [startServer] — ensure server →
  * session begin → rollback — with no settings gate, so no live server
- * survives a failed session either.
+ * survives a failed session either; the push outputs (RTMP, WHIP, SRT) run
+ * it through [startPush].
  * Previously the web handler owned that ladder while the camera screen's
  * ViewModel fired the session begin fire-and-forget — a failed foreground
  * start there left the stream running with no session at all.
@@ -105,6 +106,32 @@ class StreamToggle(
             // Roll back the just-started server — never leave a live server
             // without its session.
             transports.stopServer()
+            StreamStartOutcome.BeginFailedRolledBack(kind = null, cause = e)
+        }
+    }
+
+    /**
+     * The push-output start ladder (RTMP, WHIP, SRT): the per-output
+     * `start(kind)` ladder minus the settings gate — a push output has no
+     * [StreamKind], and it judges its own enabled flag inside its start and
+     * refuses there, so a caller that needs the gate's verdict as its own
+     * answer (the Web API's "disabled" response) reads the flag beforehand.
+     * Start, then the session attach; an attach that throws rolls the
+     * just-started push back. With a session already active the attach is
+     * the type re-assert — the half that puts an audio-carrying push under
+     * the MICROPHONE promotion. The failure outcomes carry a null kind.
+     */
+    suspend fun startPush(start: () -> Boolean, stop: () -> Unit): StreamStartOutcome {
+        if (!start()) {
+            return StreamStartOutcome.StartFailed(kind = null)
+        }
+        return try {
+            transports.beginSession()
+            StreamStartOutcome.Started
+        } catch (e: Exception) {
+            // Roll the just-started push back — never a live push without
+            // its session.
+            stop()
             StreamStartOutcome.BeginFailedRolledBack(kind = null, cause = e)
         }
     }
@@ -206,14 +233,16 @@ sealed class StreamStartOutcome {
 
     /**
      * The start call itself failed; nothing was started. The kind is null
-     * for the whole-server start ([StreamToggle.startServer]).
+     * for the whole-server start ([StreamToggle.startServer]) and the push
+     * ladder ([StreamToggle.startPush]).
      */
     data class StartFailed(val kind: StreamKind?) : StreamStartOutcome()
 
     /**
      * The stream started but the session begin threw; the stream was rolled
      * back. Surfaces the failure instead of the old silent fire-and-forget.
-     * The kind is null for the whole-server start ([StreamToggle.startServer]).
+     * The kind is null for the whole-server start ([StreamToggle.startServer])
+     * and the push ladder ([StreamToggle.startPush]).
      */
     data class BeginFailedRolledBack(val kind: StreamKind?, val cause: Exception) : StreamStartOutcome()
 

@@ -1671,6 +1671,41 @@ class RemoteSettingsSourceTest {
         }
 
     /**
+     * The expiry flags are read, never written (issue #41): the published
+     * settings carry what the device said for each account, and no auth
+     * funnel's PUT names one — the server keeps the stored value for a flag
+     * left out, whereas an echo would be the GET's copy, stale the moment a
+     * dashboard flips the switch between the two requests.
+     */
+    @Test
+    fun `auth writes never carry the expiry flags though the read maps them`() =
+        runBlocking {
+            val parent = Job()
+            val src = source(parent)
+            val holder = launch { src.authSettings.collect() }
+            try {
+                withTimeout(5_000) { src.authSettings.first { it.enabled && it.username == "admin" } }
+                delay(200)
+
+                authConfigJson.set(
+                    authConfigFixtureJson().dropLast(1) + ",\"sessionsExpire\":false,\"viewerSessionsExpire\":true}",
+                )
+                src.updateAuthUsername("sentinel-admin")
+                val put = awaitBody("auth username PUT") { it.contains("\"username\":\"sentinel-admin\"") }
+
+                assertFalse(put.contains("\"sessionsExpire\""))
+                assertFalse(put.contains("\"viewerSessionsExpire\""))
+                val mapped = withTimeout(5_000) { src.authSettings.first { it.username == "sentinel-admin" } }
+                assertEquals(false, mapped.sessionsExpire)
+                assertEquals(true, mapped.viewerSessionsExpire)
+                Unit
+            } finally {
+                holder.cancel()
+                parent.cancel()
+            }
+        }
+
+    /**
      * The no-carrier funnels (pinned flows, writes are no-ops) and the
      * empty-secret contract (`SecretUpdate.overwrites`): none of them fires
      * a write request, and the pinned flows never move.

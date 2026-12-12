@@ -460,7 +460,7 @@ describe('Picture overlay slot and gesture lock', () => {
     const box = container()
     const transform = () => (box.querySelector('img.preview-img') as HTMLElement).style.transform
     // Unzoomed and unpanned (jsdom serialises a zero translate as one length).
-    const atRest = /^scale\(1\) translate\(0px(?:, 0px)?\)$/
+    const atRest = /^translate\(0px(?:, 0px)?\) scale\(1\)$/
     expect(transform()).toMatch(atRest)
 
     // Unlocked: the wheel zooms, as ever.

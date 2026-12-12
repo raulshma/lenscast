@@ -56,6 +56,16 @@ export function downloadJson(data: unknown, fileName: string, deps: DownloadDeps
 }
 
 /**
+ * Download `text` as a CSV file (the audit trail, issue #41). The byte-order
+ * mark goes first on purpose: a spreadsheet handed plain UTF-8 reads the
+ * bytes in the system's legacy code page, and every non-ASCII name in the
+ * file turns to mojibake; with the mark it reads UTF-8.
+ */
+export function downloadCsv(text: string, fileName: string, deps: DownloadDeps = {}): void {
+  downloadBlob(new Blob(['\ufeff', text], { type: 'text/csv;charset=utf-8' }), fileName, deps)
+}
+
+/**
  * Download a (non-blob) URL — a server route or media URL — via a
  * temporary anchor click. No object URL is created, so nothing is
  * revoked. `fileName` defaults to the browser's own naming (the route's

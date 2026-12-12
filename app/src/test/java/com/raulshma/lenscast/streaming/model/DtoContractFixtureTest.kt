@@ -204,6 +204,7 @@ class DtoContractFixtureTest {
                 codec = "h264",
                 width = 1280,
                 height = 720,
+                qualityLevel = "EXCELLENT",
             ),
             whepStream = WhepStreamStatusDto(
                 measuredBitrateKbps = 1700,
@@ -211,6 +212,9 @@ class DtoContractFixtureTest {
                 codec = "vp8",
                 width = 600,
                 height = 800,
+                roundTripTimeMs = 45.0,
+                packetLossPercent = 0.4,
+                qualityLevel = "EXCELLENT",
             ),
         )
         assertMatchesFixture(
@@ -241,8 +245,10 @@ class DtoContractFixtureTest {
         assertFalse(unmeasured.lightSensorAvailable)
 
         // A viewer has reported but no frame was encoded yet (libwebrtc omits
-        // the codec and the geometry until then): the rates ride, the
-        // nullable members are omitted rather than sent as null.
+        // the codec and the geometry until then, and the viewer's receiver
+        // has not reported back yet): the rates ride, the nullable members —
+        // the path facts included (issue #41) — are omitted rather than sent
+        // as null.
         val measured = unmeasured.copy(
             whepStream = WhepStreamStatusDto(
                 measuredBitrateKbps = 0,
@@ -250,6 +256,9 @@ class DtoContractFixtureTest {
                 codec = null,
                 width = null,
                 height = null,
+                roundTripTimeMs = null,
+                packetLossPercent = null,
+                qualityLevel = null,
             ),
         )
         val wire = requireNotNull(stringAnyMapAdapter.fromJson(adapter.toJson(measured)))
@@ -358,7 +367,8 @@ class DtoContractFixtureTest {
     fun `stream clients response matches the stream clients fixture`() {
         // Moshi emits every field here (the counts default to 0, maxHttp to
         // StreamDefaults.MAX_HTTP_CLIENTS), so the fixture carries the whole
-        // shape — legacy roster, the RTSP sessions, and every lane count.
+        // shape — legacy roster, the viewers' addresses, the RTSP sessions,
+        // and every lane count.
         val clients = StreamClientsResponseDto(
             httpClients = listOf("mjpeg_1"),
             httpCount = 1,
@@ -380,6 +390,7 @@ class DtoContractFixtureTest {
             rtmpCount = 1,
             whipCount = 0,
             srtCount = 1,
+            httpClientAddresses = mapOf("mjpeg_1" to "192.0.2.10"),
         )
         assertMatchesFixture(
             "stream-clients.json",
@@ -635,6 +646,8 @@ class DtoContractFixtureTest {
             viewerUsername = "viewer",
             viewerPassword = "",
             viewerConfigured = true,
+            sessionsExpire = true,
+            viewerSessionsExpire = false,
         )
         assertMatchesFixture(
             "auth-config.json",
@@ -651,12 +664,14 @@ class DtoContractFixtureTest {
                     action = "PUT /api/settings",
                     detail = "",
                     outcome = "ok",
+                    remoteIp = "192.0.2.10",
                 ),
                 AuditEntryDto(
                     timestampMs = 1_788_825_540_000,
                     action = "login.failed",
                     detail = "192.168.1.20",
                     outcome = "error",
+                    remoteIp = "198.51.100.25",
                 ),
             ),
             total = 2,

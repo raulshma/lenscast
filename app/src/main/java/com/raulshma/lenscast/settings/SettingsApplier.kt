@@ -254,8 +254,7 @@ class SettingsApplier(
             ) { enabled, url ->
                 RtmpSettings(enabled, url)
             }.collectLatest { rtmp ->
-                streamingManager.setRtmpUrl(rtmp.url)
-                streamingManager.setRtmpEnabled(rtmp.enabled)
+                applyRtmp(rtmp)
             }
         }
 
@@ -272,10 +271,7 @@ class SettingsApplier(
             ) { enabled, url, token, stunServer ->
                 WhipSettings(enabled, url, token, stunServer)
             }.collectLatest { whip ->
-                streamingManager.setWhipUrl(whip.url)
-                streamingManager.setWhipToken(whip.token)
-                streamingManager.setWhipStunServer(whip.stunServer)
-                streamingManager.setWhipEnabled(whip.enabled)
+                applyWhip(whip)
             }
         }
 
@@ -290,8 +286,7 @@ class SettingsApplier(
             ) { enabled, url ->
                 SrtSettings(enabled, url)
             }.collectLatest { srt ->
-                streamingManager.setSrtUrl(srt.url)
-                streamingManager.setSrtEnabled(srt.enabled)
+                applySrt(srt)
             }
         }
 
@@ -691,6 +686,67 @@ class SettingsApplier(
         cameraApplyMutex.withLock {
             cameraService.applySettings(settings)
         }
+    }
+
+    /**
+     * Lands one push output's persisted settings NOW — the resume re-arm's
+     * push landing (issue #41), and the same idempotent-overlap seam as
+     * [applyCameraSettingsNow]: a push output's start is refused unless its
+     * enable AND its target are already on the manager, and in a fresh
+     * process the collectors above land those asynchronously — a re-arm that
+     * raced them would leave the output dark. Reads each value from disk
+     * (suspending past the store's first read) and runs the very apply the
+     * collector runs, so the collector's own later application of the same
+     * values is a no-op restatement — which is also what keeps RTMP's
+     * resume-on-enable from starting a stopped push behind the re-arm's
+     * back. Web and RTSP are no push output: nothing lands for them.
+     */
+    suspend fun applyPushSettingsNow(id: OutputId) {
+        when (id) {
+            OutputId.RTMP -> applyRtmp(
+                RtmpSettings(
+                    enabled = settingsDataStore.rtmpEnabledFromDisk(),
+                    url = settingsDataStore.rtmpUrlFromDisk(),
+                ),
+            )
+            OutputId.WHIP -> applyWhip(
+                WhipSettings(
+                    enabled = settingsDataStore.whipEnabledFromDisk(),
+                    url = settingsDataStore.whipUrlFromDisk(),
+                    token = settingsDataStore.whipTokenFromDisk(),
+                    stunServer = settingsDataStore.whipStunServerFromDisk(),
+                ),
+            )
+            OutputId.SRT -> applySrt(
+                SrtSettings(
+                    enabled = settingsDataStore.srtEnabledFromDisk(),
+                    url = settingsDataStore.srtUrlFromDisk(),
+                ),
+            )
+            OutputId.WEB, OutputId.RTSP -> Unit
+        }
+    }
+
+    // The push outputs' one application each — the collector's body and
+    // [applyPushSettingsNow] both run these, so the two can never drift.
+    // The target lands before the gate in all three: enabling RTMP can
+    // start the output at once (its resume-on-enable), and a start against
+    // a stale target would connect toward the wrong endpoint.
+    private fun applyRtmp(rtmp: RtmpSettings) {
+        streamingManager.setRtmpUrl(rtmp.url)
+        streamingManager.setRtmpEnabled(rtmp.enabled)
+    }
+
+    private fun applyWhip(whip: WhipSettings) {
+        streamingManager.setWhipUrl(whip.url)
+        streamingManager.setWhipToken(whip.token)
+        streamingManager.setWhipStunServer(whip.stunServer)
+        streamingManager.setWhipEnabled(whip.enabled)
+    }
+
+    private fun applySrt(srt: SrtSettings) {
+        streamingManager.setSrtUrl(srt.url)
+        streamingManager.setSrtEnabled(srt.enabled)
     }
 
     /**

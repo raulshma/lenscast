@@ -1,7 +1,8 @@
 import { For, Show } from 'solid-js'
 import SettingsCard from './SettingsCard'
 import { createAuthForm } from '../hooks/useAuthForm'
-import { formatTime, t } from '../lib/i18n'
+import { t } from '../lib/i18n'
+import { sessionLabel } from '../lib/sessionPresentation'
 
 /**
  * Remote credential rotation + session management. Talks to
@@ -70,6 +71,18 @@ export default function AuthCard() {
             value={form.password()}
             onInput={(e) => form.updatePassword(e.currentTarget.value)}
           />
+          <div class="field-row field-row-toggle">
+            <span class="field-label">{t('auth.sessionsExpire')}</span>
+            <label class="toggle-switch" for="admin-sessions-expire-toggle">
+              <input
+                id="admin-sessions-expire-toggle"
+                type="checkbox"
+                checked={form.sessionsExpire()}
+                onChange={() => form.toggleSessionsExpire()}
+              />
+              <span class="toggle-slider" />
+            </label>
+          </div>
         </Show>
         {/* The save control must survive the toggle: hiding it with the
             credentials form made "disable authentication" unsavable — the
@@ -117,6 +130,18 @@ export default function AuthCard() {
             value={form.viewerPasswordDraft()}
             onInput={(e) => form.updateViewerPassword(e.currentTarget.value)}
           />
+          <div class="field-row field-row-toggle">
+            <span class="field-label">{t('auth.sessionsExpire')}</span>
+            <label class="toggle-switch" for="viewer-sessions-expire-toggle">
+              <input
+                id="viewer-sessions-expire-toggle"
+                type="checkbox"
+                checked={form.viewerSessionsExpire()}
+                onChange={() => form.toggleViewerSessionsExpire()}
+              />
+              <span class="toggle-slider" />
+            </label>
+          </div>
           <button type="button" class="action-btn action-btn-primary" disabled={form.viewerBusy()} onClick={() => void form.applyViewer()}>
             <span>{form.viewerBusy() ? t('auth.saving') : t('auth.saveViewer')}</span>
           </button>
@@ -206,12 +231,18 @@ export default function AuthCard() {
         <div class="field-row">
           <span class="field-label">{t('auth.sessions', { count: form.sessions().length })}</span>
         </div>
+        {/* What a row's expiry means — and what "no expiry" and the two
+            toggles above promise (issue #41). */}
+        <div class="status-banner status-banner-info stream-mode-hint" role="note">
+          <span class="status-banner-dot" aria-hidden="true" />
+          <span>{t('auth.sessionsExpireHint')}</span>
+        </div>
         <ul class="clients-list">
           <For each={form.sessions()} fallback={<li class="clients-empty">{t('auth.noSessions')}</li>}>
             {(session) => (
               <li class="client-row">
                 <span class="client-id" title={session.tokenPrefix}>
-                  {t('auth.sessionPrefix', { prefix: session.tokenPrefix })}{session.role === 'viewer' ? t('auth.viewerRole') : ''} · {t('auth.expires', { time: formatTime(session.expiresAtMs, { hour: '2-digit', minute: '2-digit', second: '2-digit' }) })}
+                  {sessionLabel(session)}
                 </span>
                 <button type="button" class="client-kick-btn" onClick={() => void form.revoke(session.tokenPrefix)}>
                   {t('auth.revoke')}

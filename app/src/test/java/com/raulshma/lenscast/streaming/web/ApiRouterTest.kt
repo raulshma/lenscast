@@ -399,6 +399,17 @@ class ApiRouterTest {
     }
 
     @Test
+    fun `a dispatch audits the address the request came from`() {
+        coEvery { stream.stopAll() } returns """{"stopped":true}"""
+
+        dispatch(ApiRequest(ApiMethod.POST, "/api/stream/stop", remoteIp = "192.0.2.10"))
+
+        verify(exactly = 1) {
+            auditLog.record("POST /api/stream/stop", "", AuditEntry.OUTCOME_OK, "192.0.2.10")
+        }
+    }
+
+    @Test
     fun `an unknown write still audits as an error with the not-found detail`() {
         dispatch(ApiRequest(ApiMethod.POST, "/api/nope"))
 

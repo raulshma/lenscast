@@ -45,6 +45,9 @@ internal interface WebServerHandle {
     /** The connected MJPEG client ids, for the Web API's clients list. */
     fun httpClientIds(): List<String> = emptyList()
 
+    /** The connected MJPEG clients' addresses by id (issue #41); a fake that tracks none answers empty. */
+    fun httpClientAddresses(): Map<String, String> = emptyMap()
+
     /** True kick: close one MJPEG client by id; false when no such client. */
     fun kickHttpClient(clientId: String): Boolean = false
 

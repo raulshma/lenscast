@@ -1337,10 +1337,18 @@ object OpenApiSpec {
             "codec" to stringSchema(),
             "width" to intSchema(),
             "height" to intSchema(),
-            required = listOf("measuredBitrateKbps", "fps", "targetBitrateKbps", "codec", "width", "height"),
+            "qualityLevel" to stringSchema(
+                "Where the encoded lane sits on the quality ladder (issue #41): the level the adaptive ladder adapts " +
+                    "through, graded over the drain rate the encoded sinks report — `EXCELLENT` | `GOOD` | `FAIR` | " +
+                    "`POOR` | `CRITICAL`. Absent on pre-issue-41 firmware",
+            ),
+            required = listOf(
+                "measuredBitrateKbps", "fps", "targetBitrateKbps", "codec", "width", "height", "qualityLevel",
+            ),
             fixture = "status.json#/encodedStream",
             description = "The encoded lane's measured stream status — the encoder output's real bitrate/fps over " +
-                "a sliding window, plus the configured target and encode geometry; present while the encoded pipeline runs",
+                "a sliding window, plus the configured target, the encode geometry and the lane's quality level; " +
+                "present while the encoded pipeline runs",
         ),
         "WhepStreamStatusDto" to schema(
             "measuredBitrateKbps" to intSchema(),
@@ -1348,14 +1356,32 @@ object OpenApiSpec {
             "codec" to (stringSchema() + mapOf("nullable" to true)),
             "width" to (intSchema() + mapOf("nullable" to true)),
             "height" to (intSchema() + mapOf("nullable" to true)),
+            "roundTripTimeMs" to mapOf(
+                "type" to "number",
+                "nullable" to true,
+                "description" to "What the viewer's receiver reported back about the path (issue #41): the describing viewer " +
+                    "session's last round trip in milliseconds; omitted until a report carried one, and on pre-issue-41 firmware",
+            ),
+            "packetLossPercent" to mapOf(
+                "type" to "number",
+                "nullable" to true,
+                "description" to "The share of the describing viewer's packets it never got, over the last 10 s of accounted " +
+                    "send; omitted with no sample inside that window, and on pre-issue-41 firmware",
+            ),
+            "qualityLevel" to (stringSchema(
+                "Where the WHEP lane sits on the quality ladder (issue #41): the worse of the round trip's rung and " +
+                    "the loss's — `EXCELLENT` | `GOOD` | `FAIR` | `POOR` | `CRITICAL`. Omitted while neither fact was " +
+                    "ever reported, and on pre-issue-41 firmware",
+            ) + mapOf("nullable" to true)),
             required = listOf("measuredBitrateKbps", "fps"),
             fixture = "status.json#/whepStream",
             description = "The WHEP (WebRTC preview) lane's measured stream status — what libwebrtc actually sent " +
                 "to the viewers, summed over the live viewer sessions: measuredBitrateKbps and fps over the same " +
                 "sliding window, plus the negotiated codec (lowercase, e.g. `vp8`/`h264`) and the encoded frame " +
-                "size; those three are omitted until a report resolved them. Independent of encodedStream (WHEP " +
-                "never crosses the shared encoder, so both may be present). Present while at least one viewer " +
-                "session has reported stats; absent on pre-issue-25 firmware",
+                "size; those three are omitted until a report resolved them, as are the path facts until the viewer's " +
+                "receiver reported them. Independent of encodedStream (WHEP never crosses the shared encoder, so " +
+                "both may be present). Present while at least one viewer session has reported stats; absent on " +
+                "pre-issue-25 firmware",
         ),
         "RangeDto" to schema(
             "min" to mapOf("type" to "number"),
@@ -1440,9 +1466,15 @@ object OpenApiSpec {
             "rtmpCount" to intSchema("1 while an RTMP push holds a connected publisher session, else 0"),
             "whipCount" to intSchema("1 while a WHIP push holds a connected publisher session, else 0"),
             "srtCount" to intSchema("1 while an SRT push holds a connected publisher session, else 0"),
+            "httpClientAddresses" to mapOf(
+                "type" to "object",
+                "additionalProperties" to stringSchema("The address the viewer connected from, without a port"),
+                "description" to "Each MJPEG viewer's address, keyed by its id in `httpClients` (issue #41); a viewer whose address is unknown has no entry",
+            ),
             required = listOf(
                 "httpClients", "httpCount", "rtspCount", "maxHttp", "rtspClients",
                 "whepCount", "h264Count", "hlsCount", "rtmpCount", "whipCount", "srtCount",
+                "httpClientAddresses",
             ),
             fixture = "stream-clients.json",
         ),
@@ -1773,7 +1805,8 @@ object OpenApiSpec {
             "action" to stringSchema("`\"POST /api/settings\"`, `login.failed`, …"),
             "detail" to stringSchema(),
             "outcome" to stringSchema("`ok` | `error`"),
-            required = listOf("timestampMs", "action", "detail", "outcome"),
+            "remoteIp" to stringSchema("The address the request came from; empty where none is known and on entries recorded before the field existed"),
+            required = listOf("timestampMs", "action", "detail", "outcome", "remoteIp"),
             fixture = "audit-log.json#/entries/0",
         ),
         "AuthConfigDto" to schema(
@@ -1784,16 +1817,28 @@ object OpenApiSpec {
             "viewerUsername" to stringSchema(),
             "viewerPassword" to stringSchema("Write-only on PUT; always blank on GET"),
             "viewerConfigured" to boolSchema(),
+            "sessionsExpire" to (
+                boolSchema("Whether admin sign-ins run out after 24 hours (issue #41); always sent on GET, and left out on a write it keeps the stored value")
+                    + mapOf("nullable" to true)
+                ),
+            "viewerSessionsExpire" to (
+                boolSchema("Whether viewer sign-ins run out after 24 hours (issue #41); always sent on GET, and left out on a write it keeps the stored value")
+                    + mapOf("nullable" to true)
+                ),
             required = listOf("enabled", "username", "password", "viewerEnabled", "viewerPassword", "viewerConfigured"),
             fixture = "auth-config.json",
         ),
         "SessionListResponse" to schema(
             "sessions" to arrayOf(
                 schema(
-                    "tokenPrefix" to stringSchema("The session token's prefix — the revocation id for DELETE /api/auth/sessions/{sessionId}"),
-                    "expiresAtMs" to intSchema("Session expiry, epoch milliseconds"),
+                    "tokenPrefix" to stringSchema("The first 12 hex characters of the session token — the revocation id for DELETE /api/auth/sessions/{sessionId}, which revokes every session sharing it"),
+                    "expiresAtMs" to (
+                        intSchema("Session expiry, epoch milliseconds; absent when the session never runs out (issue #41)")
+                            + mapOf("nullable" to true)
+                        ),
                     "role" to stringSchema("`admin` | `viewer`"),
-                    required = listOf("tokenPrefix", "expiresAtMs", "role"),
+                    "remoteIp" to stringSchema("The address the session was signed in from; empty where none was kept and for sessions that predate the field"),
+                    required = listOf("tokenPrefix", "role", "remoteIp"),
                 ),
             ),
             "count" to intSchema("The number of live sessions"),

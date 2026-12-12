@@ -1,14 +1,11 @@
 import { For, onCleanup, Show } from 'solid-js'
 import type { AuditEntry } from '../../../../../types'
-import { formatDateTime, t } from '../../../../../lib/i18n'
+import { t } from '../../../../../lib/i18n'
+import { formatMoment } from '../../../../../lib/format'
 import { createAuditLog } from '../../../../../hooks/useAuditLog'
 import { observeChildTransitions } from '../../../lib/animateList'
 import { Panel, FieldRow, Button, Badge, Empty, ConfirmDialog } from '../../../ui'
 import { SettingItem, useInspectorReadOnly } from '../../../ui/SettingItem'
-
-function formatTime(timestampMs: number): string {
-  return formatDateTime(timestampMs)
-}
 
 /**
  * The audit trail's dashboard surface, ported from the classic AuditCard
@@ -26,11 +23,13 @@ export default function AuditPanel() {
   // implementation for both skins).
   const {
     audit, busy, error, confirmClear, setConfirmClear,
-    refresh, requestClear, confirmClearLog,
+    refresh, requestClear, confirmClearLog, download,
   } = createAuditLog({ readOnly })
 
   const outcomeTone = (entry: AuditEntry) =>
     entry.outcome === 'ok' ? ('success' as const) : ('danger' as const)
+  // The second quiet line: who asked (issue #41), then what came of it.
+  const secondLine = (entry: AuditEntry) => [entry.remoteIp, entry.detail].filter(Boolean).join(' · ')
 
   return (
     <Panel title={t('audit.title')}>
@@ -39,6 +38,9 @@ export default function AuditPanel() {
         <div class="nx-deterrence">
           <Button size="sm" variant="ghost" disabled={busy()} onClick={refresh}>
             {t('audit.refresh')}
+          </Button>
+          <Button size="sm" variant="ghost" disabled={busy() || !audit()?.entries.length} onClick={download}>
+            {t('audit.download')}
           </Button>
           <Button size="sm" variant="danger-soft" disabled={busy() || readOnly()} onClick={requestClear}>
             {t('audit.clear')}
@@ -63,12 +65,25 @@ export default function AuditPanel() {
               <li class="nx-clients-row">
                 <div class="nx-audit-main">
                   <div class="nx-audit-line">
-                    <span class="nx-audit-time nx-mono">{formatTime(entry.timestampMs)}</span>
+                    {/* The exact moment — the day down to the second (issue #41). */}
+                    <span class="nx-audit-time nx-mono">{formatMoment(entry.timestampMs)}</span>
                     {/* Both lines ellipsize; the title keeps the full text reachable. */}
                     <span class="nx-audit-action" title={entry.action}>{entry.action}</span>
                   </div>
-                  <Show when={entry.detail}>
-                    <span class="nx-audit-detail" title={entry.detail}>{entry.detail}</span>
+                  <Show when={secondLine(entry)}>
+                    <span class="nx-audit-detail" title={secondLine(entry)}>
+                      <Show when={entry.remoteIp}>
+                        {/* No title of its own: the line above already carries
+                            the whole text, this skin's tooltip dialect kept. */}
+                        {(ip) => (
+                          <>
+                            <span class="nx-mono">{ip()}</span>
+                            {entry.detail ? ' · ' : ''}
+                          </>
+                        )}
+                      </Show>
+                      {entry.detail}
+                    </span>
                   </Show>
                 </div>
                 <Badge tone={outcomeTone(entry)} mono>{entry.outcome}</Badge>
