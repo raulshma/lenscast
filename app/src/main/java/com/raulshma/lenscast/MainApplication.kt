@@ -72,6 +72,8 @@ import com.raulshma.lenscast.onboarding.SetupEnv
 import com.raulshma.lenscast.onboarding.SetupStatus
 import com.raulshma.lenscast.settings.SettingsApplier
 import com.raulshma.lenscast.streaming.BootReceiverGate
+import com.raulshma.lenscast.streaming.BootResumePolicy
+import com.raulshma.lenscast.streaming.OutputId
 import com.raulshma.lenscast.streaming.ResumeController
 import com.raulshma.lenscast.streaming.ServerForegroundController
 import com.raulshma.lenscast.streaming.StreamStateJournal
@@ -441,6 +443,14 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
     // persisted-enabled outputs (web + RTSP) down after the ladder — the
     // re-arm must restore them, exactly as a fresh start's enabled outputs
     // would serve.
+    //
+    // The push outputs ride the same re-arm (issue #41): an enabled push is
+    // only armed, so the ladder keeps its own record of which were live —
+    // taken by the stop step before it darkens them — and the start step
+    // runs those back up through the Toggle's push ladder after the Toggle's
+    // kinds. In-process, the settings are already applied: nothing to land.
+    @Volatile
+    private var softRestartPushToRearm: Set<OutputId> = emptySet()
     override val softRestartSteps: StreamingSession.SoftRestartSteps by lazy {
         StreamingSession.SoftRestartSteps(
             stopRecording = { recordingController.stop() },
@@ -449,9 +459,23 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
             // tears down StreamingService while the server is down, which
             // makes startServer() fail with ForegroundServiceStartNotAllowedException
             // when the camera device is backgrounded (issue #26 item 7).
-            stopServer = { streamingManager.stopStreaming() },
+            stopServer = {
+                softRestartPushToRearm = streamingManager.livePushOutputs()
+                streamingManager.stopStreaming()
+            },
             startServer = {
                 val outcome = streamToggle.startServerWithOutputs()
+                // Before the nothing-live check below: a restored push IS
+                // something live, and its ladder's session attach is the
+                // type re-assert an audio-carrying push needs.
+                if (!outcome.isStartFailure) {
+                    BootResumePolicy.executePush(
+                        toggle = streamToggle,
+                        live = softRestartPushToRearm,
+                        start = streamingManager::startPushOutput,
+                        stop = streamingManager::stopPushOutput,
+                    )
+                }
                 if (!outcome.isStartFailure && !streamingManager.isLiveStreaming()) {
                     streamingSession.end()
                 }
@@ -707,6 +731,12 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
     // ride the lambda-seam idiom (the KeepAwakeController pattern); the
     // failure-tolerance guards stay with the callers, per the relay
     // contract.
+    //
+    // The push outputs (issue #41) take the same idiom one level wider: a
+    // push re-arm lands the output's enable AND its target before its start,
+    // so the landing seam is the applier's own apply-from-disk rather than
+    // a bare gate — a bare gate would be opened onto a target the applier's
+    // collectors might not have landed yet in a fresh process.
     val resumeController: ResumeController by lazy {
         ResumeController(
             journal = streamStateJournal,
@@ -715,6 +745,9 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
             rtspEnabledFromDisk = { settingsDataStore.rtspEnabledFromDisk() },
             setWebGate = streamingManager::setWebStreamingEnabled,
             setRtspGate = streamingManager::setRtspEnabled,
+            armPush = { id -> settingsApplier.applyPushSettingsNow(id) },
+            pushStart = streamingManager::startPushOutput,
+            pushStop = streamingManager::stopPushOutput,
             toggle = streamToggle,
         )
     }
@@ -820,6 +853,12 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
      */
     override fun restartApplication() {
         AppRelaunch.schedule(this)
+        // The restart's own teardown must not read as a stop in the journal:
+        // once the relaunch is registered, the record freezes at what the
+        // user left live, and the re-arm restores the push outputs from it
+        // (issue #41) — recorded plainly, the quit ladder's all-off
+        // transition says the user stopped everything.
+        streamStateJournalWriter.hold()
         appScope.launch {
             delay(AppRelaunch.RESTART_RESPONSE_FLUSH_MS)
             quitApplication()
@@ -955,15 +994,19 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
      * Boot-resume journaling is app-runtime composition, not screen state: the
      * journal must track the manager's live output flows even when no camera
      * screen has composed (headless start via the Web API or the tile), so the
-     * boot receiver always reads the last observed stream state.
+     * boot receiver always reads the last observed stream state — all five
+     * outputs, read off the one liveness inventory.
      */
-    private fun initializeStreamStateJournal() {
+    private val streamStateJournalWriter: StreamStateJournalWriter by lazy {
         StreamStateJournalWriter(
             journal = streamStateJournal,
-            webActive = streamingManager.isWebStreamingActive,
-            rtspActive = streamingManager.isRtspRunning,
+            outputStates = streamingManager.outputActiveStates,
             scope = appScope,
-        ).start()
+        )
+    }
+
+    private fun initializeStreamStateJournal() {
+        streamStateJournalWriter.start()
     }
 
     private fun initializeLightSensorDemand() {

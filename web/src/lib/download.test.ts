@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { downloadBlob, downloadJson, downloadUrl, snapshotUrl } from './download'
+import { downloadBlob, downloadCsv, downloadJson, downloadUrl, snapshotUrl } from './download'
 
 /**
  * The download ladder in jsdom, following the InspectorConfigurator
@@ -100,6 +100,24 @@ describe('downloadJson', () => {
     const blob = createObjectURL.mock.calls[0][0] as Blob
     expect(blob.type).toBe('application/json')
     expect(JSON.parse(await blobText(blob))).toEqual(data)
+  })
+})
+
+describe('downloadCsv', () => {
+  it('downloads text/csv under the given name, opening with the byte-order mark a spreadsheet needs', async () => {
+    const { createObjectURL } = stubObjectUrls('blob:csv')
+    const clicks = captureClicks()
+    const csv = 'timestamp,action\r\n2026-12-13T14:05:09.000Z,login\r\n'
+
+    downloadCsv(csv, 'lenscast-audit.csv')
+
+    expect(clicks[0].download).toBe('lenscast-audit.csv')
+    const blob = createObjectURL.mock.calls[0][0] as Blob
+    expect(blob.type).toBe('text/csv;charset=utf-8')
+    // As bytes: a text decoder eats the mark, which is the point of it.
+    const bytes = new Uint8Array(await blob.arrayBuffer())
+    expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf])
+    expect(new TextDecoder().decode(bytes.subarray(3))).toBe(csv)
   })
 })
 

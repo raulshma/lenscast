@@ -17,6 +17,7 @@ import {
 import { registerStageSlot } from '../../../lib/pipStore'
 import { t } from '../../../lib/i18n'
 import { shortcutFor } from '../../../lib/shortcuts'
+import { shortcutStore } from '../../../lib/shortcutStore'
 import { inspectorSectionTitle } from './live/inspectorRegistry'
 import type { WebUiSectionPlacementDto } from '../../../types'
 import {
@@ -284,12 +285,13 @@ export default function LiveView(props: {
   // The global shortcuts listen on document, in the bubble phase, and so
   // does the picture's own key handling (Solid delegates its events there).
   // A capture-phase listener on window runs before either. It stops exactly
-  // the one key: stopping any other would also swallow the editor's arrows,
-  // Delete and Escape on their way to the picture.
+  // the one key — whichever key the operator has put the player cycle on:
+  // stopping any other would also swallow the editor's arrows, Delete and
+  // Escape on their way to the picture.
   createEffect(() => {
     if (!zoneEditActive()) return
     const onKeyDown = (e: KeyboardEvent) => {
-      if (shortcutFor(e) === 'cycle-player') e.stopPropagation()
+      if (shortcutFor(e, shortcutStore().keymap()) === 'cycle-player') e.stopPropagation()
     }
     window.addEventListener('keydown', onKeyDown, true)
     onCleanup(() => window.removeEventListener('keydown', onKeyDown, true))

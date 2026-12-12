@@ -2,6 +2,7 @@ import { For, Show } from 'solid-js'
 import SettingsCard from './SettingsCard'
 import { t, tCount } from '../lib/i18n'
 import { createClientsList } from '../hooks/useClientsList'
+import { clientLabel } from '../lib/clientAddress'
 
 /**
  * Live viewer list with kick. The backend already exposed
@@ -74,7 +75,8 @@ export default function ClientsCard(props: { readOnly?: () => boolean } = {}) {
             }>
               {(id) => (
                 <li class="client-row">
-                  <span class="client-id" title={id}>{id}</span>
+                  {/* The host each viewer connected from, beside its id (issue #41). */}
+                  <span class="client-id" title={id}>{clientLabel(id, clients()!.httpClientAddresses?.[id])}</span>
                   <Show when={kicked() === id} fallback={
                     <button
                       type="button"

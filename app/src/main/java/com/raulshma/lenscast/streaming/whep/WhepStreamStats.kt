@@ -1,5 +1,6 @@
 package com.raulshma.lenscast.streaming.whep
 
+import com.raulshma.lenscast.core.NetworkQualityMonitor.NetworkQualityLevel
 import com.raulshma.lenscast.core.StreamDefaults
 import com.raulshma.lenscast.streaming.SlidingRateWindow
 import kotlin.math.max
@@ -55,6 +56,16 @@ import kotlin.math.roundToLong
  * one carried). Removal forgets a session outright, which is what makes a
  * report still in flight at teardown harmless: its id is unknown again.
  *
+ * **The path's verdict (issue #41).** Alongside the counters, a report may
+ * carry what the viewer's receiver reported back: the round trip — kept as
+ * the session's last known value, like the codec — and the packets the
+ * viewer never got. A loss RATE is a difference like any other, so the packet
+ * counters ride the same baselines: each accounted interval adds one sample
+ * (what the interval sent, and what of it the viewer reported lost) to a
+ * window of [lossWindowMs], and the session's loss is the window's totals
+ * divided. The verdict is the dominant session's, graded by
+ * [WhepQualityPolicy]; with neither fact ever reported, it is null.
+ *
  * Pure and JVM-testable: no Context, no Log, and the only clock is the
  * injected [nowMs] — the owner stamps each observation with the same clock.
  * Thread-safe: the stats callbacks arrive on libwebrtc's threads, the owner
@@ -66,6 +77,8 @@ class WhepStreamStats(
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val subSampleMs: Long = StreamDefaults.STATS_SUB_SAMPLE_MS,
     private val windowMs: Long = StreamDefaults.STATS_WINDOW_MS,
+    /** How far back the packet-loss reading reaches — five polls' worth at the owner's cadence. */
+    private val lossWindowMs: Long = DEFAULT_LOSS_WINDOW_MS,
 ) {
 
     init {
@@ -75,6 +88,7 @@ class WhepStreamStats(
         require(windowMs % subSampleMs == 0L) {
             "windowMs must be a whole number of sub-samples: $windowMs ms is not a multiple of $subSampleMs ms"
         }
+        require(lossWindowMs > 0) { "lossWindowMs must be positive: $lossWindowMs" }
     }
 
     /** The WHEP lane's measured status, as /api/status publishes it. */
@@ -86,6 +100,12 @@ class WhepStreamStats(
         /** The encoded frame size; null until a report carried it. */
         val width: Int?,
         val height: Int?,
+        /** The describing session's last reported round trip; null until a report carried one. */
+        val roundTripTimeMs: Double?,
+        /** The share of its packets the viewer never got over the loss window; null with no sample inside it. */
+        val packetLossPercent: Double?,
+        /** Where the lane sits on the quality ladder; null while neither fact was ever reported. */
+        val qualityLevel: NetworkQualityLevel?,
     )
 
     /**
@@ -119,6 +139,12 @@ class WhepStreamStats(
         var width: Int? = null
         var height: Int? = null
 
+        /** The viewer's last reported round trip in milliseconds; null until a report carried one. */
+        var roundTripTimeMs: Double? = null
+
+        /** The loss window: one sample per accounted interval, oldest first. */
+        val lossSamples = ArrayDeque<LossSample>()
+
         /** The most recent observation's time — the tie-break between equally busy sessions. */
         var lastObservedAtMs: Long = Long.MIN_VALUE
 
@@ -128,10 +154,22 @@ class WhepStreamStats(
             cellBytes = 0.0
             cellFrames = 0.0
             lastCell = null
+            lossSamples.clear()
         }
     }
 
-    private class Baseline(val atMs: Long, val bytesSent: Long, val framesEncoded: Long, val cell: Long)
+    private class Baseline(
+        val atMs: Long,
+        val bytesSent: Long,
+        val framesEncoded: Long,
+        val cell: Long,
+        /** The same observation's packet counters; either may be unknown (null). */
+        val packetsSent: Long? = null,
+        val packetsLost: Long? = null,
+    )
+
+    /** One accounted interval's packet loss: what the interval sent, and what of it the viewer reported lost. */
+    private class LossSample(val atMs: Long, val sent: Long, val lost: Long)
 
     /** One session's completed reading: its recorded cells plus the held tail. */
     private class Reading(val bytes: Double, val frames: Double) {
@@ -147,10 +185,13 @@ class WhepStreamStats(
      * One stats report for [sessionId], stamped [atMs] on the injected clock:
      * the session's cumulative [bytesSent] and [framesEncoded], plus the
      * codec and encoded frame size the report carried (null = absent — the
-     * last known values stand). A session that was not admitted, or was
-     * removed, is ignored. Answers what the observation accounted, or null
-     * when it measured nothing (a baseline, or an observation still inside
-     * the baseline's cell).
+     * last known values stand). The path's facts ride along (issue #41): the
+     * last reported [roundTripTimeMs] stands like the codec, while the
+     * cumulative [packetsSent]/[packetsLost] are differenced like the bytes —
+     * one loss sample per accounted interval. A session that was not
+     * admitted, or was removed, is ignored. Answers what the observation
+     * accounted, or null when it measured nothing (a baseline, or an
+     * observation still inside the baseline's cell).
      */
     fun onStats(
         sessionId: String,
@@ -160,12 +201,16 @@ class WhepStreamStats(
         codec: String? = null,
         width: Int? = null,
         height: Int? = null,
+        packetsSent: Long? = null,
+        packetsLost: Long? = null,
+        roundTripTimeMs: Double? = null,
     ): Accounted? = synchronized(lock) {
         val session = sessions[sessionId] ?: return@synchronized null
         session.lastObservedAtMs = atMs
         codec?.let { session.codec = it }
         width?.takeIf { it > 0 }?.let { session.width = it }
         height?.takeIf { it > 0 }?.let { session.height = it }
+        roundTripTimeMs?.takeIf { it.isFinite() && it >= 0.0 }?.let { session.roundTripTimeMs = it }
 
         val cell = cellAt(atMs)
         val bytes = bytesSent.coerceAtLeast(0L)
@@ -173,7 +218,7 @@ class WhepStreamStats(
         val base = session.baseline
         if (base == null) {
             // The first totals have nothing to be differenced against.
-            session.baseline = Baseline(atMs, bytes, frames, cell)
+            session.baseline = Baseline(atMs, bytes, frames, cell, packetsSent, packetsLost)
             return@synchronized null
         }
         // The cells whose end falls inside (baseline, now] — the interval this delta covers.
@@ -185,7 +230,7 @@ class WhepStreamStats(
             // so its accounting restarts at this report. The owner reads a
             // monotonic clock, so this is the defensive path, not the plan.
             session.forgetMeasurements(newWindow())
-            session.baseline = Baseline(atMs, bytes, frames, cell)
+            session.baseline = Baseline(atMs, bytes, frames, cell, packetsSent, packetsLost)
             return@synchronized null
         }
         if (cells == 0L) {
@@ -225,8 +270,48 @@ class WhepStreamStats(
         session.cellBytes = deltaBytes * share
         session.cellFrames = deltaFrames * share
         session.lastCell = base.cell + cells - 1
-        session.baseline = Baseline(atMs, bytes, frames, cell)
+        // Before the baseline moves: the interval's sample is the old baseline's counters to these.
+        recordLoss(session, atMs, base, packetsSent, packetsLost)
+        session.baseline = Baseline(atMs, bytes, frames, cell, packetsSent, packetsLost)
         Accounted(intervalMs = elapsedMs, bytes = deltaBytes, frames = deltaFrames)
+    }
+
+    /**
+     * One accounted interval's loss sample: what the send added to its packet
+     * count since the baseline, and what the viewer's lost count added.
+     * Nothing is recorded when either counter is unknown at either end, when
+     * one went backwards (the send was replaced — its new totals become the
+     * baseline either way), or when the interval sent nothing. Samples older
+     * than the window go first.
+     */
+    private fun recordLoss(session: Session, atMs: Long, base: Baseline, packetsSent: Long?, packetsLost: Long?) {
+        val baseSent = base.packetsSent
+        val baseLost = base.packetsLost
+        if (packetsSent != null && packetsLost != null && baseSent != null && baseLost != null &&
+            packetsSent >= baseSent && packetsLost >= baseLost && packetsSent > baseSent
+        ) {
+            session.lossSamples.addLast(LossSample(atMs = atMs, sent = packetsSent - baseSent, lost = packetsLost - baseLost))
+        }
+        pruneLoss(session, atMs)
+    }
+
+    /** Drops the loss samples whose interval closed at or before [nowMs] minus the window. */
+    private fun pruneLoss(session: Session, nowMs: Long) {
+        while (session.lossSamples.isNotEmpty() && session.lossSamples.first().atMs <= nowMs - lossWindowMs) {
+            session.lossSamples.removeFirst()
+        }
+    }
+
+    /** The window's lost packets as a share of its sent ones; null with no sample inside it. */
+    private fun lossPercentOf(session: Session, nowMs: Long): Double? {
+        pruneLoss(session, nowMs)
+        var sent = 0L
+        var lost = 0L
+        for (sample in session.lossSamples) {
+            sent += sample.sent
+            lost += sample.lost
+        }
+        return if (sent > 0L) lost * 100.0 / sent else null
     }
 
     /** Forgets a session — its samples, its baseline and its facts leave the lane at once. */
@@ -262,6 +347,8 @@ class WhepStreamStats(
             }
         }
         val windowSeconds = windowMs / 1000.0
+        val roundTripTimeMs = dominant!!.roundTripTimeMs
+        val packetLossPercent = lossPercentOf(dominant, now)
         Snapshot(
             // Rounded to nearest: the cell arithmetic moves whole bytes, and
             // a 1699.99 reading is 1700.
@@ -270,6 +357,9 @@ class WhepStreamStats(
             codec = dominant!!.codec,
             width = dominant.width,
             height = dominant.height,
+            roundTripTimeMs = roundTripTimeMs,
+            packetLossPercent = packetLossPercent,
+            qualityLevel = WhepQualityPolicy.levelFor(roundTripTimeMs, packetLossPercent),
         )
     }
 
@@ -312,4 +402,9 @@ class WhepStreamStats(
 
     /** The newest cell whose centre has passed by [nowMs] — the last cell a poll could have described by then. */
     private fun newestElapsedCell(nowMs: Long): Long = Math.floorDiv(nowMs - subSampleMs / 2, subSampleMs)
+
+    companion object {
+        /** The default loss window: five of the owner's 2 s polls, enough intervals to average a count that moves in whole packets. */
+        const val DEFAULT_LOSS_WINDOW_MS = 10_000L
+    }
 }

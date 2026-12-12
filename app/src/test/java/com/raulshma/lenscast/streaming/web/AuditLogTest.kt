@@ -84,6 +84,36 @@ class AuditLogTest {
     }
 
     @Test
+    fun `the requester's address is recorded and persists with the entry`() {
+        val file = java.io.File(tmp.root, "audit_log.json")
+        val first = AuditLog(file = file, nowMs = { 5_000L })
+        first.record("PUT /api/settings", remoteIp = "192.0.2.10")
+        first.record("login.failed", outcome = AuditEntry.OUTCOME_ERROR, remoteIp = "198.51.100.25")
+        // No address given is an empty one, never a stale one from the entry before.
+        first.record("POST /api/capture")
+
+        val entries = AuditLog(file = file, nowMs = { 6_000L }).entries()
+        assertEquals(listOf("", "198.51.100.25", "192.0.2.10"), entries.map { it.remoteIp })
+    }
+
+    @Test
+    fun `a log written before addresses existed reads back with none`() {
+        val file = java.io.File(tmp.root, "audit_log.json")
+        file.writeText(
+            """[{"timestampMs":1000,"action":"PUT /api/settings","detail":"","outcome":"ok"},""" +
+                """{"timestampMs":500,"action":"login.failed","detail":"192.0.2.10","outcome":"error"}]""",
+        )
+
+        val entries = AuditLog(file = file).entries()
+        assertEquals(2, entries.size)
+        assertEquals(listOf("", ""), entries.map { it.remoteIp })
+        assertEquals("login.failed", entries[1].action)
+        // The history survives a rewrite under the new shape.
+        AuditLog(file = file).record("POST /api/capture", remoteIp = "198.51.100.25")
+        assertEquals(listOf("198.51.100.25", "", ""), AuditLog(file = file).entries().map { it.remoteIp })
+    }
+
+    @Test
     fun `clear empties the trail and persists the empty state`() {
         val file = java.io.File(tmp.root, "audit_log.json")
         val first = newLog().let { log ->

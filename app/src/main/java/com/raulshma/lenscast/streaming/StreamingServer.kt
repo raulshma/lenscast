@@ -196,6 +196,8 @@ class StreamingServer(
 
     override fun httpClientIds(): List<String> = mjpegPump.clientIds()
 
+    override fun httpClientAddresses(): Map<String, String> = mjpegPump.clientAddresses()
+
     override fun kickHttpClient(clientId: String): Boolean = mjpegPump.kickClient(clientId)
 
     /** The encoded hub's WS video fan-out sink (same-port `/ws/video` clients). */
@@ -258,7 +260,7 @@ class StreamingServer(
             return translateStatic(assetStore.load(uri), secure = false)
         }
 
-        authFilter.authorize(method.name, uri, session.headers)?.let {
+        authFilter.authorize(method.name, uri, session.headers, remoteIp = session.remoteIpAddress.orEmpty())?.let {
             return translate(it).apply { addSecurityHeaders() }
         }
 
@@ -277,7 +279,10 @@ class StreamingServer(
                 } else if (!demandWebOutput()) {
                     translate(HttpResult.plainText(503, "Web streaming unavailable"))
                 } else {
-                    translate(mjpegPump.openStream())
+                    // The viewer's address rides along for the clients list
+                    // (issue #41). The server's session exposes the address
+                    // and no port — unlike the RTSP roster's `host:port`.
+                    translate(mjpegPump.openStream(remoteAddress = session.remoteIpAddress.orEmpty()))
                 }
             }
             uri == "/audio" -> translate(
@@ -546,7 +551,14 @@ class StreamingServer(
             runBlocking {
                 withTimeout(API_DISPATCH_TIMEOUT_MS) {
                     webApi.router.dispatch(
-                        ApiRequest(method = apiMethod, path = uri, body = body, query = query, sessionRole = sessionRole),
+                        ApiRequest(
+                            method = apiMethod,
+                            path = uri,
+                            body = body,
+                            query = query,
+                            sessionRole = sessionRole,
+                            remoteIp = session.remoteIpAddress.orEmpty(),
+                        ),
                     )
                 }
             }
@@ -574,18 +586,19 @@ class StreamingServer(
 
     /**
      * The login outcome's audit line, beside the router's route-dispatch
-     * entries: `login.success` / `login.failed` with the remote address, so
-     * credential-guessing attempts are visible in the trail a broken login
-     * would never reach. Auditing must never break login — failures are
+     * entries: `login.success` / `login.failed`, carrying the remote address
+     * the attempt came from, so credential-guessing attempts are visible in
+     * the trail a broken login would never reach. The address rides
+     * `remoteIp` (issue #41, the field every entry has now); the line's
+     * `detail` stays free. Auditing must never break login — failures are
      * swallowed.
      */
     private fun auditAuthOutcome(succeeded: Boolean, remoteIp: String) {
         runCatching {
             webApi.auditLog.record(
                 action = if (succeeded) "login.success" else "login.failed",
-                detail = remoteIp,
-                outcome = if (succeeded) AuditEntry.OUTCOME_OK
-                else AuditEntry.OUTCOME_ERROR,
+                outcome = if (succeeded) AuditEntry.OUTCOME_OK else AuditEntry.OUTCOME_ERROR,
+                remoteIp = remoteIp,
             )
         }
     }

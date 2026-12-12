@@ -68,7 +68,9 @@ data class IntervalCaptureStatus(
  * sessions get an empty username; passwords are always blanked — the
  * write-only-secret contract). `viewerConfigured` is the honest "is a viewer
  * pair set" bit (viewerEnabled alone can be false because the pair was
- * cleared).
+ * cleared). `sessionsExpire`/`viewerSessionsExpire` say whether each
+ * account's sign-ins run out (issue #41); null where the server predates
+ * them.
  */
 @JsonClass(generateAdapter = true)
 data class AuthConfigInfo(
@@ -79,15 +81,22 @@ data class AuthConfigInfo(
     val viewerUsername: String? = null,
     val viewerPassword: String? = null,
     val viewerConfigured: Boolean = false,
+    val sessionsExpire: Boolean? = null,
+    val viewerSessionsExpire: Boolean? = null,
 )
 
-/** One live web session on GET /api/auth/sessions; [tokenPrefix] ids it for revocation. */
+/**
+ * One live web session on GET /api/auth/sessions; [tokenPrefix] ids it for
+ * revocation. [expiresAtMs] is null for a session that never runs out.
+ */
 @JsonClass(generateAdapter = true)
 data class AuthSessionEntry(
     val tokenPrefix: String,
-    val expiresAtMs: Long,
+    val expiresAtMs: Long? = null,
     /** `"admin"` | `"viewer"`; absent in pre-role responses — treat as admin. */
     val role: String? = null,
+    /** The address the session was signed in from; empty where the server kept none. */
+    val remoteIp: String = "",
 )
 
 /** GET /api/auth/sessions — the session roster plus its count. */

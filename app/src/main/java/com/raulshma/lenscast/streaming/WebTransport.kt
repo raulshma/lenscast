@@ -161,6 +161,9 @@ internal class WebTransport(
     /** MJPEG client ids as the serving instance reports them. */
     fun liveHttpClientIds(): List<String> = serving().httpClientIds()
 
+    /** MJPEG client addresses by id as the serving instance reports them. */
+    fun liveHttpClientAddresses(): Map<String, String> = serving().httpClientAddresses()
+
     // ── fan-in forwards (the manager's frame/client seams) ──
 
     /** One rendered M-JPEG frame to the intended instance (no-op while no viewer). */

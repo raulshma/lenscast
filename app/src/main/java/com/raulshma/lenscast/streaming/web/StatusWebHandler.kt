@@ -142,6 +142,7 @@ class StatusWebHandler(
                     codec = it.codec,
                     width = it.width,
                     height = it.height,
+                    qualityLevelName = streamingManager.encodedQualityLevel().name,
                 )
             },
             // Null until a WHEP viewer has reported — the builder then omits the wire block.
@@ -152,6 +153,9 @@ class StatusWebHandler(
                     codec = it.codec,
                     width = it.width,
                     height = it.height,
+                    roundTripTimeMs = it.roundTripTimeMs,
+                    packetLossPercent = it.packetLossPercent,
+                    qualityLevelName = it.qualityLevel?.name,
                 )
             },
             sirenActive = streamingManager.sirenController().isRunning(),

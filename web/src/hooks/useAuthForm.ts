@@ -22,6 +22,12 @@ import { createVisiblePoll } from './visiblePoll'
  * password field is write-only — "(unchanged)" keeps the stored hash — and a
  * viewer change revokes only viewer sessions.
  *
+ * Also each account's expiry flag (issue #41): on, a sign-in runs out after
+ * 24 hours; off, it lasts until it is revoked, the password changes, or the
+ * browser forgets it. The admin save sends the admin's flag and the viewer
+ * save the viewer's — a flag the PUT leaves out keeps its stored value, so
+ * neither save speaks for the other's account.
+ *
  * Also the API-token surface: Generate mints a random token client-side
  * (crypto.getRandomValues, 32 bytes, base64url), PUTs it once as the
  * write-only `apiToken` field via `saveStreamingPatch` (a partial streaming
@@ -61,9 +67,13 @@ export interface AuthForm {
   enabled: Accessor<boolean>
   username: Accessor<string>
   password: Accessor<string>
+  /** Whether the admin account's sign-ins run out (issue #41). */
+  sessionsExpire: Accessor<boolean>
   viewerEnabled: Accessor<boolean>
   viewerUsername: Accessor<string>
   viewerPasswordDraft: Accessor<string>
+  /** Whether viewer sign-ins run out (issue #41). */
+  viewerSessionsExpire: Accessor<boolean>
   sessions: Accessor<AuthSessionInfo[]>
   msg: Accessor<string>
   busy: Accessor<boolean>
@@ -85,9 +95,11 @@ export interface AuthForm {
   toggleEnabled: () => void
   updateUsername: (value: string) => void
   updatePassword: (value: string) => void
+  toggleSessionsExpire: () => void
   toggleViewerEnabled: () => void
   updateViewerUsername: (value: string) => void
   updateViewerPassword: (value: string) => void
+  toggleViewerSessionsExpire: () => void
   refresh: () => Promise<void>
   apply: () => Promise<void>
   applyViewer: () => Promise<void>
@@ -113,12 +125,15 @@ export function createAuthForm(deps: AuthFormDeps = {}): AuthForm {
   const [enabled, setEnabled] = createSignal(false)
   const [username, setUsername] = createSignal('')
   const [password, setPassword] = createSignal('')
+  // Both accounts' sign-ins run out unless the device says otherwise.
+  const [sessionsExpire, setSessionsExpire] = createSignal(true)
   const [viewerEnabled, setViewerEnabled] = createSignal(false)
   const [viewerUsername, setViewerUsername] = createSignal('')
   // Write-only draft, exactly like the MQTT password field: the server keeps
   // the stored hash until a non-empty value is sent, so the field binds to a
   // local draft only and never to the secret.
   const [viewerPasswordDraft, setViewerPasswordDraft] = createSignal('')
+  const [viewerSessionsExpire, setViewerSessionsExpire] = createSignal(true)
   const [sessions, setSessions] = createSignal<AuthSessionInfo[]>([])
   const [msg, setMsg] = createSignal('')
   const [busy, setBusy] = createSignal(false)
@@ -157,6 +172,12 @@ export function createAuthForm(deps: AuthFormDeps = {}): AuthForm {
     setPassword(value)
   }
 
+  function toggleSessionsExpire() {
+    if (isReadOnly()) return
+    setSessionsExpire(!sessionsExpire())
+    setAdminDirty(true)
+  }
+
   function toggleViewerEnabled() {
     if (isReadOnly()) return
     setViewerEnabled(!viewerEnabled())
@@ -174,6 +195,12 @@ export function createAuthForm(deps: AuthFormDeps = {}): AuthForm {
     setViewerPasswordDraft(value)
   }
 
+  function toggleViewerSessionsExpire() {
+    if (isReadOnly()) return
+    setViewerSessionsExpire(!viewerSessionsExpire())
+    setViewerDirty(true)
+  }
+
   async function refresh() {
     try {
       const sessionsBody = await getAuthSessions()
@@ -182,10 +209,13 @@ export function createAuthForm(deps: AuthFormDeps = {}): AuthForm {
       if (!adminDirty()) {
         setEnabled(config.enabled ?? false)
         setUsername(config.username ?? '')
+        // An older device's wire carries no expiry flags; its sign-ins run out.
+        setSessionsExpire(config.sessionsExpire ?? true)
       }
       if (!viewerDirty()) {
         setViewerEnabled(config.viewerEnabled ?? false)
         setViewerUsername(config.viewerUsername ?? '')
+        setViewerSessionsExpire(config.viewerSessionsExpire ?? true)
       }
       const settings = await getSettings()
       setTokenEnabled(settings.streaming?.apiTokenEnabled ?? false)
@@ -300,7 +330,14 @@ export function createAuthForm(deps: AuthFormDeps = {}): AuthForm {
         // so the rotation re-login below still sends the entered password
         // even after the draft is cleared.
         const enteredPassword = password()
-        await updateAuthConfig({ enabled: enabled(), username: username(), password: enteredPassword })
+        // The admin's own expiry flag rides the admin save; the viewer's is
+        // left out, which keeps its stored value.
+        await updateAuthConfig({
+          enabled: enabled(),
+          username: username(),
+          password: enteredPassword,
+          sessionsExpire: sessionsExpire(),
+        })
         setMsg(t('auth.updated'))
         setPassword('')
         if (enteredPassword) {
@@ -325,9 +362,10 @@ export function createAuthForm(deps: AuthFormDeps = {}): AuthForm {
 
   // The viewer save always carries the admin section too (the PUT replaces
   // the whole config): the admin password stays empty (= unchanged), and the
-  // admin fields are whatever the form currently shows. A viewer change —
-  // username edit, password set/rotate, enable/disable — revokes only the
-  // viewer sessions, so this admin session survives and no re-login is owed.
+  // admin fields are whatever the form currently shows — except its expiry
+  // flag, which the admin save alone sends. A viewer change — username edit,
+  // password set/rotate, enable/disable — revokes only the viewer sessions,
+  // so this admin session survives and no re-login is owed.
   function applyViewer() {
     return runGuarded(
       {
@@ -347,6 +385,7 @@ export function createAuthForm(deps: AuthFormDeps = {}): AuthForm {
           viewerEnabled: viewerEnabled(),
           viewerUsername: viewerUsername(),
           viewerPassword: enteredPassword,
+          viewerSessionsExpire: viewerSessionsExpire(),
         })
         setViewerMsg(t('auth.viewerUpdated'))
         setViewerPasswordDraft('')
@@ -364,9 +403,11 @@ export function createAuthForm(deps: AuthFormDeps = {}): AuthForm {
     enabled,
     username,
     password,
+    sessionsExpire,
     viewerEnabled,
     viewerUsername,
     viewerPasswordDraft,
+    viewerSessionsExpire,
     sessions,
     msg,
     busy,
@@ -383,9 +424,11 @@ export function createAuthForm(deps: AuthFormDeps = {}): AuthForm {
     toggleEnabled,
     updateUsername,
     updatePassword,
+    toggleSessionsExpire,
     toggleViewerEnabled,
     updateViewerUsername,
     updateViewerPassword,
+    toggleViewerSessionsExpire,
     refresh,
     apply,
     applyViewer,

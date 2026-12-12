@@ -91,6 +91,33 @@ class MjpegStreamPumpTest {
     }
 
     @Test
+    fun `a viewer keeps the address it opened with beside its id`() {
+        // Issue #41: the clients list spells each viewer's address by id.
+        val pump = MjpegStreamPump(NetworkQualityMonitor(), "LensCastBoundary")
+        val first = pump.openStream(remoteAddress = "192.0.2.10")
+        val second = pump.openStream(remoteAddress = "198.51.100.25")
+
+        assertEquals(listOf("mjpeg_1", "mjpeg_2"), pump.clientIds())
+        assertEquals(mapOf("mjpeg_1" to "192.0.2.10", "mjpeg_2" to "198.51.100.25"), pump.clientAddresses())
+
+        // A viewer that goes away takes its address with it.
+        (first.body as HttpResult.ResponseBody.Stream).stream.close()
+        assertEquals(mapOf("mjpeg_2" to "198.51.100.25"), pump.clientAddresses())
+        (second.body as HttpResult.ResponseBody.Stream).stream.close()
+        assertTrue(pump.clientAddresses().isEmpty())
+    }
+
+    @Test
+    fun `a viewer opened with no known address has no entry`() {
+        val pump = MjpegStreamPump(NetworkQualityMonitor(), "LensCastBoundary")
+        pump.openStream()
+        pump.openStream(remoteAddress = "")
+
+        assertEquals(2, pump.clientIds().size)
+        assertTrue(pump.clientAddresses().isEmpty())
+    }
+
+    @Test
     fun `kick terminates abruptly - reads throw instead of a clean EOF`() {
         // Issue #38: a clean EOF freezes the browser's last frame with no
         // error event; the abrupt throw abandons the chunked body so the

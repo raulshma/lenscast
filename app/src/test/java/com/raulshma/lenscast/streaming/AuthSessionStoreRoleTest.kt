@@ -58,6 +58,7 @@ class AuthSessionStoreRoleTest {
         assertEquals("abc123", parsed.t)
         assertEquals(2_000_000L, parsed.e)
         assertEquals("admin", parsed.r)
+        assertEquals("", parsed.i)
     }
 
     @Test
@@ -104,9 +105,10 @@ class AuthSessionStoreRoleTest {
         nowMs = 1_500_000L
         gate.setCredentials("admin", StreamAuthCrypto.hashPassword("pw"))
         gate.setViewerCredentials("door", StreamAuthCrypto.hashPassword("pw2"))
-        val viewerToken = gate.login("1.2.3.4", "door", "pw2").token!!
+        val viewerToken = gate.login("192.0.2.25", "door", "pw2").token!!
         // The gate mirrored the mutation to the real store file; a fresh
-        // store instance re-reads it — legacy ADMIN beside the new VIEWER.
+        // store instance re-reads it — legacy ADMIN beside the new VIEWER,
+        // and the fresh login beside the address it came from.
         val saved = authStoreIn(tmp).loadSessions()
         assertEquals(setOf("legacy-token", viewerToken), saved.keys)
         assertEquals(
@@ -117,5 +119,7 @@ class AuthSessionStoreRoleTest {
             SessionRole.VIEWER,
             saved.getValue(viewerToken).role,
         )
+        assertEquals("192.0.2.25", saved.getValue(viewerToken).remoteIp)
+        assertEquals("", saved.getValue("legacy-token").remoteIp)
     }
 }

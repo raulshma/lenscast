@@ -95,6 +95,9 @@ class ResumeControllerTest {
         bootSettingError: Exception? = null,
         webFromDiskError: Exception? = null,
         gateWebError: Exception? = null,
+        /** The push outputs whose start is refused (the manager's `startPushOutput` answering false). */
+        pushStartRefused: Set<OutputId> = emptySet(),
+        armPushError: Exception? = null,
     ): ResumeController = ResumeController(
         journal = journal,
         bootSettingEnabled = {
@@ -120,6 +123,15 @@ class ResumeControllerTest {
             calls += "landRtsp=$enabled"
             transports.rtspEnabled = enabled
         },
+        armPush = { id ->
+            calls += "arm$id"
+            armPushError?.let { throw it }
+        },
+        pushStart = { id ->
+            calls += "start$id"
+            id !in pushStartRefused
+        },
+        pushStop = { id -> calls += "stop$id" },
         toggle = StreamToggle(transports),
     )
 
@@ -199,7 +211,8 @@ class ResumeControllerTest {
             val calls = mutableListOf<String>()
             val target = controller(
                 calls,
-                // The quit ladder wiped the journal; the enables live on disk.
+                // A death with no push output recorded live: the journal
+                // contributes none, and the enables live on disk.
                 journal(),
                 // A fresh process: both live gates still hold the defaults.
                 transports = RecordingTransports(calls, webEnabled = false, rtspEnabled = false),
@@ -212,13 +225,17 @@ class ResumeControllerTest {
             // The invariant, pinned as the literal call sequence: the read
             // enables land on the gates FIRST, and only then does the
             // verdict execute — and the starts really happened, because the
-            // Toggle judged the LANDED gates, not the stale defaults.
+            // Toggle judged the LANDED gates, not the stale defaults. The
+            // three push arms land in between, while nothing is live.
             assertEquals(
                 listOf(
                     "readWeb",
                     "readRtsp",
                     "landWeb=true",
                     "landRtsp=true",
+                    "armRTMP",
+                    "armWHIP",
+                    "armSRT",
                     "startWeb",
                     "beginSession",
                     "startRtsp",
@@ -247,10 +264,14 @@ class ResumeControllerTest {
 
             target.resume(ResumeController.Source.Relaunch)
 
-            // Exactly today's shape: the landing is UNCONDITIONAL (the
-            // applier's own application of the same values no-ops against
-            // it), the verdict is NONE, and the toggle starts nothing.
-            assertEquals(listOf("readWeb", "readRtsp", "landWeb=false", "landRtsp=false"), calls)
+            // The landing is UNCONDITIONAL (the applier's own application of
+            // the same values no-ops against it), the verdict is NONE, and
+            // the toggle starts nothing — the push arms are landings, not
+            // starts.
+            assertEquals(
+                listOf("readWeb", "readRtsp", "landWeb=false", "landRtsp=false", "armRTMP", "armWHIP", "armSRT"),
+                calls,
+            )
         }
 
     @Test
@@ -271,9 +292,176 @@ class ResumeControllerTest {
             // The re-arm only HONORS the flag (the non-consuming read) —
             // the boot consumption and the next live output are its only
             // spenders.
-            assertEquals(listOf("readWeb", "readRtsp", "landWeb=true", "landRtsp=true"), calls)
+            assertEquals(
+                listOf("readWeb", "readRtsp", "landWeb=true", "landRtsp=true", "armRTMP", "armWHIP", "armSRT"),
+                calls,
+            )
             assertTrue(journal.load().userStopped)
         }
+
+    // ── the push outputs (issue #41): the journal names them, they are
+    // armed while nothing is live, and they go up AFTER the Toggle verdict ──
+
+    @Test
+    fun `the relaunch restores the journal-live push outputs after the toggle verdict executes`() =
+        runBlocking {
+            val calls = mutableListOf<String>()
+            val target = controller(
+                calls,
+                // The record as a death left it: RTMP and WHIP were live. No
+                // enable decides it here — the journal is the one record that
+                // they were live.
+                journal().apply { save(StreamStateJournal.State(web = true, rtmp = true, whip = true)) },
+                transports = RecordingTransports(calls, webEnabled = false, rtspEnabled = false),
+                webFromDisk = true,
+                rtspFromDisk = false,
+            )
+
+            target.resume(ResumeController.Source.Relaunch)
+
+            // Every push output is armed before anything is live (an enabling
+            // landing must not be the thing that starts a push), the Toggle
+            // verdict runs, and only then do the journal-live pushes go up.
+            assertEquals(
+                listOf(
+                    "readWeb",
+                    "readRtsp",
+                    "landWeb=true",
+                    "landRtsp=false",
+                    "armRTMP",
+                    "armWHIP",
+                    "armSRT",
+                    "startWeb",
+                    "beginSession",
+                    "startRTMP",
+                    "beginSession",
+                    "startWHIP",
+                    "beginSession",
+                ),
+                calls,
+            )
+        }
+
+    @Test
+    fun `a push-only record restores its push after a NONE verdict`() = runBlocking {
+        val calls = mutableListOf<String>()
+        val target = controller(
+            calls,
+            journal().apply { save(StreamStateJournal.State(srt = true)) },
+            transports = RecordingTransports(calls, webEnabled = false, rtspEnabled = false),
+        )
+
+        target.resume(ResumeController.Source.Relaunch)
+
+        // SRT live and nothing else: no Toggle kind goes up, and the push
+        // still does — the shape the web/RTSP-only re-arm used to lose.
+        assertEquals(
+            listOf(
+                "readWeb",
+                "readRtsp",
+                "landWeb=false",
+                "landRtsp=false",
+                "armRTMP",
+                "armWHIP",
+                "armSRT",
+                "startSRT",
+                "beginSession",
+            ),
+            calls,
+        )
+    }
+
+    @Test
+    fun `a standing user-stopped flag restores no push output though the journal records one live`() =
+        runBlocking {
+            val calls = mutableListOf<String>()
+            val target = controller(
+                calls,
+                // The swipe-kill + OEM-kill shape: the outputs were live when
+                // the user killed the app, so the journal still names them.
+                journal().apply {
+                    save(StreamStateJournal.State(web = true, rtmp = true))
+                    markUserStopped()
+                },
+                transports = RecordingTransports(calls, webEnabled = false, rtspEnabled = false),
+                webFromDisk = true,
+            )
+
+            target.resume(ResumeController.Source.Relaunch)
+
+            // The arms still land (a landing is not a start); nothing goes up.
+            assertEquals(
+                listOf("readWeb", "readRtsp", "landWeb=true", "landRtsp=false", "armRTMP", "armWHIP", "armSRT"),
+                calls,
+            )
+        }
+
+    @Test
+    fun `a refused push start attaches no session and the next push still goes up`() = runBlocking {
+        val calls = mutableListOf<String>()
+        val target = controller(
+            calls,
+            journal().apply { save(StreamStateJournal.State(rtmp = true, srt = true)) },
+            transports = RecordingTransports(calls, webEnabled = false, rtspEnabled = false),
+            pushStartRefused = setOf(OutputId.RTMP),
+        )
+
+        target.resume(ResumeController.Source.Relaunch)
+
+        // RTMP's start refused (its own status carries the reason): no session
+        // attach for it, no rollback, and SRT is unaffected.
+        assertEquals(
+            listOf(
+                "readWeb",
+                "readRtsp",
+                "landWeb=false",
+                "landRtsp=false",
+                "armRTMP",
+                "armWHIP",
+                "armSRT",
+                "startRTMP",
+                "startSRT",
+                "beginSession",
+            ),
+            calls,
+        )
+    }
+
+    @Test
+    fun `boot restores the journal-live push outputs and arms only those`() = runBlocking {
+        val calls = mutableListOf<String>()
+        val target = controller(
+            calls,
+            journal().apply { save(StreamStateJournal.State(web = true, rtmp = true)) },
+            transports = RecordingTransports(calls, webEnabled = true),
+            bootSetting = true,
+        )
+
+        target.resume(ResumeController.Source.Boot)
+
+        // The boot variant lands nothing but what it restores: the one armed
+        // push is the one recorded live, ahead of the first start.
+        assertEquals(
+            listOf("readBootSetting", "armRTMP", "startWeb", "beginSession", "startRTMP", "beginSession"),
+            calls,
+        )
+    }
+
+    @Test
+    fun `boot with the setting off arms no push and restores none`() = runBlocking {
+        val calls = mutableListOf<String>()
+        val target = controller(
+            calls,
+            journal().apply { save(StreamStateJournal.State(web = true, rtmp = true)) },
+            transports = RecordingTransports(calls, webEnabled = true),
+            bootSetting = false,
+        )
+
+        target.resume(ResumeController.Source.Boot)
+
+        // The setting scopes the push outputs exactly as it scopes web/RTSP.
+        assertEquals(listOf("readBootSetting"), calls)
+    }
 
     // ── failure tolerance: the guards live with the CALLERS (the relay
     // contract) — the controller propagates, and the callers' runCatching
@@ -347,6 +535,27 @@ class ResumeControllerTest {
         // The landing is the invariant's seam: a throw there must leave the
         // verdict unexecuted — the caller's guard reports it instead.
         assertEquals(listOf("readWeb", "readRtsp", "landWeb=true"), calls)
+    }
+
+    @Test
+    fun `a throw arming a push never falls through to the execute`() = runBlocking {
+        val calls = mutableListOf<String>()
+        val target = controller(
+            calls,
+            journal(),
+            transports = RecordingTransports(calls, webEnabled = false, rtspEnabled = false),
+            webFromDisk = true,
+            rtspFromDisk = false,
+            armPushError = IllegalStateException("store wedged"),
+        )
+
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { target.resume(ResumeController.Source.Relaunch) }
+        }
+
+        // Arming is part of the landing: a push whose settings the applier
+        // could not land must not be executed against half-applied ones.
+        assertEquals(listOf("readWeb", "readRtsp", "landWeb=true", "landRtsp=false", "armRTMP"), calls)
     }
 
     /** The persisted flag state after the controller's own consumption. */

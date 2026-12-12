@@ -39,12 +39,14 @@ class AuditWebHandlerTest {
             action = "PUT /api/settings",
             detail = "detail-ok-alpha",
             outcome = AuditEntry.OUTCOME_OK,
+            remoteIp = "192.0.2.10",
         )
         nowMs = errorStamp
         log.record(
             action = "login.failed",
-            detail = "203.0.113.7",
+            detail = "bad password",
             outcome = AuditEntry.OUTCOME_ERROR,
+            remoteIp = "198.51.100.25",
         )
         return AuditWebHandler(log)
     }
@@ -54,6 +56,7 @@ class AuditWebHandlerTest {
         assertEquals("action", expected.action, actual.action)
         assertEquals("detail", expected.detail, actual.detail)
         assertEquals("outcome", expected.outcome, actual.outcome)
+        assertEquals("remoteIp", expected.remoteIp, actual.remoteIp)
     }
 
     @Test
@@ -63,14 +66,16 @@ class AuditWebHandlerTest {
         val expectedNewest = AuditEntryDto(
             timestampMs = errorStamp,
             action = "login.failed",
-            detail = "203.0.113.7",
+            detail = "bad password",
             outcome = "error",
+            remoteIp = "198.51.100.25",
         )
         val expectedOldest = AuditEntryDto(
             timestampMs = okStamp,
             action = "PUT /api/settings",
             detail = "detail-ok-alpha",
             outcome = "ok",
+            remoteIp = "192.0.2.10",
         )
 
         // Whole-object equality first, then field-by-field.
@@ -93,8 +98,9 @@ class AuditWebHandlerTest {
             AuditEntryDto(
                 timestampMs = errorStamp,
                 action = "login.failed",
-                detail = "203.0.113.7",
+                detail = "bad password",
                 outcome = "error",
+                remoteIp = "198.51.100.25",
             ),
             response.entries.single(),
         )

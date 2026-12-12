@@ -1,4 +1,4 @@
-import { formatDate, formatTime } from './i18n'
+import { formatDate, formatDateTime, formatTime } from './i18n'
 
 /**
  * The byte/size and duration formatting shared by the two media browsers —
@@ -33,4 +33,29 @@ export function formatDateLabel(ts: number): string {
   const d = new Date(ts)
   return formatDate(d, { month: 'short', day: 'numeric' }) +
     ' ' + formatTime(d, { hour: '2-digit', minute: '2-digit' })
+}
+
+/**
+ * A moment in full — the day down to the second — for a record that has to
+ * say exactly when (the audit trail, issue #41). `formatDateTime(ms)` with
+ * no options is the date alone, which is all the audit rows used to show.
+ */
+export function formatMoment(ts: number): string {
+  return formatDateTime(ts, {
+    year: 'numeric', month: 'short', day: 'numeric',
+    hour: '2-digit', minute: '2-digit', second: '2-digit',
+  })
+}
+
+/**
+ * When something runs out — the day down to the minute, the year only when
+ * it is not this one: a session's clock is a day long by default, and a
+ * year on every row is noise until it means something (issue #41).
+ */
+export function formatExpiry(ts: number, now: number = Date.now()): string {
+  const sameYear = new Date(ts).getFullYear() === new Date(now).getFullYear()
+  return formatDateTime(ts, {
+    ...(sameYear ? {} : { year: 'numeric' as const }),
+    month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+  })
 }

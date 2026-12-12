@@ -12,13 +12,14 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 
 /**
- * The writer wiring the production graph relies on: `combine(webActive,
- * rtspActive)` lands on `journal.recordLiveOutputs(web, rtsp)` in that order,
- * so the journal file tracks the live outputs — and the first combined
- * emission is dropped, so a fresh process's all-off snapshot can never erase
- * the state the previous run recorded. Swapping the combine arms (web ↔
- * rtsp) is invisible in production until boot resume restores the wrong
- * output; the per-step journal assertions below make it fail here instead.
+ * The writer wiring the production graph relies on: each output's entry in
+ * the liveness inventory (`outputActiveStates`, keyed by [OutputId]) lands
+ * in its own journal field through `journal.recordLiveOutputs(...)`, so the
+ * journal file tracks the live outputs — and the first emission is dropped,
+ * so a fresh process's all-off snapshot can never erase the state the
+ * previous run recorded. Swapping two entries (web ↔ rtsp, rtmp ↔ whip) is
+ * invisible in production until a resume restores the wrong output; the
+ * per-step journal assertions below make it fail here instead.
  */
 class StreamStateJournalWriterTest {
 
@@ -28,43 +29,98 @@ class StreamStateJournalWriterTest {
     private fun journal(): StreamStateJournal =
         StreamStateJournal(File(tmp.root, "streaming/stream_state.json"))
 
+    /** The manager's liveness inventory shape: every output keyed by id, true for the live ones. */
+    private fun states(vararg live: OutputId): Map<OutputId, Boolean> =
+        OutputId.entries.associateWith { it in live }
+
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun `writer records each combined output pair and drops the first emission`() {
+    fun `writer records each output in its own journal field and drops the first emission`() {
         val journal = journal()
-        // The previous run's record: both outputs live. The writer's first
-        // combined emission is the fresh process's (false, false) snapshot —
-        // dropping it leaves this record standing.
+        // The previous run's record: both toggle kinds live. The writer's
+        // first emission is the fresh process's all-off snapshot — dropping
+        // it leaves this record standing.
         val previousRun = StreamStateJournal.State(web = true, rtsp = true, cameraBearing = true)
         journal.save(previousRun)
 
-        val webActive = MutableStateFlow(false)
-        val rtspActive = MutableStateFlow(false)
+        val outputStates = MutableStateFlow(states())
         // Unconfined: each flow assignment resumes the collector eagerly on
         // this thread, so every journal assertion below reads the write that
         // assignment caused — no scheduler drain to race.
         val scope = TestScope(UnconfinedTestDispatcher())
-        StreamStateJournalWriter(journal, webActive, rtspActive, scope).start()
         try {
-            // First emission dropped: the (false, false) startup snapshot did
-            // not overwrite the previous run's record.
+            StreamStateJournalWriter(journal, outputStates, scope).start()
+
+            // First emission dropped: the all-off startup snapshot did not
+            // overwrite the previous run's record.
             assertEquals(previousRun, journal.load())
 
-            webActive.value = true
+            outputStates.value = states(OutputId.WEB)
             assertEquals(
-                StreamStateJournal.State(web = true, rtsp = false, cameraBearing = true),
+                StreamStateJournal.State(web = true, cameraBearing = true),
                 journal.load(),
             )
 
-            webActive.value = false
-            rtspActive.value = true
+            outputStates.value = states(OutputId.RTSP)
             assertEquals(
-                StreamStateJournal.State(web = false, rtsp = true, cameraBearing = true),
+                StreamStateJournal.State(rtsp = true, cameraBearing = true),
                 journal.load(),
             )
 
-            rtspActive.value = false
-            assertEquals(StreamStateJournal.State(web = false, rtsp = false), journal.load())
+            // The push outputs (issue #41), each in its own field.
+            outputStates.value = states(OutputId.RTMP)
+            assertEquals(
+                StreamStateJournal.State(rtmp = true, cameraBearing = true),
+                journal.load(),
+            )
+            outputStates.value = states(OutputId.WHIP)
+            assertEquals(
+                StreamStateJournal.State(whip = true, cameraBearing = true),
+                journal.load(),
+            )
+            outputStates.value = states(OutputId.SRT)
+            assertEquals(
+                StreamStateJournal.State(srt = true, cameraBearing = true),
+                journal.load(),
+            )
+            outputStates.value = states(OutputId.WEB, OutputId.RTSP, OutputId.RTMP, OutputId.WHIP, OutputId.SRT)
+            assertEquals(
+                StreamStateJournal.State(web = true, rtsp = true, rtmp = true, whip = true, srt = true, cameraBearing = true),
+                journal.load(),
+            )
+
+            // A plain stop is still a stop: every output dark records all-off.
+            outputStates.value = states()
+            assertEquals(StreamStateJournal.State(), journal.load())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `a held writer leaves the record standing through the restart teardown's all-off transition`() {
+        val journal = journal()
+        val outputStates = MutableStateFlow(states(OutputId.WEB, OutputId.RTMP, OutputId.WHIP))
+        val scope = TestScope(UnconfinedTestDispatcher())
+        try {
+            val writer = StreamStateJournalWriter(journal, outputStates, scope)
+            writer.start()
+
+            // Before the hold, transitions record as always.
+            outputStates.value = states(OutputId.WEB, OutputId.RTMP)
+            val asLeftLive = StreamStateJournal.State(web = true, rtmp = true, cameraBearing = true)
+            assertEquals(asLeftLive, journal.load())
+
+            // The restart is scheduled: its quit ladder takes every output
+            // down, and that must not read as "the user stopped everything".
+            writer.hold()
+            outputStates.value = states()
+            assertEquals(asLeftLive, journal.load())
+
+            // Nothing after the hold reaches the journal either.
+            outputStates.value = states(OutputId.SRT)
+            assertEquals(asLeftLive, journal.load())
         } finally {
             scope.cancel()
         }

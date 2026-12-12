@@ -133,6 +133,9 @@ data class WatchdogStatus(
  * what the shared encoder actually produced over its sliding window.
  * Presence IS the running fact — the device omits the whole block while
  * no encoded stream runs — so there is no redundant running flag.
+ * [qualityLevel] (issue #41) is the lane's rung on the quality ladder
+ * (`EXCELLENT` | `GOOD` | `FAIR` | `POOR` | `CRITICAL`); null on firmware
+ * that predates it.
  */
 @JsonClass(generateAdapter = true)
 data class EncodedStreamStatus(
@@ -142,6 +145,7 @@ data class EncodedStreamStatus(
     val codec: String,
     val width: Int,
     val height: Int,
+    val qualityLevel: String? = null,
 )
 
 /**
@@ -149,7 +153,11 @@ data class EncodedStreamStatus(
  * what libwebrtc sent to the viewers, summed over the live sessions.
  * [codec]/[width]/[height] are the busiest viewer's report and stay null
  * (omitted on the wire) until a report resolved them; the whole block is
- * null while no viewer session has reported.
+ * null while no viewer session has reported. The path facts (issue #41) —
+ * the describing viewer's last [roundTripTimeMs], the share of its packets
+ * it never got over the loss window, and the [qualityLevel] those grade to
+ * (the encoded block's vocabulary) — are each null until a report
+ * established them, and on firmware that predates them.
  */
 @JsonClass(generateAdapter = true)
 data class WhepStreamStatus(
@@ -158,6 +166,9 @@ data class WhepStreamStatus(
     val codec: String? = null,
     val width: Int? = null,
     val height: Int? = null,
+    val roundTripTimeMs: Double? = null,
+    val packetLossPercent: Double? = null,
+    val qualityLevel: String? = null,
 )
 
 /** GET /api/status — the dashboard poll: stream outputs, power, camera controls. */
@@ -353,6 +364,8 @@ data class StreamClientsInfo(
     val rtmpCount: Int = 0,
     val whipCount: Int = 0,
     val srtCount: Int = 0,
+    /** Each MJPEG viewer's address by its id (issue #41); absent on older firmware. */
+    val httpClientAddresses: Map<String, String> = emptyMap(),
 )
 
 /** One clip of a [RemoteDetectionEvent]: a segment of a motion session's recording. */
@@ -576,6 +589,8 @@ data class RemoteAuditEntry(
     val detail: String = "",
     /** `ok` or `error`. */
     val outcome: String = "ok",
+    /** The address the request came from; empty where none is known and on entries recorded before the field existed. */
+    val remoteIp: String = "",
 )
 
 /** GET /api/audit — the audit trail page. */

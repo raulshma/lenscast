@@ -174,9 +174,12 @@ export async function saveStreamingPatch(patch: Partial<AllSettings['streaming']
 
 export interface AuthSessionInfo {
   tokenPrefix: string
-  expiresAtMs: number
+  /** When the session runs out; absent for one that never does (issue #41). */
+  expiresAtMs?: number
   /** `"admin"` | `"viewer"`; absent in pre-role responses — treated as admin. */
   role?: SessionRole
+  /** The address the session signed in from (issue #41); absent from an older device's wire. */
+  remoteIp?: string
 }
 
 export async function getAuthSessions(): Promise<{ sessions: AuthSessionInfo[] }> {
@@ -187,6 +190,11 @@ export async function getAuthConfig(): Promise<AuthConfig> {
   return requestJson('/api/auth/config')
 }
 
+/**
+ * The PUT carries the sections it names: a field left out keeps the stored
+ * value server-side (the viewer block, and each account's expiry flag —
+ * issue #41), so a save sends only its own group's.
+ */
 export async function updateAuthConfig(body: {
   enabled: boolean
   username: string
@@ -194,6 +202,8 @@ export async function updateAuthConfig(body: {
   viewerEnabled?: boolean
   viewerUsername?: string | null
   viewerPassword?: string
+  sessionsExpire?: boolean
+  viewerSessionsExpire?: boolean
 }): Promise<unknown> {
   const payload = await requestJson('/api/auth/config', {
     method: 'PUT',

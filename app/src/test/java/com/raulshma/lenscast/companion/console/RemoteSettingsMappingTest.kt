@@ -99,6 +99,8 @@ class RemoteSettingsMappingTest {
                 password = "", // the server's write-only blank
                 viewerEnabled = true,
                 viewerUsername = "guest",
+                sessionsExpire = false,
+                viewerSessionsExpire = true,
             ),
         )
         assertTrue(mapped.enabled)
@@ -109,6 +111,18 @@ class RemoteSettingsMappingTest {
         assertEquals("", mapped.passwordHash)
         assertEquals("", mapped.rtspDigestHa1)
         assertNull(mapped.viewerPasswordHash)
+        // Each account's expiry flag maps on its own (issue #41).
+        assertEquals(false, mapped.sessionsExpire)
+        assertEquals(true, mapped.viewerSessionsExpire)
+    }
+
+    @Test
+    fun `a config from a device that predates the expiry flags reads as expiring`() {
+        val mapped = RemoteSettingsSource.toAuthSettings(AuthConfigInfo(enabled = true, username = "admin"))
+
+        // What that device does — and what its screens then show.
+        assertTrue(mapped.sessionsExpire)
+        assertTrue(mapped.viewerSessionsExpire)
     }
 
     @Test

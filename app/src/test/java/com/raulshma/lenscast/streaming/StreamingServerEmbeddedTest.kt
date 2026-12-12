@@ -143,9 +143,11 @@ class StreamingServerEmbeddedTest {
         assertEquals("nosniff", reply.header("X-Content-Type-Options"))
         assertEquals("DENY", reply.header("X-Frame-Options"))
         assertNotNull(reply.header("Content-Security-Policy"))
-        // The dispatch the transport made: auth-off callers speak as ADMIN.
+        // The dispatch the transport made: auth-off callers speak as ADMIN,
+        // and the request carries its peer address — the field the session
+        // roster and the audit log name the requester by (issue #41).
         coVerify(exactly = 1) {
-            router.dispatch(ApiRequest(method = ApiMethod.GET, path = "/api/status"))
+            router.dispatch(ApiRequest(method = ApiMethod.GET, path = "/api/status", remoteIp = "127.0.0.1"))
         }
     }
 

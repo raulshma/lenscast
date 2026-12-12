@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import type { DeviceStatus } from '../types'
+import type { PlayerMode } from '../video/playerLadder'
 import { pressEnter, pressSpace } from '../testing/keyboard'
 import ConnectionQualityIndicator from './ConnectionQualityIndicator'
 
@@ -11,6 +12,10 @@ import ConnectionQualityIndicator from './ConnectionQualityIndicator'
 // must never invent one — and its codec/geometry exist only once a viewer
 // session reported them. Mounted directly: jsdom cannot run the WHEP rung,
 // but the rows depend on nothing but the rung's name and the status block.
+//
+// The stream's name and its network verdict for every rung (issue #41):
+// each rung reads its own lane's verdict, a lane without one shows the dash,
+// and no row ever borrows another lane's.
 
 afterEach(cleanup)
 
@@ -91,5 +96,110 @@ describe('ConnectionQualityIndicator — the badge is a real button', () => {
     pressSpace(badge())
     expect(badge().getAttribute('aria-expanded')).toBe('false')
     expect(detailPanel()).toBeNull()
+  })
+})
+
+describe('ConnectionQualityIndicator — the stream and its network verdict for every rung (issue #41)', () => {
+  const WHEP: DeviceStatus['whepStream'] = { measuredBitrateKbps: 1700, fps: 24 }
+  const ENCODED: DeviceStatus['encodedStream'] = {
+    measuredBitrateKbps: 1890,
+    fps: 23.5,
+    targetBitrateKbps: 2000,
+    codec: 'h264',
+    width: 1280,
+    height: 720,
+  }
+  const MJPEG: DeviceStatus['connectionQuality'] = {
+    qualityLevel: 'FAIR',
+    estimatedBandwidthKbps: 4200,
+    avgThroughputKbps: 3900,
+    minThroughputKbps: 3500,
+    worstLatencyMs: 120,
+    avgFrameSizeBytes: 45000,
+    totalBytesSent: 104857600,
+    activeClients: 2,
+    framesPerSecond: 23.5,
+    clientDetails: {},
+  }
+  const badgeText = () => document.querySelector('.cq-badge')?.textContent ?? ''
+
+  /** Mounts the indicator on [mode] over [status] and opens its panel. */
+  function mountPanel(mode: PlayerMode | undefined, status: Partial<DeviceStatus>) {
+    const [signal] = createSignal<DeviceStatus | undefined>(status as DeviceStatus)
+    render(() => (
+      <ConnectionQualityIndicator status={signal} previewMode={mode === undefined ? undefined : () => mode} />
+    ))
+    fireEvent.click(document.querySelector('.cq-badge') as HTMLElement)
+  }
+
+  it('names the selected stream at the top of the Preview section, for each rung', () => {
+    const lanes: [PlayerMode, Partial<DeviceStatus>][] = [
+      ['whep', { whepStream: WHEP }],
+      ['h264', { encodedStream: ENCODED }],
+      ['mjpeg', { connectionQuality: MJPEG }],
+      ['hls', { encodedStream: ENCODED }],
+    ]
+    for (const [mode, status] of lanes) {
+      cleanup()
+      mountPanel(mode, status)
+      expect(rowValue('Stream'), mode).toBe(mode.toUpperCase())
+    }
+  })
+
+  it('keeps naming the stream while its lane has nothing measured yet — with the verdict as a dash', () => {
+    // The encoded block is what lets the panel open (and feeds its own
+    // section); the WHEP lane itself has not reported, so none of its rows exist.
+    mountPanel('whep', { encodedStream: ENCODED })
+    expect(rowValue('Stream')).toBe('WHEP')
+    expect(rowValue('Quality')).toBe('—')
+    expect(document.querySelector('.cq-detail-panel')?.textContent).not.toContain('1700 kbps')
+    expect(rowValue('FPS')).toBe('23.5')
+  })
+
+  it('a host with no rung to name shows no Stream row', () => {
+    mountPanel(undefined, { encodedStream: ENCODED })
+    expect(rowValue('Stream')).toBeNull()
+    expect(rowValue('Bitrate')).toBe('1890 kbps')
+  })
+
+  it('the WHEP lane carries its own verdict on the badge and in the panel', () => {
+    mountPanel('whep', { whepStream: { ...WHEP, qualityLevel: 'POOR' } })
+    expect(badgeText()).toContain('POOR')
+    expect(rowValue('Quality')).toBe('POOR')
+  })
+
+  it('numbers only until the device reports a verdict — never a borrowed or default level', () => {
+    mountPanel('whep', { whepStream: WHEP, encodedStream: { ...ENCODED, qualityLevel: 'GOOD' } })
+    expect(badgeText()).toBe('24.0 fps · 1700 kbps')
+    expect(rowValue('Quality')).toBe('—')
+  })
+
+  it('H264 shows the encoded lane verdict where HLS shows the dash', () => {
+    mountPanel('h264', { encodedStream: { ...ENCODED, qualityLevel: 'GOOD' } })
+    expect(rowValue('Quality')).toBe('GOOD')
+    expect(badgeText()).toContain('GOOD')
+
+    cleanup()
+    mountPanel('hls', { encodedStream: { ...ENCODED, qualityLevel: 'GOOD' } })
+    expect(rowValue('Quality')).toBe('—')
+    expect(badgeText()).not.toContain('GOOD')
+  })
+
+  it('the MJPEG lane keeps its monitor verdict — once, at the top', () => {
+    mountPanel('mjpeg', { connectionQuality: MJPEG })
+    expect(rowValue('Quality')).toBe('FAIR')
+    expect(rowValue('Stream')).toBe('MJPEG')
+    expect([...document.querySelectorAll('.cq-detail-panel span')].filter((el) => el.textContent === 'Quality')).toHaveLength(1)
+  })
+
+  it('shows round-trip time and packet loss once a report measured them, and not before', () => {
+    mountPanel('whep', { whepStream: { ...WHEP, roundTripTimeMs: 45.4, packetLossPercent: 0.52 } })
+    expect(rowValue('RTT')).toBe('45 ms')
+    expect(rowValue('Packet loss')).toBe('0.5 %')
+
+    cleanup()
+    mountPanel('whep', { whepStream: WHEP })
+    expect(rowValue('RTT')).toBeNull()
+    expect(rowValue('Packet loss')).toBeNull()
   })
 })

@@ -17,12 +17,16 @@ import { createAuthForm, type AuthForm, type AuthFormDeps } from './useAuthForm'
  * none); refresh and the copy verbs stay ungated in both twins.
  */
 
+// The viewer account's sign-ins do not run out (issue #41): the roster fake
+// below mirrors it, so the no-expiry row is the shape the form carries.
 const CONFIG: AuthConfig = {
   enabled: true,
   username: 'admin',
   viewerEnabled: true,
   viewerUsername: 'viewer',
   viewerConfigured: true,
+  sessionsExpire: true,
+  viewerSessionsExpire: false,
 }
 
 const SETTINGS = {
@@ -46,7 +50,7 @@ function makeApi(): ApiFakes {
     getAuthSessions: vi.fn(async () => ({
       sessions: [
         { tokenPrefix: 'admintok', expiresAtMs: 4102444800000, role: 'admin' as const },
-        { tokenPrefix: 'viewertok', expiresAtMs: 4102444800000, role: 'viewer' as const },
+        { tokenPrefix: 'viewertok', role: 'viewer' as const },
       ],
     })),
     getAuthConfig: vi.fn(async () => CONFIG),
@@ -101,12 +105,65 @@ describe('createAuthForm refresh mirror', () => {
     await vi.waitFor(() => expect(form().sessions()).toHaveLength(2))
     expect(form().sessions()[1]).toMatchObject({ tokenPrefix: 'viewertok', role: 'viewer' })
     expect(form().enabled()).toBe(true)
+    expect(form().sessionsExpire()).toBe(true)
     expect(form().viewerEnabled()).toBe(true)
     expect(form().viewerUsername()).toBe('viewer')
+    expect(form().viewerSessionsExpire()).toBe(false)
     expect(form().tokenEnabled()).toBe(true)
     expect(form().tokenConfigured()).toBe(true)
     expect(form().adminDirty()).toBe(false)
     expect(form().viewerDirty()).toBe(false)
+  })
+
+  it("an older device's wire, with no expiry flags, reads as expiring", async () => {
+    const { form } = mountForm({
+      getAuthConfig: vi.fn(async () => ({ ...CONFIG, sessionsExpire: undefined, viewerSessionsExpire: undefined })),
+    })
+    await settled(form)
+    expect(form().sessionsExpire()).toBe(true)
+    expect(form().viewerSessionsExpire()).toBe(true)
+  })
+
+  it('each expiry toggle dirties its own group, survives the poll, and rides its own save alone', async () => {
+    const { form, api } = mountForm()
+    await settled(form)
+
+    form().toggleSessionsExpire()
+    form().toggleViewerSessionsExpire()
+    expect(form().sessionsExpire()).toBe(false)
+    expect(form().viewerSessionsExpire()).toBe(true)
+    expect(form().adminDirty()).toBe(true)
+    expect(form().viewerDirty()).toBe(true)
+    // The poll must not snap an unsaved toggle back.
+    await form().refresh()
+    expect(form().sessionsExpire()).toBe(false)
+    expect(form().viewerSessionsExpire()).toBe(true)
+
+    // The admin save sends the admin's flag and says nothing of the
+    // viewer's (left out, the device keeps it)…
+    await form().apply()
+    expect(api.updateAuthConfig).toHaveBeenLastCalledWith({
+      enabled: true,
+      username: 'admin',
+      password: '',
+      sessionsExpire: false,
+    })
+    // …and the viewer save the viewer's.
+    await form().applyViewer()
+    expect(api.updateAuthConfig).toHaveBeenLastCalledWith({
+      enabled: true,
+      username: 'admin',
+      password: '',
+      viewerEnabled: true,
+      viewerUsername: 'viewer',
+      viewerPassword: '',
+      viewerSessionsExpire: true,
+    })
+    // Both groups are synced again, re-based on what the device answers.
+    expect(form().adminDirty()).toBe(false)
+    expect(form().viewerDirty()).toBe(false)
+    expect(form().sessionsExpire()).toBe(true)
+    expect(form().viewerSessionsExpire()).toBe(false)
   })
 
   it('a dirty group survives refresh; the synced group still re-bases', async () => {
@@ -160,6 +217,7 @@ describe('createAuthForm admin save', () => {
       enabled: true,
       username: 'root',
       password: 'new-horse-battery',
+      sessionsExpire: true,
     })
     expect(form().msg()).toBe(t('auth.updated'))
     expect(form().password()).toBe('')
@@ -177,7 +235,7 @@ describe('createAuthForm admin save', () => {
     form().toggleEnabled()
     expect(form().enabled()).toBe(false)
     await form().apply()
-    expect(api.updateAuthConfig).toHaveBeenCalledWith({ enabled: false, username: 'admin', password: '' })
+    expect(api.updateAuthConfig).toHaveBeenCalledWith({ enabled: false, username: 'admin', password: '', sessionsExpire: true })
     expect(api.login).not.toHaveBeenCalled()
     expect(form().msg()).toBe(t('auth.updated'))
   })
@@ -224,6 +282,7 @@ describe('createAuthForm viewer save', () => {
       viewerEnabled: true,
       viewerUsername: 'watcher',
       viewerPassword: 'viewer-secret',
+      viewerSessionsExpire: false,
     })
     expect(form().viewerMsg()).toBe(t('auth.viewerUpdated'))
     expect(form().viewerPasswordDraft()).toBe('')
@@ -376,9 +435,11 @@ describe('createAuthForm sessions + readOnly', () => {
     form().toggleEnabled()
     form().updateUsername('nope')
     form().updatePassword('nope')
+    form().toggleSessionsExpire()
     form().toggleViewerEnabled()
     form().updateViewerUsername('nope')
     form().updateViewerPassword('nope')
+    form().toggleViewerSessionsExpire()
     await form().apply()
     await form().applyViewer()
     await form().generateToken()
@@ -388,7 +449,9 @@ describe('createAuthForm sessions + readOnly', () => {
     expect(form().enabled()).toBe(true)
     expect(form().username()).toBe('admin')
     expect(form().password()).toBe('')
+    expect(form().sessionsExpire()).toBe(true)
     expect(form().viewerUsername()).toBe('viewer')
+    expect(form().viewerSessionsExpire()).toBe(false)
     expect(api.updateAuthConfig).not.toHaveBeenCalled()
     expect(api.login).not.toHaveBeenCalled()
     expect(api.revokeAuthSession).not.toHaveBeenCalled()

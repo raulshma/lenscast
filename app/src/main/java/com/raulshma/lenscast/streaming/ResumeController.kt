@@ -31,8 +31,24 @@ import com.raulshma.lenscast.camera.model.StreamToggle
  * only the server shell and left the persisted-enabled outputs down after
  * every ladder run (the re-arm executed against gates the read enables
  * never reached — [StreamToggle.startServerWithOutputs] is that bug's
- * fix). The boot variant lands nothing: its gates were applied by the
+ * fix). The boot variant lands no web/RTSP gate: those were applied by the
  * Settings Applier long before the broadcast arrives.
+ *
+ * **The push outputs (issue #41).** RTMP, WHIP and SRT ride the same two
+ * variants, keyed on the journal ([BootResumePolicy.pushToRestore]): a
+ * push output's enable only arms it, so the journal is the one record that
+ * one was live. Their landing is [armPush], and it is not the web/RTSP
+ * gates' shape — a push start is refused unless the output's enable AND its
+ * target are already on the manager, and in a fresh process neither is (the
+ * enable defaults off; the target lands asynchronously through the
+ * applier). Both variants arm what they restore before anything is live.
+ * The relaunch variant arms ALL THREE, restored or not: once the gates have
+ * landed, the applier's own later application is a no-op restatement — so
+ * RTMP's resume-on-enable (it starts when its gate flips on while any other
+ * output is live) cannot bring back a push the user had stopped before the
+ * restart. The boot variant arms only what it restores (its contract lands
+ * nothing else). After the Toggle verdict, each journal-live push output
+ * goes up through [StreamToggle.startPush] ([BootResumePolicy.executePush]).
  *
  * **The sources.** The ONLY varying part is the input read; everything
  * after the verdict is the shared tail.
@@ -43,15 +59,15 @@ import com.raulshma.lenscast.camera.model.StreamToggle
  *   setting from disk (a suspend read — the shared StateFlow's first value
  *   is the descriptor default, and BOOT_COMPLETED can arrive tens of
  *   milliseconds after Application.onCreate), decide
- *   ([BootResumePolicy.decide]), execute.
+ *   ([BootResumePolicy.decide]), execute. The setting scopes the push
+ *   outputs too ([BootResumePolicy.bootPushToRestore]).
  * - [Source.Relaunch]: read the persisted web/RTSP enables from disk (the
- *   same default-first race), read the journal — whose recorded liveness
- *   the quit ladder deliberately wiped when the restart tore the server
- *   down, so the verdict keys on the enables and the journal contributes
- *   only its user-stopped guard ([StreamStateJournal.load], the
- *   non-consuming read: the re-arm only honors the flag, it never spends
- *   it) — decide ([BootResumePolicy.decideRearm]), LAND the enables on the
- *   gates, execute.
+ *   same default-first race), read the journal — whose web/RTSP liveness
+ *   the verdict deliberately does not read, and which contributes its
+ *   user-stopped guard ([StreamStateJournal.load], the non-consuming read:
+ *   the re-arm only honors the flag, it never spends it) and its push
+ *   liveness — decide ([BootResumePolicy.decideRearm]), LAND the enables on
+ *   the gates, execute.
  *
  * **Failure tolerance lives with the callers, not here.** [resume] lets
  * throws propagate: the relay contract says implementations are
@@ -74,6 +90,17 @@ class ResumeController(
     private val setWebGate: (Boolean) -> Unit,
     /** The manager's live RTSP gate (`StreamingManager.setRtspEnabled`). */
     private val setRtspGate: (Boolean) -> Unit,
+    /**
+     * Lands one push output's persisted settings on the manager (RTMP, WHIP,
+     * SRT) — the Settings Applier's own apply, read from disk. The push
+     * twin of the two gate landings above, one level wider: the enable AND
+     * the target, because a push start is refused without both.
+     */
+    private val armPush: suspend (OutputId) -> Unit,
+    /** One push output's start — the by-id seam the Toggle's push ladder runs. */
+    private val pushStart: (OutputId) -> Boolean,
+    /** One push output's stop — the same seam's rollback half. */
+    private val pushStop: (OutputId) -> Unit,
     /** The one Stream Toggle ladder every verdict executes through. */
     private val toggle: StreamToggle,
 ) {
@@ -100,10 +127,11 @@ class ResumeController(
 
     /**
      * The boot variant: journal consume → setting read → decide → execute —
-     * exactly the receiver's former body. Nothing lands on the gates (the
+     * exactly the receiver's former body. No web/RTSP gate lands (the
      * applier already applied them); a standing user-stopped flag in the
      * consumed snapshot decides NONE on its own, and its spending means it
-     * gates exactly this one boot.
+     * gates exactly this one boot. The push outputs the same snapshot names
+     * are the only settings this variant lands.
      */
     private suspend fun resumeBoot() {
         val snapshot = journal.consumeUserStoppedForBoot()
@@ -113,11 +141,18 @@ class ResumeController(
             // killed.
             Log.d(TAG, "User stopped the stream before shutdown; skipping boot resume (flag consumed)")
         }
+        val settingEnabled = bootSettingEnabled()
         val verdict = BootResumePolicy.decide(
-            settingEnabled = bootSettingEnabled(),
+            settingEnabled = settingEnabled,
             journal = snapshot,
         )
-        landThenExecute(verdict, verdictLog = "Boot stream resume verdict: $verdict")
+        val push = BootResumePolicy.bootPushToRestore(settingEnabled = settingEnabled, journal = snapshot)
+        landThenExecute(
+            verdict,
+            verdictLog = "Boot stream resume verdict: $verdict",
+            pushToArm = push,
+            push = push,
+        )
     }
 
     /**
@@ -132,8 +167,9 @@ class ResumeController(
     private suspend fun resumeRelaunch() {
         val webEnabled = webEnabledFromDisk()
         val rtspEnabled = rtspEnabledFromDisk()
+        val journalState = journal.load()
         val verdict = BootResumePolicy.decideRearm(
-            journal = journal.load(),
+            journal = journalState,
             webEnabled = webEnabled,
             rtspEnabled = rtspEnabled,
         )
@@ -142,6 +178,8 @@ class ResumeController(
             verdictLog = "Relaunch re-arm verdict: $verdict",
             webEnabled = webEnabled,
             rtspEnabled = rtspEnabled,
+            pushToArm = OutputId.PUSH,
+            push = BootResumePolicy.pushToRestore(journalState),
         )
     }
 
@@ -149,7 +187,9 @@ class ResumeController(
      * The shared tail — the land-then-execute ordering, ONE implementation
      * for both variants: land any read enables on the manager's gates
      * (null for the sources that read no enables — the boot variant lands
-     * nothing), log the verdict, run it through the one Toggle ladder. No
+     * no web/RTSP gate), arm the push outputs the source named (empty for a
+     * source that lands none), log the verdict, run it through the one
+     * Toggle ladder, then restore the push outputs the journal named. No
      * caller-facing shape so the sequence cannot be re-rolled piecemeal.
      */
     private suspend fun landThenExecute(
@@ -157,11 +197,19 @@ class ResumeController(
         verdictLog: String,
         webEnabled: Boolean? = null,
         rtspEnabled: Boolean? = null,
+        pushToArm: Collection<OutputId> = emptyList(),
+        push: Set<OutputId> = emptySet(),
     ) {
         if (webEnabled != null) setWebGate(webEnabled)
         if (rtspEnabled != null) setRtspGate(rtspEnabled)
+        // While nothing is live: an enabling landing must not be the thing
+        // that starts a push (RTMP's resume-on-enable keys on any-live).
+        pushToArm.forEach { armPush(it) }
         Log.d(TAG, verdictLog)
         BootResumePolicy.execute(toggle = toggle, verdict = verdict)
+        if (push.isNotEmpty()) {
+            BootResumePolicy.executePush(toggle = toggle, live = push, start = pushStart, stop = pushStop)
+        }
     }
 
     companion object {

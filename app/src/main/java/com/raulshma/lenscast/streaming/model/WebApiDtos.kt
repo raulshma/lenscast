@@ -714,6 +714,13 @@ data class EncodedStreamStatusDto(
     val codec: String,
     val width: Int,
     val height: Int,
+    /**
+     * Where the encoded sinks' lane sits on the quality ladder (issue #41):
+     * the level the adaptive ladder adapts through, graded over the drain
+     * rate the sinks report (`EXCELLENT` | `GOOD` | `FAIR` | `POOR` |
+     * `CRITICAL`). Absent on pre-issue-41 firmware.
+     */
+    val qualityLevel: String,
 )
 
 /**
@@ -728,6 +735,14 @@ data class EncodedStreamStatusDto(
  * fact that viewers are being measured — the block is omitted while none
  * has reported. Absent on pre-issue-25 firmware; every dashboard consumer
  * must treat it as optional.
+ *
+ * [roundTripTimeMs], [packetLossPercent] and [qualityLevel] are what the
+ * viewers' receivers reported back about the path (issue #41): the
+ * describing session's last round trip, the share of its packets the viewer
+ * never got over the loss window, and the level those two grade to (the
+ * same vocabulary as the encoded block's). Each is omitted on the wire
+ * until a report established it, and all three are absent on pre-issue-41
+ * firmware.
  */
 @JsonClass(generateAdapter = true)
 data class WhepStreamStatusDto(
@@ -736,6 +751,9 @@ data class WhepStreamStatusDto(
     val codec: String?,
     val width: Int?,
     val height: Int?,
+    val roundTripTimeMs: Double? = null,
+    val packetLossPercent: Double? = null,
+    val qualityLevel: String? = null,
 )
 
 // ── API Response DTOs ──
@@ -982,6 +1000,14 @@ data class StreamClientsResponseDto(
     val rtmpCount: Int = 0,
     val whipCount: Int = 0,
     val srtCount: Int = 0,
+    /**
+     * Each MJPEG viewer's address, by its id in [httpClients] (issue #41) —
+     * additive like the lane counts, so older readers ignore it. The address
+     * carries no port (the HTTP server's session exposes none — unlike the
+     * RTSP roster's `remoteAddress`), and a viewer whose address is unknown
+     * has no entry.
+     */
+    val httpClientAddresses: Map<String, String> = emptyMap(),
 )
 
 /** One connected RTSP session, additive to the clients DTO. */
@@ -1138,10 +1164,15 @@ data class AuditEntryDto(
     val timestampMs: Long,
     /** The action verb — `"$method $path"` for a route dispatch, `login.success` / `login.failed`. */
     val action: String,
-    /** Human-readable context: the error message for failures, the remote address for logins. */
+    /** Human-readable context: the error message for failures. */
     val detail: String = "",
     /** `ok` or `error`. */
     val outcome: String = "ok",
+    /**
+     * The address the request came from (issue #41). Empty where none is
+     * known and on entries recorded before the field existed.
+     */
+    val remoteIp: String = "",
 )
 
 @JsonClass(generateAdapter = true)

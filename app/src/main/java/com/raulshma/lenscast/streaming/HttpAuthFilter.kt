@@ -108,11 +108,15 @@ class HttpAuthFilter(
             // The role rides the success answer so the dashboard can render
             // its read-only state immediately after sign-in.
             body = Text("""{"success":true,"role":"${result.role.wireName}"}"""),
+            // The cookie lives exactly as long as the session it carries: a
+            // day, or — for an account whose sign-ins do not run out (issue
+            // #41) — as long as a browser will keep a cookie at all.
             headers = NO_STORE + (
                 "Set-Cookie" to
                     "${WebAuthGate.COOKIE_NAME}=${result.token}; " +
                     "Path=${WebAuthGate.COOKIE_PATH}; " +
-                    "Max-Age=${WebAuthGate.SESSION_MAX_AGE_SEC}; HttpOnly; SameSite=Lax"
+                    "Max-Age=${if (result.neverExpires) WebAuthGate.SESSION_PERSISTENT_MAX_AGE_SEC else WebAuthGate.SESSION_MAX_AGE_SEC}; " +
+                    "HttpOnly; SameSite=Lax"
                 ),
         )
     }
@@ -131,14 +135,16 @@ class HttpAuthFilter(
      * route is public, or the cookie authenticates and state-changing
      * methods pass the CSRF check. A cookie that authenticates as a
      * viewer-role session additionally passes the [RoleGatePolicy]: DENY
-     * answers 403 (the standard error envelope) and is audited. The logout,
-     * session, and status auth routes are answered before this ladder runs;
-     * they are viewer-allowed self checks by policy.
+     * answers 403 (the standard error envelope) and is audited, with
+     * [remoteIp] — the address the refused request came from (issue #41).
+     * The logout, session, and status auth routes are answered before this
+     * ladder runs; they are viewer-allowed self checks by policy.
      */
     fun authorize(
         method: String,
         uri: String,
         headers: Map<String, String?>,
+        remoteIp: String = "",
     ): HttpResult? {
         if (!isProtectedRoute(uri)) return null
         // 401s on the media routes carry the Basic challenge (issue #37): camera
@@ -203,6 +209,7 @@ class HttpAuthFilter(
                         action = "access.denied",
                         detail = "$method $uri",
                         outcome = AuditEntry.OUTCOME_ERROR,
+                        remoteIp = remoteIp,
                     )
                 }
                 return HttpResult.jsonError(403, "Admin access required")
@@ -226,6 +233,7 @@ class HttpAuthFilter(
                     action = "access.denied",
                     detail = "$method $uri",
                     outcome = AuditEntry.OUTCOME_ERROR,
+                    remoteIp = remoteIp,
                 )
             }
             return HttpResult.jsonError(403, "Admin access required")

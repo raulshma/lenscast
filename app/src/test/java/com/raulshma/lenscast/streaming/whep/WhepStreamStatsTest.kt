@@ -1,5 +1,8 @@
 package com.raulshma.lenscast.streaming.whep
 
+import com.raulshma.lenscast.core.NetworkQualityMonitor.NetworkQualityLevel.EXCELLENT
+import com.raulshma.lenscast.core.NetworkQualityMonitor.NetworkQualityLevel.FAIR
+import com.raulshma.lenscast.core.NetworkQualityMonitor.NetworkQualityLevel.GOOD
 import com.raulshma.lenscast.core.StreamDefaults
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -18,6 +21,11 @@ import org.junit.Test
  * whatever the poll phase, the read phase or the cadence jitter; sessions
  * sum; and a removed, silent or no-longer-polled session stops contributing
  * honestly.
+ *
+ * The same differencing grades the path (issue #41): what the viewer's
+ * receiver reports back rides the reports too — the round trip as a last
+ * known value, the packet counters as one loss sample per accounted
+ * interval, over a window of their own.
  *
  * Every poll below reports the cumulative totals of a steady stream, exactly
  * as a real `getStats` callback would; the clock is injected, so nothing in
@@ -634,5 +642,301 @@ class WhepStreamStatsTest {
         clock.nowMs += 8_000
         assertEquals(0, stats.snapshot()!!.measuredBitrateKbps)
         assertEquals("vp8", stats.snapshot()!!.codec)
+    }
+
+    // ── the path's verdict (issue #41): the round trip, the packet loss, the rung they grade to ──
+
+    /** A steady send's cumulative packet counters: [sentPerSecond] packets out, [lostPerSecond] of them never arriving, since [startMs]. */
+    private class PacketStream(private val sentPerSecond: Long, private val lostPerSecond: Long, private val startMs: Long) {
+        fun sentAt(atMs: Long): Long = sentPerSecond * (atMs - startMs) / 1000
+        fun lostAt(atMs: Long): Long = lostPerSecond * (atMs - startMs) / 1000
+    }
+
+    /** Admits a session and stores its first observation WITH its packet counters: the baseline every later loss sample reads against. */
+    private fun baselineWithPackets(stats: WhepStreamStats, packets: PacketStream, id: String, atMs: Long, roundTripTimeMs: Double? = null) {
+        stats.onSessionAdmitted(id)
+        stats.onStats(
+            id,
+            atMs,
+            bytesSent = 0,
+            framesEncoded = 0,
+            packetsSent = packets.sentAt(atMs),
+            packetsLost = packets.lostAt(atMs),
+            roundTripTimeMs = roundTripTimeMs,
+        )
+    }
+
+    /** One real-shaped observation of a [SteadyStream] whose packets [packets] counts, at [atMs]. */
+    private fun poll(
+        stats: WhepStreamStats,
+        stream: SteadyStream,
+        packets: PacketStream,
+        id: String,
+        atMs: Long,
+        roundTripTimeMs: Double? = null,
+    ) {
+        stats.onStats(
+            id,
+            atMs,
+            bytesSent = stream.bytesAt(atMs),
+            framesEncoded = stream.framesAt(atMs),
+            packetsSent = packets.sentAt(atMs),
+            packetsLost = packets.lostAt(atMs),
+            roundTripTimeMs = roundTripTimeMs,
+        )
+    }
+
+    @Test
+    fun `a session whose viewer never reported back has no path facts and no verdict`() {
+        val clock = FakeClock()
+        val stats = stats(clock)
+        runPolls(clock, stats, "a", kbps = 1_700, fps = 24, untilMs = clock.nowMs + 10_000)
+
+        val snapshot = stats.snapshot()!!
+        assertNull(snapshot.roundTripTimeMs)
+        assertNull(snapshot.packetLossPercent)
+        assertNull(snapshot.qualityLevel)
+        // The measured rates are unaffected.
+        assertEquals(1700, snapshot.measuredBitrateKbps)
+    }
+
+    @Test
+    fun `the round trip is the last one the viewer's receiver reported`() {
+        val clock = FakeClock()
+        val stats = stats(clock)
+        val start = clock.nowMs
+        val stream = SteadyStream(kbps = 1_700, fps = 24, startMs = start)
+        val packets = PacketStream(sentPerSecond = 1_000, lostPerSecond = 40, startMs = start)
+        stats.onSessionAdmitted("a")
+        stats.onStats("a", start, bytesSent = 0, framesEncoded = 0, roundTripTimeMs = 180.0)
+        // Known from the first report that carried it — no second report needed.
+        var snapshot = stats.snapshot()!!
+        assertEquals(180.0, snapshot.roundTripTimeMs!!, 0.0)
+        // Alone it grades: 180 ms is the GOOD rung.
+        assertEquals(GOOD, snapshot.qualityLevel)
+
+        // Each later report replaces it…
+        clock.nowMs = start + 2_000
+        poll(stats, stream, packets, "a", clock.nowMs, roundTripTimeMs = 240.0)
+        snapshot = stats.snapshot()!!
+        assertEquals(240.0, snapshot.roundTripTimeMs!!, 0.0)
+        assertEquals(FAIR, snapshot.qualityLevel)
+
+        // …and a report without one, or with an unusable one, leaves the last
+        // value standing.
+        clock.nowMs = start + 4_000
+        poll(stats, stream, packets, "a", clock.nowMs)
+        assertEquals(240.0, stats.snapshot()!!.roundTripTimeMs!!, 0.0)
+        clock.nowMs = start + 6_000
+        poll(stats, stream, packets, "a", clock.nowMs, roundTripTimeMs = Double.NaN)
+        clock.nowMs = start + 8_000
+        poll(stats, stream, packets, "a", clock.nowMs, roundTripTimeMs = -5.0)
+        snapshot = stats.snapshot()!!
+        assertEquals(240.0, snapshot.roundTripTimeMs!!, 0.0)
+        assertEquals(FAIR, snapshot.qualityLevel)
+    }
+
+    @Test
+    fun `the loss is the window's lost share of what the window sent`() {
+        val clock = FakeClock()
+        val stats = stats(clock)
+        val start = clock.nowMs
+        val stream = SteadyStream(kbps = 1_700, fps = 24, startMs = start)
+        // 1000 packets a second out, 40 of them never arriving: 4%.
+        val packets = PacketStream(sentPerSecond = 1_000, lostPerSecond = 40, startMs = start)
+        baselineWithPackets(stats, packets, "a", start, roundTripTimeMs = 90.0)
+        // The baseline opens no interval yet, so there is no loss reading —
+        // and no verdict from it: the round trip grades alone.
+        assertNull(stats.snapshot()!!.packetLossPercent)
+        assertEquals(EXCELLENT, stats.snapshot()!!.qualityLevel)
+
+        var at = start
+        while (at + 2_000 <= start + 10_000) {
+            at += 2_000
+            clock.nowMs = at
+            poll(stats, stream, packets, "a", at, roundTripTimeMs = 90.0)
+        }
+        // Five intervals of 2000 sent and 80 lost each: 400 of 5000.
+        val snapshot = stats.snapshot()!!
+        assertEquals(4.0, snapshot.packetLossPercent!!, 1e-9)
+        // The round trip alone is EXCELLENT; the loss drags the verdict to its own rung.
+        assertEquals(EXCELLENT, WhepQualityPolicy.levelForRoundTrip(snapshot.roundTripTimeMs!!))
+        assertEquals(FAIR, snapshot.qualityLevel)
+    }
+
+    @Test
+    fun `the loss reaches back ten seconds and no further`() {
+        assertEquals(10_000L, WhepStreamStats.DEFAULT_LOSS_WINDOW_MS)
+
+        // A 4 s window keeps the walk short: two intervals inside it.
+        val clock = FakeClock()
+        val stats = WhepStreamStats(pollIntervalMs = 2_000, nowMs = { clock.nowMs }, lossWindowMs = 4_000)
+        val start = clock.nowMs
+        var sent = 0L
+        var lost = 0L
+        // One 2 s interval that sent 2000 packets and lost [lostDelta] of them.
+        fun interval(lostDelta: Long) {
+            sent += 2_000
+            lost += lostDelta
+            stats.onStats("a", clock.nowMs, bytesSent = sent * 425, framesEncoded = sent / 42, packetsSent = sent, packetsLost = lost)
+        }
+
+        stats.onSessionAdmitted("a")
+        stats.onStats("a", start, bytesSent = 0, framesEncoded = 0, packetsSent = 0, packetsLost = 0)
+        clock.nowMs = start + 2_000
+        interval(lostDelta = 200)
+        assertEquals(10.0, stats.snapshot()!!.packetLossPercent!!, 1e-9)
+        clock.nowMs = start + 4_000
+        interval(lostDelta = 200)
+        assertEquals(10.0, stats.snapshot()!!.packetLossPercent!!, 1e-9)
+
+        // The loss stops. The window still spans the lossy interval…
+        clock.nowMs = start + 6_000
+        interval(lostDelta = 0)
+        assertEquals(5.0, stats.snapshot()!!.packetLossPercent!!, 1e-9)
+        // …until it is 4 s old, then only the clean intervals are inside it.
+        clock.nowMs = start + 8_000
+        interval(lostDelta = 0)
+        assertEquals(0.0, stats.snapshot()!!.packetLossPercent!!, 1e-9)
+    }
+
+    @Test
+    fun `a send that stops sending empties the loss window`() {
+        val clock = FakeClock()
+        val stats = stats(clock)
+        val start = clock.nowMs
+        val stream = SteadyStream(kbps = 1_700, fps = 24, startMs = start)
+        val packets = PacketStream(sentPerSecond = 1_000, lostPerSecond = 50, startMs = start)
+        baselineWithPackets(stats, packets, "a", start, roundTripTimeMs = 90.0)
+        clock.nowMs = start + 2_000
+        poll(stats, stream, packets, "a", clock.nowMs, roundTripTimeMs = 90.0)
+        assertEquals(5.0, stats.snapshot()!!.packetLossPercent!!, 1e-9)
+        assertEquals(FAIR, stats.snapshot()!!.qualityLevel)
+
+        // Nothing is sent from here on: an interval that sent nothing has no
+        // packets to lose, so it adds no sample — the last real one stands
+        // while it is inside the window (which reaches back to +1 s now)…
+        clock.nowMs = start + 11_000
+        stats.onStats("a", clock.nowMs, bytesSent = stream.bytesAt(start + 2_000), framesEncoded = 48, packetsSent = 2_000, packetsLost = 100)
+        assertEquals(5.0, stats.snapshot()!!.packetLossPercent!!, 1e-9)
+        // …and gone once it is 10 s old: no reading, and the verdict is the
+        // round trip's alone.
+        clock.nowMs = start + 13_000
+        stats.onStats("a", clock.nowMs, bytesSent = stream.bytesAt(start + 2_000), framesEncoded = 48, packetsSent = 2_000, packetsLost = 100)
+        val snapshot = stats.snapshot()!!
+        assertNull(snapshot.packetLossPercent)
+        assertEquals(EXCELLENT, snapshot.qualityLevel)
+    }
+
+    @Test
+    fun `a loss sample needs both counters known at both ends of its interval`() {
+        val clock = FakeClock()
+        val stats = stats(clock)
+        val start = clock.nowMs
+        stats.onSessionAdmitted("a")
+
+        // The baseline carried no lost count (the first receiver report had
+        // not arrived): the interval it opens cannot be a loss sample…
+        stats.onStats("a", start, bytesSent = 0, framesEncoded = 0, packetsSent = 1_000)
+        clock.nowMs = start + 2_000
+        stats.onStats("a", clock.nowMs, bytesSent = 425_000, framesEncoded = 48, packetsSent = 2_000, packetsLost = 150)
+        assertNull(stats.snapshot()!!.packetLossPercent)
+
+        // …so the first one is the NEXT interval: the 10 its viewer reported
+        // on top — not the 150 lost since the stream began, which belong to
+        // intervals that were never sampled.
+        clock.nowMs = start + 4_000
+        stats.onStats("a", clock.nowMs, bytesSent = 850_000, framesEncoded = 96, packetsSent = 3_000, packetsLost = 160)
+        assertEquals(1.0, stats.snapshot()!!.packetLossPercent!!, 1e-9)
+    }
+
+    @Test
+    fun `a packet counter that went backwards or stalled is no loss sample`() {
+        val clock = FakeClock()
+        val stats = stats(clock)
+        val start = clock.nowMs
+        val stream = SteadyStream(kbps = 1_700, fps = 24, startMs = start)
+        val packets = PacketStream(sentPerSecond = 1_000, lostPerSecond = 50, startMs = start)
+        baselineWithPackets(stats, packets, "a", start)
+        clock.nowMs = start + 2_000
+        poll(stats, stream, packets, "a", clock.nowMs)
+        assertEquals(5.0, stats.snapshot()!!.packetLossPercent!!, 1e-9)
+
+        // The send was replaced: both counters restart lower. The interval is
+        // no sample — a reset is not a negative loss…
+        clock.nowMs = start + 4_000
+        stats.onStats("a", clock.nowMs, bytesSent = 850_000, framesEncoded = 96, packetsSent = 100, packetsLost = 0)
+        assertEquals(5.0, stats.snapshot()!!.packetLossPercent!!, 1e-9)
+        // …and the next interval measures from the reset totals: 21 of 2000,
+        // beside the 100 of 2000 before it.
+        clock.nowMs = start + 6_000
+        stats.onStats("a", clock.nowMs, bytesSent = 1_275_000, framesEncoded = 144, packetsSent = 2_100, packetsLost = 21)
+        assertEquals(3.025, stats.snapshot()!!.packetLossPercent!!, 1e-9)
+
+        // A stalled send adds no sample: nothing was sent to lose.
+        clock.nowMs = start + 8_000
+        stats.onStats("a", clock.nowMs, bytesSent = 1_275_000, framesEncoded = 144, packetsSent = 2_100, packetsLost = 21)
+        assertEquals(3.025, stats.snapshot()!!.packetLossPercent!!, 1e-9)
+    }
+
+    @Test
+    fun `a clock that steps backwards empties the loss window and keeps the round trip`() {
+        val clock = FakeClock()
+        val stats = stats(clock)
+        val start = clock.nowMs
+        val stream = SteadyStream(kbps = 1_700, fps = 24, startMs = start)
+        val packets = PacketStream(sentPerSecond = 1_000, lostPerSecond = 50, startMs = start)
+        baselineWithPackets(stats, packets, "a", start, roundTripTimeMs = 90.0)
+        clock.nowMs = start + 2_000
+        poll(stats, stream, packets, "a", clock.nowMs, roundTripTimeMs = 90.0)
+        assertEquals(5.0, stats.snapshot()!!.packetLossPercent!!, 1e-9)
+
+        // The samples are stamped on a time that no longer means anything
+        // (the byte cells go for the same reason)…
+        clock.nowMs = start + 1_000
+        stats.onStats("a", clock.nowMs, bytesSent = 425_000, framesEncoded = 48, packetsSent = 2_000, packetsLost = 100, roundTripTimeMs = 90.0)
+        val snapshot = stats.snapshot()!!
+        assertNull(snapshot.packetLossPercent)
+        // …while the last reported round trip is a fact, not a measurement.
+        assertEquals(90.0, snapshot.roundTripTimeMs!!, 0.0)
+        assertEquals(EXCELLENT, snapshot.qualityLevel)
+    }
+
+    @Test
+    fun `the lane's path facts are the dominant session's`() {
+        val clock = FakeClock()
+        val stats = stats(clock)
+        val start = clock.nowMs
+        val a = SteadyStream(kbps = 400, fps = 24, startMs = start)
+        val b = SteadyStream(kbps = 1_000, fps = 30, startMs = start)
+        stats.onSessionAdmitted("a")
+        stats.onSessionAdmitted("b")
+        stats.onStats("a", start, bytesSent = 0, framesEncoded = 0, roundTripTimeMs = 90.0)
+        stats.onStats("b", start, bytesSent = 0, framesEncoded = 0, roundTripTimeMs = 300.0)
+        var at = start
+        while (at + 2_000 <= start + 10_000) {
+            at += 2_000
+            clock.nowMs = at
+            stats.onStats("a", at, bytesSent = a.bytesAt(at), framesEncoded = a.framesAt(at), roundTripTimeMs = 90.0)
+            clock.nowMs = at + 1
+            stats.onStats("b", clock.nowMs, bytesSent = b.bytesAt(clock.nowMs), framesEncoded = b.framesAt(clock.nowMs), roundTripTimeMs = 300.0)
+        }
+        // b moves the most bytes, so its viewer's report answers for the lane.
+        var snapshot = stats.snapshot()!!
+        assertEquals(300.0, snapshot.roundTripTimeMs!!, 0.0)
+        assertEquals(FAIR, snapshot.qualityLevel)
+
+        // When b leaves, the lane speaks for the viewer that remains.
+        stats.onSessionRemoved("b")
+        snapshot = stats.snapshot()!!
+        assertEquals(90.0, snapshot.roundTripTimeMs!!, 0.0)
+        assertEquals(EXCELLENT, snapshot.qualityLevel)
+    }
+
+    @Test
+    fun `the loss window must be positive`() {
+        assertTrue(runCatching { WhepStreamStats(pollIntervalMs = 2_000, lossWindowMs = 0) }.isFailure)
+        assertTrue(runCatching { WhepStreamStats(pollIntervalMs = 2_000, lossWindowMs = -10_000) }.isFailure)
+        WhepStreamStats(pollIntervalMs = 2_000, lossWindowMs = 1)
     }
 }

@@ -13,6 +13,7 @@ import { fr } from './fr'
 import { ru } from './ru'
 import { zh } from './zh'
 import { pt } from './pt'
+import { SHORTCUT_ACTIONS } from '../lib/shortcuts'
 
 const CATALOGS: Record<string, Partial<Record<string, string>>> = { de, es, fr, ru, zh, pt }
 
@@ -72,6 +73,9 @@ const ILLUMINANCE_KEYS = [
   'automation.summary.conditionLuxAny',
   'automation.illuminanceNow',
 ]
+
+// The audit trail's download and its addresses (issue #41).
+const ADDRESS_KEYS = ['audit.download', 'audit.downloadFailed', 'audit.fromIp', 'auth.fromIp']
 
 function isStreamStatsKey(key: string): boolean {
   return STREAM_STATS_PREFIXES.some((prefix) => key.startsWith(prefix))
@@ -227,6 +231,45 @@ describe('catalog integrity', () => {
     for (const [name, catalog] of Object.entries(CATALOGS)) {
       for (const key of viewerKeys) {
         expect(key in catalog, `${name} is missing viewer-shell key '${key}'`).toBe(true)
+        expect(
+          placeholders(catalog[key] ?? ''),
+          `${name}['${key}'] placeholders differ from en`,
+        ).toBe(placeholders(en[key]))
+      }
+    }
+  })
+
+  it('shortcut and toggle-notice keys exist in every locale with en-identical placeholders', () => {
+    const keys = Object.keys(en).filter((key) => key.startsWith('shortcuts.') || key.startsWith('preview.toggleNotice.'))
+    expect(keys.length, 'the shortcuts namespace matched nothing').toBeGreaterThanOrEqual(25)
+    for (const [name, catalog] of Object.entries(CATALOGS)) {
+      for (const key of keys) {
+        expect(key in catalog, `${name} is missing shortcut key '${key}'`).toBe(true)
+        expect(
+          placeholders(catalog[key] ?? ''),
+          `${name}['${key}'] placeholders differ from en`,
+        ).toBe(placeholders(en[key]))
+      }
+    }
+  })
+
+  it('every shortcut action is named in every locale — the overlay lists them all', () => {
+    for (const [name, catalog] of Object.entries(CATALOGS)) {
+      for (const action of SHORTCUT_ACTIONS) {
+        const key = `shortcuts.action.${action}`
+        expect(key in en, `en missing '${key}'`).toBe(true)
+        expect(key in catalog, `${name} is missing '${key}'`).toBe(true)
+      }
+    }
+  })
+
+  // The audit trail's file and addresses (issue #41): the download's label
+  // and refusal, and "from {ip}" beside an audit row and a session row.
+  it('audit download and address keys exist in every locale with en-identical placeholders', () => {
+    for (const key of ADDRESS_KEYS) expect(key in en, `en missing '${key}'`).toBe(true)
+    for (const [name, catalog] of Object.entries(CATALOGS)) {
+      for (const key of ADDRESS_KEYS) {
+        expect(key in catalog, `${name} is missing address key '${key}'`).toBe(true)
         expect(
           placeholders(catalog[key] ?? ''),
           `${name}['${key}'] placeholders differ from en`,

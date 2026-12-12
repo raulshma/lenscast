@@ -993,6 +993,11 @@ class RemoteSettingsSource(
      * the transform, PUT with the viewer pair PRESERVED (the typed client's
      * contract — an omitted viewer section DISABLES it server-side, so a
      * change touching only the admin half must echo the viewer fields).
+     *
+     * The expiry flags are deliberately NOT echoed (issue #41): the server
+     * keeps the stored value for a flag the write leaves out, whereas an
+     * echo would be the GET's copy — stale the moment a dashboard flips the
+     * switch between the two requests.
      */
     private fun putAuthConfig(transform: (AuthConfigInfo) -> AuthConfigInfo) {
         val client = api ?: return
@@ -1118,6 +1123,8 @@ class RemoteSettingsSource(
          * password hash NEVER crosses back (server-redacted), so the mapped
          * settings carry an empty hash and a blank RTSP HA1 — the honest
          * "unknown" that still renders the enabled state and the username.
+         * A server that predates the expiry flags sends none; those read as
+         * the expiring default, which is what that server does.
          */
         fun toAuthSettings(config: AuthConfigInfo): StreamAuthSettings = StreamAuthSettings(
             enabled = config.enabled,
@@ -1126,6 +1133,8 @@ class RemoteSettingsSource(
             rtspDigestHa1 = "",
             viewerUsername = config.viewerUsername,
             viewerPasswordHash = null,
+            sessionsExpire = config.sessionsExpire ?: true,
+            viewerSessionsExpire = config.viewerSessionsExpire ?: true,
         )
     }
 }

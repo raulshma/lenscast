@@ -5,6 +5,7 @@ import { createSignal, type Setter } from 'solid-js'
 import type { AuditEntry, AuditLogResponse } from '../types'
 import { AUDIT_LOG_LIMIT, createAuditLog, type AuditLog, type AuditLogDeps } from './useAuditLog'
 import { t } from '../lib/i18n'
+import { AUDIT_CSV_COLUMNS, auditCsv } from '../lib/auditCsv'
 
 /**
  * The shared audit-log behavior (the useGalleryPager factory pattern)
@@ -210,5 +211,105 @@ describe('createAuditLog next-panel dialog verbs', () => {
     await vi.waitFor(() => expect(log().audit()).toEqual(FULL))
     await log().clear()
     expect(getAuditLog.mock.calls.every(([limit]) => limit === 5)).toBe(true)
+  })
+})
+
+describe('createAuditLog download — the whole trail as a file (issue #41)', () => {
+  // The page on screen is capped; the file is everything the device keeps.
+  const PAGE: AuditLogResponse = { entries: [ENTRY], total: 3 }
+  const WHOLE: AuditLogResponse = {
+    entries: [
+      { ...ENTRY, remoteIp: '192.0.2.10' },
+      { ...ENTRY, action: 'login.failed', outcome: 'error', remoteIp: '192.0.2.20' },
+      ENTRY,
+    ],
+    total: 3,
+  }
+  const wholeUnlessPaged = vi.fn(async (limit?: number) => (limit === undefined ? WHOLE : PAGE))
+
+  it("fetches the device's whole trail — no limit — and saves it as one CSV", async () => {
+    const saveCsv = vi.fn()
+    const { log } = mountAudit({ getAuditLog: wholeUnlessPaged, saveCsv })
+    await vi.waitFor(() => expect(log().audit()).toEqual(PAGE))
+
+    expect(await log().download()).toBe(true)
+
+    // Called with nothing at all — no limit, not a default one.
+    expect(wholeUnlessPaged.mock.calls.at(-1)).toEqual([])
+    expect(saveCsv).toHaveBeenCalledTimes(1)
+    const [text, fileName] = saveCsv.mock.calls[0]
+    expect(text).toBe(auditCsv(WHOLE.entries))
+    expect(text.split('\r\n')).toHaveLength(5)
+    expect(text).toContain('login.failed,,error,192.0.2.20')
+    expect(fileName).toMatch(/^lenscast-audit-\d{8}-\d{6}\.csv$/)
+    expect(log().busy()).toBe(false)
+    expect(log().error()).toBe('')
+  })
+
+  it('the download leaves the page on screen as it was', async () => {
+    const { log } = mountAudit({ getAuditLog: wholeUnlessPaged, saveCsv: vi.fn() })
+    await vi.waitFor(() => expect(log().audit()).toEqual(PAGE))
+    await log().download()
+    expect(log().audit()).toEqual(PAGE)
+  })
+
+  it('names the file by the injected clock', async () => {
+    const saveCsv = vi.fn()
+    const { log } = mountAudit({
+      getAuditLog: wholeUnlessPaged,
+      saveCsv,
+      now: () => Date.UTC(2026, 11, 13, 14, 5, 9),
+    })
+    await vi.waitFor(() => expect(log().audit()).toEqual(PAGE))
+
+    expect(await log().download()).toBe(true)
+    expect(saveCsv.mock.calls[0][1]).toBe('lenscast-audit-20261213-140509.csv')
+  })
+
+  it('a failed download says why, saves nothing, and answers false', async () => {
+    let calls = 0
+    const getAuditLog = vi.fn(async () => {
+      if (++calls === 1) return PAGE
+      throw new Error('trail unreadable')
+    })
+    const saveCsv = vi.fn()
+    const { log } = mountAudit({ getAuditLog, saveCsv })
+    await vi.waitFor(() => expect(log().audit()).toEqual(PAGE))
+
+    expect(await log().download()).toBe(false)
+
+    expect(saveCsv).not.toHaveBeenCalled()
+    expect(log().error()).toBe('trail unreadable')
+    expect(log().busy()).toBe(false)
+  })
+
+  it('a non-Error rejection falls back to the localized downloadFailed', async () => {
+    let calls = 0
+    const getAuditLog = vi.fn(async () => {
+      if (++calls === 1) return PAGE
+      throw 'x'
+    })
+    const { log } = mountAudit({ getAuditLog, saveCsv: vi.fn() })
+    await vi.waitFor(() => expect(log().audit()).toEqual(PAGE))
+    expect(await log().download()).toBe(false)
+    expect(log().error()).toBe(t('audit.downloadFailed'))
+  })
+
+  it('a viewer session may download — it is a read — but a busy trail refuses a second one', async () => {
+    const saveCsv = vi.fn()
+    const viewer = mountAudit({ getAuditLog: wholeUnlessPaged, saveCsv }, true)
+    await vi.waitFor(() => expect(viewer.log().audit()).toEqual(PAGE))
+    expect(await viewer.log().download()).toBe(true)
+    expect(saveCsv).toHaveBeenCalledTimes(1)
+
+    let release!: (v: AuditLogResponse) => void
+    const busy = mountAudit({
+      getAuditLog: vi.fn(() => new Promise<AuditLogResponse>((resolve) => { release = resolve })),
+      saveCsv,
+    })
+    await vi.waitFor(() => expect(busy.log().busy()).toBe(true))
+    expect(await busy.log().download()).toBe(false)
+    expect(saveCsv).toHaveBeenCalledTimes(1)
+    release(PAGE)
   })
 })

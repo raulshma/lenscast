@@ -267,6 +267,9 @@ describe('api client request bodies', () => {
 
   it('updateAuthConfig sends the credential body verbatim', async () => {
     const captured = installFetchMock()
+    // Each account's expiry flag rides the body verbatim too (issue #41); a
+    // save that leaves one out says nothing about it, and the device keeps
+    // its own.
     const body = {
       enabled: true,
       username: 'dash',
@@ -274,6 +277,8 @@ describe('api client request bodies', () => {
       viewerEnabled: true,
       viewerUsername: 'viewer',
       viewerPassword: 'viewsecret',
+      sessionsExpire: false,
+      viewerSessionsExpire: true,
     }
     await updateAuthConfig(body)
     const request = onlyRequest(captured)

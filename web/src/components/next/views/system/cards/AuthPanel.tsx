@@ -1,8 +1,9 @@
 import { createMemo, For, onCleanup, Show, type Accessor } from 'solid-js'
 import type { AuthSessionInfo } from '../../../../../api/client'
 import { createAuthForm } from '../../../../../hooks/useAuthForm'
-import { formatTime, t } from '../../../../../lib/i18n'
-import { cachedByKey } from '../../../../../lib/cachedByKey'
+import { t } from '../../../../../lib/i18n'
+import { cachedByKey, withRowKeys, type KeyedRow } from '../../../../../lib/cachedByKey'
+import { sessionLabel } from '../../../../../lib/sessionPresentation'
 import { observeChildTransitions } from '../../../lib/animateList'
 import { Panel, FieldRow, ToggleField, TextInput, Button, Empty } from '../../../ui'
 import { SettingItem, useInspectorReadOnly } from '../../../ui/SettingItem'
@@ -28,7 +29,7 @@ import { SettingItem, useInspectorReadOnly } from '../../../ui/SettingItem'
  *
  * Behavior lives in hooks/useAuthForm (createAuthForm, the useCameraControls
  * factory pattern); this file is the next thin skin — kit markup only, plus
- * the animated session list (prefix-keyed rows that survive their own
+ * the animated session list (rows keyed by prefix that survive their own
  * removal transition), which is presentation.
  */
 export default function AuthPanel() {
@@ -38,7 +39,10 @@ export default function AuthPanel() {
   })
   const readOnly = form.readOnly
 
-  const sessionPrefixes = createMemo(() => form.sessions().map((s) => s.tokenPrefix))
+  // Prefix-keyed, so a refresh keeps the rows; a prefix the device reports
+  // twice (issue #41) gets a rank, so each row stays its own session.
+  const sessionRows = createMemo(() => withRowKeys(form.sessions(), (session) => session.tokenPrefix))
+  const sessionKeys = createMemo(() => sessionRows().map((row) => row.key))
 
   return (
     <Panel title={t('auth.title')} class="nx-panel-danger">
@@ -65,6 +69,12 @@ export default function AuthPanel() {
           value={form.password()}
           onInput={form.updatePassword}
           ariaLabel={t('auth.passwordPlaceholder')}
+        />
+        <ToggleField
+          disabled={readOnly()}
+          label={t('auth.sessionsExpire')}
+          checked={form.sessionsExpire()}
+          onChange={() => form.toggleSessionsExpire()}
         />
       </Show>
       {/* The save control must survive the toggle: hiding it with the
@@ -102,6 +112,12 @@ export default function AuthPanel() {
           value={form.viewerPasswordDraft()}
           onInput={form.updateViewerPassword}
           ariaLabel={t('common.unchanged')}
+        />
+        <ToggleField
+          disabled={readOnly()}
+          label={t('auth.sessionsExpire')}
+          checked={form.viewerSessionsExpire()}
+          onChange={() => form.toggleViewerSessionsExpire()}
         />
         <Button size="sm" variant="secondary" disabled={form.viewerBusy() || readOnly()} onClick={() => void form.applyViewer()}>
           {form.viewerBusy() ? t('auth.saving') : t('auth.saveViewer')}
@@ -177,6 +193,11 @@ export default function AuthPanel() {
       </Show>
 
       <FieldRow label={t('auth.sessions', { count: form.sessions().length })} />
+      {/* What a row's expiry means — and what "no expiry" and the two toggles
+          above promise (issue #41). */}
+      <div class="nx-banner nx-banner-neutral" role="note">
+        <span>{t('auth.sessionsExpireHint')}</span>
+      </div>
       <Show when={form.sessions().length === 0} fallback={
         <ul
           class="nx-clients"
@@ -185,21 +206,19 @@ export default function AuthPanel() {
             onCleanup(stop)
           }}
         >
-          <For each={sessionPrefixes()}>
-            {(prefix) => {
-              const session = cachedByKey(form.sessions, (entry) => entry.tokenPrefix, prefix) as Accessor<AuthSessionInfo>
+          <For each={sessionKeys()}>
+            {(key) => {
+              const row = cachedByKey(sessionRows, (entry) => entry.key, key) as Accessor<KeyedRow<AuthSessionInfo>>
               return (
                 <li class="nx-clients-row">
-                  <span class="nx-clients-id nx-mono" title={prefix}>
-                    {t('auth.sessionPrefix', { prefix })}
-                    {session().role === 'viewer' ? ` — ${t('auth.viewerRole')}` : ''}
-                    {` — ${t('auth.expires', { time: formatTime(session().expiresAtMs, { hour: '2-digit', minute: '2-digit', second: '2-digit' }) })}`}
+                  <span class="nx-clients-id nx-mono" title={row().entry.tokenPrefix}>
+                    {sessionLabel(row().entry)}
                   </span>
                   <Button
                     size="sm"
                     variant="danger-soft"
                     disabled={readOnly()}
-                    onClick={() => void form.revoke(prefix)}
+                    onClick={() => void form.revoke(row().entry.tokenPrefix)}
                     ariaLabel={t('auth.revoke')}
                   >
                     {t('auth.revoke')}

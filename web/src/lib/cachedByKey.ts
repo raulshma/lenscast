@@ -31,3 +31,29 @@ export function cachedByKey<T, K>(
     return found ?? cached
   }
 }
+
+/** One entry of a list paired with the key its `<For>` row was minted from. */
+export interface KeyedRow<T> {
+  key: string
+  entry: T
+}
+
+/**
+ * A list paired with row keys, for a `<For>` whose `keyOf` may repeat — a
+ * device reporting one session prefix twice (issue #41). A `<For>` keyed on
+ * the bare key maps every repeat to one row, and a `cachedByKey` lookup
+ * then resolves each of them to the first entry, so the repeats all show
+ * that one. The first of a kind keeps its key and each later one carries
+ * its rank. Give the `<For>` the keys (`rows().map((row) => row.key)`) and
+ * `cachedByKey` the rows with `(row) => row.key`. `keyOf` must not yield a
+ * key holding `#` — a session prefix is hex — or a ranked key could repeat it.
+ */
+export function withRowKeys<T>(list: readonly T[], keyOf: (entry: T) => string): KeyedRow<T>[] {
+  const seen = new Map<string, number>()
+  return list.map((entry) => {
+    const key = keyOf(entry)
+    const rank = seen.get(key) ?? 0
+    seen.set(key, rank + 1)
+    return { key: rank === 0 ? key : `${key}#${rank}`, entry }
+  })
+}

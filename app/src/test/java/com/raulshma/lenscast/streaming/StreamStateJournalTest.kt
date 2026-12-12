@@ -204,10 +204,11 @@ class StreamStateJournalTest {
     @Test
     fun `recordLiveOutputs writes the camera-bearing witness as the liveness equivalence`() {
         // Today EVERY live output binds the camera (both StreamToggle kinds
-        // run the session's camera bind), so the witness mirrors `web ||
-        // rtsp` — a web-only record stays camera-bearing and the FSI prompt
-        // still fires for it. The field exists so a future non-camera output
-        // kind can clear it without another shape change.
+        // run the session's camera bind, and so does the push ladder), so
+        // the witness mirrors the OR of the recorded outputs — a web-only
+        // record stays camera-bearing and the FSI prompt still fires for it.
+        // The field exists so a future non-camera output kind can clear it
+        // without another shape change.
         val target = journal()
         target.recordLiveOutputs(web = true, rtsp = false)
         assertEquals(true, target.load().cameraBearing)
@@ -237,5 +238,56 @@ class StreamStateJournalTest {
         assertEquals(true, target.load().cameraBearing)
         target.clearUserStopped()
         assertEquals(true, target.load().cameraBearing)
+    }
+
+    // ── the push outputs (issue #41): on the same last-live record ──
+
+    @Test
+    fun `push outputs round-trip and pushLive names exactly the live ones`() {
+        val state = StreamStateJournal.State(web = true, rtmp = true, srt = true)
+        val target = journal()
+        target.save(state)
+        assertEquals(state, target.load())
+        assertEquals(setOf(OutputId.RTMP, OutputId.SRT), target.load().pushLive)
+        assertEquals(emptySet<OutputId>(), StreamStateJournal.State().pushLive)
+    }
+
+    @Test
+    fun `a push-only record is output-live without any toggle kind live`() {
+        val pushOnly = StreamStateJournal.State(whip = true)
+        assertEquals(false, pushOnly.anyLive)
+        assertEquals(true, pushOnly.anyOutputLive)
+        assertEquals(true, StreamStateJournal.State(web = true).anyOutputLive)
+        assertEquals(false, StreamStateJournal.State().anyOutputLive)
+    }
+
+    @Test
+    fun `legacy json without the push outputs loads them as not live`() {
+        val file = File(tmp.root, "streaming/stream_state.json")
+        file.parentFile.mkdirs()
+        file.writeText("""{"web":true,"rtsp":false,"userStopped":false,"fsiResumePrompted":false,"cameraBearing":true}""")
+        assertEquals(StreamStateJournal.State(web = true, cameraBearing = true), journal().load())
+    }
+
+    @Test
+    fun `recordLiveOutputs records a push output alone as live and camera-bearing`() {
+        // A push output binds the camera through the session too, and an
+        // explicit push start supersedes the swipe-kill intent like any
+        // other.
+        val target = journal()
+        target.markUserStopped()
+        target.markFsiResumePrompted()
+        target.recordLiveOutputs(web = false, rtsp = false, rtmp = true)
+        assertEquals(StreamStateJournal.State(rtmp = true, cameraBearing = true), target.load())
+    }
+
+    @Test
+    fun `an observation that leaves a push output dark clears its record`() {
+        // The record is the observation: a push that stopped is not live,
+        // and the next resume must not bring it back.
+        val target = journal()
+        target.save(StreamStateJournal.State(web = true, rtmp = true, whip = true, cameraBearing = true))
+        target.recordLiveOutputs(web = true, rtsp = false, whip = true)
+        assertEquals(StreamStateJournal.State(web = true, whip = true, cameraBearing = true), target.load())
     }
 }

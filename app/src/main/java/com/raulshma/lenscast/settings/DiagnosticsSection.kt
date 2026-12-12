@@ -157,8 +157,10 @@ private fun ClientsRows(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     } else {
-        clients.httpClients.forEach { address ->
-            ClientRow(label = address, canKick = canKick) { pendingKick = address }
+        clients.httpClients.forEach { id ->
+            // The address beside the id where the device reports one (issue #41).
+            val address = clients.httpClientAddresses[id]
+            ClientRow(label = address?.let { "$id · $it" } ?: id, canKick = canKick) { pendingKick = id }
         }
         clients.rtspClients.forEach { rtsp ->
             ClientRow(

@@ -34,6 +34,10 @@ export interface LaneStats {
   codec?: string
   width?: number
   height?: number
+  /** WHEP lane only: the busiest viewer's round-trip time (ms); absent until a report measured it (issue #41). */
+  roundTripTimeMs?: number
+  /** WHEP lane only: packets lost over the last polls, percent of sent + lost; absent until measured (issue #41). */
+  packetLossPercent?: number
 }
 
 /** The lane pick: null = no lane data for this preview mode right now. */
@@ -99,7 +103,28 @@ export function whepLane(whep: WhepStreamStatus | undefined | null): LaneStats |
     codec: whep.codec,
     width: finiteOrNull(whep.width) ?? undefined,
     height: finiteOrNull(whep.height) ?? undefined,
+    roundTripTimeMs: finiteOrNull(whep.roundTripTimeMs) ?? undefined,
+    packetLossPercent: finiteOrNull(whep.packetLossPercent) ?? undefined,
   }
+}
+
+/**
+ * The preview's network verdict (issue #41), on the preview's own lane: the
+ * MJPEG lane's monitor verdict; the WHEP lane's own ladder over its
+ * round-trip time and packet loss; the encoded lane's send-side verdict for
+ * the H264 rung. Null is the honest "no verdict" — the HLS rung (fetched in
+ * segments, so nothing the device measures at the sink describes its
+ * playback), a lane not measured yet, or an older device's wire — and the
+ * caller renders it as such, never as a default level.
+ */
+export function previewQualityLevel(
+  mode: PlayerMode | undefined,
+  status: DeviceStatus | null | undefined,
+): string | null {
+  if (!status || mode === 'hls') return null
+  if (mode === 'mjpeg') return status.connectionQuality?.qualityLevel ?? null
+  if (mode === 'whep') return status.whepStream?.qualityLevel ?? null
+  return status.encodedStream?.qualityLevel ?? null
 }
 
 /**

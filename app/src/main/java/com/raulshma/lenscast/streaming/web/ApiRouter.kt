@@ -191,9 +191,9 @@ class ApiRouter(
      * The audit half of a mutating dispatch: every POST/PUT/DELETE this router
      * answers — dispatched or unknown-route, success or handler error — lands
      * in the trail as `"$method $path"`, the one place a config change from
-     * any client (dashboard, API token, automation) is visible. Failures
-     * carry the handler's message. Never let a broken audit write fail the
-     * audited request.
+     * any client (dashboard, API token, automation) is visible, with the
+     * address it came from. Failures carry the handler's message. Never let a
+     * broken audit write fail the audited request.
      */
     private fun auditDispatch(request: ApiRequest, failure: String?) {
         if (request.method == ApiMethod.GET) return
@@ -202,6 +202,7 @@ class ApiRouter(
                 action = "${request.method.name} ${request.path}",
                 detail = failure.orEmpty(),
                 outcome = if (failure == null) AuditEntry.OUTCOME_OK else AuditEntry.OUTCOME_ERROR,
+                remoteIp = request.remoteIp,
             )
         }
     }

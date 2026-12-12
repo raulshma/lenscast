@@ -125,6 +125,68 @@ class StreamToggleTest {
         assertEquals(false, transports.webActive)
     }
 
+    // ── the push ladder (issue #41: a resume restores the push outputs) ──
+
+    @Test
+    fun `the push ladder attaches the session and reads no toggle gate`() = runBlocking {
+        // A push output carries no StreamKind and no toggle gate of its own
+        // (its enabled flag is its gate, and the caller checked it): the
+        // ladder goes straight from the start to the session attach.
+        val transports = FakeTransports(webEnabled = false, rtspEnabled = false)
+        val calls = mutableListOf<String>()
+        val outcome = StreamToggle(transports).startPush(
+            start = {
+                calls += "startRTMP"
+                true
+            },
+            stop = { calls += "stopRTMP" },
+        )
+
+        assertEquals(StreamStartOutcome.Started, outcome)
+        assertEquals(listOf("startRTMP"), calls)
+        assertEquals(listOf("beginSession"), transports.calls)
+    }
+
+    @Test
+    fun `a refused push start reports StartFailed with no session and no rollback`() = runBlocking {
+        val transports = FakeTransports()
+        val calls = mutableListOf<String>()
+        val outcome = StreamToggle(transports).startPush(
+            start = {
+                calls += "startWHIP"
+                false
+            },
+            stop = { calls += "stopWHIP" },
+        )
+
+        // The null kind: no StreamKind names a push — its own status does.
+        assertEquals(null, (outcome as StreamStartOutcome.StartFailed).kind)
+        // Nothing was started, so nothing is stopped.
+        assertEquals(listOf("startWHIP"), calls)
+        assertTrue(transports.calls.isEmpty())
+    }
+
+    @Test
+    fun `a push whose session attach fails rolls back alone`() = runBlocking {
+        val failure = IllegalStateException("foreground service denied")
+        val transports = FakeTransports(beginSessionError = failure)
+        val calls = mutableListOf<String>()
+        val outcome = StreamToggle(transports).startPush(
+            start = {
+                calls += "startSRT"
+                true
+            },
+            stop = { calls += "stopSRT" },
+        )
+
+        assertEquals(null, (outcome as StreamStartOutcome.BeginFailedRolledBack).kind)
+        assertEquals(failure, outcome.cause)
+        // The rollback ladder: start → begin throws → stop the push alone; no
+        // end (the ladder attached nothing it could tear down).
+        assertEquals(listOf("startSRT", "stopSRT"), calls)
+        assertEquals(listOf("beginSession"), transports.calls)
+    }
+
     // ── toggle and stop paths ──
 
     @Test

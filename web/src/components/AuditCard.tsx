@@ -2,11 +2,8 @@ import { For, Show } from 'solid-js'
 import type { AuditEntry } from '../types'
 import SettingsCard from './SettingsCard'
 import { createAuditLog } from '../hooks/useAuditLog'
-import { formatDateTime, t } from '../lib/i18n'
-
-function formatTime(timestampMs: number): string {
-  return formatDateTime(timestampMs)
-}
+import { t } from '../lib/i18n'
+import { formatMoment } from '../lib/format'
 
 /**
  * The audit trail's dashboard surface: who did what to the camera's config —
@@ -18,10 +15,15 @@ export default function AuditCard() {
   // Refresh/clear choreography is shared with the next AuditPanel
   // (createAuditLog) — including the post-clear refetch the classic
   // card's busy-guarded refresh used to swallow (see the factory doc).
-  const { audit, busy, error, refresh, clear } = createAuditLog()
+  const { audit, busy, error, refresh, clear, download } = createAuditLog()
 
   const outcomeBadge = (entry: AuditEntry) =>
     entry.outcome === 'ok' ? 'audit-badge-ok' : 'audit-badge-error'
+
+  // The whole row in one line — the exact moment (issue #41: the date alone
+  // used to stand in for it), the action, who asked, and what came of it.
+  const rowText = (entry: AuditEntry) =>
+    [formatMoment(entry.timestampMs), entry.action, entry.remoteIp, entry.detail].filter(Boolean).join(' · ')
 
   return (
     <SettingsCard
@@ -39,6 +41,9 @@ export default function AuditCard() {
           <div class="motion-zone-actions">
             <button type="button" class="action-btn action-btn-ghost" disabled={busy()} onClick={refresh}>
               {t('audit.refresh')}
+            </button>
+            <button type="button" class="action-btn action-btn-ghost" disabled={busy() || !audit()?.entries.length} onClick={download}>
+              {t('audit.download')}
             </button>
             <button type="button" class="client-kick-btn" disabled={busy()} onClick={clear}>
               {t('audit.clear')}
@@ -63,10 +68,7 @@ export default function AuditCard() {
             <For each={audit()!.entries}>
               {(entry) => (
                 <div class="client-row">
-                  <span class="client-id" title={entry.detail || entry.action}>
-                    {formatTime(entry.timestampMs)} · {entry.action}
-                    {entry.detail ? ` · ${entry.detail}` : ''}
-                  </span>
+                  <span class="client-id" title={rowText(entry)}>{rowText(entry)}</span>
                   <span class={`audit-badge ${outcomeBadge(entry)}`}>{entry.outcome}</span>
                 </div>
               )}

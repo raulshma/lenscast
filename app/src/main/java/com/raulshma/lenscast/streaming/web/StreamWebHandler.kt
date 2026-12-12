@@ -178,14 +178,17 @@ class StreamWebHandler(
         }
 
     /**
-     * The one push-output start ladder the RTMP and WHIP routes share: the
-     * enabled gate, the synchronous refusal verdict (the connect itself is
-     * asynchronous — a false [start] means the output's validation ladder
-     * refused, with the readable reason already on its status), the session
-     * attach, and the per-output rollback when the attach throws. The
-     * response carries no URL for either push: the RTMP target embeds the
-     * stream key and the WHIP endpoint is the device's own publish
-     * resource — neither round-trips over the Web API.
+     * The one push-output start route the RTMP, WHIP and SRT starts share:
+     * the enabled gate (answered here, because the Toggle's push ladder has
+     * no kind to gate on), then the shared [StreamToggle.startPush] ladder —
+     * the synchronous refusal verdict (the connect itself is asynchronous —
+     * a false start means the output's validation ladder refused, with the
+     * readable reason already on its status), the session attach, and the
+     * per-output rollback when the attach throws. The same ladder the resume
+     * paths restore a push output through. The response carries no URL for
+     * any push: the RTMP target embeds the stream key and the WHIP endpoint
+     * is the device's own publish resource — neither round-trips over the
+     * Web API.
      */
     private suspend fun startPushOutput(
         name: String,
@@ -198,23 +201,23 @@ class StreamWebHandler(
                 StreamActionResponse(success = false, error = "$name push is disabled"),
             )
         }
-        if (!start()) {
-            return actionAdapter.toJson(
+        return when (val outcome = streamToggle.startPush(start = start, stop = stop)) {
+            is StreamStartOutcome.Started -> actionAdapter.toJson(
+                StreamActionResponse(success = true, isActive = streamingManager.isLiveStreaming()),
+            )
+            is StreamStartOutcome.StartFailed -> actionAdapter.toJson(
                 StreamActionResponse(
                     success = false,
                     error = "Failed to start $name push — see the $name status for the reason",
                 ),
             )
-        }
-        return try {
-            streamingSession.begin()
-            actionAdapter.toJson(
-                StreamActionResponse(success = true, isActive = streamingManager.isLiveStreaming()),
-            )
-        } catch (e: Exception) {
-            // Roll the just-started push back — never a live push without its session.
-            stop()
-            throw e
+            // Never answer "failed" while the push is still live — the toggle
+            // already rolled it back; rethrow so the transport reports.
+            is StreamStartOutcome.BeginFailedRolledBack -> throw outcome.cause
+            // Unreachable from startPush(): the gate above already answered
+            // the disabled case, and only the stop paths answer Stopped.
+            is StreamStartOutcome.Disabled, is StreamStartOutcome.Stopped ->
+                error("The push start ladder answered $outcome")
         }
     }
 
@@ -254,6 +257,7 @@ class StreamWebHandler(
                 rtmpCount = info.rtmpClients,
                 whipCount = info.whipClients,
                 srtCount = info.srtClients,
+                httpClientAddresses = streamingManager.getHttpClientAddresses(),
             )
         )
     }

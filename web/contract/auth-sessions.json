@@ -1,1 +1,1 @@
-{"sessions":[{"tokenPrefix":"3f9a1c2e","expiresAtMs":1788825600000,"role":"admin"},{"tokenPrefix":"7b4d8e01","expiresAtMs":1788912000000,"role":"viewer"}],"count":2}
+{"sessions":[{"tokenPrefix":"3f9a1c2e5b7d","expiresAtMs":1788825600000,"role":"admin","remoteIp":"192.0.2.10"},{"tokenPrefix":"7b4d8e019a6c","role":"viewer","remoteIp":"198.51.100.25"}],"count":2}

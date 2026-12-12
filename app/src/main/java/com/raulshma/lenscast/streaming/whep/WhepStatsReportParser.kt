@@ -9,13 +9,24 @@ class WhepStatRow(
     val members: Map<String, Any?>,
 )
 
-/** The video a stats report says one viewer session has sent: cumulative totals, plus the codec and frame size it carried. */
+/**
+ * The video a stats report says one viewer session has sent: cumulative
+ * totals, the codec and frame size it carried, and what the viewer's own
+ * receiver reported back about the path (issue #41) — each null until the
+ * report first carried it.
+ */
 data class WhepVideoOutbound(
     val bytesSent: Long,
     val framesEncoded: Long,
     val codec: String?,
     val width: Int?,
     val height: Int?,
+    /** The send's round trip in milliseconds, as the viewer's receiver reports measured it. */
+    val roundTripTimeMs: Double?,
+    /** The packets this send put on the wire, cumulative; null when the row carries no such member. */
+    val packetsSent: Long?,
+    /** The packets the viewer reported it never got, cumulative; null until it reported one. */
+    val packetsLost: Long?,
 )
 
 /**
@@ -33,6 +44,7 @@ data class WhepVideoOutbound(
 object WhepStatsReportParser {
 
     const val TYPE_OUTBOUND_RTP = "outbound-rtp"
+    const val TYPE_REMOTE_INBOUND_RTP = "remote-inbound-rtp"
     const val TYPE_CODEC = "codec"
 
     private const val MEMBER_KIND = "kind"
@@ -42,7 +54,15 @@ object WhepStatsReportParser {
     private const val MEMBER_FRAMES_ENCODED = "framesEncoded"
     private const val MEMBER_FRAME_WIDTH = "frameWidth"
     private const val MEMBER_FRAME_HEIGHT = "frameHeight"
+    private const val MEMBER_SSRC = "ssrc"
+    private const val MEMBER_LOCAL_ID = "localId"
+    private const val MEMBER_PACKETS_SENT = "packetsSent"
+    private const val MEMBER_PACKETS_LOST = "packetsLost"
+    private const val MEMBER_ROUND_TRIP_TIME = "roundTripTime"
     private const val KIND_VIDEO = "video"
+
+    /** The `roundTripTime` member is in seconds; the lane's wire speaks milliseconds. */
+    private const val RTT_SECONDS_TO_MS = 1000.0
 
     /**
      * The video `outbound-rtp` row's counters, or null when the report
@@ -69,14 +89,36 @@ object WhepStatsReportParser {
             .filter { row -> row.number(MEMBER_BYTES_SENT) != null && row.number(MEMBER_FRAMES_ENCODED) != null }
             .maxWithOrNull(compareBy<WhepStatRow> { it.number(MEMBER_BYTES_SENT) }.thenBy { it.id })
             ?: return null
+        val receiverReport = receiverReportOf(chosen, rows)
         return WhepVideoOutbound(
             bytesSent = chosen.number(MEMBER_BYTES_SENT)!!.toLong(),
             framesEncoded = chosen.number(MEMBER_FRAMES_ENCODED)!!.toLong(),
             codec = mimeTypeOf(chosen, byId)?.takeIf { it.isNotBlank() }?.let(::codecWireName),
             width = chosen.number(MEMBER_FRAME_WIDTH)?.toInt()?.takeIf { it > 0 },
             height = chosen.number(MEMBER_FRAME_HEIGHT)?.toInt()?.takeIf { it > 0 },
+            roundTripTimeMs = roundTripTimeMsOf(chosen, receiverReport),
+            packetsSent = chosen.number(MEMBER_PACKETS_SENT)?.toLong(),
+            packetsLost = receiverReport?.number(MEMBER_PACKETS_LOST)?.toLong(),
         )
     }
+
+    /**
+     * The `remote-inbound-rtp` row that describes [outbound]'s send — what
+     * the viewer's receiver reported back — or null when the report carries
+     * none for it (none does before the first receiver report arrives). The
+     * row names its send in `localId`; a build without that member is
+     * matched by ssrc.
+     */
+    private fun receiverReportOf(outbound: WhepStatRow, rows: Collection<WhepStatRow>): WhepStatRow? {
+        val reports = rows.filter { it.type == TYPE_REMOTE_INBOUND_RTP }
+        reports.firstOrNull { it.members[MEMBER_LOCAL_ID] as? String == outbound.id }?.let { return it }
+        val ssrc = outbound.members[MEMBER_SSRC] as? Number ?: return null
+        return reports.firstOrNull { (it.members[MEMBER_SSRC] as? Number)?.toLong() == ssrc.toLong() }
+    }
+
+    /** The round trip in milliseconds: the receiver report's, else the send row's own should a build carry it there. */
+    private fun roundTripTimeMsOf(outbound: WhepStatRow, receiverReport: WhepStatRow?): Double? =
+        (receiverReport?.number(MEMBER_ROUND_TRIP_TIME) ?: outbound.number(MEMBER_ROUND_TRIP_TIME))?.times(RTT_SECONDS_TO_MS)
 
     /**
      * The codec's wire name from its mime type: `video/VP8` → `vp8`,

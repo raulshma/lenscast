@@ -64,3 +64,43 @@ describe('ClientsCard lane counts (issue #38)', () => {
     expect(text).not.toContain('undefined')
   })
 })
+
+describe('ClientsCard — the host beside each viewer (issue #41)', () => {
+  const roster = (httpClientAddresses?: Record<string, string>) => ({
+    httpClients: ['mjpeg_1', 'mjpeg_2'],
+    httpClientAddresses,
+    httpCount: 2,
+    rtspCount: 0,
+    maxHttp: 8,
+    rtspClients: [],
+  })
+
+  it('lists each viewer with the address it connected from', async () => {
+    mockedList.mockResolvedValue(roster({ mjpeg_1: '192.0.2.10', mjpeg_2: '198.51.100.25' }))
+    const view = render(() => <ClientsCard />)
+    await vi.waitFor(() => {
+      expect(view.container.textContent ?? '').toContain('mjpeg_1 · 192.0.2.10')
+    })
+    expect(view.container.textContent ?? '').toContain('mjpeg_2 · 198.51.100.25')
+  })
+
+  it('a viewer the device has no address for is listed by its id alone', async () => {
+    mockedList.mockResolvedValue(roster({ mjpeg_1: '192.0.2.10' }))
+    const view = render(() => <ClientsCard />)
+    await vi.waitFor(() => {
+      expect(view.container.textContent ?? '').toContain('mjpeg_1 · 192.0.2.10')
+    })
+    const text = view.container.textContent ?? ''
+    expect(text).toContain('mjpeg_2')
+    expect(text).not.toContain('mjpeg_2 ·')
+  })
+
+  it("an older device's wire, with no addresses, lists the ids as before", async () => {
+    mockedList.mockResolvedValue(roster())
+    const view = render(() => <ClientsCard />)
+    await vi.waitFor(() => {
+      expect(view.container.textContent ?? '').toContain('mjpeg_2')
+    })
+    expect(view.container.textContent ?? '').not.toContain(' · ')
+  })
+})

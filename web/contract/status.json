@@ -94,14 +94,18 @@
     "targetBitrateKbps": 2000,
     "codec": "h264",
     "width": 1280,
-    "height": 720
+    "height": 720,
+    "qualityLevel": "EXCELLENT"
   },
   "whepStream": {
     "measuredBitrateKbps": 1700,
     "fps": 24.0,
     "codec": "vp8",
     "width": 600,
-    "height": 800
+    "height": 800,
+    "roundTripTimeMs": 45.0,
+    "packetLossPercent": 0.4,
+    "qualityLevel": "EXCELLENT"
   },
   "illuminanceLux": 320,
   "lightSensorAvailable": true,

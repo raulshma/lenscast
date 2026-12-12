@@ -22,7 +22,11 @@ import java.util.concurrent.ConcurrentHashMap
  * auth is disabled and [authenticate] lets everything through. The optional
  * read-only viewer pair arrives via [setViewerCredentials] and rides the same
  * pipeline — [login] accepts either pair and the minted session carries the
- * matching [SessionRole]. Time reads go
+ * matching [SessionRole]. Whether a role's sign-ins run out at all is its
+ * account's expiry flag, landed with [setSessionExpiryPolicy]: on (the
+ * default) a session lasts [SESSION_DURATION_MS]; off it never expires —
+ * until it is revoked, the credentials change, or the browser forgets its
+ * cookie. Time reads go
  * through the injected [clock] — the [com.raulshma.lenscast.streaming.rtsp.RtspSessionAuthorizer]
  * seam — so the lockout window and the session expiry are JVM-tested without
  * waiting. Sessions survive process death through the optional
@@ -50,8 +54,21 @@ class WebAuthGate(
         fun saveSessions(sessions: Map<String, StoredSession>)
     }
 
-    /** One live session: when it expires and which role it speaks for. */
-    data class StoredSession(val expiresAtMs: Long, val role: SessionRole)
+    /**
+     * One live session: when it expires, which role it speaks for, and the
+     * address it was signed in from. [expiresAtMs] is null for a session
+     * that never runs out — minted while its account's expiry was off (issue
+     * #41). [remoteIp] is empty where the caller's address was unknown, and
+     * on every record persisted before addresses were kept. [createdAtMs] is
+     * when it was signed in; it orders the sessions that never run out,
+     * where the expiry cannot (zero on records persisted before it).
+     */
+    data class StoredSession(
+        val expiresAtMs: Long?,
+        val role: SessionRole,
+        val remoteIp: String = "",
+        val createdAtMs: Long = 0,
+    )
 
     /** The typed reason behind a failed login; the transport maps it to a status code. */
     enum class LoginFailure {
@@ -68,7 +85,9 @@ class WebAuthGate(
      * verbatim by the transport; [failure] is the typed reason behind it
      * (null on success) — and the single source [error] derives from.
      * [role] is the credential pair that matched (always ADMIN on the
-     * pre-viewer code paths; check [success] first).
+     * pre-viewer code paths; check [success] first). [neverExpires] says the
+     * minted session has no expiry — its account's is off (issue #41) — so
+     * the transport gives its cookie the long life.
      */
     data class LoginResult(
         val success: Boolean,
@@ -76,6 +95,7 @@ class WebAuthGate(
         val error: String? = null,
         val failure: LoginFailure? = null,
         val role: SessionRole = SessionRole.ADMIN,
+        val neverExpires: Boolean = false,
     )
 
     /**
@@ -93,6 +113,18 @@ class WebAuthGate(
 
     @Volatile
     private var viewer: Credentials? = null
+
+    /**
+     * Whether each account's sign-ins run out (issue #41). Null until
+     * [setSessionExpiryPolicy] first lands: until then its sign-ins are minted
+     * as expiring — the settings default — only there is no baseline yet for
+     * a later change to tighten against.
+     */
+    @Volatile
+    private var adminSessionsExpire: Boolean? = null
+
+    @Volatile
+    private var viewerSessionsExpire: Boolean? = null
 
     /**
      * The live API-token config source. Installed with [setApiTokenProvider]
@@ -157,7 +189,7 @@ class WebAuthGate(
         // stale store cannot resurrect dead logins.
         val restored = sessionPersistence?.loadSessions().orEmpty()
         val now = clock()
-        restored.filterValues { it.expiresAtMs > now }.forEach { (token, record) -> sessions[token] = record }
+        restored.filterValues { !it.isExpiredAt(now) }.forEach { (token, record) -> sessions[token] = record }
         if (sessions.isNotEmpty()) {
             Log.d(TAG, "Restored ${sessions.size} persisted session(s)")
         }
@@ -201,6 +233,48 @@ class WebAuthGate(
     fun setViewerCredentials(username: String?, passwordHash: String?) {
         viewer = normalize(username, passwordHash)
         verifiedBasicCache.clear()
+    }
+
+    /**
+     * Lands each account's expiry flag (issue #41): on, its sign-ins run out
+     * after [SESSION_DURATION_MS]; off, a session minted for it never
+     * expires. Turning expiry back on is heard at once — the role's live
+     * sessions that never ran out get a day from now, so an operator who
+     * tightens the rule is not left holding the sessions it forbids. Turning
+     * it off waits for the next sign-in: an expiring session's cookie was
+     * minted to die with it, so making its record immortal would only strand
+     * that record once the browser drops the cookie.
+     *
+     * The first call is the startup baseline, never a change. The settings
+     * store replays its defaults until the first disk read lands, and the
+     * applier hands that placeholder straight here — read as a change, it
+     * would be "expiry on", and cut every never-expiring session restored
+     * from disk down to a day at each start. A session the flag forbids
+     * cannot be on disk in the first place: the tightening below persisted
+     * before that flag could have been saved.
+     */
+    fun setSessionExpiryPolicy(adminSessionsExpire: Boolean, viewerSessionsExpire: Boolean) {
+        val adminTightened = this.adminSessionsExpire == false && adminSessionsExpire
+        val viewerTightened = this.viewerSessionsExpire == false && viewerSessionsExpire
+        this.adminSessionsExpire = adminSessionsExpire
+        this.viewerSessionsExpire = viewerSessionsExpire
+        if (!adminTightened && !viewerTightened) return
+        val now = clock()
+        val toTighten = sessions.entries.filter {
+            it.value.expiresAtMs == null &&
+                (if (it.value.role == SessionRole.ADMIN) adminTightened else viewerTightened)
+        }
+        if (toTighten.isNotEmpty()) {
+            val expiresAtMs = now + SESSION_DURATION_MS
+            toTighten.forEach { sessions.replace(it.key, it.value, it.value.copy(expiresAtMs = expiresAtMs)) }
+            persistSessions()
+        }
+    }
+
+    /** Whether the role's sign-ins run out — its account's expiry flag. */
+    private fun sessionsExpireFor(role: SessionRole): Boolean = when (role) {
+        SessionRole.ADMIN -> adminSessionsExpire ?: true
+        SessionRole.VIEWER -> viewerSessionsExpire ?: true
     }
 
     /** The blanking convention: a null-or-blank half makes the whole pair null. */
@@ -267,7 +341,12 @@ class WebAuthGate(
             attempt.count = 0
             matched
         }
-        return LoginResult(success = true, token = createSession(matchedRole), role = matchedRole)
+        return LoginResult(
+            success = true,
+            token = createSession(matchedRole, clientIp.orEmpty()),
+            role = matchedRole,
+            neverExpires = !sessionsExpireFor(matchedRole),
+        )
     }
 
     /**
@@ -371,14 +450,31 @@ class WebAuthGate(
         }
     }
 
-    /** Session bookkeeping for the management surface; the token itself never leaves. */
-    data class SessionInfo(val tokenPrefix: String, val expiresAtMs: Long, val role: SessionRole = SessionRole.ADMIN)
+    /**
+     * Session bookkeeping for the management surface; the token itself never
+     * leaves — [tokenPrefix] is its first [SESSION_TOKEN_PREFIX_CHARS]
+     * characters, the id the revoke route accepts. [expiresAtMs] is null
+     * for a session that never runs out.
+     */
+    data class SessionInfo(
+        val tokenPrefix: String,
+        val expiresAtMs: Long?,
+        val role: SessionRole = SessionRole.ADMIN,
+        val remoteIp: String = "",
+    )
 
     fun sessionsInfo(): List<SessionInfo> {
         cleanExpiredSessions()
         return sessions.entries
-            .sortedBy { it.value.expiresAtMs }
-            .map { SessionInfo(tokenPrefix = it.key.take(8), expiresAtMs = it.value.expiresAtMs, role = it.value.role) }
+            .sortedWith(sessionOrder)
+            .map {
+                SessionInfo(
+                    tokenPrefix = it.key.take(SESSION_TOKEN_PREFIX_CHARS),
+                    expiresAtMs = it.value.expiresAtMs,
+                    role = it.value.role,
+                    remoteIp = it.value.remoteIp,
+                )
+            }
     }
 
     /** Revoke every session (e.g. after an admin credential rotation). */
@@ -402,10 +498,18 @@ class WebAuthGate(
         }
     }
 
-    /** Revoke the session whose token starts with [prefix]; true when found. */
+    /**
+     * Revoke every session whose token starts with [prefix]; true when at
+     * least one went. The roster names a session by that prefix, so two
+     * rows spelling the same prefix are indistinguishable to the operator —
+     * a revoke takes them both rather than one of them at random. An empty
+     * prefix names nothing: every token starts with it.
+     */
     fun revokeSessionByPrefix(prefix: String): Boolean {
-        val match = sessions.keys.firstOrNull { it.startsWith(prefix) } ?: return false
-        sessions.remove(match)
+        if (prefix.isEmpty()) return false
+        val matches = sessions.keys.filter { it.startsWith(prefix) }
+        if (matches.isEmpty()) return false
+        matches.forEach { sessions.remove(it) }
         persistSessions()
         return true
     }
@@ -461,28 +565,44 @@ class WebAuthGate(
             ?.substring(COOKIE_NAME.length + 1)
     }
 
-    private fun createSession(role: SessionRole): String {
+    private fun createSession(role: SessionRole, remoteIp: String): String {
         cleanExpiredSessions()
         // Enforce maximum session count to prevent OOM via session flooding
         if (sessions.size >= MAX_SESSIONS) {
-            // Evict oldest sessions beyond the cap
-            val sorted = sessions.entries.sortedBy { it.value.expiresAtMs }
+            // Evict the sessions nearest their end beyond the cap
+            val sorted = sessions.entries.sortedWith(sessionOrder)
             val toRemove = sorted.take(sessions.size - MAX_SESSIONS + 1)
             toRemove.forEach { sessions.remove(it.key) }
         }
         val bytes = ByteArray(SESSION_TOKEN_BYTES)
         secureRandom.nextBytes(bytes)
         val token = bytes.toHexString()
-        sessions[token] = StoredSession(clock() + SESSION_DURATION_MS, role)
+        val now = clock()
+        // A session that never runs out carries no expiry at all — not a far
+        // one, which would read as a date and could still come due.
+        val expiresAtMs = if (sessionsExpireFor(role)) now + SESSION_DURATION_MS else null
+        sessions[token] = StoredSession(expiresAtMs, role, remoteIp, now)
         persistSessions()
         return token
     }
+
+    /** Expired at [now]: past its expiry — never, for a session that has none. */
+    private fun StoredSession.isExpiredAt(now: Long): Boolean = expiresAtMs?.let { now > it } == true
+
+    /**
+     * The order the roster and the cap's eviction read: soonest end first —
+     * which, while every session lived a day, was the sign-in order. A
+     * session that never runs out has no end to sort by, so those go last,
+     * oldest sign-in first.
+     */
+    private val sessionOrder: Comparator<Map.Entry<String, StoredSession>> =
+        compareBy({ it.value.expiresAtMs ?: Long.MAX_VALUE }, { it.value.createdAtMs })
 
     private fun cleanExpiredSessions() {
         val now = clock()
         if (now - lastSessionCleanupMillis < SESSION_CLEANUP_INTERVAL_MS && sessions.size < MAX_SESSIONS * 0.9) return
         lastSessionCleanupMillis = now
-        val expired = sessions.entries.filter { now > it.value.expiresAtMs }.map { it.key }
+        val expired = sessions.entries.filter { it.value.isExpiredAt(now) }.map { it.key }
         expired.forEach { sessions.remove(it) }
         if (expired.isNotEmpty()) persistSessions()
     }
@@ -491,7 +611,7 @@ class WebAuthGate(
         // Opportunistically clean expired sessions on each validation
         cleanExpiredSessions()
         val record = sessions[token] ?: return false
-        if (clock() > record.expiresAtMs) {
+        if (record.isExpiredAt(clock())) {
             sessions.remove(token)
             persistSessions()
             return false
@@ -514,8 +634,24 @@ class WebAuthGate(
         const val SESSION_DURATION_MS = 24 * 60 * 60 * 1000L
         private const val SESSION_CLEANUP_INTERVAL_MS = 60 * 1000L
         const val SESSION_MAX_AGE_SEC = 24 * 60 * 60
+
+        /**
+         * The cookie's life for a session that never expires: as long as any
+         * browser keeps a cookie at all. 400 days is the shared ceiling — a
+         * longer Max-Age is cut to it, not refused. Once the browser forgets
+         * the cookie the session record still stands, harmless, and signing
+         * in again simply mints another.
+         */
+        const val SESSION_PERSISTENT_MAX_AGE_SEC = 400 * 24 * 60 * 60
         private const val MAX_SESSIONS = 1000
         private const val SESSION_TOKEN_BYTES = 32
+
+        /**
+         * How much of a token the session roster spells. A token is 64 hex
+         * characters; 12 of them are 48 bits, enough that no roster under
+         * the [MAX_SESSIONS] cap is likely to spell one id twice.
+         */
+        private const val SESSION_TOKEN_PREFIX_CHARS = 12
         const val COOKIE_NAME = "lenscast_session"
         const val COOKIE_PATH = "/"
         private const val MAX_AUTH_ATTEMPTS = 10

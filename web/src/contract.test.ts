@@ -360,7 +360,9 @@ const AUTH_STATUS_KEYS = ['required']
 const AUTH_SESSION_KEYS = ['authenticated', 'role']
 const AUTH_LOGIN_KEYS = ['success', 'role']
 const AUTH_SESSIONS_KEYS = ['count', 'sessions']
-const AUTH_SESSION_ENTRY_KEYS = ['expiresAtMs', 'role', 'tokenPrefix']
+const AUTH_SESSION_ENTRY_KEYS = ['remoteIp', 'role', 'tokenPrefix']
+/** `expiresAtMs` rides only a session that runs out (the device omits it for one that never does). */
+const AUTH_SESSION_ENTRY_OPTIONAL_KEYS = ['expiresAtMs']
 
 /**
  * The inline push wire shapes: the response types live as return annotations
@@ -607,13 +609,15 @@ type AutomationCatalogParamFixtureKeys = AssertTrue<FixtureKeysCovered<Automatio
 type AuthSessionsFixtureKeys = AssertTrue<
   FixtureKeysCovered<AuthSessionsResponse, Omit<typeof authSessionsFixture, 'count'>>
 >
-// Roster entry elements (the inline client.ts types): every fixture entry
-// is maximal for its keys — both auth sessions carry `role`, both push
-// subscriptions carry exactly endpoint/createdAtMs, and the unifiedpush
-// `[number]` element unifies the labelled + bare target variants
-// (label/distributor ride the first target only — the LensInfo precedent
-// above), so all three are exact.
-type AuthSessionInfoFixtureKeys = AssertTrue<KeysExactlyEqual<AuthSessionInfo, typeof authSessionsFixture.sessions[number]>>
+// Roster entry elements (the inline client.ts types): every fixture entry is
+// maximal for its keys — both push subscriptions carry exactly
+// endpoint/createdAtMs, and the unifiedpush `[number]` element unifies the
+// labelled + bare target variants (label/distributor ride the first target
+// only — the LensInfo precedent above), so both are exact. The auth sessions
+// are the subset form: the fixture models both wire shapes of `expiresAtMs`
+// (issue #41 — a session whose account does not expire carries none, Moshi
+// omits the null), the same shape the automation rule's `lastFiredAt` takes.
+type AuthSessionInfoFixtureKeys = AssertTrue<FixtureKeysCovered<AuthSessionInfo, typeof authSessionsFixture.sessions[number]>>
 type PushSubscriptionInfoFixtureKeys = AssertTrue<KeysExactlyEqual<PushSubscriptionInfo, typeof pushSubscriptionsFixture.subscriptions[number]>>
 type UnifiedPushTargetInfoFixtureKeys = AssertTrue<KeysExactlyEqual<UnifiedPushTargetInfo, typeof unifiedPushTargetsFixture.targets[number]>>
 // The typed REQUEST bodies (no served fixture exists for a request shape):
@@ -649,6 +653,7 @@ type AutomationTestArmRequestBodyKeys = AssertTrue<KeysExactlyEqual<AutomationTe
 /** The exact /api/stream/clients wire keys (types.ts StreamClients/RtspClient). */
 const STREAM_CLIENTS_KEYS = [
   'httpClients',
+  'httpClientAddresses',
   'httpCount',
   'rtspCount',
   'maxHttp',
@@ -834,6 +839,14 @@ describe('DTO contract fixtures', () => {
       expectKeys(rtspClient as unknown as Record<string, unknown>, RTSP_CLIENT_KEYS)
       expect(Array.isArray(rtspClient.media)).toBe(true)
     }
+    // Where each listed viewer connected from (issue #41): keyed by the ids
+    // the roster lists, each a documentation address — no port, since the
+    // device's HTTP server reports none (the RTSP roster's is `host:port`).
+    const addresses = clients.httpClientAddresses ?? {}
+    for (const [id, address] of Object.entries(addresses)) {
+      expect(clients.httpClients).toContain(id)
+      expect(address).toMatch(/^\d{1,3}(\.\d{1,3}){3}$/)
+    }
   })
 
   it('interval capture status fixture assigns to IntervalCaptureStatus', () => {
@@ -1011,13 +1024,19 @@ describe('DTO contract fixtures', () => {
     expect(roster.sessions.length).toBeGreaterThan(0)
     for (const entry of roster.sessions) {
       const session: AuthSessionInfo = entry
-      expectKeys(session as unknown as Record<string, unknown>, AUTH_SESSION_ENTRY_KEYS)
+      expectKeys(session as unknown as Record<string, unknown>, AUTH_SESSION_ENTRY_KEYS, AUTH_SESSION_ENTRY_OPTIONAL_KEYS)
       expect(['admin', 'viewer']).toContain(session.role)
       expect(typeof session.tokenPrefix).toBe('string')
-      expect(session.expiresAtMs).toBeGreaterThan(0)
+      // Where the session signed in from (issue #41) — a documentation address.
+      expect(session.remoteIp).toMatch(/^\d{1,3}(\.\d{1,3}){3}$/)
     }
-    // One entry per role: the fixture demonstrates both wire spellings.
+    // One entry per role: the fixture demonstrates both wire spellings — and
+    // both shapes of the expiry (issue #41). The admin session runs out; the
+    // viewer's does not, its account being the fixture config's
+    // `viewerSessionsExpire: false`, so the device sends no expiry at all.
     expect(roster.sessions.map((session) => session.role)).toEqual(['admin', 'viewer'])
+    expect(roster.sessions[0].expiresAtMs).toBeGreaterThan(0)
+    expect(roster.sessions[1]).not.toHaveProperty('expiresAtMs')
   })
 
   it('audit log fixture assigns to AuditLogResponse', () => {
@@ -1027,6 +1046,8 @@ describe('DTO contract fixtures', () => {
     const entryKeys = keysOf(auditLogFixture.entries[0])
     for (const entry of audit.entries) {
       expectKeys(entry as unknown as Record<string, unknown>, entryKeys)
+      // The requesting address (issue #41) — a documentation address, on every entry.
+      expect(entry.remoteIp).toMatch(/^\d{1,3}(\.\d{1,3}){3}$/)
     }
   })
 
