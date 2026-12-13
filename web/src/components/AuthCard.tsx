@@ -84,6 +84,25 @@ export default function AuthCard() {
             </label>
           </div>
         </Show>
+        {/* The forwarding trust stands outside the credentials block: the
+            recorded addresses matter with authentication off too, and its
+            save is this section's (issue #41). */}
+        <div class="field-row field-row-toggle">
+          <span class="field-label">{t('auth.trustForwardedClientIp')}</span>
+          <label class="toggle-switch" for="trust-forwarded-ip-toggle">
+            <input
+              id="trust-forwarded-ip-toggle"
+              type="checkbox"
+              checked={form.trustForwardedClientIp()}
+              onChange={() => form.toggleTrustForwardedClientIp()}
+            />
+            <span class="toggle-slider" />
+          </label>
+        </div>
+        <div class="status-banner status-banner-info stream-mode-hint" role="note">
+          <span class="status-banner-dot" aria-hidden="true" />
+          <span>{t('auth.trustForwardedClientIpHint')}</span>
+        </div>
         {/* The save control must survive the toggle: hiding it with the
             credentials form made "disable authentication" unsavable — the
             flip stayed local and a reload reverted it to the server's

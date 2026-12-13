@@ -40,6 +40,43 @@
   justify-content: center;
 }
 
+/* The keys lead the section, so a bubble opening above its key runs into
+   the section's own top edge — .preview-section clips overflow, and the
+   shell's tab bar sits right there (issue #40). On this deck every bubble
+   drops below its key instead, over the picture's top rows, mirroring
+   tooltip.css's below-edge placement and shown transforms; the left/right
+   edge anchors keep their horizontal alignment. */
+[data-ui='next'] .preview-section-monitor [data-tooltip]::after {
+  bottom: auto;
+  top: calc(100% + 8px);
+  transform: translateX(-50%) translateY(-4px);
+}
+
+[data-ui='next'] .preview-section-monitor [data-tooltip-edge='left']::after,
+[data-ui='next'] .preview-section-monitor [data-tooltip-edge='right']::after {
+  transform: translateY(-4px);
+}
+
+[data-ui='next'] .preview-section-monitor [data-tooltip]:focus-visible::after {
+  transform: translateX(-50%) translateY(0);
+}
+
+[data-ui='next'] .preview-section-monitor [data-tooltip-edge='left']:focus-visible::after,
+[data-ui='next'] .preview-section-monitor [data-tooltip-edge='right']:focus-visible::after {
+  transform: translateY(0);
+}
+
+@media (hover: hover) {
+  [data-ui='next'] .preview-section-monitor [data-tooltip]:hover:not(:active)::after {
+    transform: translateX(-50%) translateY(0);
+  }
+
+  [data-ui='next'] .preview-section-monitor [data-tooltip-edge='left']:hover:not(:active)::after,
+  [data-ui='next'] .preview-section-monitor [data-tooltip-edge='right']:hover:not(:active)::after {
+    transform: translateY(0);
+  }
+}
+
 /* Full rows. Six keys hold one line on a wide stage; on a narrow one the
    row is a grid — six columns, then three, then two (the ranges below) — so
    every row is full instead of ending in a lonely key. */

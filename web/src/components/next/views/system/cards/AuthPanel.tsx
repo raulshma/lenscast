@@ -77,6 +77,18 @@ export default function AuthPanel() {
           onChange={() => form.toggleSessionsExpire()}
         />
       </Show>
+      {/* The forwarding trust stands outside the credentials block: the
+          recorded addresses matter with authentication off too, and its
+          save is this section's (issue #41). */}
+      <ToggleField
+        disabled={readOnly()}
+        label={t('auth.trustForwardedClientIp')}
+        checked={form.trustForwardedClientIp()}
+        onChange={() => form.toggleTrustForwardedClientIp()}
+      />
+      <div class="nx-banner nx-banner-neutral" role="note">
+        <span>{t('auth.trustForwardedClientIpHint')}</span>
+      </div>
       {/* The save control must survive the toggle: hiding it with the
           credentials form made "disable authentication" unsavable — the
           flip stayed local and a reload reverted it to the server's

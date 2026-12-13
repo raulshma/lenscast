@@ -204,6 +204,7 @@ export async function updateAuthConfig(body: {
   viewerPassword?: string
   sessionsExpire?: boolean
   viewerSessionsExpire?: boolean
+  trustForwardedClientIp?: boolean
 }): Promise<unknown> {
   const payload = await requestJson('/api/auth/config', {
     method: 'PUT',

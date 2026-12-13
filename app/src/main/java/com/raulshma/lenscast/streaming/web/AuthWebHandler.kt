@@ -45,6 +45,7 @@ class AuthWebHandler(
                 viewerConfigured = viewerConfigured,
                 sessionsExpire = auth.sessionsExpire,
                 viewerSessionsExpire = auth.viewerSessionsExpire,
+                trustForwardedClientIp = auth.trustForwardedClientIp,
             ),
         )
     }
@@ -178,6 +179,11 @@ class AuthWebHandler(
                     // cannot clear one by saying nothing.
                     sessionsExpire = request.sessionsExpire ?: current.sessionsExpire,
                     viewerSessionsExpire = request.viewerSessionsExpire ?: current.viewerSessionsExpire,
+                    // The forwarded-address trust keeps its stored value unless
+                    // the write names it, like the flags above: the viewer and
+                    // companion saves never speak for it, so neither can clear
+                    // it by saying nothing (issue #41 follow-up).
+                    trustForwardedClientIp = request.trustForwardedClientIp ?: current.trustForwardedClientIp,
                 )
                 adminCredentialsChanged = request.password.isNotEmpty() || username != current.username
                 disabledNow = current.enabled && !request.enabled
@@ -246,6 +252,13 @@ class AuthWebHandler(
          */
         val sessionsExpire: Boolean? = null,
         val viewerSessionsExpire: Boolean? = null,
+        /**
+         * Whether a reverse proxy's `X-Forwarded-For` / `X-Real-IP` headers may
+         * name the caller in the recorded addresses (issue #41 follow-up).
+         * The GET always sends it; on a write, null — or an absent field, as
+         * from a client that predates it — keeps the stored value.
+         */
+        val trustForwardedClientIp: Boolean? = null,
     )
 
     @JsonClass(generateAdapter = true)

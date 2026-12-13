@@ -28,6 +28,12 @@ import { createVisiblePoll } from './visiblePoll'
  * save the viewer's — a flag the PUT leaves out keeps its stored value, so
  * neither save speaks for the other's account.
  *
+ * Also the forwarded-client-IP trust (issue #41 follow-up): on, a reverse
+ * proxy's X-Forwarded-For / X-Real-IP headers name the caller in the
+ * recorded addresses instead of the proxy's own. It is neither account's
+ * flag, so it rides the admin save (the section its switch lives in) and
+ * the viewer save leaves it out, keeping the stored value.
+ *
  * Also the API-token surface: Generate mints a random token client-side
  * (crypto.getRandomValues, 32 bytes, base64url), PUTs it once as the
  * write-only `apiToken` field via `saveStreamingPatch` (a partial streaming
@@ -69,6 +75,8 @@ export interface AuthForm {
   password: Accessor<string>
   /** Whether the admin account's sign-ins run out (issue #41). */
   sessionsExpire: Accessor<boolean>
+  /** Whether proxy forwarding headers may name the caller (issue #41). */
+  trustForwardedClientIp: Accessor<boolean>
   viewerEnabled: Accessor<boolean>
   viewerUsername: Accessor<string>
   viewerPasswordDraft: Accessor<string>
@@ -96,6 +104,7 @@ export interface AuthForm {
   updateUsername: (value: string) => void
   updatePassword: (value: string) => void
   toggleSessionsExpire: () => void
+  toggleTrustForwardedClientIp: () => void
   toggleViewerEnabled: () => void
   updateViewerUsername: (value: string) => void
   updateViewerPassword: (value: string) => void
@@ -127,6 +136,8 @@ export function createAuthForm(deps: AuthFormDeps = {}): AuthForm {
   const [password, setPassword] = createSignal('')
   // Both accounts' sign-ins run out unless the device says otherwise.
   const [sessionsExpire, setSessionsExpire] = createSignal(true)
+  // Forwarding headers stay untrusted until the device says otherwise.
+  const [trustForwardedClientIp, setTrustForwardedClientIp] = createSignal(false)
   const [viewerEnabled, setViewerEnabled] = createSignal(false)
   const [viewerUsername, setViewerUsername] = createSignal('')
   // Write-only draft, exactly like the MQTT password field: the server keeps
@@ -178,6 +189,12 @@ export function createAuthForm(deps: AuthFormDeps = {}): AuthForm {
     setAdminDirty(true)
   }
 
+  function toggleTrustForwardedClientIp() {
+    if (isReadOnly()) return
+    setTrustForwardedClientIp(!trustForwardedClientIp())
+    setAdminDirty(true)
+  }
+
   function toggleViewerEnabled() {
     if (isReadOnly()) return
     setViewerEnabled(!viewerEnabled())
@@ -211,6 +228,8 @@ export function createAuthForm(deps: AuthFormDeps = {}): AuthForm {
         setUsername(config.username ?? '')
         // An older device's wire carries no expiry flags; its sign-ins run out.
         setSessionsExpire(config.sessionsExpire ?? true)
+        // …and no forwarding trust; its headers are not believed.
+        setTrustForwardedClientIp(config.trustForwardedClientIp ?? false)
       }
       if (!viewerDirty()) {
         setViewerEnabled(config.viewerEnabled ?? false)
@@ -337,6 +356,9 @@ export function createAuthForm(deps: AuthFormDeps = {}): AuthForm {
           username: username(),
           password: enteredPassword,
           sessionsExpire: sessionsExpire(),
+          // The forwarding trust rides the admin save; the viewer save
+          // leaves it out, which keeps its stored value.
+          trustForwardedClientIp: trustForwardedClientIp(),
         })
         setMsg(t('auth.updated'))
         setPassword('')
@@ -404,6 +426,7 @@ export function createAuthForm(deps: AuthFormDeps = {}): AuthForm {
     username,
     password,
     sessionsExpire,
+    trustForwardedClientIp,
     viewerEnabled,
     viewerUsername,
     viewerPasswordDraft,
@@ -425,6 +448,7 @@ export function createAuthForm(deps: AuthFormDeps = {}): AuthForm {
     updateUsername,
     updatePassword,
     toggleSessionsExpire,
+    toggleTrustForwardedClientIp,
     toggleViewerEnabled,
     updateViewerUsername,
     updateViewerPassword,

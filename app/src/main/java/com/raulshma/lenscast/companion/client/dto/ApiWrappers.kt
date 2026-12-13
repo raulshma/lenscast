@@ -70,7 +70,9 @@ data class IntervalCaptureStatus(
  * pair set" bit (viewerEnabled alone can be false because the pair was
  * cleared). `sessionsExpire`/`viewerSessionsExpire` say whether each
  * account's sign-ins run out (issue #41); null where the server predates
- * them.
+ * them. `trustForwardedClientIp` says whether a reverse proxy's forwarding
+ * headers may name the caller (issue #41 follow-up); likewise null on an
+ * older server, where the socket peer always speaks.
  */
 @JsonClass(generateAdapter = true)
 data class AuthConfigInfo(
@@ -83,6 +85,7 @@ data class AuthConfigInfo(
     val viewerConfigured: Boolean = false,
     val sessionsExpire: Boolean? = null,
     val viewerSessionsExpire: Boolean? = null,
+    val trustForwardedClientIp: Boolean? = null,
 )
 
 /**

@@ -146,6 +146,7 @@ class SettingsDataStoreCompositeRoundTripTest {
             // Different from each other, so swapping the two keys shows.
             sessionsExpire = false,
             viewerSessionsExpire = true,
+            trustForwardedClientIp = true,
         )
         store.editAuthSettings { maximal }
 
@@ -157,6 +158,7 @@ class SettingsDataStoreCompositeRoundTripTest {
         assertEquals("viewer-hash-222", disk.viewerPasswordHash)
         assertEquals(false, disk.sessionsExpire)
         assertEquals(true, disk.viewerSessionsExpire)
+        assertEquals(true, disk.trustForwardedClientIp)
 
         // The raw DataStore keys hold each slot's own value (same literal-key
         // read pattern as SettingsDataStoreDiskReadTest).
@@ -169,6 +171,7 @@ class SettingsDataStoreCompositeRoundTripTest {
             assertEquals("viewer-hash-222", prefs[stringPreferencesKey("auth_viewer_password_hash")])
             assertEquals("false", prefs[stringPreferencesKey("auth_sessions_expire")])
             assertEquals("true", prefs[stringPreferencesKey("auth_viewer_sessions_expire")])
+            assertEquals("true", prefs[stringPreferencesKey("auth_trust_forwarded_client_ip")])
         }
 
         // A fresh store over the same file reads the same record.

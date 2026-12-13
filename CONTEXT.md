@@ -2702,7 +2702,11 @@ wins, with two recorded exceptions:
   admin save, `viewerSessionsExpire` the viewer save alone, so one save
   never speaks for the other account — a wire without the flags reads as
   expiring (the device's default), and the hint under the roster says the
-  rule applies to new sign-ins. `createAuthForm` owns all of it,
+  rule applies to new sign-ins. The forwarded-client-IP trust (issue #41
+follow-up) rides the admin save alone — its switch lives in the admin
+section but outside the credentials block, with a hint saying when to turn
+it on — and a wire without it reads as off (the device's default).
+`createAuthForm` owns all of it,
   including the 10 s visible poll and the dirty-marking field mutators
   (a skin can no longer forget the dirty bit and let the poll revert a
   mid-keystroke edit); the next panel's readOnly gate is a factory
@@ -3138,6 +3142,31 @@ persisted before that flag could be saved. Writes fold flag-wise — the
 handler (`AuthWebHandler`) keeps the stored value for a flag a write leaves
 out, so a client that predates the flags and a save speaking for the other
 account cannot clear one, and the companion's PUT never names either.
+
+**Forwarded client IP (issue #41 follow-up).**
+`StreamAuthSettings.trustForwardedClientIp` — default off, a dashboard-only
+switch like the expiry flags — reaches `StreamingServer` as a live provider
+lambda (`StreamingManager.trustForwardedClientIp`, hot-swapped by
+`updateAuthSettings`, handed in at `createServer` like the encoded/HLS
+providers, so a server recreation keeps it and the auth flow's placeholder —
+also off — tightens nothing at start). `StreamingServer` resolves the
+caller's address once per request through **`ClientAddressResolver`**
+(`streaming/ClientAddressResolver.kt`, pure) and every recorded-address
+surface reads that verdict: the login's rate-limit key and session record,
+the authorize/login audits, the `/stream` clients roster, the HLS viewer
+identity, and `ApiRequest.remoteIp` into the audit log. Untrusted, the
+verdict is the socket peer and no header can forge it — the same address
+keys the login lockout, so trust is never inferred from the peer. Trusted,
+the rightmost valid `X-Forwarded-For` entry speaks (the hop the nearest
+proxy appended; client-forged chain prefixes sit left of it), then
+`X-Real-IP`, then the peer; tokens are shape-validated only (brackets/ports
+stripped, `unknown` skipped, never DNS-resolved). The wire mirrors the
+expiry flags: `AuthConfigDto.trustForwardedClientIp` is always sent on GET
+and nullable on PUT (omitted keeps the stored value — the viewer and
+companion saves never name it; the companion's read model maps an absent
+field to off). A session's recorded address is minted at sign-in, so
+toggling trust changes new sign-ins' records at once but existing sessions
+keep the address they were minted with.
 
 ### Viewer Role Gate
 **`streaming/web/RoleGatePolicy.kt`** — the pure viewer-verdict matrix

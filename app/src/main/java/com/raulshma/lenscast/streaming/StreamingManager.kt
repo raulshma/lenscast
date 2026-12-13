@@ -361,6 +361,12 @@ class StreamingManager(
 
     private val webStreamingEnabled = AtomicBoolean(true)
     private val mdnsEnabled = AtomicBoolean(true)
+    // The forwarded-client-IP trust (issue #41 follow-up): read live by every
+    // StreamingServer the factory builds, hot-swapped by updateAuthSettings.
+    // Off until the saved setting says otherwise — the auth flow's
+    // placeholder before disk reads is this same off, so no tightening of a
+    // live server is owed at start.
+    private val trustForwardedClientIp = AtomicBoolean(false)
     @Volatile
     private var currentOverlaySettings = OverlaySettings()
     private val networkQualityMonitor = NetworkQualityMonitor()
@@ -2147,6 +2153,9 @@ class StreamingManager(
         webAuthGate.setViewerCredentials(settings.viewerUsername, settings.viewerPasswordHash)
         // The per-account expiry flags ride the same live swap (issue #41).
         webAuthGate.setSessionExpiryPolicy(settings.sessionsExpire, settings.viewerSessionsExpire)
+        // The forwarded-address trust hot-swaps onto the live servers read
+        // through the provider createServer hands them (issue #41 follow-up).
+        trustForwardedClientIp.set(settings.trustForwardedClientIp)
         // The RTSP authorizer reads the (possibly restarted) auth spec live —
         // a hot-swap through the output, no restart owed.
         rtspOutput.setAuth()
@@ -2306,6 +2315,7 @@ class StreamingManager(
             port, context, audioStreamingManager, webApiStack, networkQualityMonitor, webAuthGate,
             encodedStreamActive = { encodedHub.isRunning() },
             hlsRingEnabled = { HlsManager.isEnabled() },
+            trustForwardedClientIp = { trustForwardedClientIp.get() },
             tlsServerSocketFactory = sslFactory,
             whepServer = whepServer,
         ).also {

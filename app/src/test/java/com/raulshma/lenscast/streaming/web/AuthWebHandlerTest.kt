@@ -48,6 +48,7 @@ class AuthWebHandlerTest {
         viewerPasswordHash: String? = null,
         sessionsExpire: Boolean = true,
         viewerSessionsExpire: Boolean = true,
+        trustForwardedClientIp: Boolean = false,
     ) = StreamAuthSettings(
         enabled = enabled,
         username = username,
@@ -57,6 +58,7 @@ class AuthWebHandlerTest {
         viewerPasswordHash = viewerPasswordHash,
         sessionsExpire = sessionsExpire,
         viewerSessionsExpire = viewerSessionsExpire,
+        trustForwardedClientIp = trustForwardedClientIp,
     )
 
     private fun handlerWith(current: StreamAuthSettings): AuthWebHandler {
@@ -422,6 +424,44 @@ class AuthWebHandlerTest {
         assertEquals(false, saved.captured.viewerSessionsExpire)
         assertEquals(false, saved.captured.sessionsExpire)
         // A flag is not a credential: nobody is logged out over it.
+        verify(exactly = 0) { webAuthGate.revokeViewerSessions() }
+        verify(exactly = 0) { webAuthGate.revokeAllSessions() }
+    }
+
+    // ── the forwarded-client-IP trust (issue #41 follow-up) ──
+
+    @Test
+    fun `the config read carries the forwarded trust as stored`() {
+        val handler = handlerWith(stored(trustForwardedClientIp = true))
+
+        val config = parse(handler.get())
+
+        assertEquals(true, config.trustForwardedClientIp)
+    }
+
+    @Test
+    fun `a write that leaves the forwarded trust out keeps the stored value`() {
+        // The shape every client that predates the flag sends — the viewer
+        // and companion saves included: neither can clear the trust by
+        // saying nothing.
+        val response = put(
+            stored(trustForwardedClientIp = true),
+            """{"enabled":true,"username":"dash","password":""}""",
+        )
+
+        assertTrue(successOf(response))
+        assertEquals(true, saved.captured.trustForwardedClientIp)
+    }
+
+    @Test
+    fun `a write that names the forwarded trust saves it, and a flag is not a credential`() {
+        val response = put(
+            stored(trustForwardedClientIp = false),
+            """{"enabled":true,"username":"dash","password":"","trustForwardedClientIp":true}""",
+        )
+
+        assertTrue(successOf(response))
+        assertEquals(true, saved.captured.trustForwardedClientIp)
         verify(exactly = 0) { webAuthGate.revokeViewerSessions() }
         verify(exactly = 0) { webAuthGate.revokeAllSessions() }
     }

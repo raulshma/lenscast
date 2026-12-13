@@ -259,6 +259,19 @@ describe('the shell, as written in monitor.css', () => {
     expect(css).toMatch(/\[data-ui='next'\] \.nx-monitor-bar \{[^}]*flex:\s*none/)
   })
 
+  it('drops the deck keys\' tooltips below them, clear of the clipped top edge (issue #40)', () => {
+    // The keys lead the section and .preview-section clips overflow, so the
+    // shared bubble (above its key) would be cut at the tab bar. The deck's
+    // bubbles open below the key instead, with tooltip.css's below-edge
+    // hidden/shown transforms in both the centred and edge-anchored forms.
+    expect(css).toMatch(/\.preview-section-monitor \[data-tooltip\]::after \{[^}]*bottom:\s*auto/)
+    expect(css).toMatch(/\.preview-section-monitor \[data-tooltip\]::after \{[^}]*top:\s*calc\(100% \+ 8px\)/)
+    expect(css).toMatch(/\.preview-section-monitor \[data-tooltip\]::after \{[^}]*transform:\s*translateX\(-50%\) translateY\(-4px\)/)
+    expect(css).toMatch(/\[data-tooltip-edge='left'\]::after,\s*\[data-ui='next'\] \.preview-section-monitor \[data-tooltip-edge='right'\]::after \{[^}]*transform:\s*translateY\(-4px\)/)
+    expect(css).toMatch(/\.preview-section-monitor \[data-tooltip\]:focus-visible::after \{[^}]*transform:\s*translateX\(-50%\) translateY\(0\)/)
+    expect(css).toMatch(/\.preview-section-monitor \[data-tooltip\]:hover:not\(:active\)::after \{[^}]*transform:\s*translateX\(-50%\) translateY\(0\)/)
+  })
+
   it('gives the stage the whole screen under the row, on a phone too', () => {
     const stage = /\[data-ui='next'\] \.nx-monitor \.nx-stage-slot,\s*\[data-ui='next'\] \.nx-monitor \.nx-stream-host \{([^}]*)\}/.exec(css)
     expect(stage, 'no stage rule for the shell in monitor.css').not.toBeNull()

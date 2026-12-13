@@ -1135,6 +1135,8 @@ class RemoteSettingsSource(
             viewerPasswordHash = null,
             sessionsExpire = config.sessionsExpire ?: true,
             viewerSessionsExpire = config.viewerSessionsExpire ?: true,
+            // An older server names no trust, and trusts no header either.
+            trustForwardedClientIp = config.trustForwardedClientIp ?: false,
         )
     }
 }

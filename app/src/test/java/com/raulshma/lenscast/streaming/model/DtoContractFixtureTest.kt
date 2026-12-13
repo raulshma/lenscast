@@ -666,6 +666,7 @@ class DtoContractFixtureTest {
             viewerConfigured = true,
             sessionsExpire = true,
             viewerSessionsExpire = false,
+            trustForwardedClientIp = true,
         )
         assertMatchesFixture(
             "auth-config.json",

@@ -150,6 +150,9 @@ location / {
     proxy_http_version 1.1;
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection "upgrade";
+    # Forward the real client address (see below).
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Real-IP $remote_addr;
     # SSE status/detection events stream continuously; don't buffer them.
     proxy_buffering off;
     proxy_read_timeout 1h;
@@ -158,6 +161,18 @@ location / {
 
 Stream auth keeps working unchanged — the session cookie rides the proxied
 origin, and the `/ws/*` handshake accepts it exactly as on the LAN.
+
+**Showing the real client address.** Behind a proxy, Lenscast's socket peer
+is the proxy itself, so Active Sessions, the Audit Log and Connected Clients
+would all show the proxy's address for every device. Enable **Access &
+Sessions → Trust forwarded client IP** in the dashboard to let the proxy's
+`X-Forwarded-For` / `X-Real-IP` headers name the caller instead (the nginx
+example above sets them; a NAS reverse proxy forwards them too). With
+`$proxy_add_x_forwarded_for` the proxy appends the address it actually
+received the connection from as the last entry, which is the one Lenscast
+trusts. Leave the switch **off** whenever browsers can also reach Lenscast
+directly — a direct client could then fake those headers, and the recorded
+address (also the login rate-limit key) would no longer be trustworthy.
 
 ## 4. Port forwarding — NOT recommended
 

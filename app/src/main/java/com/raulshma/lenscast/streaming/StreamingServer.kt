@@ -61,6 +61,12 @@ class StreamingServer(
     // nobody can ask because the route answers 503. The request registers
     // demand and the hub's frame-path refresh restarts the encoders.
     private val hlsRingEnabled: () -> Boolean = { true },
+    // Whether a reverse proxy's forwarding headers may name the caller
+    // (issue #41 follow-up): a live read like the lambdas above, so the
+    // setting hot-swaps over the manager-owned update and survives this
+    // server's recreation on a port/TLS change. Off, [ClientAddressResolver]
+    // always verdicts the socket peer.
+    private val trustForwardedClientIp: () -> Boolean = { false },
     // Non-null when the server should serve HTTPS (self-signed cert owned
     // by TlsCertManager). Must be provided at construction: NanoHTTPD makes the
     // server socket secure before start().
@@ -219,13 +225,17 @@ class StreamingServer(
     override fun serveHttp(session: IHTTPSession): Response {
         val uri = session.uri.substringBefore("?")
         val method = session.method
+        // The one address verdict for this request (issue #41 follow-up):
+        // login record and lockout key, refusal audits, the clients roster,
+        // the HLS viewer identity and the API audit all read it.
+        val clientIp = clientIpOf(session)
 
         if (authFilter.isLoginRoute(method.name, uri)) {
             val contentLength = session.headers["content-length"]?.toLongOrNull() ?: 0L
             val body = readRequestBody(session, LOGIN_BODY_MAX_BYTES)
                 ?: return translate(tooLargeResult(LOGIN_BODY_MAX_BYTES)).apply { addSecurityHeaders() }
             val result = authFilter.handleLogin(
-                remoteIp = session.remoteIpAddress,
+                remoteIp = clientIp,
                 contentLength = contentLength.toInt(),
                 body = body,
             )
@@ -235,7 +245,7 @@ class StreamingServer(
             if (webAuthGate.isEnabled) {
                 auditAuthOutcome(
                     succeeded = result.statusCode == 200,
-                    remoteIp = session.remoteIpAddress,
+                    remoteIp = clientIp,
                 )
             }
             return translate(result).apply { addSecurityHeaders() }
@@ -260,7 +270,7 @@ class StreamingServer(
             return translateStatic(assetStore.load(uri), secure = false)
         }
 
-        authFilter.authorize(method.name, uri, session.headers, remoteIp = session.remoteIpAddress.orEmpty())?.let {
+        authFilter.authorize(method.name, uri, session.headers, remoteIp = clientIp)?.let {
             return translate(it).apply { addSecurityHeaders() }
         }
 
@@ -279,10 +289,10 @@ class StreamingServer(
                 } else if (!demandWebOutput()) {
                     translate(HttpResult.plainText(503, "Web streaming unavailable"))
                 } else {
-                    // The viewer's address rides along for the clients list
-                    // (issue #41). The server's session exposes the address
-                    // and no port — unlike the RTSP roster's `host:port`.
-                    translate(mjpegPump.openStream(remoteAddress = session.remoteIpAddress.orEmpty()))
+                    // The viewer's resolved address rides along for the
+                    // clients list (issue #41): the socket peer, or the
+                    // proxy-reported caller when forwarding trust is on.
+                    translate(mjpegPump.openStream(remoteAddress = clientIp))
                 }
             }
             uri == "/audio" -> translate(
@@ -328,13 +338,13 @@ class StreamingServer(
             // outside the JSON router like every non-JSON contract.
             uri.startsWith(WHEP_OFFER_PATH) -> serveWhep(method, uri, session)
             uri == "/hls/playlist.m3u8" -> translate(
-                mediaResponder.serveHlsPlaylist(hlsRingEnabled(), hlsViewerKey(session)),
+                mediaResponder.serveHlsPlaylist(hlsRingEnabled(), hlsViewerKey(clientIp, session)),
             )
             uri.startsWith("/hls/seg") && uri.endsWith(".ts") -> translate(
                 mediaResponder.serveHlsSegment(
                     name = uri.substringAfterLast("/"),
                     enabled = encodedStreamActive(),
-                    viewerKey = hlsViewerKey(session),
+                    viewerKey = hlsViewerKey(clientIp, session),
                 ),
             )
             uri.startsWith("/snapshot") -> translate(
@@ -351,7 +361,7 @@ class StreamingServer(
                     rangeHeader = session.headers["range"],
                 ),
             )
-            uri.startsWith("/api/") -> handleApiRoute(uri, method, session)
+            uri.startsWith("/api/") -> handleApiRoute(uri, method, session, clientIp)
             else -> return translateStatic(assetStore.load(uri), secure = true)
         }
 
@@ -421,13 +431,27 @@ class StreamingServer(
     }
 
     /**
-     * The HLS viewer identity for the ring's address-window count (issue
-     * #38): remote IP + user-agent. HLS players poll statelessly, so this
-     * key is the only viewer identity a serve carries; two tabs behind one
-     * address collapse to one key, which the roster documents.
+     * The request caller's resolved address (issue #41 follow-up): the socket
+     * peer, or — when forwarding trust is on — the address the reverse proxy
+     * reported for the real client. [ClientAddressResolver] is the whole
+     * verdict; this only hands it the session's peer and headers.
      */
-    private fun hlsViewerKey(session: IHTTPSession): String =
-        "${session.remoteIpAddress.orEmpty()}|${session.headers["user-agent"].orEmpty()}"
+    private fun clientIpOf(session: IHTTPSession): String =
+        ClientAddressResolver.resolve(
+            remoteIp = session.remoteIpAddress,
+            headers = session.headers,
+            trustForwarded = trustForwardedClientIp(),
+        )
+
+    /**
+     * The HLS viewer identity for the ring's address-window count (issue
+     * #38): the caller's resolved address + user-agent. HLS players poll
+     * statelessly, so this key is the only viewer identity a serve carries;
+     * two tabs behind one address collapse to one key, which the roster
+     * documents.
+     */
+    private fun hlsViewerKey(clientIp: String, session: IHTTPSession): String =
+        "$clientIp|${session.headers["user-agent"].orEmpty()}"
 
     /**
      * The `/stream` viewer demand: awaits the start ladder on this request's
@@ -520,7 +544,7 @@ class StreamingServer(
         )
     }
 
-    private fun handleApiRoute(uri: String, method: Method, session: IHTTPSession): Response {
+    private fun handleApiRoute(uri: String, method: Method, session: IHTTPSession, clientIp: String): Response {
         val body = readRequestBody(session, MAX_BODY_BYTES)?.toString(Charsets.UTF_8)
             ?: return translate(tooLargeResult(MAX_BODY_BYTES))
 
@@ -557,7 +581,7 @@ class StreamingServer(
                             body = body,
                             query = query,
                             sessionRole = sessionRole,
-                            remoteIp = session.remoteIpAddress.orEmpty(),
+                            remoteIp = clientIp,
                         ),
                     )
                 }

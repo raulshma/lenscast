@@ -658,6 +658,7 @@ class CoreDtosFixtureTest {
         assertEquals(true, config.viewerConfigured)
         assertEquals(true, config.sessionsExpire)
         assertEquals(false, config.viewerSessionsExpire)
+        assertEquals(true, config.trustForwardedClientIp)
     }
 
     @Test
@@ -981,8 +982,9 @@ class CoreDtosFixtureTest {
     @Test
     fun `auth config put request body decodes field-by-field and omitted passwords read as empty`() {
         // Server AuthConfigDto also carries viewerConfigured (response-only
-        // derived flag, never read on PUT — declared exclusion) and the two
-        // expiry flags (issue #41). The companion's PUT deliberately never
+        // derived flag, never read on PUT — declared exclusion), the two
+        // expiry flags (issue #41) and the forwarded-address trust (issue
+        // #41 follow-up). The companion's PUT deliberately never
         // sets those: left out, the device keeps the stored value, so an
         // echo of a GET that has since gone stale cannot undo a dashboard's
         // change. A null companion password is omitted and decodes
@@ -999,6 +1001,7 @@ class CoreDtosFixtureTest {
                 viewerConfigured = true,
                 sessionsExpire = false,
                 viewerSessionsExpire = false,
+                trustForwardedClientIp = true,
             ),
         )
         assertCompanionDecodesServerRequest(
@@ -1012,7 +1015,12 @@ class CoreDtosFixtureTest {
                 viewerUsername = "viewer",
                 viewerPassword = "viewsecret",
             ),
-            excludedKeys = setOf("viewerConfigured", "sessionsExpire", "viewerSessionsExpire"),
+            excludedKeys = setOf(
+                "viewerConfigured",
+                "sessionsExpire",
+                "viewerSessionsExpire",
+                "trustForwardedClientIp",
+            ),
         )
 
         val omitted = moshi.adapter(AuthConfigPutRequest::class.java).toJson(

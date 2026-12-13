@@ -101,6 +101,7 @@ class RemoteSettingsMappingTest {
                 viewerUsername = "guest",
                 sessionsExpire = false,
                 viewerSessionsExpire = true,
+                trustForwardedClientIp = true,
             ),
         )
         assertTrue(mapped.enabled)
@@ -114,6 +115,8 @@ class RemoteSettingsMappingTest {
         // Each account's expiry flag maps on its own (issue #41).
         assertEquals(false, mapped.sessionsExpire)
         assertEquals(true, mapped.viewerSessionsExpire)
+        // The forwarding trust maps too (issue #41 follow-up).
+        assertTrue(mapped.trustForwardedClientIp)
     }
 
     @Test
@@ -123,6 +126,8 @@ class RemoteSettingsMappingTest {
         // What that device does — and what its screens then show.
         assertTrue(mapped.sessionsExpire)
         assertTrue(mapped.viewerSessionsExpire)
+        // And it trusts no forwarding header either.
+        assertFalse(mapped.trustForwardedClientIp)
     }
 
     @Test

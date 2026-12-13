@@ -1837,6 +1837,10 @@ object OpenApiSpec {
                 boolSchema("Whether viewer sign-ins run out after 24 hours (issue #41); always sent on GET, and left out on a write it keeps the stored value")
                     + mapOf("nullable" to true)
                 ),
+            "trustForwardedClientIp" to (
+                boolSchema("Whether a reverse proxy's X-Forwarded-For / X-Real-IP headers may name the caller in the recorded addresses (issue #41); always sent on GET, and left out on a write it keeps the stored value")
+                    + mapOf("nullable" to true)
+                ),
             required = listOf("enabled", "username", "password", "viewerEnabled", "viewerPassword", "viewerConfigured"),
             fixture = "auth-config.json",
         ),

@@ -27,6 +27,7 @@ const CONFIG: AuthConfig = {
   viewerConfigured: true,
   sessionsExpire: true,
   viewerSessionsExpire: false,
+  trustForwardedClientIp: true,
 }
 
 const SETTINGS = {
@@ -106,6 +107,7 @@ describe('createAuthForm refresh mirror', () => {
     expect(form().sessions()[1]).toMatchObject({ tokenPrefix: 'viewertok', role: 'viewer' })
     expect(form().enabled()).toBe(true)
     expect(form().sessionsExpire()).toBe(true)
+    expect(form().trustForwardedClientIp()).toBe(true)
     expect(form().viewerEnabled()).toBe(true)
     expect(form().viewerUsername()).toBe('viewer')
     expect(form().viewerSessionsExpire()).toBe(false)
@@ -115,13 +117,19 @@ describe('createAuthForm refresh mirror', () => {
     expect(form().viewerDirty()).toBe(false)
   })
 
-  it("an older device's wire, with no expiry flags, reads as expiring", async () => {
+  it("an older device's wire, with no expiry flags or trust, reads as expiring and untrusting", async () => {
     const { form } = mountForm({
-      getAuthConfig: vi.fn(async () => ({ ...CONFIG, sessionsExpire: undefined, viewerSessionsExpire: undefined })),
+      getAuthConfig: vi.fn(async () => ({
+        ...CONFIG,
+        sessionsExpire: undefined,
+        viewerSessionsExpire: undefined,
+        trustForwardedClientIp: undefined,
+      })),
     })
     await settled(form)
     expect(form().sessionsExpire()).toBe(true)
     expect(form().viewerSessionsExpire()).toBe(true)
+    expect(form().trustForwardedClientIp()).toBe(false)
   })
 
   it('each expiry toggle dirties its own group, survives the poll, and rides its own save alone', async () => {
@@ -147,6 +155,7 @@ describe('createAuthForm refresh mirror', () => {
       username: 'admin',
       password: '',
       sessionsExpire: false,
+      trustForwardedClientIp: true,
     })
     // …and the viewer save the viewer's.
     await form().applyViewer()
@@ -164,6 +173,38 @@ describe('createAuthForm refresh mirror', () => {
     expect(form().viewerDirty()).toBe(false)
     expect(form().sessionsExpire()).toBe(true)
     expect(form().viewerSessionsExpire()).toBe(false)
+  })
+
+  it('the forwarding-trust toggle dirties the admin group, survives the poll, and rides the admin save alone', async () => {
+    const { form, api } = mountForm()
+    await settled(form)
+    expect(form().trustForwardedClientIp()).toBe(true)
+
+    form().toggleTrustForwardedClientIp()
+    expect(form().trustForwardedClientIp()).toBe(false)
+    expect(form().adminDirty()).toBe(true)
+    expect(form().viewerDirty()).toBe(false)
+    // The poll must not snap an unsaved toggle back.
+    await form().refresh()
+    expect(form().trustForwardedClientIp()).toBe(false)
+
+    // The admin save carries the trust…
+    await form().apply()
+    expect(api.updateAuthConfig).toHaveBeenLastCalledWith(expect.objectContaining({
+      trustForwardedClientIp: false,
+    }))
+    // …and the viewer save says nothing of it: left out, the device keeps
+    // the stored value, so a viewer edit cannot clear the trust.
+    await form().applyViewer()
+    expect(api.updateAuthConfig).toHaveBeenLastCalledWith({
+      enabled: true,
+      username: 'admin',
+      password: '',
+      viewerEnabled: true,
+      viewerUsername: 'viewer',
+      viewerPassword: '',
+      viewerSessionsExpire: false,
+    })
   })
 
   it('a dirty group survives refresh; the synced group still re-bases', async () => {
@@ -218,6 +259,7 @@ describe('createAuthForm admin save', () => {
       username: 'root',
       password: 'new-horse-battery',
       sessionsExpire: true,
+      trustForwardedClientIp: true,
     })
     expect(form().msg()).toBe(t('auth.updated'))
     expect(form().password()).toBe('')
@@ -235,7 +277,7 @@ describe('createAuthForm admin save', () => {
     form().toggleEnabled()
     expect(form().enabled()).toBe(false)
     await form().apply()
-    expect(api.updateAuthConfig).toHaveBeenCalledWith({ enabled: false, username: 'admin', password: '', sessionsExpire: true })
+    expect(api.updateAuthConfig).toHaveBeenCalledWith({ enabled: false, username: 'admin', password: '', sessionsExpire: true, trustForwardedClientIp: true })
     expect(api.login).not.toHaveBeenCalled()
     expect(form().msg()).toBe(t('auth.updated'))
   })

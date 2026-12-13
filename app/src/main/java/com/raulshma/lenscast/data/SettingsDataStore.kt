@@ -74,6 +74,11 @@ import kotlinx.coroutines.flow.stateIn
  * Each account's sign-ins run out after a day unless its expiry flag is off
  * (issue #41): a session then lasts until it is revoked, the credentials
  * change, or the browser forgets its cookie.
+ *
+ * [trustForwardedClientIp] (issue #41 follow-up) lets a reverse proxy's
+ * `X-Forwarded-For` / `X-Real-IP` headers name the caller in the recorded
+ * addresses instead of the socket peer; off (the default), the peer always
+ * wins and a direct client cannot forge its recorded address.
  */
 @JsonClass(generateAdapter = true)
 data class StreamAuthSettings(
@@ -85,6 +90,7 @@ data class StreamAuthSettings(
     val viewerPasswordHash: String? = null,
     val sessionsExpire: Boolean = true,
     val viewerSessionsExpire: Boolean = true,
+    val trustForwardedClientIp: Boolean = false,
 )
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "camera_settings")
@@ -139,6 +145,7 @@ private object Keys {
     val AUTH_VIEWER_PASSWORD_HASH = stringPreferencesKey("auth_viewer_password_hash")
     val AUTH_SESSIONS_EXPIRE = stringPreferencesKey("auth_sessions_expire")
     val AUTH_VIEWER_SESSIONS_EXPIRE = stringPreferencesKey("auth_viewer_sessions_expire")
+    val AUTH_TRUST_FORWARDED_CLIENT_IP = stringPreferencesKey("auth_trust_forwarded_client_ip")
     val SHOW_PREVIEW = stringPreferencesKey("show_preview")
     val DYNAMIC_THEMING_ENABLED = stringPreferencesKey("dynamic_theming_enabled")
     val RTSP_ENABLED = stringPreferencesKey("rtsp_enabled")
@@ -449,6 +456,8 @@ internal val authSettingsPref = SettingPref(
             // Default-true: a record from before the flags existed expires.
             sessionsExpire = readBool(prefs, Keys.AUTH_SESSIONS_EXPIRE, defaultTrue = true),
             viewerSessionsExpire = readBool(prefs, Keys.AUTH_VIEWER_SESSIONS_EXPIRE, defaultTrue = true),
+            // Default-off: a record from before the flag trusts no header.
+            trustForwardedClientIp = readBool(prefs, Keys.AUTH_TRUST_FORWARDED_CLIENT_IP, defaultTrue = false),
         )
     },
     encode = { prefs, settings ->
@@ -473,6 +482,7 @@ internal val authSettingsPref = SettingPref(
         }
         writeBool(prefs, Keys.AUTH_SESSIONS_EXPIRE, settings.sessionsExpire)
         writeBool(prefs, Keys.AUTH_VIEWER_SESSIONS_EXPIRE, settings.viewerSessionsExpire)
+        writeBool(prefs, Keys.AUTH_TRUST_FORWARDED_CLIENT_IP, settings.trustForwardedClientIp)
     },
 )
 

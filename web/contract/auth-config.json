@@ -7,5 +7,6 @@
   "viewerPassword": "",
   "viewerConfigured": true,
   "sessionsExpire": true,
-  "viewerSessionsExpire": false
+  "viewerSessionsExpire": false,
+  "trustForwardedClientIp": true
 }

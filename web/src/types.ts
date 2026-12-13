@@ -1143,6 +1143,13 @@ export interface AuthConfig {
    */
   sessionsExpire?: boolean
   viewerSessionsExpire?: boolean
+  /**
+   * Whether a reverse proxy's `X-Forwarded-For` / `X-Real-IP` headers may
+   * name the caller in the recorded addresses (issue #41). Absent on an
+   * older device's wire — off, and the socket peer's address is recorded.
+   * Always sent on GET; left out on a write it keeps the stored value.
+   */
+  trustForwardedClientIp?: boolean
 }
 
 export interface AuditLogResponse {

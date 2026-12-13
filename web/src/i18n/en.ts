@@ -1021,6 +1021,8 @@ export const en: Record<string, string> = {
   'auth.noExpiry': 'no expiry',
   'auth.sessionsExpire': 'Sessions expire',
   'auth.sessionsExpireHint': 'A sign-in lasts 24 hours, or — with “Sessions expire” off for its account — until it is revoked here, the password changes, or the browser forgets it. The setting applies to new sign-ins.',
+  'auth.trustForwardedClientIp': 'Trust forwarded client IP',
+  'auth.trustForwardedClientIpHint': 'Turn on only when a reverse proxy in front of Lenscast (NAS/container proxy, nginx, …) forwards the real client address in X-Forwarded-For or X-Real-IP — sessions, the audit log and connected clients then show each device’s address instead of the proxy’s. Leave off when browsers can reach Lenscast directly: anyone could then fake those headers, and the address Lenscast records (and rate-limits logins by) would no longer be trustworthy.',
   'auth.fromIp': 'from {ip}',
   'auth.revoke': 'Revoke',
   'auth.tokenFailed': 'Token update failed',
