@@ -1,0 +1,7 @@
+Since 0.2.5:
+• Viewer mode: a read-only viewer session now gets its own monitoring screen — Live/Media/Detection tabs over a labelled deck of preview keys — instead of the operator console
+• Real client IPs behind a proxy: the new opt-in “Trust forwarded client IP” (Access & Sessions) shows each device's forwarded address in Active Sessions, the Audit Log and Connected Clients instead of your reverse proxy's
+• Sessions & accounts: per-account “Sessions expire” switches, remappable keyboard shortcuts, a remembered preview rung, stream stats that name the selected stream, and push outputs (RTMP/WHIP/SRT) that resume across restarts
+• Motion zones: zones can now span multiple disconnected sub-regions, for both motion detection and masking
+• Detection statistics now come from their own store instead of the event log's first page, the classic UI gains the motion overlay, and events without a retained frame display their saved photo
+• RTSP & preview reliability: Digest/Basic auth so Agent DVR/tinyCam connect with stream auth on; MJPEG flicker fixed, stale viewers reaped, and Connected Clients counts every lane
