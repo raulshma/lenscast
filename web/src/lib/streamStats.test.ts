@@ -177,8 +177,8 @@ describe('previewQualityLevel — the network verdict for every preview type (is
     expect(previewQualityLevel(undefined, status)).toBe('GOOD')
   })
 
-  it('HLS has no verdict — a stream fetched in segments is not described by what the sink measured', () => {
-    expect(previewQualityLevel('hls', status)).toBeNull()
+  it('HLS reads the encoded lane verdict, as its numbers do (issue #41 follow-up)', () => {
+    expect(previewQualityLevel('hls', status)).toBe('GOOD')
   })
 
   it('null is the honest answer for a lane without a verdict: never another lane, never a default level', () => {

@@ -168,21 +168,45 @@ describe('ConnectionQualityIndicator — the stream and its network verdict for 
     expect(rowValue('Quality')).toBe('POOR')
   })
 
-  it('numbers only until the device reports a verdict — never a borrowed or default level', () => {
+  it('name and numbers only until the device reports a verdict — never a borrowed or default level', () => {
     mountPanel('whep', { whepStream: WHEP, encodedStream: { ...ENCODED, qualityLevel: 'GOOD' } })
-    expect(badgeText()).toBe('24.0 fps · 1700 kbps')
+    expect(badgeText()).toBe('WHEP24.0 fps · 1700 kbps')
+    expect(badgeText()).not.toContain('GOOD')
     expect(rowValue('Quality')).toBe('—')
   })
 
-  it('H264 shows the encoded lane verdict where HLS shows the dash', () => {
+  it('H264 and HLS both show the encoded lane verdict (issue #41 follow-up)', () => {
     mountPanel('h264', { encodedStream: { ...ENCODED, qualityLevel: 'GOOD' } })
     expect(rowValue('Quality')).toBe('GOOD')
     expect(badgeText()).toContain('GOOD')
 
     cleanup()
     mountPanel('hls', { encodedStream: { ...ENCODED, qualityLevel: 'GOOD' } })
-    expect(rowValue('Quality')).toBe('—')
-    expect(badgeText()).not.toContain('GOOD')
+    expect(rowValue('Quality')).toBe('GOOD')
+    expect(badgeText()).toContain('HLS')
+    expect(badgeText()).toContain('GOOD')
+  })
+
+  it('the badge names the selected stream for each rung, verdict or not (issue #41 follow-up)', () => {
+    const lanes: [PlayerMode, Partial<DeviceStatus>][] = [
+      ['whep', { whepStream: WHEP }],
+      ['h264', { encodedStream: ENCODED }],
+      ['mjpeg', { connectionQuality: MJPEG }],
+      ['hls', { encodedStream: ENCODED }],
+    ]
+    for (const [mode, status] of lanes) {
+      cleanup()
+      mountPanel(mode, status)
+      expect(badgeText(), mode).toContain(mode.toUpperCase())
+    }
+  })
+
+  it('a host with no rung to name shows the verdict on the badge but no stream name', () => {
+    mountPanel(undefined, { encodedStream: { ...ENCODED, qualityLevel: 'GOOD' } })
+    expect(badgeText()).toContain('GOOD')
+    for (const name of ['MJPEG', 'WHEP', 'H264', 'HLS']) {
+      expect(badgeText()).not.toContain(name)
+    }
   })
 
   it('the MJPEG lane keeps its monitor verdict — once, at the top', () => {

@@ -4122,9 +4122,10 @@ the lane-agnostic `pickMeasuredRates` read (encoded whenever that block
 was present, else MJPEG) is gone. A block that reads 0 is data (the honest
 idle — a viewer connected but not encoding yet); only a non-finite wire
 value reads as absence, never NaN. The consumer is the lane-aware
-`ConnectionQualityIndicator`: the badge shows the picked lane's measured
-numbers under the lane's own network verdict where it has one (see Stream
-Network Verdict), and the detail panel is three sections — "Preview" (the
+`ConnectionQualityIndicator`: the badge shows the selected stream's name
+and the picked lane's measured numbers under the lane's own network verdict
+where it has one (see Stream Network Verdict), and the detail panel is
+three sections — "Preview" (the
 selected stream's name and its verdict, then the active lane's rows: the
 MJPEG set, the WHEP set — bitrate, fps, round-trip time and packet loss once
 measured, codec and resolution only while known, no Target row — or the
@@ -4355,26 +4356,31 @@ locked by `playerModeStore.test.ts`, the player-mode block of
 **`web/src/lib/streamStats.ts`** (`previewQualityLevel`; the WHEP lane's
 `roundTripTimeMs`/`packetLossPercent`), **`web/src/components/ConnectionQualityIndicator.tsx`**
 — the stats overlay's answer to "which stream am I on, and how is its
-network" for every rung (issue #41). The Preview section opens with two rows
-that stay even while the lane has nothing measured: `Stream` — the rung's
-name, `playerMode().toUpperCase()`, and no row on a host that passes no rung
-— and `Quality`. `previewQualityLevel(mode, status)` is the verdict, pure and
-on the preview's own lane like every number here: the MJPEG rung reads
+network" for every rung (issue #41). The collapsed badge carries the rung's
+name, `playerMode().toUpperCase()` (issue #41 follow-up: glanceable in
+fullscreen without expanding — and no name on a host that passes no rung),
+above the lane's numbers and beside its verdict where it has one. The
+Preview section opens with two rows that stay even while the lane has
+nothing measured: `Stream` — the same name — and `Quality`.
+`previewQualityLevel(mode, status)` is the verdict, pure and on the
+preview's own lane like every number here: the MJPEG rung reads
 `connectionQuality.qualityLevel` (the network monitor's), the WHEP rung
 `whepStream.qualityLevel` (the device's [WHEP Quality
 Policy](#whep-quality-policy) over the round-trip time and the packet loss
 its busiest viewer session reported — `RTT` and `Packet loss` are rows
-beside it once measured), the H264 rung
+beside it once measured), and the H264 and HLS rungs
 `encodedStream.qualityLevel` (the encoded sinks' send-side level —
 `StreamingManager.encodedQualityLevel()`, the same default-aware rung the
-encoded adaptive ladder adapts through), and the HLS rung null, as its
-numbers are. Null is an honest "no
-verdict" — the HLS rung (fetched in segments: nothing a sink measured
-describes its playback), a lane not measured yet, an older device's wire —
-and renders as the panel's dash and a numbers-only badge: never a default
-level, never another lane's. The device writes the three fields, so the
-contract is pinned through `web/contract/status.json` on all three sides.
-Locked by `streamStats.test.ts` and the verdict block of
+encoded adaptive ladder adapts through). The HLS rung rides the encoded
+lane for its numbers already; since the issue #41 follow-up it reads that
+lane's verdict on the same basis — the encoder/sink side, not a measurement
+of the client's segment fetches, the trade-off the follow-up accepted over
+the earlier honest dash. Null is an honest "no verdict" — a lane not
+measured yet, an older device's wire — and renders as the panel's dash and
+a name-and-numbers badge: never a default level, never another lane's. The
+device writes the three fields, so the contract is pinned through
+`web/contract/status.json` on all three sides. Locked by
+`streamStats.test.ts` and the verdict block of
 `ConnectionQualityIndicator.test.tsx`.
 
 ### Audit Trail File
