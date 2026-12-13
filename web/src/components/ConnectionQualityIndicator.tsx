@@ -52,9 +52,16 @@ export default function ConnectionQualityIndicator(props: Props) {
   const clientDetails = () => conn()?.clientDetails ?? {}
   // The preview's network verdict, on its own lane (issue #41): the MJPEG
   // lane's monitor, the WHEP lane's ladder, the encoded lane's send side for
-  // the H264 rung — and none for HLS, for a lane not measured yet, or on an
+  // the H264 and HLS rungs — and none for a lane not measured yet or on an
   // older device's wire. Null renders as the honest dash, never a level.
   const verdict = () => previewQualityLevel(props.previewMode?.(), props.status())
+  // The selected stream's name on the collapsed badge (issue #41 follow-up):
+  // readable at a glance in fullscreen without expanding the panel. A host
+  // with no rung to name shows no name, exactly as the panel's Stream row.
+  const streamName = () => {
+    const mode = props.previewMode?.()
+    return mode ? mode.toUpperCase() : null
+  }
   const colors = () => QUALITY_COLORS[verdict() ?? ''] ?? QUALITY_COLORS.GOOD
   // The verdict's short label; the panel's dash when the lane has none, N/A for a level this build does not know.
   const label = () => {
@@ -126,35 +133,50 @@ export default function ConnectionQualityIndicator(props: Props) {
           'min-width': '80px',
         }}
       >
-        {/* The network verdict wherever the preview's lane has one (issue
-            #41): the MJPEG lane's monitor, the WHEP lane's ladder, the
-            encoded lane's send side. A lane with none — HLS, a lane not
-            measured yet, an older device — shows numbers only. */}
-        <Show when={verdict()}>
+        {/* The selected stream's name and, wherever the preview's lane has
+            one, its network verdict (issue #41): the MJPEG lane's monitor,
+            the WHEP lane's ladder, the encoded lane's send side. The name
+            shows even with no verdict yet, so the badge always says which
+            stream is on screen; a lane with none shows name + numbers. */}
+        <Show when={streamName() || verdict()}>
           {/* Spans, not divs: a <button> may only carry phrasing content.
               The outer span keeps the div's display:flex; the dot span is
               display:block (and a flex item, so blockified anyway) so its
               width/height apply exactly as the div's did. */}
           <span style={{ display: 'flex', 'align-items': 'center', gap: '4px' }}>
-            <span
-              style={{
-                display: 'block',
-                width: '8px',
-                height: '8px',
-                'border-radius': '50%',
-                background: colors().dot,
-              }}
-            />
-            <span
-              style={{
-                'font-size': '11px',
-                'font-weight': '700',
-                'font-family': 'ui-monospace, monospace',
-                color: '#fff',
-              }}
-            >
-              {label()}
-            </span>
+            <Show when={streamName()}>
+              <span
+                style={{
+                  'font-size': '11px',
+                  'font-weight': '700',
+                  'font-family': 'ui-monospace, monospace',
+                  color: '#fff',
+                }}
+              >
+                {streamName()}
+              </span>
+            </Show>
+            <Show when={verdict()}>
+              <span
+                style={{
+                  display: 'block',
+                  width: '8px',
+                  height: '8px',
+                  'border-radius': '50%',
+                  background: colors().dot,
+                }}
+              />
+              <span
+                style={{
+                  'font-size': '11px',
+                  'font-weight': '700',
+                  'font-family': 'ui-monospace, monospace',
+                  color: '#fff',
+                }}
+              >
+                {label()}
+              </span>
+            </Show>
           </span>
         </Show>
         <Show when={lane()}>

@@ -112,16 +112,18 @@ export function whepLane(whep: WhepStreamStatus | undefined | null): LaneStats |
  * The preview's network verdict (issue #41), on the preview's own lane: the
  * MJPEG lane's monitor verdict; the WHEP lane's own ladder over its
  * round-trip time and packet loss; the encoded lane's send-side verdict for
- * the H264 rung. Null is the honest "no verdict" — the HLS rung (fetched in
- * segments, so nothing the device measures at the sink describes its
- * playback), a lane not measured yet, or an older device's wire — and the
- * caller renders it as such, never as a default level.
+ * the H264 and HLS rungs, which already ride that lane for their numbers.
+ * The HLS rung therefore shows the encoded ladder's level — the encoder/
+ * sink side, not a measurement of the client's segment fetches (issue #41
+ * follow-up: a status on every rung was requested over the honest dash).
+ * Null is the honest "no verdict" — a lane not measured yet, or an older
+ * device's wire — and the caller renders it as such, never a default level.
  */
 export function previewQualityLevel(
   mode: PlayerMode | undefined,
   status: DeviceStatus | null | undefined,
 ): string | null {
-  if (!status || mode === 'hls') return null
+  if (!status) return null
   if (mode === 'mjpeg') return status.connectionQuality?.qualityLevel ?? null
   if (mode === 'whep') return status.whepStream?.qualityLevel ?? null
   return status.encodedStream?.qualityLevel ?? null
