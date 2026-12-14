@@ -6,6 +6,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import com.raulshma.lenscast.AppGraph
+import com.raulshma.lenscast.R
 import com.raulshma.lenscast.core.ForegroundNotifications
 import com.raulshma.lenscast.capture.model.TimelapseCompletionPolicy
 import kotlinx.coroutines.Dispatchers
@@ -33,7 +34,7 @@ class IntervalCaptureWorker(
 
         val tick = IntervalCapturePolicy.readTick(inputData)
 
-        ForegroundNotifications.createChannel(applicationContext, CHANNEL_ID, "Interval Capture")
+        ForegroundNotifications.createChannel(applicationContext, CHANNEL_ID, applicationContext.getString(R.string.notif_channel_interval_capture))
         setForeground(createForegroundInfo(tick.completedCaptures, tick.totalCaptures))
 
         if (IntervalCapturePolicy.isComplete(tick)) {
@@ -162,8 +163,8 @@ class IntervalCaptureWorker(
         val notification = ForegroundNotifications.build(
             applicationContext,
             CHANNEL_ID,
-            "LensCast Interval Capture",
-            ForegroundNotifications.intervalCaptureMessage(completedCaptures, totalCaptures),
+            applicationContext.getString(R.string.notif_interval_capture_title),
+            ForegroundNotifications.intervalCaptureMessage(applicationContext, completedCaptures, totalCaptures),
             ongoing = true,
         )
 

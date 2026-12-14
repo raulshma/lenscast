@@ -528,7 +528,7 @@ fun CameraSettingsScreen(
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = QuickSettingCatalog.nightVisionDescription(settings.nightVisionMode),
+                        text = stringResource(QuickSettingCatalog.nightVisionDescriptionRes(settings.nightVisionMode)),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -642,8 +642,20 @@ internal fun dropdownOptionLabel(option: String): String = when (option) {
     "S3" -> stringResource(R.string.option_s3)
     "S10" -> stringResource(R.string.option_s10)
     // Scene modes
+    "ACTION" -> stringResource(R.string.option_action)
+    "BARCODE" -> stringResource(R.string.option_barcode)
+    "BEACH" -> stringResource(R.string.option_beach)
+    "CANDLELIGHT" -> stringResource(R.string.option_candlelight)
     "FACE_PRIORITY" -> stringResource(R.string.option_face_priority)
+    "HIGH_SPEED_VIDEO" -> stringResource(R.string.option_high_speed_video)
+    "LANDSCAPE" -> stringResource(R.string.option_landscape)
     "NIGHT" -> stringResource(R.string.option_night)
+    "NIGHT_PORTRAIT" -> stringResource(R.string.option_night_portrait)
+    "PARTY" -> stringResource(R.string.option_party)
+    "PORTRAIT" -> stringResource(R.string.option_portrait)
+    "SNOW" -> stringResource(R.string.option_snow)
+    "SPORTS" -> stringResource(R.string.option_sports)
+    "THEATRE" -> stringResource(R.string.option_theatre)
     "HDR" -> stringResource(R.string.option_hdr)
     "SUNSET" -> stringResource(R.string.option_sunset)
     "FIREWORKS" -> stringResource(R.string.option_fireworks)

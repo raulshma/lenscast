@@ -1,9 +1,18 @@
 package com.raulshma.lenscast.core
 
+import android.content.Context
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class ForegroundNotificationsTest {
+
+    private val context: Context = RuntimeEnvironment.getApplication()
 
     // ── the registry: one distinct slot per foreground producer ──
 
@@ -33,7 +42,7 @@ class ForegroundNotificationsTest {
     fun `streaming message names the target url`() {
         assertEquals(
             "Streaming to rtsp://192.168.1.10:8554/live",
-            ForegroundNotifications.streamingMessage("rtsp://192.168.1.10:8554/live", includeAudio = false)
+            ForegroundNotifications.streamingMessage(context, "rtsp://192.168.1.10:8554/live", includeAudio = false)
         )
     }
 
@@ -41,7 +50,7 @@ class ForegroundNotificationsTest {
     fun `streaming message with audio names video and audio`() {
         assertEquals(
             "Streaming video and audio to rtsp://host:8554/live",
-            ForegroundNotifications.streamingMessage("rtsp://host:8554/live", includeAudio = true)
+            ForegroundNotifications.streamingMessage(context, "rtsp://host:8554/live", includeAudio = true)
         )
     }
 
@@ -49,11 +58,11 @@ class ForegroundNotificationsTest {
     fun `streaming message without url falls back to the generic feed line`() {
         assertEquals(
             "Streaming camera feed",
-            ForegroundNotifications.streamingMessage(null, includeAudio = false)
+            ForegroundNotifications.streamingMessage(context, null, includeAudio = false)
         )
         assertEquals(
             "Streaming camera feed with audio",
-            ForegroundNotifications.streamingMessage(null, includeAudio = true)
+            ForegroundNotifications.streamingMessage(context, null, includeAudio = true)
         )
     }
 
@@ -63,11 +72,11 @@ class ForegroundNotificationsTest {
         // "Streaming to ".
         assertEquals(
             "Streaming camera feed",
-            ForegroundNotifications.streamingMessage("", includeAudio = false)
+            ForegroundNotifications.streamingMessage(context, "", includeAudio = false)
         )
         assertEquals(
             "Streaming camera feed with audio",
-            ForegroundNotifications.streamingMessage("", includeAudio = true)
+            ForegroundNotifications.streamingMessage(context, "", includeAudio = true)
         )
     }
 
@@ -79,21 +88,21 @@ class ForegroundNotificationsTest {
     fun `server message names the stream url`() {
         assertEquals(
             "Camera server active at http://192.168.1.10:8080/stream",
-            ForegroundNotifications.serverMessage("http://192.168.1.10:8080/stream")
+            ForegroundNotifications.serverMessage(context, "http://192.168.1.10:8080/stream")
         )
     }
 
     @Test
     fun `server message without a url stays generic`() {
-        assertEquals("Camera server active", ForegroundNotifications.serverMessage(null))
-        assertEquals("Camera server active", ForegroundNotifications.serverMessage(""))
+        assertEquals("Camera server active", ForegroundNotifications.serverMessage(context, null))
+        assertEquals("Camera server active", ForegroundNotifications.serverMessage(context, ""))
     }
 
     @Test
     fun `interval message shows the first photo as photo one`() {
         assertEquals(
             "Capturing photo 1 of 4",
-            ForegroundNotifications.intervalCaptureMessage(completedCaptures = 0, totalCaptures = 4)
+            ForegroundNotifications.intervalCaptureMessage(context, completedCaptures = 0, totalCaptures = 4)
         )
     }
 
@@ -101,7 +110,7 @@ class ForegroundNotificationsTest {
     fun `interval message mid-series counts from the completed captures`() {
         assertEquals(
             "Capturing photo 3 of 5",
-            ForegroundNotifications.intervalCaptureMessage(completedCaptures = 2, totalCaptures = 5)
+            ForegroundNotifications.intervalCaptureMessage(context, completedCaptures = 2, totalCaptures = 5)
         )
     }
 
@@ -111,7 +120,7 @@ class ForegroundNotificationsTest {
         // foreground notification is the one taking the final photo.
         assertEquals(
             "Capturing photo 4 of 4",
-            ForegroundNotifications.intervalCaptureMessage(completedCaptures = 3, totalCaptures = 4)
+            ForegroundNotifications.intervalCaptureMessage(context, completedCaptures = 3, totalCaptures = 4)
         )
     }
 
@@ -119,7 +128,7 @@ class ForegroundNotificationsTest {
     fun `interval message with a single capture is photo one of one`() {
         assertEquals(
             "Capturing photo 1 of 1",
-            ForegroundNotifications.intervalCaptureMessage(completedCaptures = 0, totalCaptures = 1)
+            ForegroundNotifications.intervalCaptureMessage(context, completedCaptures = 0, totalCaptures = 1)
         )
     }
 
@@ -130,11 +139,64 @@ class ForegroundNotificationsTest {
         // stays generic instead.
         assertEquals(
             "Capturing interval photo",
-            ForegroundNotifications.intervalCaptureMessage(completedCaptures = 0, totalCaptures = 0)
+            ForegroundNotifications.intervalCaptureMessage(context, completedCaptures = 0, totalCaptures = 0)
         )
         assertEquals(
             "Capturing interval photo",
-            ForegroundNotifications.intervalCaptureMessage(completedCaptures = 2, totalCaptures = 0)
+            ForegroundNotifications.intervalCaptureMessage(context, completedCaptures = 2, totalCaptures = 0)
+        )
+    }
+
+    // ── surveillance message: same url/audio matrix as streaming ──
+
+    @Test
+    fun `surveillance message names the target url`() {
+        assertEquals(
+            "Monitoring at http://192.168.1.10:8080/stream",
+            ForegroundNotifications.surveillanceMessage(context, "http://192.168.1.10:8080/stream", includeAudio = false)
+        )
+        assertEquals(
+            "Monitoring with audio at http://192.168.1.10:8080/stream",
+            ForegroundNotifications.surveillanceMessage(context, "http://192.168.1.10:8080/stream", includeAudio = true)
+        )
+    }
+
+    @Test
+    fun `surveillance message without url stays generic`() {
+        assertEquals(
+            "Monitoring camera",
+            ForegroundNotifications.surveillanceMessage(context, null, includeAudio = false)
+        )
+        assertEquals(
+            "Monitoring camera with audio",
+            ForegroundNotifications.surveillanceMessage(context, "", includeAudio = true)
+        )
+    }
+}
+
+/**
+ * The de resources resolve through the same calls: the notification lines
+ * are resource-backed, so a German device never sees the English copy.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], qualifiers = "de")
+class ForegroundNotificationsGermanTest {
+
+    private val context: Context = RuntimeEnvironment.getApplication()
+
+    @Test
+    fun `streaming message resolves to german`() {
+        assertEquals(
+            "Streaming an rtsp://host:8554/live",
+            ForegroundNotifications.streamingMessage(context, "rtsp://host:8554/live", includeAudio = false)
+        )
+    }
+
+    @Test
+    fun `interval message resolves to german`() {
+        assertEquals(
+            "Foto 3 von 5 wird aufgenommen",
+            ForegroundNotifications.intervalCaptureMessage(context, completedCaptures = 2, totalCaptures = 5)
         )
     }
 }

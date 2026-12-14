@@ -112,6 +112,19 @@ forgotten translation fails `npm run typecheck`, and a hand-edited hole
 fails `npm test` (`web/src/i18n/catalogs.test.ts` mirrors key-set equality
 and placeholder parity at runtime).
 
+Android UI strings are resources: every user-visible string (Compose UI,
+notifications and their channel names, the home widget, QS tiles, Wear)
+resolves from `res/values*/strings.xml` — Wear's catalogs live in
+`wear/src/main/res/values*/strings.xml`. A new key lands in all six
+locales (`values-de/-es/-fr/-ru/-zh/-pt-rBR`) or lint's
+MissingTranslation gate fails the build; pure catalogs carry `@StringRes`
+ids and the UI layer resolves them. Literal-bypass tripwires:
+`HardcodedStringGuardTest` (Android unit tests) and
+`noHardcodedStrings.test.ts` (web) scan the sink shapes, and
+`pushSw.test.ts` pins the push service worker's by-type title
+localization (the worker alone knows the browser's language, so it
+re-renders the phone's English alert titles itself).
+
 For web-console debugging **without a device**, `scripts/web/` holds a
 mock-API + headless-Chromium rig that drives the real app — see
 `scripts/README.md`.

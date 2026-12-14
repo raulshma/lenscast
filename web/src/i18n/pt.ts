@@ -58,6 +58,7 @@ export const pt: Record<MessageKey, string> = {
   'next.rec': 'Grav',
   'next.strip.saving': 'Salvando',
   'next.strip.throughput': 'Taxa',
+  'next.strip.clients': 'CL',
   'next.channels': 'Canais',
   'next.sidebar.collapse': 'Recolher painel lateral',
   'next.sidebar.expand': 'Expandir painel lateral',

@@ -177,7 +177,7 @@
             android:name=".streaming.StreamTileService"
             android:exported="true"
             android:icon="@android:drawable/ic_menu_camera"
-            android:label="Streaming"
+            android:label="@string/settings_section_streaming"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />

@@ -381,7 +381,7 @@ export default function NextShell(props: Props) {
               <span class="nx-chip nx-chip-metric nx-strip-hide-lg"><span class="nx-num">{fpsLabel()}</span>FPS</span>
             </Show>
             <Show when={clientsLabel() !== null}>
-              <span class="nx-chip nx-chip-metric nx-strip-hide-lg">CL <span class="nx-num">{clientsLabel()}</span></span>
+              <span class="nx-chip nx-chip-metric nx-strip-hide-lg">{t('next.strip.clients')} <span class="nx-num">{clientsLabel()}</span></span>
             </Show>
 
             {/* Live view is excluded: its stage already carries the REC

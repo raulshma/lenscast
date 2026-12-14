@@ -30,13 +30,17 @@ function dayKeyOffset(now: number, offsetDays: number): string {
   return dayKeyFor(d.getTime())
 }
 
-/** Human label for a capture-day key relative to `now` (local time). */
-export function dayLabel(key: string, now: number): string {
+/**
+ * Human label for a capture-day key relative to `now` (local time). The
+ * date part formats in the caller's locale tag (the dashboard's selected
+ * language); omitted, the runtime default applies — the pure tests' pin.
+ */
+export function dayLabel(key: string, now: number, locale?: string): string {
   if (key === dayKeyOffset(now, 0)) return 'Today'
   if (key === dayKeyOffset(now, -1)) return 'Yesterday'
   const [y, m, d] = key.split('-').map(Number)
   if (!y || !m || !d) return key
-  return new Date(y, m - 1, d).toLocaleDateString(undefined, {
+  return new Date(y, m - 1, d).toLocaleDateString(locale, {
     weekday: 'short', month: 'short', day: 'numeric', year: 'numeric',
   })
 }
@@ -46,13 +50,13 @@ export function dayLabel(key: string, now: number): string {
  * appearance (the API returns newest-first, so today's group leads);
  * items keep their relative order inside a group.
  */
-export function groupGalleryByDay(items: GalleryItem[], now: number): GalleryDayGroup[] {
+export function groupGalleryByDay(items: GalleryItem[], now: number, locale?: string): GalleryDayGroup[] {
   const groups = new Map<string, GalleryDayGroup>()
   for (const item of items) {
     const key = dayKeyFor(item.timestamp)
     let group = groups.get(key)
     if (!group) {
-      group = { key, label: dayLabel(key, now), items: [] }
+      group = { key, label: dayLabel(key, now, locale), items: [] }
       groups.set(key, group)
     }
     group.items.push(item)
@@ -61,6 +65,6 @@ export function groupGalleryByDay(items: GalleryItem[], now: number): GalleryDay
 }
 
 /** Distinct capture days in grid order, for the date-jump select. */
-export function listCaptureDays(items: GalleryItem[], now: number): GalleryDayOption[] {
-  return groupGalleryByDay(items, now).map(({ key, label }) => ({ key, label }))
+export function listCaptureDays(items: GalleryItem[], now: number, locale?: string): GalleryDayOption[] {
+  return groupGalleryByDay(items, now, locale).map(({ key, label }) => ({ key, label }))
 }

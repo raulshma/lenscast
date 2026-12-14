@@ -36,6 +36,11 @@ import '@fontsource/atkinson-hyperlegible-mono/latin-600.css'
 
 import { render } from 'solid-js/web'
 import App from './App'
+import { localeTag } from './lib/i18n'
+
+// The document language matches the detected/persisted dashboard locale
+// from the first paint on (setLocale keeps it in sync on every switch).
+document.documentElement.lang = localeTag()
 
 const root = document.getElementById('root')
 if (root) {

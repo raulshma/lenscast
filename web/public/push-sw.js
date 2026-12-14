@@ -17,6 +17,12 @@
  * "#/events" or "#/gallery/<clipId>") the click should open. The derivation
  * below mirrors lib/push.ts's pushNotificationUrl and reads every field
  * defensively, so older payloads keep working unchanged.
+ *
+ * Localization: the phone composes title/body in its own (English) wording,
+ * but this worker knows the browser's language, so it re-renders the title
+ * from the payload's `type` and localizes the generic body fallback (and
+ * the body's battery segment) itself. Zone/label segments are event data
+ * and pass through untouched; unknown types keep the payload's strings.
  */
 
 /**
@@ -24,6 +30,60 @@
  * wins, then a clip-bearing event maps to the gallery viewer on its clip,
  * and anything unrecognized falls back to the plain dashboard root.
  */
+/** The dashboard's supported locales (lib/i18n.ts's set) — this worker's own minimal catalog. */
+const SW_LOCALES = ['en', 'de', 'es', 'fr', 'ru', 'zh', 'pt']
+
+function swLocale() {
+  const langs = (typeof navigator !== 'undefined' && navigator.languages) || []
+  for (const tag of langs) {
+    const prefix = String(tag).toLowerCase().split('-')[0]
+    if (SW_LOCALES.includes(prefix)) return prefix
+  }
+  return 'en'
+}
+
+/** Localized alert titles per payload `type` (the phone's wire kind names). */
+const KIND_TITLES = {
+  motion: {
+    en: 'LensCast Motion alert', de: 'LensCast: Bewegung erkannt', es: 'LensCast: movimiento detectado',
+    fr: 'LensCast : mouvement détecté', ru: 'LensCast: движение', zh: 'LensCast：检测到移动', pt: 'LensCast: movimento detectado',
+  },
+  sound: {
+    en: 'LensCast Sound alert', de: 'LensCast: Geräusch erkannt', es: 'LensCast: sonido detectado',
+    fr: 'LensCast : son détecté', ru: 'LensCast: звук', zh: 'LensCast：检测到声音', pt: 'LensCast: som detectado',
+  },
+  tamper: {
+    en: 'LensCast Tamper alert', de: 'LensCast: Manipulationsalarm', es: 'LensCast: manipulación detectada',
+    fr: 'LensCast : sabotage détecté', ru: 'LensCast: вмешательство', zh: 'LensCast：篡改警报', pt: 'LensCast: adulteração detectada',
+  },
+  test: {
+    en: 'LensCast test alert', de: 'LensCast Testalarm', es: 'Alerta de prueba de LensCast',
+    fr: 'Alerte de test LensCast', ru: 'LensCast: тестовый сигнал', zh: 'LensCast 测试警报', pt: 'Alerta de teste LensCast',
+  },
+}
+
+/** The body shown when the payload carries none (or did not parse). */
+const GENERIC_BODY = {
+  en: 'Detection event', de: 'Erkennungsereignis', es: 'Evento de detección',
+  fr: 'Événement de détection', ru: 'Событие детектирования', zh: '检测事件', pt: 'Evento de detecção',
+}
+
+/** The battery segment's word in the phone-composed body, per locale. */
+const BATTERY_WORD = {
+  en: 'battery', de: 'Akku', es: 'batería', fr: 'batterie', ru: 'батарея', zh: '电量', pt: 'bateria',
+}
+
+function localizedTitle(payload, locale) {
+  const titles = payload && typeof payload.type === 'string' ? KIND_TITLES[payload.type] : undefined
+  return titles ? titles[locale] : null
+}
+
+function localizedBody(body, locale) {
+  if (typeof body !== 'string' || !body) return GENERIC_BODY[locale]
+  if (locale === 'en') return body
+  return body.replace(/battery (\d+%)/g, BATTERY_WORD[locale] + ' $1')
+}
+
 function deepLinkUrl(payload) {
   if (!payload) return '/'
   const url = payload.url
@@ -49,12 +109,16 @@ self.addEventListener('push', (event) => {
     payload = event.data ? event.data.json() : {}
   } catch (err) {
     // A body we cannot parse still gets a notification: userVisibleOnly
-    // contracts require one visible notification per push.
-    payload = { title: 'LensCast', body: 'Detection event' }
+    // contracts require one visible notification per push. The empty
+    // payload localizes to the generic title/body below.
+    payload = {}
   }
-  const title = typeof payload.title === 'string' && payload.title ? payload.title : 'LensCast'
+  const locale = swLocale()
+  const title =
+    localizedTitle(payload, locale) ||
+    (typeof payload.title === 'string' && payload.title ? payload.title : 'LensCast')
   const options = {
-    body: typeof payload.body === 'string' ? payload.body : '',
+    body: localizedBody(payload.body, locale),
     tag: typeof payload.tag === 'string' && payload.tag ? payload.tag : 'lenscast',
     icon: '/logo.svg',
     badge: '/logo.svg',

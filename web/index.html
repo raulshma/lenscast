@@ -35,6 +35,12 @@
     (function () {
       try {
         var root = document.documentElement
+        // Document language from the persisted dashboard locale (mirrors
+        // lib/i18n.ts's BCP47 tags) so assistive tech and translation
+        // tools see the right language before the bundle boots.
+        var lang = localStorage.getItem('lenscast-locale')
+        var tags = { en: 'en', de: 'de', es: 'es', fr: 'fr', ru: 'ru', zh: 'zh-CN', pt: 'pt-BR' }
+        if (lang && tags[lang]) root.setAttribute('lang', tags[lang])
         var ui = localStorage.getItem('lenscast.ui') === 'classic' ? 'classic' : 'next'
         root.setAttribute('data-ui', ui)
         if (ui === 'next') {

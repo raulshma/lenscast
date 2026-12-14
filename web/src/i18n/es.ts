@@ -58,6 +58,7 @@ export const es: Record<MessageKey, string> = {
   'next.rec': 'Grab',
   'next.strip.saving': 'Guardando',
   'next.strip.throughput': 'Rendimiento',
+  'next.strip.clients': 'CL',
   'next.channels': 'Canales',
   'next.sidebar.collapse': 'Contraer panel lateral',
   'next.sidebar.expand': 'Expandir panel lateral',

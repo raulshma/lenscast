@@ -58,6 +58,7 @@ export const de: Record<MessageKey, string> = {
   'next.rec': 'Rec',
   'next.strip.saving': 'Speichern',
   'next.strip.throughput': 'Durchsatz',
+  'next.strip.clients': 'CL',
   'next.channels': 'Kanäle',
   'next.sidebar.collapse': 'Seitenleiste einklappen',
   'next.sidebar.expand': 'Seitenleiste ausklappen',

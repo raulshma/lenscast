@@ -1,5 +1,6 @@
 package com.raulshma.lenscast.camera.model
 
+import com.raulshma.lenscast.R
 import com.raulshma.lenscast.camera.CameraSettingsEditor
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -105,51 +106,51 @@ class QuickSettingCatalogTest {
     }
 
     @Test
-    fun `sheet titles match the legacy headers`() {
+    fun `sheet titles come from the settings resources`() {
+        // The legacy English headers, now resource ids the UI resolves per
+        // locale (titleRes) instead of baked-in copy.
         val expected = mapOf(
-            QuickSettingType.EXPOSURE to "Exposure Compensation",
-            QuickSettingType.ISO to "ISO",
-            QuickSettingType.WHITE_BALANCE to "White Balance",
-            QuickSettingType.FOCUS to "Focus Mode",
-            QuickSettingType.ZOOM to "Zoom",
-            QuickSettingType.HDR to "HDR",
-            QuickSettingType.RESOLUTION to "Resolution",
-            QuickSettingType.FRAME_RATE to "Frame Rate",
-            QuickSettingType.STABILIZATION to "Stabilization",
-            QuickSettingType.NIGHT_VISION to "Night Vision / IR",
+            QuickSettingType.EXPOSURE to R.string.settings_exposure_compensation,
+            QuickSettingType.ISO to R.string.settings_iso,
+            QuickSettingType.WHITE_BALANCE to R.string.settings_white_balance,
+            QuickSettingType.FOCUS to R.string.settings_focus_mode,
+            QuickSettingType.ZOOM to R.string.settings_zoom,
+            QuickSettingType.HDR to R.string.settings_hdr,
+            QuickSettingType.RESOLUTION to R.string.settings_resolution,
+            QuickSettingType.FRAME_RATE to R.string.settings_frame_rate,
+            QuickSettingType.STABILIZATION to R.string.quick_stabilization,
+            QuickSettingType.NIGHT_VISION to R.string.settings_section_night_vision,
+            QuickSettingType.TORCH to R.string.quick_torch_flashlight,
         )
-        expected.forEach { (type, title) ->
-            assertEquals(title, QuickSettingCatalog.descriptorFor(type).title)
+        expected.forEach { (type, titleRes) ->
+            assertEquals(titleRes, QuickSettingCatalog.descriptorFor(type).titleRes)
         }
     }
 
     @Test
-    fun `night vision descriptions are the shared copy`() {
+    fun `night vision descriptions resolve to the shared copy resources`() {
         assertEquals(
-            "Forces night scene mode with maximum exposure and reduced frame rate for best low-light performance.",
-            QuickSettingCatalog.nightVisionDescription(NightVisionMode.ON),
+            R.string.quick_night_vision_desc_on,
+            QuickSettingCatalog.nightVisionDescriptionRes(NightVisionMode.ON),
         )
         assertEquals(
-            "Automatically adapts to lighting conditions using night portrait mode with auto flash.",
-            QuickSettingCatalog.nightVisionDescription(NightVisionMode.AUTO),
+            R.string.quick_night_vision_desc_auto,
+            QuickSettingCatalog.nightVisionDescriptionRes(NightVisionMode.AUTO),
         )
         assertEquals(
-            "Standard camera behavior without low-light enhancements.",
-            QuickSettingCatalog.nightVisionDescription(NightVisionMode.OFF),
+            R.string.quick_night_vision_desc_off,
+            QuickSettingCatalog.nightVisionDescriptionRes(NightVisionMode.OFF),
         )
     }
 
     @Test
-    fun `night vision descriptor carries the description and display labels`() {
+    fun `night vision descriptor carries the description resource`() {
         val descriptor = QuickSettingCatalog.descriptorFor(QuickSettingType.NIGHT_VISION)
-        assertNotNull(descriptor.description)
+        assertNotNull(descriptor.descriptionRes)
         assertEquals(
-            QuickSettingCatalog.nightVisionDescription(NightVisionMode.AUTO),
-            descriptor.description!!.invoke(CameraSettings(nightVisionMode = NightVisionMode.AUTO)),
+            QuickSettingCatalog.nightVisionDescriptionRes(NightVisionMode.AUTO),
+            descriptor.descriptionRes!!.invoke(CameraSettings(nightVisionMode = NightVisionMode.AUTO)),
         )
-        assertEquals("IR On", QuickSettingCatalog.nightVisionOptionLabel(NightVisionMode.ON.name))
-        assertEquals("Auto", QuickSettingCatalog.nightVisionOptionLabel(NightVisionMode.AUTO.name))
-        assertEquals("Off", QuickSettingCatalog.nightVisionOptionLabel(NightVisionMode.OFF.name))
     }
 
     @Test

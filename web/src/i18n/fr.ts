@@ -58,6 +58,7 @@ export const fr: Record<MessageKey, string> = {
   'next.rec': 'Rec',
   'next.strip.saving': 'Enreg.',
   'next.strip.throughput': 'Débit',
+  'next.strip.clients': 'CL',
   'next.channels': 'Canaux',
   'next.sidebar.collapse': 'Réduire le panneau',
   'next.sidebar.expand': 'Déplier le panneau',

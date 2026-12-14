@@ -139,6 +139,12 @@ private fun SettingsScreen(
 
     val settings = draft // null only while DataStore's first read is in flight
 
+    // Resolved in composition (stringResource is composition-only) and
+    // handed to the non-composable test ladder below.
+    val connectedActive = stringResource(R.string.wear_connected_stream_active)
+    val connectedIdle = stringResource(R.string.wear_connected_stream_idle)
+    val unreachableText = stringResource(R.string.wear_unreachable)
+
     Scaffold(timeText = { TimeText() }) {
         ScalingLazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -147,17 +153,17 @@ private fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (settings != null) {
-                item { FormHeader("Connection") }
+                item { FormHeader(stringResource(R.string.settings_section_connection)) }
                 item {
                     FormField(
-                        caption = "Host / IP",
+                        caption = stringResource(R.string.settings_host_ip),
                         value = settings.host,
                         onValueChange = { draft = settings.copy(host = it) },
                     )
                 }
                 item {
                     FormField(
-                        caption = "Port",
+                        caption = stringResource(R.string.settings_port),
                         value = settings.port.toString(),
                         onValueChange = { raw ->
                             val digits = raw.filter(Char::isDigit).take(5)
@@ -165,7 +171,7 @@ private fun SettingsScreen(
                         },
                     )
                 }
-                item { FormHeader("Auth") }
+                item { FormHeader(stringResource(R.string.settings_section_auth)) }
                 item {
                     // Mode cycling: two options, one button — the smallest
                     // reliable selector on a watch crown.
@@ -178,10 +184,12 @@ private fun SettingsScreen(
                         modifier = Modifier.height(36.dp),
                     ) {
                         Text(
-                            text = when (settings.authMode) {
-                                AuthMode.API_TOKEN -> "Mode: API Token"
-                                AuthMode.BASIC -> "Mode: Basic"
-                            },
+                            text = stringResource(
+                                when (settings.authMode) {
+                                    AuthMode.API_TOKEN -> R.string.settings_mode_api_token
+                                    AuthMode.BASIC -> R.string.settings_mode_basic
+                                }
+                            ),
                             fontSize = 12.sp,
                         )
                     }
@@ -189,14 +197,14 @@ private fun SettingsScreen(
                 if (settings.authMode == AuthMode.BASIC) {
                     item {
                         FormField(
-                            caption = "Username",
+                            caption = stringResource(R.string.settings_username),
                             value = settings.username,
                             onValueChange = { draft = settings.copy(username = it) },
                         )
                     }
                     item {
                         FormField(
-                            caption = "Password",
+                            caption = stringResource(R.string.settings_password),
                             value = settings.password,
                             onValueChange = { draft = settings.copy(password = it) },
                         )
@@ -204,7 +212,7 @@ private fun SettingsScreen(
                 } else {
                     item {
                         FormField(
-                            caption = "API Token",
+                            caption = stringResource(R.string.settings_api_token),
                             value = settings.apiToken,
                             onValueChange = { draft = settings.copy(apiToken = it) },
                         )
@@ -261,7 +269,7 @@ private fun SettingsScreen(
                         onClick = { scope.launch { settingsStore.save(settings) } },
                         colors = ButtonDefaults.buttonColors(backgroundColor = Color(0xFF1565C0)),
                         modifier = Modifier.height(40.dp),
-                    ) { Text("Save", fontSize = 13.sp, fontWeight = FontWeight.Bold) }
+                    ) { Text(stringResource(R.string.wear_save), fontSize = 13.sp, fontWeight = FontWeight.Bold) }
                 }
                 item {
                     val testing = testState is RequestState.Loading
@@ -271,7 +279,7 @@ private fun SettingsScreen(
                                 // Test the SAVED config: persist first, then reach.
                                 settingsStore.save(settings)
                                 testState = RequestState.Loading
-                                testState = runTest(client)
+                                testState = runTest(client, connectedActive, connectedIdle, unreachableText)
                             }
                         },
                         enabled = !testing,
@@ -279,13 +287,13 @@ private fun SettingsScreen(
                         modifier = Modifier.height(40.dp),
                     ) {
                         if (testing) CircularProgressIndicator()
-                        else Text("Test", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        else Text(stringResource(R.string.wear_test), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
                 }
                 when (val t = testState) {
                     is RequestState.Success -> item {
                         Text(
-                            text = "OK: ${t.value}",
+                            text = stringResource(R.string.wear_test_ok, t.value),
                             fontSize = 12.sp,
                             textAlign = TextAlign.Center,
                             color = Color(0xFF81C784),
@@ -294,7 +302,7 @@ private fun SettingsScreen(
                     }
                     is RequestState.Error -> item {
                         Text(
-                            text = "Failed: ${t.message}",
+                            text = stringResource(R.string.wear_test_failed, t.message),
                             fontSize = 12.sp,
                             textAlign = TextAlign.Center,
                             color = MaterialTheme.colors.error,
@@ -317,8 +325,16 @@ private fun SettingsScreen(
     }
 }
 
-/** The test ladder, extracted from the button for readability: /api/status is the verdict, /api/system the identity bonus. */
-private suspend fun runTest(client: WearApiClient): RequestState<String> = try {
+/**
+ * The test ladder, extracted from the button for readability: /api/status is the verdict, /api/system the identity bonus.
+ * The fallback lines arrive resolved from resources (the caller is composable; this ladder is not).
+ */
+private suspend fun runTest(
+    client: WearApiClient,
+    connectedActive: String,
+    connectedIdle: String,
+    unreachableText: String,
+): RequestState<String> = try {
     val (status, system) = client.testConnection()
     val identity = system?.let {
         listOfNotNull(
@@ -327,11 +343,11 @@ private suspend fun runTest(client: WearApiClient): RequestState<String> = try {
         ).joinToString(" · ")
     }
     RequestState.Success(
-        identity ?: "Connected · stream ${if (status.streamingActive) "active" else "idle"}"
+        identity ?: if (status.streamingActive) connectedActive else connectedIdle
     )
 } catch (e: Exception) {
     if (e is kotlinx.coroutines.CancellationException) throw e
-    RequestState.Error(e.message ?: "Unreachable")
+    RequestState.Error(e.message ?: unreachableText)
 }
 
 /**

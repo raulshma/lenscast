@@ -58,6 +58,7 @@ export const zh: Record<MessageKey, string> = {
   'next.rec': '录制',
   'next.strip.saving': '保存中',
   'next.strip.throughput': '吞吐',
+  'next.strip.clients': '客户',
   'next.channels': '通道',
   'next.sidebar.collapse': '收起侧栏',
   'next.sidebar.expand': '展开侧栏',

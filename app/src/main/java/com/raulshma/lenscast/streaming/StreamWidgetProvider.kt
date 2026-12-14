@@ -38,10 +38,13 @@ class StreamWidgetProvider : AppWidgetProvider() {
                 .onFailure { Log.w(TAG, "Widget state read failed: ${it.message}") }
                 .getOrDefault(false)
             val views = android.widget.RemoteViews(context.packageName, R.layout.stream_widget)
-            views.setTextViewText(R.id.stream_widget_status, if (streaming) "Streaming" else "Idle")
+            views.setTextViewText(
+                R.id.stream_widget_status,
+                context.getString(if (streaming) R.string.widget_status_streaming else R.string.widget_status_idle),
+            )
             views.setTextViewText(
                 R.id.stream_widget_toggle,
-                if (streaming) "Stop Stream" else "Start Stream",
+                context.getString(if (streaming) R.string.widget_stop_stream else R.string.widget_start_stream),
             )
             views.setOnClickPendingIntent(
                 R.id.stream_widget_toggle,

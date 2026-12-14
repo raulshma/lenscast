@@ -201,6 +201,9 @@ import com.raulshma.lenscast.camera.model.QuickSettingIcon
 import com.raulshma.lenscast.camera.model.QuickSettingRanges
 import com.raulshma.lenscast.camera.model.QuickSettingType
 import com.raulshma.lenscast.camera.model.ConsoleCapabilities
+import com.raulshma.lenscast.camera.model.NightVisionMode
+import com.raulshma.lenscast.camera.model.WhiteBalance
+import com.raulshma.lenscast.settings.dropdownOptionLabel
 import com.raulshma.lenscast.camera.model.ZoomIndicatorState
 import com.raulshma.lenscast.camera.model.ZoomPresetsPolicy
 import com.raulshma.lenscast.capture.model.FlashMode
@@ -2096,7 +2099,7 @@ private fun HorizontalQuickSettingsBar(
             QuickSettingCatalog.entries.forEach { descriptor ->
                 QuickSettingPill(
                     icon = descriptor.icon.vector(),
-                    label = descriptor.label(settings),
+                    label = quickPillLabel(descriptor, settings),
                     isActive = activeSetting == descriptor.type,
                     onClick = { onSettingTap(descriptor.type) }
                 )
@@ -2157,6 +2160,35 @@ private fun QuickSettingPill(
     }
 }
 
+/**
+ * The pill's display label: numeric codes (exposure, zoom, frame rate, the
+ * AWB/kelvin/OIS abbreviations) stay as the catalog's compact codes, while
+ * enum-derived words resolve through the shared localized option map.
+ */
+@Composable
+private fun quickPillLabel(descriptor: QuickSettingDescriptor, settings: CameraSettings): String =
+    when (descriptor.type) {
+        QuickSettingType.ISO -> settings.iso?.toString() ?: stringResource(R.string.option_auto)
+        QuickSettingType.WHITE_BALANCE -> when (settings.whiteBalance) {
+            WhiteBalance.AUTO, WhiteBalance.MANUAL -> descriptor.label(settings)
+            else -> dropdownOptionLabel(settings.whiteBalance.name)
+        }
+        QuickSettingType.FOCUS -> dropdownOptionLabel(settings.focusMode.name)
+        QuickSettingType.HDR -> dropdownOptionLabel(settings.hdrMode.name)
+        QuickSettingType.RESOLUTION -> dropdownOptionLabel(settings.resolution.name)
+        QuickSettingType.STABILIZATION ->
+            if (settings.stabilization) descriptor.label(settings) else stringResource(R.string.option_off)
+        QuickSettingType.NIGHT_VISION -> when (settings.nightVisionMode) {
+            NightVisionMode.ON -> "IR"
+            NightVisionMode.AUTO -> stringResource(R.string.option_auto)
+            NightVisionMode.OFF -> stringResource(R.string.option_off)
+        }
+        QuickSettingType.TORCH -> stringResource(
+            if (settings.torchEnabled) R.string.option_on else R.string.option_off,
+        )
+        else -> descriptor.label(settings)
+    }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun QuickSettingSheet(
@@ -2186,7 +2218,7 @@ private fun QuickSettingSheet(
                 .padding(bottom = 32.dp)
         ) {
             Text(
-                text = descriptor.title,
+                text = stringResource(descriptor.titleRes),
                 color = MaterialTheme.colorScheme.onSurface,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold
@@ -2201,7 +2233,7 @@ private fun QuickSettingSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = editor.title,
+                            text = stringResource(editor.titleRes),
                             color = MaterialTheme.colorScheme.onSurface,
                             style = MaterialTheme.typography.bodyLarge
                         )
@@ -2218,7 +2250,17 @@ private fun QuickSettingSheet(
                 is QuickSettingEditor.Chips -> ProChipSelector(
                     options = editor.options(ranges),
                     selected = editor.selected(settings),
-                    optionLabel = editor.optionLabel,
+                    optionLabel = { option ->
+                        if (descriptor.type == QuickSettingType.NIGHT_VISION) {
+                            when (option) {
+                                NightVisionMode.ON.name -> stringResource(R.string.option_ir_on)
+                                NightVisionMode.AUTO.name -> stringResource(R.string.option_auto)
+                                else -> stringResource(R.string.option_off)
+                            }
+                        } else {
+                            dropdownOptionLabel(option)
+                        }
+                    },
                     onSelect = { onUpdate(descriptor.type, it) },
                 )
                 is QuickSettingEditor.Slider -> ProSliderControl(
@@ -2229,10 +2271,10 @@ private fun QuickSettingSheet(
                 )
             }
 
-            descriptor.description?.invoke(settings)?.let { description ->
+            descriptor.descriptionRes?.invoke(settings)?.let { descriptionRes ->
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
-                    text = description,
+                    text = stringResource(descriptionRes),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall
                 )
@@ -2290,7 +2332,7 @@ private fun ProChipSelector(
     options: List<String>,
     selected: String,
     onSelect: (String) -> Unit,
-    optionLabel: (String) -> String = { it.replace("_", " ") },
+    optionLabel: @Composable (String) -> String = { dropdownOptionLabel(it) },
 ) {
     Row(
         modifier = Modifier

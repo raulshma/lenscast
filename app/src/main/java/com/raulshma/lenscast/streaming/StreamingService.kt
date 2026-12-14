@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
+import com.raulshma.lenscast.R
 import com.raulshma.lenscast.core.ForegroundNotifications
 import com.raulshma.lenscast.core.MicAccess
 import com.raulshma.lenscast.core.ReliabilityRelay
@@ -100,9 +101,9 @@ class StreamingService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        ForegroundNotifications.createChannel(this, SERVER_CHANNEL_ID, "Camera server")
-        ForegroundNotifications.createChannel(this, STREAMING_CHANNEL_ID, "Streaming")
-        ForegroundNotifications.createChannel(this, SURVEILLANCE_CHANNEL_ID, "Monitoring")
+        ForegroundNotifications.createChannel(this, SERVER_CHANNEL_ID, getString(R.string.notif_channel_camera_server))
+        ForegroundNotifications.createChannel(this, STREAMING_CHANNEL_ID, getString(R.string.notif_channel_streaming))
+        ForegroundNotifications.createChannel(this, SURVEILLANCE_CHANNEL_ID, getString(R.string.notif_channel_monitoring))
         Log.d(TAG, "StreamingService created")
     }
 
@@ -200,8 +201,8 @@ class StreamingService : Service() {
     private fun startStreamingForeground(url: String?, includeAudio: Boolean) {
         val promoted = promote(
             channelId = STREAMING_CHANNEL_ID,
-            title = "LensCast Streaming",
-            message = ForegroundNotifications.streamingMessage(url, includeAudio),
+            title = getString(R.string.notif_streaming_title),
+            message = ForegroundNotifications.streamingMessage(this, url, includeAudio),
             includeAudio = includeAudio,
             mode = ForegroundMode.Streaming,
         )
@@ -241,8 +242,8 @@ class StreamingService : Service() {
     private fun startSurveillanceForeground(url: String?, includeAudio: Boolean) {
         val promoted = promote(
             channelId = SURVEILLANCE_CHANNEL_ID,
-            title = "LensCast Monitoring",
-            message = ForegroundNotifications.surveillanceMessage(url, includeAudio),
+            title = getString(R.string.notif_monitoring_title),
+            message = ForegroundNotifications.surveillanceMessage(this, url, includeAudio),
             includeAudio = includeAudio,
             mode = ForegroundMode.Surveillance,
         )
@@ -280,8 +281,8 @@ class StreamingService : Service() {
     private fun promoteServerOnly(url: String?, includeAudio: Boolean): Boolean =
         promote(
             channelId = SERVER_CHANNEL_ID,
-            title = "LensCast Camera Server",
-            message = ForegroundNotifications.serverMessage(url),
+            title = getString(R.string.notif_server_title),
+            message = ForegroundNotifications.serverMessage(this, url),
             includeAudio = includeAudio,
             mode = ForegroundMode.ServerOnly,
         )

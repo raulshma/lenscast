@@ -8,6 +8,7 @@ import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import com.raulshma.lenscast.MainActivity
+import com.raulshma.lenscast.R
 import com.raulshma.lenscast.core.ForegroundNotifications
 import com.raulshma.lenscast.navigation.Routes
 
@@ -38,8 +39,8 @@ class UpdateNotifier(private val context: Context) {
                 (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
         )
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setContentTitle("LensCast Update Available")
-            .setContentText("Version $version is ready to download")
+            .setContentTitle(context.getString(R.string.notif_update_title))
+            .setContentText(context.getString(R.string.notif_update_body, version))
             .setSmallIcon(android.R.drawable.ic_menu_upload)
             .setContentIntent(pendingIntent)
             .setAutoCancel(true)
@@ -55,10 +56,10 @@ class UpdateNotifier(private val context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "App Updates",
+            context.getString(R.string.notif_channel_app_updates),
             NotificationManager.IMPORTANCE_DEFAULT
         ).apply {
-            description = "Notifications about available app updates"
+            description = context.getString(R.string.notif_channel_app_updates_desc)
         }
         notificationManager.createNotificationChannel(channel)
     }

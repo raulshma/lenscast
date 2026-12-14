@@ -4098,7 +4098,7 @@ four: `ok (AE=OFF ISO=3200 exp=100000000ns scene=NIGHT)` at info;
 
 ### Quick Setting Catalog
 **`camera/model/QuickSettingCatalog.kt`** — one pure descriptor per
-camera-screen quick setting: pill label, sheet title, icon selector, editor
+camera-screen quick setting: pill label code, sheet title resource, icon selector, editor
 shape (Toggle | Chips | Slider as functions of `CameraSettings` plus the
 device's `QuickSettingRanges`), and the write transform — a typed
 `QuickSettingEditorValue` in, updated `CameraSettings` out — so the catalog
@@ -4106,10 +4106,12 @@ owns both the reads and the writes of every setting it describes — for both
 screens: the settings screens' source camera-settings half has no per-field writers,
 it routes one `updateQuickSetting(type, value)` through the same
 `editorValueFor` + `descriptor.write` table, and SettingsScreen derives its
-dropdown options and labels from the descriptors (`chipLabel` is the one
-underscore→space rule). The horizontal bar and the sheet render from the
+dropdown options and labels from the descriptors (`dropdownOptionLabel` in
+SettingsScreen is the one wire-value→localized-word map, with `chipLabel` as
+its underscore→space fallback; the camera sheet chips and pill words resolve
+through the same map). The horizontal bar and the sheet render from the
 catalog — CameraScreen keeps no per-control branches — SettingsScreen reuses
-the catalog's night-vision copy, slider ranges, and scene-mode options (the
+the catalog's night-vision copy resources, slider ranges, and scene-mode options (the
 persistence bounds stay the one home; a parity test pins UI range == clamp),
 and `ZoomIndicator` calls the catalog's `zoomLabel` (Locale.US-pinned).
 Writes funnel through the one `CameraSettingsEditor` path; no second write
@@ -5037,9 +5039,10 @@ not cross-module config — locked by test.
 **`core/ForegroundNotifications.kt`** — the one foreground-notification
 registry: named, distinct IDs (recording 1001, runtime service 1002 for both
 server and streaming modes, update 1003, interval capture 1004 — the interval
-worker's old private 1002 collided with streaming's), the pure message builders
-(`streamingMessage`, `serverMessage`,
-`intervalCaptureMessage`), and the promotion variants — camera and
+worker's old private 1002 collided with streaming's), the localized message builders
+(`streamingMessage`, `surveillanceMessage`, `serverMessage`,
+`intervalCaptureMessage` — resource-resolved from the caller's Context,
+never baked-in copy), and the promotion variants — camera and
 connected-device `Service.startForeground` paths (microphone only when the
 permission is actually held) plus the camera-typed WorkManager
 `ForegroundInfo` builder. StreamingService, RecordingService,

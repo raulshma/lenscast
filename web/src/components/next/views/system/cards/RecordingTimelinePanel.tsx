@@ -10,7 +10,7 @@ import {
   segmentTitle,
   TRIGGER_LEGEND,
 } from '../../../../../hooks/useRecordingTimeline'
-import { dayGroupLabel, t, tCount } from '../../../../../lib/i18n'
+import { dayGroupLabel, localeTag, t, tCount } from '../../../../../lib/i18n'
 import { Panel } from '../../../ui'
 import { SettingItem } from '../../../ui/SettingItem'
 
@@ -56,7 +56,7 @@ export default function RecordingTimelinePanel() {
           >
             <svg aria-hidden="true" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6" /></svg>
           </button>
-          <span class="timeline-day-label">{dayGroupLabel(dayLabel(day(), nowMs()))}</span>
+          <span class="timeline-day-label">{dayGroupLabel(dayLabel(day(), nowMs(), localeTag()))}</span>
           <button
             type="button"
             class="timeline-day-btn"

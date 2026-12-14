@@ -39,4 +39,46 @@
     <string name="tile_state_rtsp">RTSP stream live</string>
     <string name="tile_state_both">Web + RTSP live</string>
     <string name="tile_tap_to_open">Tap to open</string>
+
+    <!-- ── Connection form + remote screen (i18n audit) ── -->
+    <string name="settings_section_connection">Connection</string>
+    <string name="settings_host_ip">Host / IP</string>
+    <string name="settings_port">Port</string>
+    <string name="settings_section_auth">Auth</string>
+    <string name="settings_mode_api_token">Mode: API Token</string>
+    <string name="settings_mode_basic">Mode: Basic</string>
+    <string name="settings_username">Username</string>
+    <string name="settings_password">Password</string>
+    <string name="settings_api_token">API Token</string>
+    <string name="wear_save">Save</string>
+    <string name="wear_test">Test</string>
+    <string name="wear_test_ok">OK: %1$s</string>
+    <string name="wear_test_failed">Failed: %1$s</string>
+    <string name="wear_connected_stream_active">Connected · stream active</string>
+    <string name="wear_connected_stream_idle">Connected · stream idle</string>
+    <string name="wear_unreachable">Unreachable</string>
+    <string name="remote_settings">Settings</string>
+    <string name="remote_refresh">Refresh</string>
+    <string name="remote_photo">Photo</string>
+    <string name="remote_captured">Captured</string>
+    <string name="remote_start_stream">Start Stream</string>
+    <string name="remote_stop_stream">Stop Stream</string>
+    <string name="remote_checking">Checking…</string>
+    <string name="remote_waiting">Waiting…</string>
+    <string name="remote_checking_phone">Checking phone…</string>
+    <string name="status_streaming">Streaming</string>
+    <string name="status_streaming_clients">Streaming (%1$d)</string>
+    <string name="status_idle">Idle</string>
+    <string name="status_header">%1$s · %2$s · %3$s</string>
+    <string name="status_battery">Batt %1$d%%</string>
+    <string name="status_battery_charging">Batt %1$d%% · charging</string>
+    <string name="remote_unreachable_detail">Unreachable: %1$s</string>
+    <string name="remote_no_frame">No frame: %1$s</string>
+    <string name="remote_no_frame_yet">No frame yet</string>
+    <string name="remote_frame">Frame %1$s · %2$s</string>
+    <string name="remote_age_now">now</string>
+    <string name="remote_age_seconds_short">%1$ds</string>
+    <string name="remote_age_minutes_short">%1$dm+</string>
+    <string name="remote_phone_preview_frame">Phone preview frame</string>
+    <string name="remote_event_snapshot">Event snapshot</string>
 </resources>

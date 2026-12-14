@@ -11,7 +11,7 @@ import {
   TRIGGER_LEGEND,
 } from '../hooks/useRecordingTimeline'
 import SettingsCard from './SettingsCard'
-import { dayGroupLabel, t, tCount } from '../lib/i18n'
+import { dayGroupLabel, localeTag, t, tCount } from '../lib/i18n'
 
 /**
  * NVR day view: one horizontal 24h track of recording sessions (GET
@@ -60,7 +60,7 @@ export default function RecordingTimeline() {
             >
               ‹
             </button>
-            <span class="timeline-day-label">{dayGroupLabel(dayLabel(day(), Date.now()))}</span>
+            <span class="timeline-day-label">{dayGroupLabel(dayLabel(day(), Date.now(), localeTag()))}</span>
             <button
               type="button"
               class="timeline-day-btn"

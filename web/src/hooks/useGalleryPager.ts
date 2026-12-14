@@ -4,7 +4,7 @@ import type { GalleryFilter, GalleryItem } from '../types'
 import { groupGalleryByDay, listCaptureDays, type GalleryDayGroup, type GalleryDayOption } from '../gallery/groupByDay'
 import { downloadUrl } from '../lib/download'
 import { filterByQuery } from '../lib/mediaSearch'
-import { t } from '../lib/i18n'
+import { localeTag, t } from '../lib/i18n'
 import type { MessageKey } from '../i18n/en'
 
 /**
@@ -277,7 +277,7 @@ export function createGalleryPager(deps: GalleryPagerDeps = {}): GalleryPager {
 
   // One memo per items() change; the day picker reads it from two places in
   // the classic header JSX (the Show gate and the option list).
-  const captureDays = createMemo(() => listCaptureDays(items(), Date.now()))
+  const captureDays = createMemo(() => listCaptureDays(items(), Date.now(), localeTag()))
 
   // The loaded page filtered by the search query first (the client-side
   // half of the q= search), then grouped into capture days, optionally
@@ -286,7 +286,7 @@ export function createGalleryPager(deps: GalleryPagerDeps = {}): GalleryPager {
   const filteredItems = createMemo(() => filterByQuery(items(), query()))
 
   const dayGroups = createMemo(() => {
-    const groups = groupGalleryByDay(filteredItems(), Date.now())
+    const groups = groupGalleryByDay(filteredItems(), Date.now(), localeTag())
     const selected = selectedDay()
     return selected ? groups.filter((g) => g.key === selected) : groups
   })

@@ -12,6 +12,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.raulshma.lenscast.MainActivity
+import com.raulshma.lenscast.R
 import com.raulshma.lenscast.streaming.LockBypassActivity
 import com.raulshma.lenscast.streaming.StreamingService
 
@@ -110,9 +111,9 @@ class LockBypassController(
             ForegroundNotifications.createChannel(
                 context,
                 ForegroundNotifications.LOCK_BYPASS_CHANNEL_ID,
-                "Camera wake",
+                context.getString(R.string.notif_channel_lock_bypass),
                 importance = android.app.NotificationManager.IMPORTANCE_HIGH,
-                description = "Wakes the camera over the lock screen when a stream is started remotely",
+                description = context.getString(R.string.notif_channel_lock_bypass_desc),
             )
             // Full-screen target: the over-keyguard shim. Content target: the
             // main activity — the fallback tap path when the FSI itself is

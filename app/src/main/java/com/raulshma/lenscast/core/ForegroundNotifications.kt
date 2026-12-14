@@ -14,6 +14,7 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.work.ForegroundInfo
+import com.raulshma.lenscast.R
 
 /**
  * The one foreground-notification registry: the notification IDs for every
@@ -21,7 +22,7 @@ import androidx.work.ForegroundInfo
  * recording, interval capture, update) plus the shared notification
  * scaffolding - channel creation, the standard builder, the camera and
  * connected-device promotion variants (Service.startForeground and
- * WorkManager's ForegroundInfo), and the pure body-line decisions. The IDs
+ * WorkManager's ForegroundInfo), and the localized body-line decisions. The IDs
  * live here so two producers can never claim the same slot (streaming and
  * interval capture previously both used 1002 and replaced each other's
  * notification when they ran concurrently).
@@ -104,15 +105,21 @@ object ForegroundNotifications {
     }
 
     /**
-     * The streaming notification's body line: names the stream URL when one
-     * was given, falls back to the generic feed line otherwise, and each
-     * variant gains the audio clause when the microphone is live.
+     * The streaming notification's body line, resolved from resources: names
+     * the stream URL when one was given, falls back to the generic feed line
+     * otherwise, and each variant gains the audio clause when the microphone
+     * is live.
      */
-    fun streamingMessage(url: String?, includeAudio: Boolean): String =
+    fun streamingMessage(context: Context, url: String?, includeAudio: Boolean): String =
         if (!url.isNullOrEmpty()) {
-            if (includeAudio) "Streaming video and audio to $url" else "Streaming to $url"
+            context.getString(
+                if (includeAudio) R.string.notif_streaming_to_audio else R.string.notif_streaming_to,
+                url,
+            )
         } else {
-            if (includeAudio) "Streaming camera feed with audio" else "Streaming camera feed"
+            context.getString(
+                if (includeAudio) R.string.notif_streaming_generic_audio else R.string.notif_streaming_generic,
+            )
         }
 
     /**
@@ -121,11 +128,16 @@ object ForegroundNotifications {
      * same URL the stream and server variants carry) and gains the audio
      * clause when the microphone is live.
      */
-    fun surveillanceMessage(url: String?, includeAudio: Boolean): String =
+    fun surveillanceMessage(context: Context, url: String?, includeAudio: Boolean): String =
         if (!url.isNullOrEmpty()) {
-            if (includeAudio) "Monitoring with audio at $url" else "Monitoring at $url"
+            context.getString(
+                if (includeAudio) R.string.notif_monitoring_at_audio else R.string.notif_monitoring_at,
+                url,
+            )
         } else {
-            if (includeAudio) "Monitoring camera with audio" else "Monitoring camera"
+            context.getString(
+                if (includeAudio) R.string.notif_monitoring_generic_audio else R.string.notif_monitoring_generic,
+            )
         }
 
     /**
@@ -133,8 +145,9 @@ object ForegroundNotifications {
      * the stream notification would use, so one URL is the service's public
      * address in both modes.
      */
-    fun serverMessage(url: String?): String =
-        if (!url.isNullOrEmpty()) "Camera server active at $url" else "Camera server active"
+    fun serverMessage(context: Context, url: String?): String =
+        if (!url.isNullOrEmpty()) context.getString(R.string.notif_server_at, url)
+        else context.getString(R.string.notif_server_generic)
 
     /**
      * The interval-capture progress line: which photo of the series is being
@@ -142,11 +155,11 @@ object ForegroundNotifications {
      * notification shows the one in flight). Without a known total it stays
      * generic.
      */
-    fun intervalCaptureMessage(completedCaptures: Int, totalCaptures: Int): String =
+    fun intervalCaptureMessage(context: Context, completedCaptures: Int, totalCaptures: Int): String =
         if (totalCaptures > 0) {
-            "Capturing photo ${completedCaptures + 1} of $totalCaptures"
+            context.getString(R.string.notif_interval_capture_of, completedCaptures + 1, totalCaptures)
         } else {
-            "Capturing interval photo"
+            context.getString(R.string.notif_interval_capture_generic)
         }
 
     /**

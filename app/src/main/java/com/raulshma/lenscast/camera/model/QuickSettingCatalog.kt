@@ -1,5 +1,7 @@
 package com.raulshma.lenscast.camera.model
 
+import androidx.annotation.StringRes
+import com.raulshma.lenscast.R
 import com.raulshma.lenscast.camera.CameraSettingsEditor
 import java.util.Locale
 
@@ -44,14 +46,13 @@ data class QuickSettingRanges(
 /** How the sheet edits a control: a switch, a chip row, or a slider. */
 sealed class QuickSettingEditor {
     data class Toggle(
-        val title: String,
+        @StringRes val titleRes: Int,
         val checked: (CameraSettings) -> Boolean,
     ) : QuickSettingEditor()
 
     data class Chips(
         val options: (QuickSettingRanges) -> List<String>,
         val selected: (CameraSettings) -> String,
-        val optionLabel: (String) -> String = ::chipLabel,
     ) : QuickSettingEditor()
 
     data class Slider(
@@ -64,8 +65,9 @@ sealed class QuickSettingEditor {
 data class QuickSettingDescriptor(
     val type: QuickSettingType,
     val icon: QuickSettingIcon,
-    val title: String,
-    /** The pill's compact label. */
+    /** The sheet header — a resource id; the UI resolves it per locale. */
+    @StringRes val titleRes: Int,
+    /** The pill's compact label code (the UI maps enum-derived codes to localized words). */
     val label: (CameraSettings) -> String,
     val editor: QuickSettingEditor,
     /**
@@ -76,8 +78,8 @@ data class QuickSettingDescriptor(
      * sent (the device's live ranges win at apply time).
      */
     val write: (CameraSettings, QuickSettingEditorValue) -> CameraSettings,
-    /** Optional mode-dependent explainer rendered under the sheet editor. */
-    val description: ((CameraSettings) -> String?)? = null,
+    /** Optional mode-dependent explainer resource rendered under the sheet editor. */
+    val descriptionRes: ((CameraSettings) -> Int?)? = null,
 )
 
 /**
@@ -171,23 +173,19 @@ object QuickSettingCatalog {
             is QuickSettingEditor.Slider -> (raw as? Number)?.let { QuickSettingEditorValue.Slider(it.toFloat()) }
         }
 
-    fun nightVisionOptionLabel(name: String): String = when (name) {
-        NightVisionMode.ON.name -> "IR On"
-        NightVisionMode.AUTO.name -> "Auto"
-        else -> "Off"
-    }
-
-    fun nightVisionDescription(mode: NightVisionMode): String = when (mode) {
-        NightVisionMode.ON -> "Forces night scene mode with maximum exposure and reduced frame rate for best low-light performance."
-        NightVisionMode.AUTO -> "Automatically adapts to lighting conditions using night portrait mode with auto flash."
-        NightVisionMode.OFF -> "Standard camera behavior without low-light enhancements."
+    /** The explainer resource for a night-vision mode; the UI resolves it per locale. */
+    @StringRes
+    fun nightVisionDescriptionRes(mode: NightVisionMode): Int = when (mode) {
+        NightVisionMode.ON -> R.string.quick_night_vision_desc_on
+        NightVisionMode.AUTO -> R.string.quick_night_vision_desc_auto
+        NightVisionMode.OFF -> R.string.quick_night_vision_desc_off
     }
 
     val entries: List<QuickSettingDescriptor> = listOf(
         QuickSettingDescriptor(
             type = QuickSettingType.EXPOSURE,
             icon = QuickSettingIcon.EXPOSURE,
-            title = "Exposure Compensation",
+            titleRes = R.string.settings_exposure_compensation,
             label = { "${it.exposureCompensation}" },
             editor = QuickSettingEditor.Slider(
                 range = { it.exposure.toClosedFloat() },
@@ -201,7 +199,7 @@ object QuickSettingCatalog {
         QuickSettingDescriptor(
             type = QuickSettingType.ISO,
             icon = QuickSettingIcon.ISO,
-            title = "ISO",
+            titleRes = R.string.settings_iso,
             label = { it.iso?.toString() ?: "A" },
             editor = QuickSettingEditor.Chips(
                 options = { ranges -> isoStops(ranges.iso) },
@@ -214,7 +212,7 @@ object QuickSettingCatalog {
         QuickSettingDescriptor(
             type = QuickSettingType.WHITE_BALANCE,
             icon = QuickSettingIcon.WHITE_BALANCE,
-            title = "White Balance",
+            titleRes = R.string.settings_white_balance,
             label = {
                 when (it.whiteBalance) {
                     WhiteBalance.AUTO -> "AWB"
@@ -233,7 +231,7 @@ object QuickSettingCatalog {
         QuickSettingDescriptor(
             type = QuickSettingType.FOCUS,
             icon = QuickSettingIcon.FOCUS,
-            title = "Focus Mode",
+            titleRes = R.string.settings_focus_mode,
             label = { it.focusMode.name.take(3) },
             editor = QuickSettingEditor.Chips(
                 options = { FocusMode.entries.map { mode -> mode.name } },
@@ -246,7 +244,7 @@ object QuickSettingCatalog {
         QuickSettingDescriptor(
             type = QuickSettingType.ZOOM,
             icon = QuickSettingIcon.ZOOM,
-            title = "Zoom",
+            titleRes = R.string.settings_zoom,
             label = { zoomLabel(it.zoomRatio) },
             editor = QuickSettingEditor.Slider(
                 range = { it.zoom },
@@ -260,7 +258,7 @@ object QuickSettingCatalog {
         QuickSettingDescriptor(
             type = QuickSettingType.HDR,
             icon = QuickSettingIcon.HDR,
-            title = "HDR",
+            titleRes = R.string.settings_hdr,
             label = { it.hdrMode.name },
             editor = QuickSettingEditor.Chips(
                 options = { HdrMode.entries.map { mode -> mode.name } },
@@ -273,7 +271,7 @@ object QuickSettingCatalog {
         QuickSettingDescriptor(
             type = QuickSettingType.RESOLUTION,
             icon = QuickSettingIcon.RESOLUTION,
-            title = "Resolution",
+            titleRes = R.string.settings_resolution,
             label = { it.resolution.name.replace("_", " ").take(5) },
             editor = QuickSettingEditor.Chips(
                 options = { Resolution.entries.map { mode -> mode.name } },
@@ -286,7 +284,7 @@ object QuickSettingCatalog {
         QuickSettingDescriptor(
             type = QuickSettingType.FRAME_RATE,
             icon = QuickSettingIcon.FRAME_RATE,
-            title = "Frame Rate",
+            titleRes = R.string.settings_frame_rate,
             label = { "${it.frameRate}" },
             editor = QuickSettingEditor.Slider(
                 range = { _ -> frameRateRange() },
@@ -300,10 +298,10 @@ object QuickSettingCatalog {
         QuickSettingDescriptor(
             type = QuickSettingType.STABILIZATION,
             icon = QuickSettingIcon.STABILIZATION,
-            title = "Stabilization",
+            titleRes = R.string.quick_stabilization,
             label = { if (it.stabilization) "OIS" else "OFF" },
             editor = QuickSettingEditor.Toggle(
-                title = "Image Stabilization",
+                titleRes = R.string.settings_image_stabilization,
                 checked = { it.stabilization },
             ),
             write = toggleWrite { settings, checked ->
@@ -313,7 +311,7 @@ object QuickSettingCatalog {
         QuickSettingDescriptor(
             type = QuickSettingType.NIGHT_VISION,
             icon = QuickSettingIcon.NIGHT_VISION,
-            title = "Night Vision / IR",
+            titleRes = R.string.settings_section_night_vision,
             label = {
                 when (it.nightVisionMode) {
                     NightVisionMode.ON -> "IR"
@@ -324,20 +322,19 @@ object QuickSettingCatalog {
             editor = QuickSettingEditor.Chips(
                 options = { NightVisionMode.entries.map { mode -> mode.name } },
                 selected = { it.nightVisionMode.name },
-                optionLabel = ::nightVisionOptionLabel,
             ),
             write = chipsWrite { settings, option ->
                 settings.copy(nightVisionMode = NightVisionMode.valueOf(option))
             },
-            description = { nightVisionDescription(it.nightVisionMode) },
+            descriptionRes = { nightVisionDescriptionRes(it.nightVisionMode) },
         ),
         QuickSettingDescriptor(
             type = QuickSettingType.TORCH,
             icon = QuickSettingIcon.TORCH,
-            title = "Torch / Flashlight",
+            titleRes = R.string.quick_torch_flashlight,
             label = { if (it.torchEnabled) "ON" else "OFF" },
             editor = QuickSettingEditor.Toggle(
-                title = "Torch",
+                titleRes = R.string.quick_torch,
                 checked = { it.torchEnabled },
             ),
             write = toggleWrite { settings, checked ->

@@ -60,6 +60,7 @@ export const en = {
   'next.rec': 'Rec',
   'next.strip.saving': 'Saving',
   'next.strip.throughput': 'Throughput',
+  'next.strip.clients': 'CL',
   'next.channels': 'Channels',
   'next.sidebar.collapse': 'Collapse sidebar',
   'next.sidebar.expand': 'Expand sidebar',

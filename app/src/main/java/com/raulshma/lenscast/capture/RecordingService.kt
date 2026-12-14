@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
+import com.raulshma.lenscast.R
 import com.raulshma.lenscast.capture.model.RecordingConfig
 import com.raulshma.lenscast.capture.model.RecordingFailurePolicy
 import com.raulshma.lenscast.core.ForegroundNotifications
@@ -48,8 +49,8 @@ class RecordingService : Service() {
             ForegroundNotifications.build(
                 this@RecordingService,
                 CHANNEL_ID,
-                "LensCast Recording",
-                if (audioEnabled) "Recording video and audio..." else "Recording video...",
+                getString(R.string.notif_recording_title),
+                getString(if (audioEnabled) R.string.notif_recording_audio else R.string.notif_recording_video),
             )
 
         override fun promote(notification: Notification, audioEnabled: Boolean) {
@@ -104,7 +105,7 @@ class RecordingService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        ForegroundNotifications.createChannel(this, CHANNEL_ID, "Recording")
+        ForegroundNotifications.createChannel(this, CHANNEL_ID, getString(R.string.notif_channel_recording))
     }
 
     override fun onDestroy() {

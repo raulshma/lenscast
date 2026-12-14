@@ -6,6 +6,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import com.raulshma.lenscast.R
 import com.raulshma.lenscast.camera.CameraService
 import com.raulshma.lenscast.capture.model.RecordingConfig
 import com.raulshma.lenscast.capture.model.RecordingFailureReason
@@ -95,12 +96,12 @@ internal class HostedRecordingBackend(
         override val logTag: String = TAG
 
         override fun buildNotification(audioEnabled: Boolean): Notification {
-            ForegroundNotifications.createChannel(context, CHANNEL_ID, "Recording")
+            ForegroundNotifications.createChannel(context, CHANNEL_ID, context.getString(R.string.notif_channel_recording))
             return ForegroundNotifications.build(
                 context,
                 CHANNEL_ID,
-                "LensCast Recording",
-                if (audioEnabled) "Recording video and audio..." else "Recording video...",
+                context.getString(R.string.notif_recording_title),
+                context.getString(if (audioEnabled) R.string.notif_recording_audio else R.string.notif_recording_video),
                 ongoing = true,
             )
         }

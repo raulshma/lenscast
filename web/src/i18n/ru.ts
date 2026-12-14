@@ -59,6 +59,7 @@ export const ru: Record<MessageKey, string> = {
   'next.rec': 'Зап',
   'next.strip.saving': 'Сохранение',
   'next.strip.throughput': 'Пропускная способность',
+  'next.strip.clients': 'КЛ',
   'next.channels': 'Каналы',
   'next.sidebar.collapse': 'Свернуть панель',
   'next.sidebar.expand': 'Развернуть панель',

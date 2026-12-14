@@ -12,6 +12,7 @@ import android.util.Base64
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.raulshma.lenscast.MainActivity
+import com.raulshma.lenscast.R
 import com.raulshma.lenscast.core.EventKind
 import com.raulshma.lenscast.core.ForegroundNotifications
 import java.text.SimpleDateFormat
@@ -51,15 +52,19 @@ class DetectionNotifier(private val context: Context) {
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val zoneSuffix = if (zones.isEmpty()) "" else " · ${zones.joinToString(", ")}"
+        val zoneSuffix = if (zones.isEmpty()) "" else context.getString(
+            R.string.notif_detection_zones_suffix, zones.joinToString(", "),
+        )
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_dialog_alert)
             .setContentTitle(
-                "${kind.wireName.replaceFirstChar { it.uppercase(Locale.getDefault()) }} detected$zoneSuffix",
+                context.getString(titleResFor(kind)) + zoneSuffix,
             )
             .setContentText(
-                "LensCast camera flagged an event at " +
+                context.getString(
+                    R.string.notif_detection_body,
                     SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date()),
+                ),
             )
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -99,10 +104,18 @@ class DetectionNotifier(private val context: Context) {
         ForegroundNotifications.createChannel(
             context,
             CHANNEL_ID,
-            "Detection Alerts",
+            context.getString(R.string.notif_channel_detection_alerts),
             importance = NotificationManager.IMPORTANCE_HIGH,
-            description = "Motion, sound, and tamper events from the camera",
+            description = context.getString(R.string.notif_channel_detection_alerts_desc),
         )
+    }
+
+    /** The notification title for an event kind — the trigger strings the automation editor already localizes. */
+    private fun titleResFor(kind: EventKind): Int = when (kind) {
+        EventKind.MOTION -> R.string.automation_trigger_motion
+        EventKind.SOUND -> R.string.automation_trigger_sound
+        EventKind.TAMPER -> R.string.automation_trigger_tamper
+        EventKind.TEST -> R.string.notif_detection_title_test
     }
 
     companion object {

@@ -108,7 +108,7 @@ fun RemoteScreen(
                     onClick = onOpenSettings,
                     colors = ButtonDefaults.buttonColors(backgroundColor = Color(0xFF333236)),
                     modifier = Modifier.height(32.dp),
-                ) { Text("Settings", fontSize = 12.sp) }
+                ) { Text(stringResource(R.string.remote_settings), fontSize = 12.sp) }
             }
         }
     }
@@ -125,16 +125,20 @@ private fun StatusHeader(status: RequestState<WearStatus>) {
         is RequestState.Success -> {
             val s = status.value
             val stream = when {
-                s.streamingActive && s.clientCount > 0 -> "Streaming (${s.clientCount})"
-                s.streamingActive -> "Streaming"
-                else -> "Idle"
+                s.streamingActive && s.clientCount > 0 ->
+                    stringResource(R.string.status_streaming_clients, s.clientCount)
+                s.streamingActive -> stringResource(R.string.status_streaming)
+                else -> stringResource(R.string.status_idle)
             }
-            val charge = if (s.batteryCharging) " charging" else ""
-            "$stream · Batt ${s.batteryLevel}%$charge · ${s.cameraState}"
+            val battery = stringResource(
+                if (s.batteryCharging) R.string.status_battery_charging else R.string.status_battery,
+                s.batteryLevel,
+            )
+            stringResource(R.string.status_header, stream, battery, s.cameraState)
         }
-        is RequestState.Loading -> "Checking phone…"
-        is RequestState.Error -> "Unreachable: ${status.message}"
-        RequestState.Idle -> "LensCast"
+        is RequestState.Loading -> stringResource(R.string.remote_checking_phone)
+        is RequestState.Error -> stringResource(R.string.remote_unreachable_detail, status.message)
+        RequestState.Idle -> stringResource(R.string.tile_label)
     }
     Text(
         text = text,
@@ -163,13 +167,13 @@ private fun StreamToggleButton(
     val toggleBusy = state.streamToggle is RequestState.Loading
     val (label, bg) = when (status) {
         is RequestState.Success -> if (status.value.streamingActive) {
-            "Stop Stream" to Color(0xFFB3261E)
+            stringResource(R.string.remote_stop_stream) to Color(0xFFB3261E)
         } else {
-            "Start Stream" to Color(0xFF1E6B32)
+            stringResource(R.string.remote_start_stream) to Color(0xFF1E6B32)
         }
-        is RequestState.Loading -> "Checking…" to Color(0xFF44464F)
-        is RequestState.Error -> "Unreachable" to Color(0xFF44464F)
-        RequestState.Idle -> "Waiting…" to Color(0xFF44464F)
+        is RequestState.Loading -> stringResource(R.string.remote_checking) to Color(0xFF44464F)
+        is RequestState.Error -> stringResource(R.string.wear_unreachable) to Color(0xFF44464F)
+        RequestState.Idle -> stringResource(R.string.remote_waiting) to Color(0xFF44464F)
     }
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Button(
@@ -236,7 +240,7 @@ private fun PhotoButton(
                 CircularProgressIndicator()
             } else {
                 Text(
-                    text = if (confirming) "Captured" else "Photo",
+                    text = stringResource(if (confirming) R.string.remote_captured else R.string.remote_photo),
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                 )
@@ -278,21 +282,21 @@ private fun SnapshotPane(
                 is RequestState.Success -> {
                     Image(
                         bitmap = snapshot.value.bitmap.asImageBitmap(),
-                        contentDescription = "Phone preview frame",
+                        contentDescription = stringResource(R.string.remote_phone_preview_frame),
                         contentScale = ContentScale.Fit,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
                 is RequestState.Loading -> CircularProgressIndicator()
                 is RequestState.Error -> Text(
-                    text = "No frame: ${snapshot.message}",
+                    text = stringResource(R.string.remote_no_frame, snapshot.message),
                     fontSize = 11.sp,
                     textAlign = TextAlign.Center,
                     color = MaterialTheme.colors.onBackground.copy(alpha = 0.7f),
                     modifier = Modifier.padding(8.dp),
                 )
                 RequestState.Idle -> Text(
-                    text = "No frame yet",
+                    text = stringResource(R.string.remote_no_frame_yet),
                     fontSize = 11.sp,
                     color = MaterialTheme.colors.onBackground.copy(alpha = 0.7f),
                 )
@@ -303,7 +307,11 @@ private fun SnapshotPane(
                 val nowMs = rememberNowMs()
                 val frame = snapshot.value
                 Text(
-                    text = "Frame ${formatTime(frame.fetchedAtMs)} · ${ageLabel(frame.fetchedAtMs, nowMs)}",
+                    text = stringResource(
+                        R.string.remote_frame,
+                        formatTime(frame.fetchedAtMs),
+                        ageLabel(frame.fetchedAtMs, nowMs),
+                    ),
                     fontSize = 11.sp,
                     color = MaterialTheme.colors.onBackground.copy(alpha = 0.75f),
                 )
@@ -313,7 +321,7 @@ private fun SnapshotPane(
                     onClick = onRefresh,
                     modifier = Modifier.height(34.dp),
                     colors = ButtonDefaults.buttonColors(backgroundColor = Color(0xFF44464F)),
-                ) { Text("Refresh", fontSize = 12.sp) }
+                ) { Text(stringResource(R.string.remote_refresh), fontSize = 12.sp) }
             }
             else -> {}
         }
@@ -357,7 +365,7 @@ private fun AlertBannerCard(
         if (frame != null) {
             Image(
                 bitmap = frame.bitmap.asImageBitmap(),
-                contentDescription = "Event snapshot",
+                contentDescription = stringResource(R.string.remote_event_snapshot),
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .padding(top = 4.dp)
@@ -420,13 +428,14 @@ private fun rememberNowMs(): Long {
 private fun formatTime(epochMs: Long): String =
     SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(epochMs))
 
-/** Frame age as a short human label ("now", "12s", "3m+"). */
+/** Frame age as a short localized label ("now", "12s", "3m+" in English). */
+@Composable
 private fun ageLabel(fetchedAtMs: Long, nowMs: Long): String {
     val ageS = ((nowMs - fetchedAtMs) / 1_000).coerceAtLeast(0)
     return when {
-        ageS < 3 -> "now"
-        ageS < 90 -> "${ageS}s"
-        else -> "${ageS / 60}m+"
+        ageS < 3 -> stringResource(R.string.remote_age_now)
+        ageS < 90 -> stringResource(R.string.remote_age_seconds_short, ageS)
+        else -> stringResource(R.string.remote_age_minutes_short, ageS / 60)
     }
 }
 
