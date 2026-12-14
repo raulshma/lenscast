@@ -163,13 +163,19 @@ function App() {
     },
     gallery: () => {
       // Outside the classic UI the gallery is the Media view, not an
-      // overlay (the viewer shell keeps that view).
+      // overlay (the viewer shell keeps that view). Opening either skin's
+      // gallery focuses its search box once rendered, like the search key:
+      // one press opens and lands in the box (issue #41).
       if (shell() !== 'classic') {
         const current = hashRouter().route()
-        hashRouter().navigate(current.name === 'media' ? { name: 'live' } : { name: 'media' })
+        const opening = current.name !== 'media'
+        hashRouter().navigate(opening ? { name: 'media' } : { name: 'live' })
+        if (opening) focusSearchOnceRendered()
         return
       }
-      state.setShowGallery(!state.showGallery())
+      const opening = !state.showGallery()
+      state.setShowGallery(opening)
+      if (opening) focusSearchOnceRendered()
     },
     search: () => {
       if (shell() !== 'classic') {

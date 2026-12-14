@@ -117,7 +117,17 @@ export default function Navbar(props: Props) {
         </button>
 
         {/* Gallery */}
-        <button id="gallery-btn" class="navbar-icon-btn" onClick={() => props.setShowGallery(true)} title={t('nav.gallery')}>
+        <button
+          id="gallery-btn"
+          class="navbar-icon-btn"
+          onClick={() => {
+            props.setShowGallery(true)
+            // Focus waits one macrotask for the gallery render (App's
+            // SEARCH_FOCUS_WAIT_MS): one click opens and lands in the box.
+            setTimeout(() => document.getElementById('gallery-search-input')?.focus(), 50)
+          }}
+          title={t('nav.gallery')}
+        >
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
             <rect x="3" y="3" width="7" height="7" rx="1.5" />
             <rect x="14" y="3" width="7" height="7" rx="1.5" />

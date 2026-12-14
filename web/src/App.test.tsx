@@ -289,6 +289,24 @@ describe('App — the shortcuts in a viewer session', () => {
     }
   })
 
+  it('the gallery key focuses the box once the Media view has rendered', () => {
+    const input = document.createElement('input')
+    input.id = 'gallery-search-input'
+    document.body.appendChild(input)
+    try {
+      vi.useFakeTimers()
+      mount(session({ viewer: true }).state)
+      handlers.gallery?.()
+      expect(hashRouter().route()).toEqual({ name: 'media' })
+      expect(document.activeElement).not.toBe(input)
+      vi.advanceTimersByTime(50)
+      expect(document.activeElement).toBe(input)
+    } finally {
+      vi.useRealTimers()
+      input.remove()
+    }
+  })
+
   it('the shortcuts overlay never opens — and never waits for the next operator', () => {
     const viewer = session({ viewer: true })
     mount(viewer.state)
