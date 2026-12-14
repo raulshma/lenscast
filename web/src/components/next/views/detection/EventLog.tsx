@@ -3,7 +3,7 @@ import type { DetectionEvent } from '../../../../types'
 import { useEventStream } from '../../../../hooks/useEventStream'
 import { detectionEventsExportUrl } from '../../../../api/client'
 import { collectLabels, eventClips, eventKey, filterEvents, type EventFilter } from '../../../../hooks/eventStreamCore'
-import { TYPE_FILTERS, actionLabel, eventLabels, exportFilter, openClip, openPhoto, timeLabel } from '../../../../lib/eventPresentation'
+import { TYPE_FILTERS, actionLabel, eventLabels, exportFilter, openClip, openPhoto, orderedActions, timeLabel } from '../../../../lib/eventPresentation'
 import { t, tCount } from '../../../../lib/i18n'
 import { cachedByKey } from '../../../../lib/cachedByKey'
 import { observeChildTransitions } from '../../lib/animateList'
@@ -168,7 +168,7 @@ export default function EventLog(props: { readOnly?: () => boolean } = {}) {
                     </div>
                     <div class="nx-log-line nx-log-actions">
                       <Show when={event().dispatchedActions.length > 0} fallback={<span>{t('events.noActions')}</span>}>
-                        <For each={event().dispatchedActions}>
+                        <For each={orderedActions(event().dispatchedActions)}>
                           {(action) => <span class="nx-log-action">{actionLabel(action)}</span>}
                         </For>
                       </Show>

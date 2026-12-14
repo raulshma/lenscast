@@ -3,7 +3,7 @@ import type { DetectionEvent } from '../types'
 import { useEventStream } from '../hooks/useEventStream'
 import { detectionEventsExportUrl } from '../api/client'
 import { collectLabels, eventClips, filterEvents, type EventFilter } from '../hooks/eventStreamCore'
-import { TYPE_FILTERS, actionLabel, eventLabels, exportFilter, openClip, openPhoto, timeLabel } from '../lib/eventPresentation'
+import { TYPE_FILTERS, actionLabel, eventLabels, exportFilter, openClip, openPhoto, orderedActions, timeLabel } from '../lib/eventPresentation'
 import SettingsCard from './SettingsCard'
 import { t, tCount } from '../lib/i18n'
 
@@ -176,7 +176,7 @@ export default function EventFeed(props: { readOnly?: () => boolean } = {}) {
                 </div>
                 <div class="event-feed-line">
                   <Show when={event.dispatchedActions.length > 0} fallback={<span class="event-feed-actions">{t('events.noActions')}</span>}>
-                    <span class="event-feed-actions">{event.dispatchedActions.map(actionLabel).join(' · ')}</span>
+                    <span class="event-feed-actions">{orderedActions(event.dispatchedActions).map(actionLabel).join(' · ')}</span>
                   </Show>
                   <For each={eventClips(event)}>
                     {(clip, index) => (

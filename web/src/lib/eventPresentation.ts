@@ -69,6 +69,36 @@ export function timeLabel(timestampMs: number): string {
   })
 }
 
+/**
+ * The historical render order for an event's action chips. The persisted
+ * list is in CLAIM order — the sinks during dispatch, `recording` last of
+ * all, when its clip finalizes and links (issue #30) — so a completed
+ * event carries e.g. `['webhook', 'recording']`. Display order is
+ * presentation's business: chips render in the canonical order the feed
+ * has always shown (recording/photo, then the alert sinks in fan-out
+ * order, then deterrence), with unknown future actions trailing in their
+ * own relative order. Timing honesty is untouched — an action that has
+ * not been claimed is absent from the list, not merely reordered.
+ */
+const ACTION_DISPLAY_ORDER: Record<string, number> = {
+  recording: 0,
+  photo: 1,
+  webhook: 2,
+  mqtt: 3,
+  push: 4,
+  notify: 5,
+  siren: 6,
+  torch: 7,
+}
+
+export function orderedActions(actions: string[]): string[] {
+  const rank = (action: string): number => ACTION_DISPLAY_ORDER[action] ?? Number.MAX_SAFE_INTEGER
+  return actions
+    .map((action, index) => ({ action, index }))
+    .sort((a, b) => rank(a.action) - rank(b.action) || a.index - b.index)
+    .map(({ action }) => action)
+}
+
 export function actionLabel(action: string): string {
   switch (action) {
     case 'recording': return t('events.action.recording')

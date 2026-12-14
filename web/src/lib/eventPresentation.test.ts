@@ -3,7 +3,7 @@ import { en } from '../i18n/en'
 import type { DetectionEvent } from '../types'
 import { formatDateTime, setLocale } from './i18n'
 import { closeMedia, viewerTarget } from './viewerStore'
-import { TYPE_FILTERS, actionLabel, eventLabels, eventPhoto, eventTypeLabel, exportFilter, openClip, openPhoto, timeLabel } from './eventPresentation'
+import { TYPE_FILTERS, actionLabel, eventLabels, eventPhoto, eventTypeLabel, exportFilter, openClip, openPhoto, orderedActions, timeLabel } from './eventPresentation'
 
 beforeEach(() => {
   setLocale('en')
@@ -54,6 +54,29 @@ describe('actionLabel', () => {
   it('passes unknown actions through verbatim', () => {
     expect(actionLabel('futureAction')).toBe('futureAction')
     expect(actionLabel('')).toBe('')
+  })
+})
+
+describe('orderedActions', () => {
+  // The persisted list is in CLAIM order, and `recording` now claims last —
+  // when its clip finalizes and links (issue #30) — so a completed event
+  // carries e.g. ['webhook', 'recording']. The chips render in the
+  // historical canonical order instead: display order is presentation's
+  // business, claim order stays the data's.
+  it('renders the historical canonical order regardless of claim order', () => {
+    expect(orderedActions(['webhook', 'mqtt', 'push', 'recording'])).toEqual(['recording', 'webhook', 'mqtt', 'push'])
+    expect(orderedActions(['torch', 'siren', 'notify', 'recording', 'photo'])).toEqual(['recording', 'photo', 'notify', 'siren', 'torch'])
+  })
+
+  it('leaves an already-canonical list and the empty list untouched', () => {
+    expect(orderedActions(['recording', 'webhook'])).toEqual(['recording', 'webhook'])
+    expect(orderedActions([])).toEqual([])
+  })
+
+  it('keeps unknown actions after the known ones, in their own relative order, without mutating the input', () => {
+    const input = ['futureB', 'webhook', 'futureA']
+    expect(orderedActions(input)).toEqual(['webhook', 'futureB', 'futureA'])
+    expect(input).toEqual(['futureB', 'webhook', 'futureA'])
   })
 })
 
