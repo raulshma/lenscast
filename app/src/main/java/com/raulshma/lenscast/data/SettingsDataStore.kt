@@ -2404,8 +2404,6 @@ class SettingsDataStore(
 
     suspend fun saveOverlaySettings(settings: OverlaySettings) = overlaySettingsPref.save(settings)
 
-    suspend fun overlaySettingsFromDisk(): OverlaySettings = disk(overlaySettingsPref)
-
     suspend fun saveUpdateAutoCheckEnabled(enabled: Boolean) = updateAutoCheckEnabledPref.save(enabled)
 
     suspend fun saveUpdateIncludeBeta(enabled: Boolean) = updateIncludeBetaPref.save(enabled)

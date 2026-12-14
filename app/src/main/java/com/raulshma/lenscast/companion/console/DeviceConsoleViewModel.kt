@@ -1950,8 +1950,7 @@ class DeviceConsoleViewModel(
                 // sections, so interleaved chains can lose an update past the
                 // server's key-level merge. The gate is the cached source's
                 // withSettingsWrite serialization (the interface core).
-                // the safe cast keeps a hypothetical non-remote seam gate-less
-                // (null → the console's lane mutex alone) instead of crashing.
+                // Local sources pass through; the remote source's lane mutex is the gate.
                 settingsWriteGate = run {
                     // The explicit type: a nested lambda taking a suspend
                     // parameter cannot infer its shape inline here. The gate

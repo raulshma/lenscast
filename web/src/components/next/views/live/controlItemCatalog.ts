@@ -171,6 +171,7 @@ const ITEM_LABEL_KEYS: Readonly<Record<string, MessageKey>> = {
   'backup.config': 'backup.title',
   'configBackup.actions': 'config.title',
   'audit.list': 'audit.title',
+  'capture.snapshot': 'next.inspector.item.capture.snapshot',
 }
 
 function definitionFor(id: string, sectionId: string, keywords: readonly string[]): ControlItemDefinition {

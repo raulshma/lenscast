@@ -196,7 +196,7 @@ class SettingsDataStoreCompositeRoundTripTest {
             maskingEnabled = true,
         )
         store.saveOverlaySettings(allTrue)
-        val disk = store.overlaySettingsFromDisk()
+        val disk = store.disk(overlaySettingsPref)
         assertEquals(allTrue, disk)
         assertEquals(true, disk.enabled)
         assertEquals(true, disk.showBranding)
@@ -209,7 +209,7 @@ class SettingsDataStoreCompositeRoundTripTest {
         // whole-object read-back pins true here while every other
         // false-default flag stays false (see the per-flag cases below).
         store.saveOverlaySettings(OverlaySettings.DEFAULT.copy(maskingEnabled = true))
-        val maskingOnly = store.overlaySettingsFromDisk()
+        val maskingOnly = store.disk(overlaySettingsPref)
         assertEquals(true, maskingOnly.maskingEnabled)
         assertEquals(OverlaySettings.DEFAULT.copy(maskingEnabled = true), maskingOnly)
 
@@ -226,7 +226,7 @@ class SettingsDataStoreCompositeRoundTripTest {
         )
         for ((name, input) in cases) {
             store.saveOverlaySettings(input)
-            assertEquals("overlay case flipped: $name", input, store.overlaySettingsFromDisk())
+            assertEquals("overlay case flipped: $name", input, store.disk(overlaySettingsPref))
         }
     }
 }

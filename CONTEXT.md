@@ -5875,8 +5875,9 @@ store even remotely, and checked ahead of streaming because
 VAPID subject, the resume levers — remotely pinned to the descriptor
 default), then streaming (a `StreamingFieldCatalog` entry), camera, and
 auth; anything else is `error("no lane")`. Gated by `SettingsLanesTest`
-for every catalog and viewer-local pref, so a new pref without a lane
-verdict fails loudly instead of silently landing in the wrong store.
+for every catalog and viewer-local pref, so a new catalog or viewer-local
+pref without a lane verdict fails loudly; a plain non-catalog pref needs
+an explicit lane decision (and a test entry) of its own.
 
 ### Self-Timer Runner
 **`camera/SelfTimerRunner.kt`** — the self-timer countdown's shared holder:

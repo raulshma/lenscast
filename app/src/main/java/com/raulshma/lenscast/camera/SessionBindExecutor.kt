@@ -21,7 +21,7 @@ import com.raulshma.lenscast.camera.model.BindChoreography.SessionKind
  *   optional session frame-rate range, camera presence). Production rides
  *   [CameraXBinding] over the real provider; tests inject a recording
  *   fake, which is what makes the bind ladder JVM-testable at all —
- *   previously its only coverage was reflexive reach-ins past the service.
+ *   previously its only coverage was reflective reach-ins past the service.
  * - [BindEffects] — the service's own mutations (building the use-case
  *   ladder, detaching/attaching observations, capability reads, state
  *   publication). `CameraService` supplies the implementation; the
