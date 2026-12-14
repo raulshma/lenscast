@@ -22,6 +22,7 @@
 
 // ── vocabularies, under their generated names ──
 export type {
+  AuditActorKind,
   AutomationCatchUp,
   AutomationIconVocabulary,
   AutomationMissedRunPolicy,
@@ -52,6 +53,7 @@ export type {
 
 // ── interfaces whose generated names already match ──
 export type {
+  AckEventsRequestDto,
   AutomationCatalogActionDto,
   AutomationCatalogConditionDto,
   AutomationCatalogParamDto,
@@ -80,6 +82,8 @@ export type {
   DailyCountDto as DailyCount,
   DetectionEventClipDto as DetectionEventClip,
   DetectionEventDto as DetectionEvent,
+  DetectionEventFilterDto as DetectionEventFilter,
+  DetectionEventMutationResponseDto as DetectionEventMutationResponse,
   DetectionEventsResponseDto as DetectionEventsResponse,
   DetectionStatsResponseDto as DetectionStats,
   DetectionTestResponseDto as DetectionTestResponse,

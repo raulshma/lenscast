@@ -1,6 +1,7 @@
 package com.raulshma.lenscast.streaming
 
 import com.raulshma.lenscast.capture.DetectionEvent
+import com.raulshma.lenscast.capture.DetectionEventMutation
 import com.raulshma.lenscast.streaming.web.DetectionEventsWebHandler
 import io.mockk.every
 import io.mockk.mockk
@@ -28,7 +29,7 @@ class SseDetectionEventStreamTest {
     private fun event(id: String) = DetectionEvent(id = id, type = "motion", source = "test", timestampMs = 1_000L)
 
     /** Waits until the producer's live subscription is collecting, so a replay-0 emission cannot fall in the gap. */
-    private fun awaitSubscription(flow: MutableSharedFlow<DetectionEvent>) {
+    private fun awaitSubscription(flow: MutableSharedFlow<DetectionEventMutation>) {
         val deadline = System.currentTimeMillis() + 5_000
         while (flow.subscriptionCount.value == 0) {
             if (System.currentTimeMillis() >= deadline) fail("the live subscription never landed")
@@ -42,9 +43,9 @@ class SseDetectionEventStreamTest {
         val live = event("live-1")
         // Buffered like the real store's flow: a replay-0, zero-buffer flow
         // rejects tryEmit until the collector is parked on receive.
-        val flow = MutableSharedFlow<DetectionEvent>(extraBufferCapacity = 16)
+        val flow = MutableSharedFlow<DetectionEventMutation>(extraBufferCapacity = 16)
         val events = mockk<DetectionEventsWebHandler>()
-        every { events.eventFlow() } returns flow
+        every { events.mutationFlow() } returns flow
         every { events.replayBacklog(SseDetectionEventStream.REPLAY_EVENTS) } returns listOf(backlog)
         every { events.eventJson(backlog) } returns """{"id":"backlog-1"}"""
         every { events.eventJson(live) } returns """{"id":"live-1"}"""
@@ -64,7 +65,7 @@ class SseDetectionEventStreamTest {
             assertEquals(backlogFrame, SseTestIo.readFully(stream, backlogFrame.length))
 
             awaitSubscription(flow)
-            assertTrue(flow.tryEmit(live))
+            assertTrue(flow.tryEmit(DetectionEventMutation.Upsert(live)))
 
             val liveFrame = "data: {\"id\":\"live-1\"}\n\n"
             assertEquals(liveFrame, SseTestIo.readFully(stream, liveFrame.length))
@@ -77,7 +78,7 @@ class SseDetectionEventStreamTest {
     fun `a quiet interval produces the ping comment frame`() {
         val backlog = event("backlog-1")
         val events = mockk<DetectionEventsWebHandler>()
-        every { events.eventFlow() } returns MutableSharedFlow<DetectionEvent>()
+        every { events.mutationFlow() } returns MutableSharedFlow<DetectionEventMutation>()
         every { events.replayBacklog(SseDetectionEventStream.REPLAY_EVENTS) } returns listOf(backlog)
         every { events.eventJson(backlog) } returns """{"id":"backlog-1"}"""
         val producer = SseDetectionEventStream(events, pingIntervalMs = 150L)
@@ -94,6 +95,34 @@ class SseDetectionEventStreamTest {
 
             val pingFrame = ": ping\n\n"
             assertEquals(pingFrame, SseTestIo.readFully(stream, pingFrame.length))
+        } finally {
+            session?.close()
+        }
+    }
+
+    @Test
+    fun `deleted and cleared mutations frame as named events`() {
+        val flow = MutableSharedFlow<DetectionEventMutation>(extraBufferCapacity = 16)
+        val events = mockk<DetectionEventsWebHandler>()
+        every { events.mutationFlow() } returns flow
+        every { events.replayBacklog(SseDetectionEventStream.REPLAY_EVENTS) } returns emptyList()
+        val producer = SseDetectionEventStream(events, pingIntervalMs = 60_000L)
+
+        var session: InputStream? = null
+        try {
+            session = producer.open()
+            assertNotNull(session)
+            val stream = session!!
+            assertEquals("retry: 3000\n\n", SseTestIo.readFully(stream, "retry: 3000\n\n".length))
+
+            awaitSubscription(flow)
+            assertTrue(flow.tryEmit(DetectionEventMutation.Deleted(listOf("gone-1", "gone-2"))))
+            val deletedFrame = "event: deleted\ndata: {\"ids\":[\"gone-1\",\"gone-2\"]}\n\n"
+            assertEquals(deletedFrame, SseTestIo.readFully(stream, deletedFrame.length))
+
+            assertTrue(flow.tryEmit(DetectionEventMutation.Cleared))
+            val clearedFrame = "event: cleared\ndata: {}\n\n"
+            assertEquals(clearedFrame, SseTestIo.readFully(stream, clearedFrame.length))
         } finally {
             session?.close()
         }

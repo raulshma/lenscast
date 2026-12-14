@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { createRoot } from 'solid-js'
-import { createHashRouter, formatHash, isNextRoute, isSystemTab, isViewerRoute, parseHash, sameRoute, toNextRoute, toViewerRoute, type HashRouterDeps } from './router'
+import { createHashRouter, formatHash, isLogsTab, isNextRoute, isSystemTab, isViewerRoute, parseHash, sameRoute, toNextRoute, toViewerRoute, type HashRouterDeps } from './router'
 
 describe('parseHash', () => {
   it('parses every route shape', () => {
@@ -30,6 +30,7 @@ describe('parseHash', () => {
     expect(parseHash('#/live')).toEqual({ name: 'live' })
     expect(parseHash('#/media')).toEqual({ name: 'media' })
     expect(parseHash('#/detection')).toEqual({ name: 'detection' })
+    expect(parseHash('#/logs')).toEqual({ name: 'logs' })
     expect(parseHash('#/system')).toEqual({ name: 'system' })
     expect(parseHash('#/media/clip%207')).toEqual({ name: 'media', mediaId: 'clip 7' })
     expect(parseHash('#/media/')).toEqual({ name: 'media' })
@@ -39,6 +40,13 @@ describe('parseHash', () => {
     expect(parseHash('#/system/camera')).toEqual({ name: 'system', tab: 'camera' })
     expect(parseHash('#/system/links')).toEqual({ name: 'system', tab: 'links' })
     expect(parseHash('#/system/')).toEqual({ name: 'system' })
+  })
+
+  it('parses logs sub-tabs; a bare #/logs/ (trailing slash) is the id-less route', () => {
+    expect(parseHash('#/logs/audit')).toEqual({ name: 'logs', tab: 'audit' })
+    expect(parseHash('#/logs/suppressed')).toEqual({ name: 'logs', tab: 'suppressed' })
+    expect(parseHash('#/logs/events')).toEqual({ name: 'logs', tab: 'events' })
+    expect(parseHash('#/logs/')).toEqual({ name: 'logs' })
   })
 })
 
@@ -55,11 +63,22 @@ describe('isSystemTab', () => {
   })
 })
 
+describe('isLogsTab', () => {
+  it('accepts exactly the declared tabs', () => {
+    expect(isLogsTab('events')).toBe(true)
+    expect(isLogsTab('audit')).toBe(true)
+    expect(isLogsTab('suppressed')).toBe(true)
+    expect(isLogsTab('nonsense')).toBe(false)
+    expect(isLogsTab(undefined)).toBe(false)
+  })
+})
+
 describe('isNextRoute / toNextRoute', () => {
   it('classifies the next-UI names', () => {
     expect(isNextRoute('live')).toBe(true)
     expect(isNextRoute('media')).toBe(true)
     expect(isNextRoute('detection')).toBe(true)
+    expect(isNextRoute('logs')).toBe(true)
     expect(isNextRoute('system')).toBe(true)
     expect(isNextRoute('dashboard')).toBe(false)
     expect(isNextRoute('gallery')).toBe(false)
@@ -68,7 +87,7 @@ describe('isNextRoute / toNextRoute', () => {
   it('maps every legacy route onto its next-UI equivalent', () => {
     expect(toNextRoute({ name: 'dashboard' })).toEqual({ name: 'live' })
     expect(toNextRoute({ name: 'settings' })).toEqual({ name: 'system' })
-    expect(toNextRoute({ name: 'events' })).toEqual({ name: 'detection' })
+    expect(toNextRoute({ name: 'events' })).toEqual({ name: 'logs' })
     expect(toNextRoute({ name: 'gallery' })).toEqual({ name: 'media' })
     expect(toNextRoute({ name: 'gallery', mediaId: 'x1' })).toEqual({ name: 'media', mediaId: 'x1' })
   })
@@ -76,15 +95,17 @@ describe('isNextRoute / toNextRoute', () => {
   it('passes next-UI routes through unchanged', () => {
     expect(toNextRoute({ name: 'live' })).toEqual({ name: 'live' })
     expect(toNextRoute({ name: 'media', mediaId: 'x1' })).toEqual({ name: 'media', mediaId: 'x1' })
+    expect(toNextRoute({ name: 'logs', tab: 'audit' })).toEqual({ name: 'logs', tab: 'audit' })
   })
 })
 
-// The viewer shell's routes (issue #40): three tabs, and nothing else.
+// The viewer shell's routes (issue #40): four tabs, and nothing else.
 describe('isViewerRoute / toViewerRoute', () => {
-  it('classifies the three tabs — and not System, nor any legacy name', () => {
+  it('classifies the four tabs — and not System, nor any legacy name', () => {
     expect(isViewerRoute('live')).toBe(true)
     expect(isViewerRoute('media')).toBe(true)
     expect(isViewerRoute('detection')).toBe(true)
+    expect(isViewerRoute('logs')).toBe(true)
     expect(isViewerRoute('system')).toBe(false)
     expect(isViewerRoute('dashboard')).toBe(false)
     expect(isViewerRoute('settings')).toBe(false)
@@ -96,11 +117,16 @@ describe('isViewerRoute / toViewerRoute', () => {
     expect(toViewerRoute({ name: 'live' })).toEqual({ name: 'live' })
     expect(toViewerRoute({ name: 'media', mediaId: 'x1' })).toEqual({ name: 'media', mediaId: 'x1' })
     expect(toViewerRoute({ name: 'detection' })).toEqual({ name: 'detection' })
+    expect(toViewerRoute({ name: 'logs', tab: 'suppressed' })).toEqual({ name: 'logs', tab: 'suppressed' })
+  })
+
+  it('folds a viewer logs/audit onto the events tab — no audit tab for viewers', () => {
+    expect(toViewerRoute({ name: 'logs', tab: 'audit' })).toEqual({ name: 'logs' })
   })
 
   it('folds the legacy names onto the tab an operator would land on', () => {
     expect(toViewerRoute({ name: 'dashboard' })).toEqual({ name: 'live' })
-    expect(toViewerRoute({ name: 'events' })).toEqual({ name: 'detection' })
+    expect(toViewerRoute({ name: 'events' })).toEqual({ name: 'logs' })
     expect(toViewerRoute({ name: 'gallery' })).toEqual({ name: 'media' })
     expect(toViewerRoute({ name: 'gallery', mediaId: 'x1' })).toEqual({ name: 'media', mediaId: 'x1' })
   })
@@ -139,6 +165,18 @@ describe('formatHash', () => {
     }
     expect(formatHash({ name: 'system', tab: 'nonsense' })).toBe('#/system')
     expect(formatHash({ name: 'system', tab: undefined })).toBe('#/system')
+  })
+
+  it('round-trips logs tabs; the events tab and an invalid tab fall back to the bare logs route', () => {
+    expect(formatHash({ name: 'logs' })).toBe('#/logs')
+    for (const tab of ['audit', 'suppressed'] as const) {
+      const route = { name: 'logs' as const, tab }
+      expect(formatHash(route)).toBe(`#/logs/${tab}`)
+      expect(parseHash(formatHash(route))).toEqual(route)
+    }
+    expect(formatHash({ name: 'logs', tab: 'events' })).toBe('#/logs')
+    expect(formatHash({ name: 'logs', tab: 'nonsense' })).toBe('#/logs')
+    expect(formatHash({ name: 'logs', tab: undefined })).toBe('#/logs')
   })
 })
 

@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { DetectionEvent } from '../types'
-import { collectLabels, createStreamFallback, eventClips, eventKey, filterEvents, mergeEvents, parseEventData } from './eventStreamCore'
+import {
+  collectLabels, collectZones, createStreamFallback, eventClips, eventKey, filterEvents,
+  mergeEvents, parseEventData, parseStreamFrame, removeEvents,
+} from './eventStreamCore'
 
 function event(id: string, timestampMs: number): DetectionEvent {
   return { id, type: 'motion', source: 'test', timestampMs, dispatchedActions: [], zones: [] }
@@ -151,6 +154,70 @@ describe('collectLabels', () => {
   it('skips events without labels and handles an empty feed', () => {
     expect(collectLabels([event('a', 100)])).toEqual([])
     expect(collectLabels([])).toEqual([])
+  })
+})
+
+describe('parseStreamFrame', () => {
+  it('parses an unnamed data frame as an upsert', () => {
+    const frame = parseStreamFrame('{"id":"e1","type":"motion","timestampMs":100}')
+    expect(frame).toEqual({ kind: 'upsert', event: expect.objectContaining({ id: 'e1' }) })
+  })
+
+  it('parses a raw deleted frame with its event line', () => {
+    expect(parseStreamFrame('event: deleted\ndata: {"ids":["a","b"]}\n\n')).toEqual({ kind: 'deleted', ids: ['a', 'b'] })
+  })
+
+  it('parses a deleted payload handed over by a named-event listener (data only)', () => {
+    expect(parseStreamFrame('{"ids":["a"]}')).toEqual({ kind: 'deleted', ids: ['a'] })
+  })
+
+  it('parses a cleared frame', () => {
+    expect(parseStreamFrame('event: cleared\ndata: {}')).toEqual({ kind: 'cleared' })
+  })
+
+  it('returns null for pings and garbage', () => {
+    expect(parseStreamFrame(': ping\n\n')).toBeNull()
+    expect(parseStreamFrame('data: {nope}')).toBeNull()
+  })
+
+  it('an upsert carrying an id is never mistaken for a deletion', () => {
+    const frame = parseStreamFrame('{"id":"e9","ids":[],"timestampMs":5}')
+    expect(frame?.kind).toBe('upsert')
+  })
+})
+
+describe('filterEvents extended facets', () => {
+  const sample: DetectionEvent[] = [
+    { ...labeledEvent('a', 100, ['person']), zones: ['Door'], acknowledgedAtMs: 500, clips: [{ clipMediaId: 1, clipFileName: 'VID_1.mp4' }], gateOutcome: 'passed' },
+    { ...labeledEvent('b', 200, ['car']), zones: ['Yard'], gateOutcome: 'no_verdict', photoId: 'p1' },
+    { ...event('c', 300), type: 'sound', zones: ['Door'] },
+  ]
+
+  it('multi-label selection is OR-within', () => {
+    expect(filterEvents(sample, { type: 'all', label: null, labels: ['person', 'car'] }).map((e) => e.id)).toEqual(['a', 'b'])
+    expect(filterEvents(sample, { type: 'all', label: null, labels: ['dog'] })).toEqual([])
+  })
+
+  it('zone selection is OR-within and AND-across facets', () => {
+    expect(filterEvents(sample, { type: 'all', label: null, zones: ['Door'] }).map((e) => e.id)).toEqual(['a', 'c'])
+    expect(filterEvents(sample, { type: 'sound', label: null, zones: ['Door'], labels: ['person'] })).toEqual([])
+  })
+
+  it('read-state, gate, media presence, range, and q facets compose', () => {
+    expect(filterEvents(sample, { type: 'all', label: null, readState: 'unread' }).map((e) => e.id)).toEqual(['b', 'c'])
+    expect(filterEvents(sample, { type: 'all', label: null, readState: 'read' }).map((e) => e.id)).toEqual(['a'])
+    expect(filterEvents(sample, { type: 'all', label: null, gateOutcome: 'no_verdict' }).map((e) => e.id)).toEqual(['b'])
+    expect(filterEvents(sample, { type: 'all', label: null, hasClip: true }).map((e) => e.id)).toEqual(['a'])
+    expect(filterEvents(sample, { type: 'all', label: null, hasPhoto: true }).map((e) => e.id)).toEqual(['b'])
+    expect(filterEvents(sample, { type: 'all', label: null, fromMs: 150, toMs: 300 }).map((e) => e.id)).toEqual(['b'])
+    expect(filterEvents(sample, { type: 'all', label: null, q: 'vid_1' }).map((e) => e.id)).toEqual(['a'])
+    expect(filterEvents(sample, { type: 'all', label: null, q: 'YARD' }).map((e) => e.id)).toEqual(['b'])
+  })
+
+  it('collectZones and removeEvents behave', () => {
+    expect(collectZones(sample)).toEqual(['Door', 'Yard'])
+    expect(removeEvents(sample, ['a', 'missing']).map((e) => e.id)).toEqual(['b', 'c'])
+    expect(removeEvents(sample, [])).toEqual(sample)
   })
 })
 

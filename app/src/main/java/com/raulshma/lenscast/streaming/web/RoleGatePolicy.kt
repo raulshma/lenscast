@@ -43,6 +43,21 @@ import com.raulshma.lenscast.streaming.SessionRole
  * viewer read, while PUT and DELETE fall through to DENY (the filter answers
  * 403). Layout persistence is an administrator configuration change.
  */
+/**
+ * The detection-event ack routes' one path shape, shared by the viewer
+ * gate and the token allow-list (the authorization boundary must not
+ * drift between its two enforcers): the bulk form
+ * `/api/detection/events/ack`, or one event's
+ * `/api/detection/events/{id}/ack` — exactly one id segment, never a
+ * deeper path (the router 404s those, and so must the gates' allowance).
+ */
+object DetectionAckPath {
+    private val SINGLE_ACK = Regex("^/api/detection/events/[^/]+/ack$")
+
+    fun matches(path: String): Boolean =
+        path == "/api/detection/events/ack" || SINGLE_ACK.matches(path)
+}
+
 object RoleGatePolicy {
 
     /** The request may proceed. */
@@ -53,6 +68,7 @@ object RoleGatePolicy {
         "/api/auth/config",
         "/api/auth/sessions",
         "/api/audit",
+        "/api/audit/export",
         // The settings export: configuration is admin-only — the write-only
         // credentials serialize blank through the Secret wire type, but
         // `webhookHeaders` is a user-authored map that round-trips in full
@@ -82,6 +98,18 @@ object RoleGatePolicy {
         method == "POST" && path == "/whep" ||
             method == "DELETE" && (path == "/whep" || path.startsWith("/whep/"))
 
+    /**
+     * True when [method] on [path] is the detection-event ack verb:
+     * POSTing the read-triage stamp (one event or the bulk/filter form).
+     * Acknowledging changes no device state and destroys nothing — it is a
+     * reader's act, so a viewer may take it like a read, while every
+     * destructive verb (delete, clear, stats reset) stays admin-side.
+     * The path shape itself is [DetectionAckPath]'s one definition, shared
+     * with the token lane so the two gates cannot drift.
+     */
+    fun isViewerAckWrite(method: String, path: String): Boolean =
+        method == "POST" && DetectionAckPath.matches(path)
+
     /** The verdict for [role] requesting [method] on [path]. */
     fun decide(role: SessionRole, method: String, path: String): Verdict = when (role) {
         SessionRole.ADMIN -> Verdict.ALLOW
@@ -90,6 +118,7 @@ object RoleGatePolicy {
                 if (path in ADMIN_ONLY_GETS) Verdict.DENY else Verdict.ALLOW
             path in VIEWER_ALLOWED_WRITES -> Verdict.ALLOW
             isWhepMediaSession(method, path) -> Verdict.ALLOW
+            isViewerAckWrite(method, path) -> Verdict.ALLOW
             else -> Verdict.DENY
         }
     }

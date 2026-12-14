@@ -97,6 +97,26 @@ class EventStreamBufferTest {
     }
 
     @Test
+    fun `remove drops the named ids and keeps the rest newest-first`() {
+        val buffer = EventStreamBuffer()
+        buffer.onPollRefresh(listOf(event("e1", 100), event("e2", 200), event("e3", 300)))
+        buffer.remove(listOf("e2", "never-held"))
+        assertEquals(listOf("e3", "e1"), ids(buffer.snapshot()))
+    }
+
+    @Test
+    fun `upsert replaces the held copy so a newer stamp wins`() {
+        val buffer = EventStreamBuffer()
+        buffer.onSse(event("a", 100))
+        // The same id arriving again (an ack stamp, a clip link): the
+        // incoming copy replaces the buffered one, still deduped to one row.
+        val stamped = event("a", 100).copy(acknowledgedAtMs = 500L)
+        buffer.upsert(stamped)
+        assertEquals(1, buffer.snapshot().size)
+        assertEquals(500L, buffer.snapshot().single().acknowledgedAtMs)
+    }
+
+    @Test
     fun `snapshot is a defensive copy, not the live list`() {
         val buffer = EventStreamBuffer()
         buffer.onSse(event("e1", 100))

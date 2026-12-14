@@ -129,6 +129,33 @@ async function main() {
     }
   }
 
+  // ── Detection journal + audit trail (mock-backed) ──
+  fs.mkdirSync(outDir, { recursive: true })
+  try {
+    await page.goto(new URL('#/logs', url).toString(), { waitUntil: 'domcontentloaded' })
+    await page.waitForSelector('.nx-log-row', { timeout: 15000 })
+    await page.waitForTimeout(500)
+    console.log('\ndetection: journal rows rendered from the mock feed')
+    await page.locator('[data-event-details]').first().click()
+    await page.waitForSelector('.nx-event-detail', { timeout: 10000 })
+    await page.screenshot({ path: path.join(outDir, 'e2e-detection-detail.png') })
+    console.log('detection: detail drawer opened')
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(300)
+
+    await page.goto(new URL('#/logs/audit', url).toString(), { waitUntil: 'domcontentloaded' })
+    await page.waitForSelector('.nx-clients-row', { timeout: 15000 })
+    await page.waitForTimeout(500)
+    console.log('audit: trail rows rendered from the mock')
+    await page.screenshot({ path: path.join(outDir, 'e2e-audit.png') })
+  } catch (err) {
+    console.log(`detection/audit check FAILED: ${err.message}`)
+    bad += 1
+  }
+
+  // Back to Live for the inspector screenshots — the aside only exists there.
+  await page.goto(new URL('#/live', url).toString(), { waitUntil: 'domcontentloaded' })
+  await page.waitForSelector('aside.nx-inspector', { timeout: 15000 })
   fs.mkdirSync(outDir, { recursive: true })
   await aside.evaluate((el, px) => { el.style.setProperty('--nx-inspector-w', px + 'px') }, widths[0])
   await page.waitForTimeout(300)

@@ -176,6 +176,7 @@
     "captureRetentionDays": 0,
     "eventRetentionDays": 0,
     "statsRetentionDays": 0,
+    "auditRetentionDays": 0,
     "storageQuotaMb": 2048,
     "mediaEncryptionEnabled": false,
     "mlDetectionEnabled": false,

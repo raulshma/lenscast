@@ -40,6 +40,9 @@ class AuditWebHandlerTest {
             detail = "detail-ok-alpha",
             outcome = AuditEntry.OUTCOME_OK,
             remoteIp = "192.0.2.10",
+            actorKind = AuditEntry.ACTOR_SESSION,
+            role = "admin",
+            sessionPrefix = "abc123abc123",
         )
         nowMs = errorStamp
         log.record(
@@ -47,6 +50,8 @@ class AuditWebHandlerTest {
             detail = "bad password",
             outcome = AuditEntry.OUTCOME_ERROR,
             remoteIp = "198.51.100.25",
+            actorKind = AuditEntry.ACTOR_TOKEN,
+            role = "admin",
         )
         return AuditWebHandler(log)
     }
@@ -57,6 +62,9 @@ class AuditWebHandlerTest {
         assertEquals("detail", expected.detail, actual.detail)
         assertEquals("outcome", expected.outcome, actual.outcome)
         assertEquals("remoteIp", expected.remoteIp, actual.remoteIp)
+        assertEquals("actorKind", expected.actorKind, actual.actorKind)
+        assertEquals("role", expected.role, actual.role)
+        assertEquals("sessionPrefix", expected.sessionPrefix, actual.sessionPrefix)
     }
 
     @Test
@@ -69,6 +77,9 @@ class AuditWebHandlerTest {
             detail = "bad password",
             outcome = "error",
             remoteIp = "198.51.100.25",
+            id = response.entries[0].id,
+            actorKind = "token",
+            role = "admin",
         )
         val expectedOldest = AuditEntryDto(
             timestampMs = okStamp,
@@ -76,7 +87,14 @@ class AuditWebHandlerTest {
             detail = "detail-ok-alpha",
             outcome = "ok",
             remoteIp = "192.0.2.10",
+            id = response.entries[1].id,
+            actorKind = "session",
+            role = "admin",
+            sessionPrefix = "abc123abc123",
         )
+        // Ids are minted per record: present, and distinct per entry.
+        assertEquals(true, response.entries.all { it.id.isNotBlank() })
+        assertEquals(true, response.entries[0].id != response.entries[1].id)
 
         // Whole-object equality first, then field-by-field.
         assertEquals(AuditLogResponseDto(entries = listOf(expectedNewest, expectedOldest), total = 2), response)
@@ -101,6 +119,8 @@ class AuditWebHandlerTest {
                 detail = "bad password",
                 outcome = "error",
                 remoteIp = "198.51.100.25",
+                actorKind = "token",
+                role = "admin",
             ),
             response.entries.single(),
         )

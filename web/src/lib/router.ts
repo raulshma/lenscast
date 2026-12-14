@@ -14,7 +14,9 @@ import { createSignal } from 'solid-js'
 // Next UI (the console, shipped default, one route per view):
 //   #/live              live view
 //   #/media[/<mediaId>] media view (+ the media viewer at that id)
-//   #/detection         detection view
+//   #/detection         detection view (configure: stats, security, automation)
+//   #/logs[/<tab>]      logs view, one tab of records
+//                       (events | audit | suppressed; bare #/logs is events)
 //   #/system[/<tab>]    system view, one sub-tab of settings
 //                       (camera | capture | streaming | storage | links | admin)
 //
@@ -22,6 +24,7 @@ import { createSignal } from 'solid-js'
 //   #/live              the picture, on the monitoring deck
 //   #/media[/<mediaId>] media view, the console's own
 //   #/detection         detection view, the console's own
+//   #/logs              logs view without its audit tab, the console's own
 //   anything else folds onto #/live (toViewerRoute): a viewer holds no
 //   other screen, whichever hash brought them here
 
@@ -33,19 +36,21 @@ export type RouteName =
   | 'live'
   | 'media'
   | 'detection'
+  | 'logs'
   | 'system'
 
 export interface Route {
   name: RouteName
   /** Present only on #/gallery/<id> and #/media/<id>: the media for the viewer. */
   mediaId?: string
-  /** Present only on #/system/<tab>: which settings sub-tab is open. */
+  /** Present only on #/system/<tab> and #/logs/<tab>: the open sub-tab. */
   tab?: string
 }
 
 const GALLERY_PREFIX = '#/gallery/'
 const MEDIA_PREFIX = '#/media/'
 const SYSTEM_PREFIX = 'system/'
+const LOGS_PREFIX = 'logs/'
 
 /** The System view's sub-tabs, in display order; `admin` is rendered only for admins. */
 export const SYSTEM_TABS = ['camera', 'capture', 'streaming', 'storage', 'links', 'admin'] as const
@@ -56,8 +61,24 @@ export function isSystemTab(tab: string | undefined): tab is SystemTab {
   return tab != null && (SYSTEM_TABS as readonly string[]).includes(tab)
 }
 
+/**
+ * The Logs view's tabs, in display order; `events` is the default the bare
+ * #/logs route opens, and `audit` is rendered only for admins (the wire
+ * denies the trail to viewers — the tab is hidden, not disabled).
+ */
+export const LOGS_TABS = ['events', 'audit', 'suppressed'] as const
+
+export type LogsTab = (typeof LOGS_TABS)[number]
+
+export function isLogsTab(tab: string | undefined): tab is LogsTab {
+  return tab != null && (LOGS_TABS as readonly string[]).includes(tab)
+}
+
+/** The tab #/logs opens when none is named. */
+export const LOGS_DEFAULT_TAB: LogsTab = 'events'
+
 /** The route names the next (redesigned) shell understands. */
-const NEXT_ROUTE_NAMES: readonly RouteName[] = ['live', 'media', 'detection', 'system']
+const NEXT_ROUTE_NAMES: readonly RouteName[] = ['live', 'media', 'detection', 'logs', 'system']
 
 export function isNextRoute(name: RouteName): boolean {
   return NEXT_ROUTE_NAMES.includes(name)
@@ -74,7 +95,9 @@ export function toNextRoute(route: Route): Route {
     case 'settings':
       return { name: 'system' }
     case 'events':
-      return { name: 'detection' }
+      // The detection journal's home is the Logs view's events tab now;
+      // the bare logs route already opens it.
+      return { name: 'logs' }
     case 'gallery':
       return route.mediaId ? { name: 'media', mediaId: route.mediaId } : { name: 'media' }
     default:
@@ -83,7 +106,7 @@ export function toNextRoute(route: Route): Route {
 }
 
 /** The route names the viewer shell (a read-only session's screen) understands. */
-export const VIEWER_ROUTE_NAMES = ['live', 'media', 'detection'] as const
+export const VIEWER_ROUTE_NAMES = ['live', 'media', 'detection', 'logs'] as const
 
 export type ViewerRouteName = (typeof VIEWER_ROUTE_NAMES)[number]
 
@@ -99,6 +122,9 @@ export function isViewerRoute(name: RouteName): name is ViewerRouteName {
  */
 export function toViewerRoute(route: Route): Route {
   const next = toNextRoute(route)
+  // A viewer's Logs holds no audit tab: an operator's #/logs/audit bookmark
+  // lands on the events tab, the nearest record a viewer may read.
+  if (next.name === 'logs' && next.tab === 'audit') return { name: 'logs' }
   return isViewerRoute(next.name) ? next : { name: 'live' }
 }
 
@@ -115,6 +141,7 @@ export function parseHash(hash: string): Route {
   if (trimmed === 'live') return { name: 'live' }
   if (trimmed === 'media') return { name: 'media' }
   if (trimmed === 'detection') return { name: 'detection' }
+  if (trimmed === 'logs') return { name: 'logs' }
   if (trimmed === 'system') return { name: 'system' }
   if (trimmed.startsWith('gallery/')) {
     const mediaId = decodeURIComponent(trimmed.slice('gallery/'.length))
@@ -127,6 +154,10 @@ export function parseHash(hash: string): Route {
   if (trimmed.startsWith(SYSTEM_PREFIX)) {
     const tab = decodeURIComponent(trimmed.slice(SYSTEM_PREFIX.length))
     return tab ? { name: 'system', tab } : { name: 'system' }
+  }
+  if (trimmed.startsWith(LOGS_PREFIX)) {
+    const tab = decodeURIComponent(trimmed.slice(LOGS_PREFIX.length))
+    return tab ? { name: 'logs', tab } : { name: 'logs' }
   }
   return { name: 'dashboard' }
 }
@@ -145,6 +176,10 @@ export function formatHash(route: Route): string {
   if (route.name === 'events') return '#/events'
   if (route.name === 'live') return '#/live'
   if (route.name === 'detection') return '#/detection'
+  if (route.name === 'logs') {
+    // The events tab is the bare route's own landing, so it formats bare.
+    return isLogsTab(route.tab) && route.tab !== LOGS_DEFAULT_TAB ? `#/logs/${route.tab}` : '#/logs'
+  }
   if (route.name === 'system') {
     return isSystemTab(route.tab) ? `#/system/${route.tab}` : '#/system'
   }

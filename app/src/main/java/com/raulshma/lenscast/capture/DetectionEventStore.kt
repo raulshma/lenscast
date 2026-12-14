@@ -93,6 +93,21 @@ data class DetectionEvent(
     val gateOutcome: String? = null,
     val gateReason: String? = null,
     val labelScores: Map<String, Float>? = null,
+    /**
+     * The detector's own metric for the event — the same `value`
+     * [com.raulshma.lenscast.core.DetectionAlert] carries to the sinks:
+     * for motion, the episode's peak luma distance at the opening sample;
+     * the sound RMS percent; the battery percent for tamper. Null on
+     * events recorded before the log persisted it.
+     */
+    val value: Double? = null,
+    /**
+     * When the event was triaged read ([DetectionEventStore.setAcknowledged]),
+     * or null while it stands unread. Server-persisted so every surface —
+     * web, on-device, companion — agrees on the unread set; who acked it
+     * rides the audit trail, not this row.
+     */
+    val acknowledgedAtMs: Long? = null,
 ) {
 
     /**
@@ -172,6 +187,83 @@ data class DetectionEvent(
 }
 
 /**
+ * The event feed's filter facet set: AND across facets, OR within a
+ * multi-value facet (zones/labels/actions). Null/empty facets do not
+ * filter. [query] is a case-insensitive substring over the id, type, zones,
+ * labels, actions, clip/photo file names, and gate reason. [fromMs]/[toMs]
+ * bound the trigger stamp as `[fromMs, toMs)`. Pure, so the store, the web
+ * handler, the export, and the on-device list all judge by one predicate.
+ */
+data class DetectionEventQuery(
+    val type: String? = null,
+    val zones: List<String> = emptyList(),
+    val labels: List<String> = emptyList(),
+    val actions: List<String> = emptyList(),
+    val gateOutcome: String? = null,
+    val hasClip: Boolean? = null,
+    val hasPhoto: Boolean? = null,
+    val acknowledged: Boolean? = null,
+    val query: String? = null,
+    val fromMs: Long? = null,
+    val toMs: Long? = null,
+) {
+    fun matches(event: DetectionEvent): Boolean {
+        if (!type.isNullOrBlank() && event.type != type) return false
+        if (zones.isNotEmpty() && event.zones.none { it in zones }) return false
+        if (labels.isNotEmpty() && event.labels.none { it in labels }) return false
+        if (actions.isNotEmpty() && event.dispatchedActions.none { it in actions }) return false
+        if (!gateOutcome.isNullOrBlank() && event.gateOutcome != gateOutcome) return false
+        if (hasClip != null && (event.everyClip().isNotEmpty()) != hasClip) return false
+        if (hasPhoto != null && (event.photoId != null) != hasPhoto) return false
+        if (acknowledged != null && (event.acknowledgedAtMs != null) != acknowledged) return false
+        if (fromMs != null && event.timestampMs < fromMs) return false
+        if (toMs != null && event.timestampMs >= toMs) return false
+        val q = query?.trim()?.lowercase()
+        if (!q.isNullOrEmpty()) {
+            val haystacks = buildList {
+                add(event.id)
+                add(event.type)
+                addAll(event.zones)
+                addAll(event.labels)
+                addAll(event.dispatchedActions)
+                event.everyClip().forEach { add(it.clipFileName) }
+                event.photoFileName?.let { add(it) }
+                event.gateReason?.let { add(it) }
+            }
+            if (haystacks.none { it.lowercase().contains(q) }) return false
+        }
+        return true
+    }
+}
+
+/** One cursor page of [DetectionEventStore.queryEvents]: the page, the filtered [total], the retained [unread] count, and the next-page anchor. */
+data class DetectionEventPage(
+    val events: List<DetectionEvent>,
+    val total: Int,
+    val unread: Int,
+    /** The last loaded id when another page stands behind it, else null. */
+    val nextBeforeId: String?,
+)
+
+/**
+ * A live change to the retained log, for the SSE stream and the on-device
+ * list. Kept apart from [DetectionEventStore.eventsFlow] on purpose: that
+ * flow is the automation trigger source (record + dispatch updates), and an
+ * ack or a delete must never re-fire a rule. Every mutation publishes here;
+ * record and the dispatch updates publish on both.
+ */
+sealed interface DetectionEventMutation {
+    /** An event was recorded or updated (including acknowledged). */
+    data class Upsert(val event: DetectionEvent) : DetectionEventMutation
+
+    /** The named events left the log (row-only — media files are untouched). */
+    data class Deleted(val ids: List<String>) : DetectionEventMutation
+
+    /** The whole log was cleared. */
+    data object Cleared : DetectionEventMutation
+}
+
+/**
  * File-backed detection-event log for the Web API event feed, the SSE stream,
  * and the webhook payloads. Resolved per process through [get] — the writer
  * ([DetectionCoordinator]) and the readers (`DetectionEventsWebHandler`,
@@ -219,6 +311,15 @@ class DetectionEventStore private constructor(
     /** Every recorded or updated event, live. No replay: SSE clients read the backlog through [events]. */
     val eventsFlow: SharedFlow<DetectionEvent> = _eventsFlow
 
+    private val _mutationsFlow = MutableSharedFlow<DetectionEventMutation>(
+        replay = 0,
+        extraBufferCapacity = SSE_BUFFER_CAPACITY,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+
+    /** Every log mutation (record/update/ack/delete/clear), live — the SSE tail and the on-device list's refresh signal. */
+    val mutationsFlow: SharedFlow<DetectionEventMutation> = _mutationsFlow
+
     /**
      * Updates that arrived before their event, by id: applied when the event
      * is recorded. The log write comes last in an event's dispatch — after
@@ -256,6 +357,7 @@ class DetectionEventStore private constructor(
             persistLocked()
         }
         _eventsFlow.tryEmit(recorded)
+        _mutationsFlow.tryEmit(DetectionEventMutation.Upsert(recorded))
         // Last, and best-effort: the event is persisted and published by now,
         // and the statistics are only its tally — a failed count must not
         // turn a dispatched event into a failed one.
@@ -293,7 +395,10 @@ class DetectionEventStore private constructor(
         }
         // Same publish-outside-the-lock shape as [record] — tryEmit never
         // blocks, but the lock should not span the fan-out.
-        updated?.let(_eventsFlow::tryEmit)
+        updated?.let { event ->
+            _eventsFlow.tryEmit(event)
+            _mutationsFlow.tryEmit(DetectionEventMutation.Upsert(event))
+        }
     }
 
     /**
@@ -314,7 +419,10 @@ class DetectionEventStore private constructor(
             }
             persistLocked()
         }
-        unlinked.forEach { _eventsFlow.tryEmit(it) }
+        unlinked.forEach { event ->
+            _eventsFlow.tryEmit(event)
+            _mutationsFlow.tryEmit(DetectionEventMutation.Upsert(event))
+        }
     }
 
     /**
@@ -345,11 +453,117 @@ class DetectionEventStore private constructor(
         if (type.isNullOrBlank()) events.size else events.count { it.type == type }
     }
 
-    fun clear() {
+    /** Retained events nobody has triaged read yet — the unread badge's count. */
+    fun unreadCount(): Int = synchronized(lock) { events.count { it.acknowledgedAtMs == null } }
+
+    /** The one retained event with [id], or null. */
+    fun eventById(id: String): DetectionEvent? = synchronized(lock) {
+        events.firstOrNull { it.id == id }
+    }
+
+    /**
+     * One cursor page of the [query]-filtered log: items strictly after
+     * [beforeId] in the current order (the stored log is newest-first;
+     * [newestFirst] = false reads the same set oldest-first), at most
+     * [limit] (policy-clamped, default page when null). [total] counts the
+     * filtered set before paging; [DetectionEventPage.unread] counts the
+     * whole retained log's unread, unfiltered. Null when [beforeId] names
+     * no retained event in the filtered set — evicted past the cap, or
+     * deleted between pages — so the caller can say so instead of silently
+     * restarting the feed.
+     */
+    fun queryEvents(
+        query: DetectionEventQuery = DetectionEventQuery(),
+        beforeId: String? = null,
+        limit: Int? = null,
+        newestFirst: Boolean = true,
+    ): DetectionEventPage? = synchronized(lock) {
+        val filtered = events.filter(query::matches)
+        val ordered = if (newestFirst) filtered else filtered.reversed()
+        val start = if (beforeId == null) {
+            0
+        } else {
+            val anchor = ordered.indexOfFirst { it.id == beforeId }
+            if (anchor < 0) return@synchronized null
+            anchor + 1
+        }
+        val page = ordered.drop(start).take(DetectionEventLogPolicy.listLimit(limit))
+        DetectionEventPage(
+            events = page,
+            total = filtered.size,
+            unread = events.count { it.acknowledgedAtMs == null },
+            nextBeforeId = if (page.isNotEmpty() && start + page.size < ordered.size) page.last().id else null,
+        )
+    }
+
+    /**
+     * Removes the named events (row-only: clip/photo files are untouched —
+     * media deletion stays the gallery's). Returns the ids actually
+     * removed, in retained order. Publishes [DetectionEventMutation.Deleted]
+     * on the mutations flow only — never [eventsFlow], so a delete can
+     * never re-fire an automation rule.
+     */
+    fun deleteEvents(ids: Collection<String>): List<String> {
+        val wanted = ids.toSet()
+        if (wanted.isEmpty()) return emptyList()
+        val removed = mutableListOf<String>()
         synchronized(lock) {
-            events = emptyList()
+            if (events.none { it.id in wanted }) return emptyList()
+            events = events.filter { event ->
+                if (event.id in wanted) {
+                    removed += event.id
+                    parked.remove(event.id)
+                    false
+                } else {
+                    true
+                }
+            }
             persistLocked()
         }
+        if (removed.isNotEmpty()) _mutationsFlow.tryEmit(DetectionEventMutation.Deleted(removed))
+        return removed
+    }
+
+    /**
+     * Sets (or clears, with [acknowledged] = false) the triage stamp of the
+     * named events at [atMs]. Returns the events whose stamp actually
+     * changed. Publishes upserts on the mutations flow only — acking is a
+     * reader's act, never a detection, so [eventsFlow] stays silent.
+     */
+    fun setAcknowledged(ids: Collection<String>, acknowledged: Boolean, atMs: Long = nowMs()): List<DetectionEvent> {
+        val wanted = ids.toSet()
+        if (wanted.isEmpty()) return emptyList()
+        val changed = mutableListOf<DetectionEvent>()
+        synchronized(lock) {
+            if (events.none { it.id in wanted }) return emptyList()
+            events = events.map { event ->
+                if (event.id in wanted && ((event.acknowledgedAtMs != null) != acknowledged)) {
+                    event.copy(acknowledgedAtMs = if (acknowledged) atMs else null).also(changed::add)
+                } else {
+                    event
+                }
+            }
+            if (changed.isNotEmpty()) persistLocked()
+        }
+        changed.forEach { _mutationsFlow.tryEmit(DetectionEventMutation.Upsert(it)) }
+        return changed
+    }
+
+    /** [setAcknowledged] over every retained event matching [query] (the bulk-ack-by-filter verb). */
+    fun acknowledgeMatching(query: DetectionEventQuery, acknowledged: Boolean, atMs: Long = nowMs()): List<DetectionEvent> {
+        val ids = synchronized(lock) { events.filter(query::matches).map { it.id } }
+        return setAcknowledged(ids, acknowledged, atMs)
+    }
+
+    fun clear() {
+        val hadEvents = synchronized(lock) {
+            val had = events.isNotEmpty()
+            events = emptyList()
+            parked.clear()
+            persistLocked()
+            had
+        }
+        if (hadEvents) _mutationsFlow.tryEmit(DetectionEventMutation.Cleared)
     }
 
     /**

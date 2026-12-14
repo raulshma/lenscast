@@ -3,6 +3,8 @@ package com.raulshma.lenscast.streaming.web
 import com.raulshma.lenscast.capture.DetectionEvent
 import com.raulshma.lenscast.capture.DetectionEventClip
 import com.raulshma.lenscast.capture.DetectionEventLogPolicy
+import com.raulshma.lenscast.capture.DetectionEventPage
+import com.raulshma.lenscast.capture.DetectionEventQuery
 import com.raulshma.lenscast.capture.DetectionEventStore
 import com.raulshma.lenscast.capture.DetectionStatsPolicy
 import com.raulshma.lenscast.capture.DetectionStatsStore
@@ -79,6 +81,8 @@ class DetectionEventsWebHandlerTest {
         gateOutcome = "passed",
         gateReason = "second_frame",
         labelScores = mapOf("person" to 0.91f, "dog" to 0.44f),
+        value = 42.5,
+        acknowledgedAtMs = 1_788_825_700_000L,
     )
         .withClip(DetectionEventClip(91_001L, "VID_91001.mp4"))
         .withClip(DetectionEventClip(91_002L, "VID_91002.mp4"))
@@ -111,6 +115,8 @@ class DetectionEventsWebHandlerTest {
         gateOutcome = "passed",
         gateReason = "second_frame",
         labelScores = mapOf("person" to 0.91f, "dog" to 0.44f),
+        value = 42.5,
+        acknowledgedAtMs = 1_788_825_700_000L,
     )
 
     private fun handlerFor(event: DetectionEvent): DetectionEventsWebHandler =
@@ -134,6 +140,33 @@ class DetectionEventsWebHandlerTest {
     ): DetectionEventsWebHandler {
         val store = mockk<DetectionEventStore>()
         every { store.allEvents(type = null) } returns events
+        // The cursor page, computed over the same backing list with the
+        // store's own pure predicate — the handler's filter/cursor wiring
+        // is what's under test here, not the predicate (pinned by the
+        // store tests).
+        every { store.queryEvents(any(), any(), any(), any()) } answers {
+            val args = invocation.args
+            val query = args[0] as DetectionEventQuery
+            val beforeId = args[1] as String?
+            val limit = args[2] as Int?
+            val newestFirst = args[3] as Boolean
+            val filtered = events.filter(query::matches)
+            val ordered = if (newestFirst) filtered else filtered.reversed()
+            val start = if (beforeId == null) {
+                0
+            } else {
+                val anchor = ordered.indexOfFirst { it.id == beforeId }
+                if (anchor < 0) return@answers null
+                anchor + 1
+            }
+            val page = ordered.drop(start).take(DetectionEventLogPolicy.listLimit(limit))
+            DetectionEventPage(
+                events = page,
+                total = filtered.size,
+                unread = events.count { it.acknowledgedAtMs == null },
+                nextBeforeId = if (page.isNotEmpty() && start + page.size < ordered.size) page.last().id else null,
+            )
+        }
         return DetectionEventsWebHandler(
             eventStore = store,
             statsStore = seededStats(events, nowMs),
@@ -211,6 +244,7 @@ class DetectionEventsWebHandlerTest {
                 "clips", "photoId", "photoFileName",
                 "url", "changedCells", "threshold", "durationMs",
                 "peakChangedCells", "gateOutcome", "gateReason", "labelScores",
+                "value", "acknowledgedAtMs",
             ),
             keys,
         )
@@ -431,11 +465,19 @@ class DetectionEventsWebHandlerTest {
         // timestampMs, lists joined with "; ", no formula guard needed
         // (nothing starts with =/+/-/@/TAB), the comma label quoted.
         val expectedCsv = listOf(
-            "id,type,source,timestamp,timestampMs,zones,labels,dispatchedActions,clipFileName",
-            "evt-max-001,motion,porch-camera,2026-09-08T00:00:00Z,1788825600000,Porch; Driveway,person; dog,recording; webhook; notify,VID_91001.mp4; VID_91002.mp4",
-            "evt-max-002,sound,barn-mic,2026-09-10T13:31:01Z,1789047061000,Barn,\"owl, barn\",siren,",
+            "id,type,source,timestamp,timestampMs,zones,labels,dispatchedActions,clipFileName," +
+                "value,gateOutcome,gateReason,labelScores,changedCells,threshold,peakChangedCells,durationMs," +
+                "photoId,photoFileName,clipMediaIds,acknowledgedAtMs",
+            "evt-max-001,motion,porch-camera,2026-09-08T00:00:00Z,1788825600000,Porch; Driveway,person; dog,recording; webhook; notify,VID_91001.mp4; VID_91002.mp4," +
+                "42.5,passed,second_frame,person=0.91; dog=0.44,27,13.5,63,42000,gallery-entry-91,IMG_91000.jpg,91001; 91002,2026-09-08T00:01:40Z",
+            // Twelve trailing empty diagnostics cells (value..acknowledgedAtMs).
+            "evt-max-002,sound,barn-mic,2026-09-10T13:31:01Z,1789047061000,Barn,\"owl, barn\",siren,,,,,,,,,,,,,",
         ).joinToString("\r\n")
         assertEquals(expectedCsv, response.body)
+        assertTrue(
+            response.headers["Content-Disposition"]!!.startsWith("attachment; filename=\"lenscast-events-") &&
+                response.headers["Content-Disposition"]!!.endsWith(".csv\""),
+        )
     }
 
     @Test

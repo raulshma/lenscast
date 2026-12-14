@@ -43,6 +43,7 @@ import com.raulshma.lenscast.core.EventKind
 import com.raulshma.lenscast.core.StreamDefaults
 import com.raulshma.lenscast.core.ThermalState
 import com.raulshma.lenscast.core.push.PushSubscriptionPolicy
+import com.raulshma.lenscast.streaming.model.AckEventsRequestDto
 import com.raulshma.lenscast.streaming.model.AdaptiveBitrateStatusDto
 import com.raulshma.lenscast.streaming.model.AuditEntryDto
 import com.raulshma.lenscast.streaming.model.AuditLogResponseDto
@@ -68,6 +69,8 @@ import com.raulshma.lenscast.streaming.model.CrashRelaunchTelemetryDto
 import com.raulshma.lenscast.streaming.model.DailyCountDto
 import com.raulshma.lenscast.streaming.model.DetectionEventClipDto
 import com.raulshma.lenscast.streaming.model.DetectionEventDto
+import com.raulshma.lenscast.streaming.model.DetectionEventFilterDto
+import com.raulshma.lenscast.streaming.model.DetectionEventMutationResponseDto
 import com.raulshma.lenscast.streaming.model.DetectionEventsResponseDto
 import com.raulshma.lenscast.streaming.model.DetectionStatsResponseDto
 import com.raulshma.lenscast.streaming.model.DetectionTestResponseDto
@@ -526,6 +529,43 @@ internal object WireShape {
             "DetectionEventClipDto",
             { detectionEventsSample().events[0].clips[0] },
             "detection-events.json#/events/0/clips/0",
+        ),
+        Sample(
+            "DetectionEventFilterDto",
+            {
+                DetectionEventFilterDto(
+                    type = "motion",
+                    zones = listOf("Doorway"),
+                    labels = listOf("person"),
+                    actions = listOf("recording"),
+                    gateOutcome = "passed",
+                    hasClip = true,
+                    hasPhoto = false,
+                    acknowledged = false,
+                    q = "VID",
+                    fromMs = 1_788_825_600_000,
+                    toMs = 1_788_834_240_000,
+                )
+            },
+        ),
+        Sample(
+            "AckEventsRequestDto",
+            {
+                AckEventsRequestDto(
+                    ids = listOf("3f2b8c4e-1a5d-4e6f-9a7b-2c8d0e1f2a3b"),
+                    acknowledged = true,
+                    filter = DetectionEventFilterDto(type = "motion", acknowledged = false),
+                )
+            },
+        ),
+        Sample(
+            "DetectionEventMutationResponseDto",
+            {
+                DetectionEventMutationResponseDto(
+                    deletedIds = listOf("3f2b8c4e-1a5d-4e6f-9a7b-2c8d0e1f2a3b"),
+                    updatedCount = 1,
+                )
+            },
         ),
         Sample("DetectionStatsResponseDto", ::detectionStatsSample, "detection-stats.json"),
         Sample("MotionCountersDto", { detectionStatsSample().motion!! }, "detection-stats.json#/motion"),
@@ -1133,6 +1173,10 @@ internal object WireShape {
                                           + "`recheck`), or why there was no verdict "
                                           + "(`model_unavailable`, `inference_failed`, `no_frame`, `busy`)",
         "DetectionEventDto.labelScores" to "Motion only: the score each label was seen at, by label",
+        "DetectionEventDto.value" to "The detector's metric: motion peak luma distance, sound RMS "
+                                     + "percent, or tamper battery percent; absent on events recorded "
+                                     + "before the log persisted it",
+        "DetectionEventDto.acknowledgedAtMs" to "When the event was triaged read; absent while unread",
 
         // DetectionEventClipDto
         "DetectionEventClipDto.clipMediaId" to "MediaStore id of the clip",
@@ -1231,6 +1275,13 @@ internal object WireShape {
         "AuditEntryDto.outcome" to "`ok` | `error`",
         "AuditEntryDto.remoteIp" to "The address the request came from; empty where none is known and "
                                     + "on entries recorded before the field existed",
+        "AuditEntryDto.id" to "The entry's own id — the cursor paging anchor; empty only on "
+                              + "entries recorded before ids existed",
+        "AuditEntryDto.actorKind" to "The credential lane that acted: `session` | `basic` | `token` "
+                                     + "| `local`; empty on pre-lane entries",
+        "AuditEntryDto.role" to "The caller's role (`admin` | `viewer`); empty on pre-lane entries",
+        "AuditEntryDto.sessionPrefix" to "The session token's public prefix (session lane only); "
+                                         + "empty otherwise",
 
         // AuthConfigDto
         "AuthConfigDto.username" to "Admin sessions only on GET; viewer sessions get the redacted view",
@@ -1434,6 +1485,10 @@ internal object WireShape {
             StreamDefaults.RETENTION_DAYS_MAX,
         ),
         "StreamingSettingsDto.statsRetentionDays" to Bounds(
+            StreamDefaults.RETENTION_DAYS_MIN,
+            StreamDefaults.RETENTION_DAYS_MAX,
+        ),
+        "StreamingSettingsDto.auditRetentionDays" to Bounds(
             StreamDefaults.RETENTION_DAYS_MIN,
             StreamDefaults.RETENTION_DAYS_MAX,
         ),
@@ -1716,7 +1771,22 @@ internal object WireShape {
             listOf(AuditEntry.OUTCOME_OK, AuditEntry.OUTCOME_ERROR),
             "AuditEntryDto.outcome",
         ),
-        Vocabulary("SessionRole", SessionRole.entries.map { it.wireName }, "SessionDto.role"),
+        Vocabulary(
+            "SessionRole",
+            SessionRole.entries.map { it.wireName },
+            "SessionDto.role",
+            "AuditEntryDto.role",
+        ),
+        Vocabulary(
+            "AuditActorKind",
+            listOf(
+                AuditEntry.ACTOR_SESSION,
+                AuditEntry.ACTOR_BASIC,
+                AuditEntry.ACTOR_TOKEN,
+                AuditEntry.ACTOR_LOCAL,
+            ),
+            "AuditEntryDto.actorKind",
+        ),
     )
 
     /** [vocabularies] by the property that speaks one. */
@@ -2542,9 +2612,15 @@ internal object WireShape {
                 gateOutcome = "passed",
                 gateReason = "first_frame",
                 labelScores = mapOf("person" to 0.91f),
+                value = 42.5,
+                acknowledgedAtMs = 1_788_825_660_000,
             ),
         ),
-        total = 1,
+        // A maximal page: one older unread event stands behind this page, so
+        // the cursor and the unread count both have values to declare.
+        total = 2,
+        unread = 1,
+        nextBeforeId = "3f2b8c4e-1a5d-4e6f-9a7b-2c8d0e1f2a3b",
     )
 
     private fun detectionStatsSample(): DetectionStatsResponseDto = DetectionStatsResponseDto(
@@ -2658,16 +2734,26 @@ internal object WireShape {
                 detail = "",
                 outcome = "ok",
                 remoteIp = "192.0.2.10",
+                id = "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+                actorKind = "session",
+                role = "admin",
+                sessionPrefix = "3f9a1c2e5b7d",
             ),
             AuditEntryDto(
                 timestampMs = 1_788_825_540_000,
                 action = "login.failed",
-                detail = "192.168.1.20",
+                detail = "",
                 outcome = "error",
                 remoteIp = "198.51.100.25",
+                id = "9b2f8c1d-3a4e-4f5a-8b9c-0d1e2f3a4b5c",
+                actorKind = "session",
+                role = "",
+                sessionPrefix = "",
             ),
         ),
-        total = 2,
+        // A maximal page: one older entry stands behind this page.
+        total = 3,
+        nextBeforeId = "9b2f8c1d-3a4e-4f5a-8b9c-0d1e2f3a4b5c",
     )
 
     private fun sessionListSample(): AuthWebHandler.SessionsResponseDto = AuthWebHandler.SessionsResponseDto(

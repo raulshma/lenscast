@@ -292,6 +292,8 @@ data class StreamingSettings(
     val eventRetentionDays: Int = 0,
     /** Detection-statistics retention window in days; 0 keeps the lifetime statistics forever. */
     val statsRetentionDays: Int = 0,
+    /** Audit-trail retention window in days; 0 keeps the trail forever. */
+    val auditRetentionDays: Int = 0,
     /** The capture-history storage quota in MB (100 MB–32 GB). */
     val storageQuotaMb: Int = 2_048,
     val mediaEncryptionEnabled: Boolean = false,

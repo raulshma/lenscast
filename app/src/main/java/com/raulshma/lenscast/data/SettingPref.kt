@@ -24,6 +24,15 @@ class SettingPref<T>(
     val default: T,
     val decode: (Preferences) -> T,
     val encode: (MutablePreferences, T) -> Unit,
+    /**
+     * The storage key's name when this descriptor writes exactly one key —
+     * declared by the factories from their key, named directly on composite
+     * descriptors that want one. Null when the descriptor's key set is not
+     * one name (or was built before naming). Readers that need the name for
+     * one specific key (the local audit trail's settings-save detail) use
+     * this, never a probe-encode guess.
+     */
+    val keyName: String? = null,
 )
 
 /**
@@ -46,6 +55,7 @@ internal fun writeBool(prefs: MutablePreferences, key: Preferences.Key<String>, 
  */
 internal fun boolPref(key: Preferences.Key<String>, defaultTrue: Boolean): SettingPref<Boolean> =
     SettingPref(
+        keyName = key.name,
         default = defaultTrue,
         decode = { prefs -> readBool(prefs, key, defaultTrue) },
         encode = { prefs, value -> writeBool(prefs, key, value) },
@@ -66,6 +76,7 @@ internal fun intPref(
     default: Int,
     bounds: IntBounds? = null,
 ): SettingPref<Int> = SettingPref(
+    keyName = key.name,
     default = default,
     decode = { prefs -> prefs[key] ?: default },
     encode = { prefs, value -> prefs[key] = bounds?.coerce(value) ?: value },
@@ -73,6 +84,7 @@ internal fun intPref(
 
 /** Long setting: absent decodes to [default]; stored raw. */
 internal fun longPref(key: Preferences.Key<Long>, default: Long): SettingPref<Long> = SettingPref(
+    keyName = key.name,
     default = default,
     decode = { prefs -> prefs[key] ?: default },
     encode = { prefs, value -> prefs[key] = value },
@@ -84,6 +96,7 @@ internal fun stringPref(
     default: String,
     normalize: (String) -> String = { it },
 ): SettingPref<String> = SettingPref(
+    keyName = key.name,
     default = default,
     decode = { prefs -> prefs[key] ?: default },
     encode = { prefs, value -> prefs[key] = normalize(value) },
@@ -102,6 +115,7 @@ internal fun <E : Enum<E>> enumPref(key: Preferences.Key<String>, fallback: E): 
     val declaringClass: Class<E> =
         (fallback.javaClass.enclosingClass as? Class<E>)?.takeIf { it.isEnum } ?: fallback.javaClass
     return SettingPref(
+        keyName = key.name,
         default = fallback,
         decode = { prefs ->
             val name = prefs[key]

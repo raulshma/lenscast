@@ -280,6 +280,8 @@ class DeviceSession(val deviceId: String) {
     private companion object {
         const val STATUS_EVENT_NAME = "status"
         const val TRANSPORT_EVENT_NAME = "transport"
+        const val DETECTION_DELETED_NAME = "deleted"
+        const val DETECTION_CLEARED_NAME = "cleared"
         const val SCHEME_HTTP = "http"
         const val SCHEME_HTTPS = "https"
 
@@ -344,6 +346,15 @@ class DeviceSession(val deviceId: String) {
     // worth a codegen DTO (useAppState.ts parses it just as leniently).
     private val transportAdapter = AppJson.moshi.adapter<Map<String, String>>(
         Types.newParameterizedType(Map::class.java, String::class.java, String::class.java),
+    )
+
+    // `{"ids":[...]}` decoded as a raw map — the `deleted` frame's shape,
+    // one-shot like the transport notice above.
+    private val deletedIdsAdapter = AppJson.moshi.adapter<Map<String, List<String>>>(
+        Types.newParameterizedType(
+            Map::class.java, String::class.java,
+            Types.newParameterizedType(List::class.java, String::class.java),
+        ),
     )
 
     /**
@@ -719,13 +730,32 @@ class DeviceSession(val deviceId: String) {
      * wipe already deleted; [reconcileDetectionFeedAfterClear] scrubs those.
      */
     private fun onDetectionFrame(event: SseEvent) {
-        // The detection stream's wire shape is the SSE-spec default (unnamed)
-        // event; a named frame here is not detection telemetry.
-        if (event.name != null) return
-        val decoded = runCatching { detectionAdapter.fromJson(event.data) }.getOrNull() ?: return
-        synchronized(detectionFeedLock) {
-            detectionBuffer.onSse(decoded)
-            publishDetectionFeed()
+        when (event.name) {
+            // The mutation verbs ride named frames: `deleted` carries
+            // {"ids":[...]} (row-only removal, mirroring the device log),
+            // `cleared` carries {} (the whole log was wiped). Both land in
+            // the buffer under the feed lock, so a frame racing a poll merge
+            // or a local clear is ordered entirely before or after it.
+            DETECTION_DELETED_NAME -> {
+                val ids = runCatching { deletedIdsAdapter.fromJson(event.data) }.getOrNull()?.get("ids")
+                    ?: return
+                synchronized(detectionFeedLock) {
+                    detectionBuffer.remove(ids)
+                    publishDetectionFeed()
+                }
+            }
+            DETECTION_CLEARED_NAME -> clearDetectionFeed()
+            // The plain upsert frame (the SSE-spec default unnamed event):
+            // the incoming copy wins, so an ack stamp or a clip link the
+            // device just published replaces the buffered row in place.
+            null -> {
+                val decoded = runCatching { detectionAdapter.fromJson(event.data) }.getOrNull() ?: return
+                synchronized(detectionFeedLock) {
+                    detectionBuffer.upsert(decoded)
+                    publishDetectionFeed()
+                }
+            }
+            else -> Unit // unknown names are forward-compat noise
         }
     }
 
@@ -762,6 +792,32 @@ class DeviceSession(val deviceId: String) {
      * [reconcileDetectionFeedAfterClear], which scrubs the stream's in-flight
      * pre-delete frames now that the wipe landed.
      */
+    /**
+     * Removes the named events from the in-memory feed after the device
+     * confirmed their deletion (the events tab's delete verbs): the feed
+     * mirrors the emptied rows immediately, and the SSE `deleted` frame for
+     * the same ids is then a no-op in the buffer.
+     */
+    fun removeDetectionEvents(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        synchronized(detectionFeedLock) {
+            detectionBuffer.remove(ids)
+            publishDetectionFeed()
+        }
+    }
+
+    /**
+     * Lands one device-confirmed event copy in the feed (an ack answer's
+     * updated row): the incoming copy wins over the buffered one, so the
+     * triage stamp shows without waiting for the lane's next frame.
+     */
+    fun upsertDetectionEvent(event: RemoteDetectionEvent) {
+        synchronized(detectionFeedLock) {
+            detectionBuffer.upsert(event)
+            publishDetectionFeed()
+        }
+    }
+
     fun clearDetectionFeed() {
         // The epoch bumps BEFORE the buffer clears — atomically, under the
         // lock: any poll response still in flight that stamped the previous

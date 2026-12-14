@@ -1280,8 +1280,10 @@ CaptureHistoryStore sweeps on open, after each append, and on every
 MediaStore refresh (victims through `StorageManager.retentionVictims`, so
 the files go with the entries); DetectionEventStore sweeps on open and after
 each append; DetectionStatsStore prunes on open and after every counted
-event (see Detection Stats Store). All three windows live in the Settings
-Store (`captureRetentionDays` / `eventRetentionDays` / `statsRetentionDays`);
+event (see Detection Stats Store); AuditLog prunes on open and after every
+append (see Audit Log). All four windows live in the Settings
+Store (`captureRetentionDays` / `eventRetentionDays` / `statsRetentionDays` /
+`auditRetentionDays`);
 no caller re-derives a cutoff.
 
 ### Media Encryption at Rest
@@ -1482,30 +1484,79 @@ Applier; the HTTP side is stateless.
 **`streaming/SseDetectionEventStream.kt`** — the GET
 `/api/detection/events/stream` channel: replays the latest 50 events as
 `data:` frames on connect (the same per-event JSON the polling GET returns),
-then pushes every newly recorded or updated event live — a clip linked, a
-photo linked with its backfilled snapshot, a motion session's closing facts
-— emitting a `: ping` comment after each silent 15 s. Served by the StreamingServer
+then pushes every log mutation live off the store's `mutationsFlow` —
+upserts as the same unnamed `data:` frames (a clip linked, a photo linked
+with its backfilled snapshot, a motion session's closing facts, an
+acknowledge stamp), deletions as `event: deleted` frames carrying
+`{"ids":[…]}`, and a clear as `event: cleared` — emitting a `: ping`
+comment after each silent 15 s. Ack and delete deliberately ride the
+mutations flow only, never `eventsFlow`: that flow is the automation
+trigger source, and triaging a row must never re-fire a rule. Served by the StreamingServer
 outside the JSON router — the never-ending chunked shape of the `/api/events`
 status stream (`SseStatusStream`); both channels ride the shared SSE Client
 Pump (`streaming/SseClientPump.kt`): one writer thread per client, a
 whole-chunk queue, close on disconnect, a bounded lifetime and client cap
 (the transport answers 503 when full), and the retry/bye EventSource
 framing. The dashboard's `useEventStream` hook consumes it with a
-polling fallback.
+polling fallback; a client predating the named frames simply misses a
+live deletion until its next refetch.
 
 ### Detection Events Screen
 **`capture/DetectionEventsScreen.kt`** — the on-device detection-event log,
-the app-side twin of the dashboard's event feed: a type-filtered
-(Motion/Sound/Tamper) newest-first list with the trigger snapshot, the
-dispatched actions, the zone/ML labels, the linked clips' file names —
-one line per clip segment of a motion session, the feed's `clips` — and
-the photo the event took, named by file (`photoFileName`; a line, not a
-way into the photo — the dashboard's rows open theirs in the viewer). It
-reads the shared Detection Event Store directly — live updates tail
-`eventsFlow`, and Clear goes through `store.clear()` on Dispatchers.IO like
-the web route's DELETE. It is the notification tap-through target
-(`DETECTION_EVENTS_ROUTE` in the Navigation Graph) and owns no copy of the
-event data.
+the app-side twin of the dashboard's event feed, over the `EventsSource`
+seam (local store backend + companion remote backend behind one interface:
+cursor paging at 50/page with load-older and "showing X of Y", saveable
+type/read-state/search/zone/label facets pushed through
+`DetectionEventQuery`, pull-to-refresh, long-press selection with bulk
+ack/delete, unread dot + acked dimming, per-row value/gate/duration
+diagnostics, loading/error-with-retry states, and an Events | Suppressed
+tab pair — the Suppressed tab is the gate's rolling record with enlarging
+snapshots and a confirmed clear). Rows open the detail route
+(`detection-event/{id}`, `capture/DetectionEventDetailScreen.kt`: every
+diagnostic, ack/delete role-gated, clip/photo into the gallery viewer —
+locally a clip's MediaStore number resolves to its history entry at the
+nav wiring, the server route's own dual-id-space fallback). Clear-all is
+confirmed on every backend. The export verb (CSV/JSON through the system
+document picker, fetch-first) honours the active filter exactly like the
+server route; locally the bytes are built in the server's own shapes and
+audited `local.events.export`. It is the notification tap-through target
+(`DETECTION_EVENTS_ROUTE`, landing pre-filtered to Unread) and owns no
+copy of the event data. The local audit trail is visible on-device too:
+App settings carries a local diagnostics section (`LocalAuditSection` over
+`LocalAuditSource`, the remote `AuditCard` component with a local backend —
+cursor paging, row detail incl. the address, confirmed clear that reopens
+with its own `local.audit.clear` entry, SAF CSV/JSON export) — the earlier
+"local surface never gains this section" decision is reversed now that
+on-device actions record local audit entries worth seeing where they
+happened.
+
+### Detection Event Log
+**`capture/DetectionEventStore.kt`** — the retained log behind the feed
+above, now a queryable, triageable surface rather than a newest-first
+dump. The model gained the detector's own metric (`value`, the same
+`Double` the alert sinks always carried — motion peak luma distance,
+sound RMS %, tamper battery %) and the triage stamp
+(`acknowledgedAtMs`, null while unread; who acked rides the audit
+trail, never the row). Severity stays derived, never stored: tamper is
+the fault styling, a `no_verdict` gate outcome reads as unverified.
+`DetectionEventQuery` is the one filter predicate (type, zones, labels,
+actions, gate outcome, has-clip/has-photo, acknowledged, free-text `q`,
+`[from, to)` range; AND-across facets, OR-within multi-value facets)
+shared by `queryEvents`' cursor paging (`beforeId` anchor, `total`
+filtered pre-paging, retained `unread`, `nextBeforeId`; an unknown
+anchor answers null so the handler can error instead of silently
+restarting), the on-device list, and both exports. `setAcknowledged` /
+`acknowledgeMatching` stamp rows; `deleteEvents` removes rows only
+(media files stay in the gallery, which owns their deletion and the
+photo unlink). Every mutation publishes on `mutationsFlow`
+(`Upsert`/`Deleted`/`Cleared`) — the SSE tail and the on-device list's
+refresh signal — while `eventsFlow` keeps its automation-trigger
+semantics untouched: an ack or a delete never re-fires a rule. The cap
+stays 200 (snapshots ride the log; lifetime stats outlive it in their
+own store), retention stays `eventRetentionDays`, and the whole-log
+`allEvents` read still backs the aggregates. Pinned by
+`DetectionEventStoreQueryTest` (facets, cursor, ack/delete flow
+discipline) and the handler suites.
 
 ### App Graph
 **`AppGraph.kt`** — the app's dependency seam: the process-lifetime
@@ -1826,7 +1877,9 @@ refusals use; the spellings are pinned on the wire by the handler test's
 exact-JSON assertions, `DtoContractFixtureTest`, `WireDocumentTest`, and
 `web/src/contract.test.ts`), `GalleryWebHandler` (media resolution/thumbnails),
 `DeterrenceWebHandler` (the siren route), `DetectionEventsWebHandler` (the
-event log's list/clear plus the per-event JSON the SSE stream reuses),
+event log's filtered cursor list, get-one, row-only delete/batch-delete,
+ack verbs, full-filter export, stats, and the per-event JSON the SSE stream
+reuses — see Detection Event Log),
 `DetectionTestWebHandler` (POST `/api/detection/test` — one synthetic
 `EventKind.TEST` alert through the webhook/MQTT/Web-Push/UnifiedPush/notification sinks
 only;
@@ -1853,15 +1906,19 @@ a browser subscription is browser-session state, not an automation API), and
 token-writable register and remove — the one push exception, because a
 headless receiver has no session cookie and the routes are kind-scoped to
 receiver rows). The
-`AuditLog` (a capped, atomically-persisted `filesDir/audit_log.json` ring)
-is written from exactly three places — the ApiRouter (every POST/PUT/DELETE it
-answers, dispatched or unknown-route, success or error, as `"$method $path"`),
-the StreamingServer
+The `AuditLog` (see Audit Log below) is written from the ApiRouter (every
+POST/PUT/DELETE it answers, dispatched or unknown-route, success or error,
+as `"$method $path"`, plus the sensitive-read allow-list — `/api/audit`,
+`/api/audit/export`, `/api/detection/events/export`, `/api/settings/export`,
+`/api/auth/sessions`), the StreamingServer
 (`login.success`/`login.failed` with the remote address, only while auth is
-armed), and the HttpAuthFilter (`access.denied` with the method and URI when
-the viewer-role Role Gate refuses a request — the denial the filter answers
-403 is the one audited path outside the router seam) — and read through
-`AuditWebHandler` (GET/DELETE `/api/audit`; the
+armed), the HttpAuthFilter (`access.denied` for viewer-role Role Gate
+refusals and for CSRF refusals with a `csrf` reason, throttled
+`auth.failed` for Basic/token-lane 401s, and `logout`), and the on-device
+UI sources (settings saves and stream/record/log actions at their UI
+sites, actor `local`) — and read through
+`AuditWebHandler` (filtered cursor GET, server-side export, DELETE
+`/api/audit`; the
 router audits the clear itself, so a wiped trail reopens with
 `DELETE /api/audit` as its first entry — a cleared log reads as cleared);
 the audit never breaks the audited path. The seam
@@ -1903,6 +1960,39 @@ checks every `$ref` resolves — and the web contract test plus
 `WEB_OVERRIDES` for deliberate web-only divergences) drift from the same
 document — and `buildWebUi` runs `tsc --noEmit` + vitest before vite, so type
 errors and contract drift stop shipping inside the APK.
+
+### Audit Log
+**`streaming/web/AuditLog.kt`** — the one trail of *who did what*: a
+capped (1000), atomically-persisted `filesDir/audit_log.json` ring,
+newest-first, owned by the graph (`AppGraph.auditLog`) so the web stack
+and the on-device sources record into the same file. Each `AuditEntry`
+carries its own `id` (UUID minted at record, minted at load for
+pre-id entries — the cursor paging anchor), the actor lane
+(`actorKind`: `session` | `basic` | `token` | `local`), the caller's
+`role`, and the session token's public 12-hex `sessionPrefix` (session
+lane only — a name, never a credential), beside the original
+action/detail/outcome/remoteIp. Writers: the ApiRouter (every
+non-GET dispatch plus the sensitive-read allow-list, actor resolved by
+the transport's `HttpAuthFilter.auditActor` ladder), the StreamingServer
+(login outcomes), the HttpAuthFilter (viewer/CSRF `access.denied`,
+`logout`, `auth.failed`), and the on-device UI sources (settings saves
+via the settings source, stream/record toggles, and log
+clear/delete/ack — actor `local`; DataStore-internal writes and
+automation-executor fires are deliberately not audited, they are not a
+person acting). Failed-auth entries (`auth.failed`, `login.failed`)
+record through `recordAuthFailure`, throttled to one per IP per minute
+so a credential run cannot flood the cap and evict its own evidence;
+successes never throttle. `auditRetentionDays` (0 = forever,
+0–365) prunes on open and after append like the sibling stores; the
+read side (`AuditWebHandler`) is the filtered cursor list plus the
+server-side export (`GET /api/audit/export`, the same facets), and the
+trail is admin-only on the wire (viewers are denied `/api/audit` and
+`/api/audit/export`; tokens may read, never clear). The audit never
+breaks the audited path, and clearing the trail audits itself so a
+wiped log reopens with its own clear as the first entry. Pinned by
+`AuditLogTest` (ids/actor/retention/throttle/cursor), `AuditWebHandlerTest`,
+`ApiRouterTest` (router writers), and `HttpAuthFilterTest` (logout /
+auth-failed / CSRF writers).
 
 ### Route Table
 **`streaming/web/ApiRouter.kt`** — the one declaration of the wire's routes.
@@ -2378,7 +2468,11 @@ until its off-thread decode lands, so every frame blanked the picture
 end or rejection while wanted is the termination event the existing
 error ladder (`handleMjpegError`: hide, back off, remount, demote after
 the budget) retries on; our own abort (rung switch, stage hide) is
-distinguished by the controller's signal and never counts.
+distinguished by the controller's signal and never counts. A body that
+opens (200 + headers) but delivers no first frame within
+`MJPEG_FIRST_FRAME_TIMEOUT_MS` is the same termination verdict: the
+transparent placeholder over a black stage cannot sit there forever while
+HLS works, so the feed aborts and lets the ladder retry and demote.
 Engines without fetch streams keep the legacy direct-`<img>` path, whose
 teardown clears `src` on the detached node — the abort — whenever the rung
 leaves the stage. The MultiCam tile img clears `src` on unmount for the
@@ -3309,12 +3403,16 @@ keep the address they were minted with.
 **`streaming/web/RoleGatePolicy.kt`** — the pure viewer-verdict matrix
 behind `HttpAuthFilter`'s role gate: ADMIN (and the API token, and
 auth-off) allows everything; a VIEWER session reads everything except the
-three admin-only GETs (`/api/auth/config`, `/api/auth/sessions`,
-`/api/audit`) and writes nothing except its own logout and the talkback
+admin-only GETs (`/api/auth/config`, `/api/auth/sessions`,
+`/api/audit` + `/api/audit/export`, `/api/settings/export`) and writes
+nothing except its own logout, the talkback
 uplink (`/api/audio/uplink` — the doorbell-intercom use; the WS twin
 `/ws/talkback` rides the sidecar's cookie gate with no role by the same
-decision). Every denial the filter answers 403 is audited as
-`access.denied` — the one audited path outside the router seam. Credentials
+decision), and the detection-event ack verbs (`POST
+/api/detection/events/ack` and `…/{id}/ack` — read-triage state, a
+reader's act; deletes and clears stay admin-side). Every denial the filter answers 403 is audited as
+`access.denied` (the CSRF refusal folds in with a `csrf` reason) — the
+audited paths outside the router seam. Credentials
 are the optional second pair on the Web Auth Gate (`setViewerCredentials`);
 sessions carry their role, and the token path never mints sessions so it
 has no viewer form. The web client's answer to the role is the Viewer Shell:
@@ -3327,7 +3425,8 @@ stays the enforcement — the shell is only what the session is shown).
 token may write (stream/web/RTSP/RTMP/WHIP/SRT start and stop, `/api/capture`,
 recording start and stop, siren, torch, the live lens controls, the
 interval-capture loop, the model downloads, the detection-test alert, the
-motion-capture pair, `/api/system/restart`, the automation test's
+motion-capture pair, the detection-event ack routes (bulk exact-match plus
+the `/{id}/ack` suffix rule — ack is read-state), `/api/system/restart`, the automation test's
 arm/restore pair, and the UnifiedPush receiver pairing routes). Every path
 outside the list stays read-only for tokens. The list deliberately contains
 no `/api/auth/` route; under `/api/push/` it contains only the two
@@ -4595,6 +4694,21 @@ gets the old button (plain `setPlayerMode`, nothing remembered). Behaviour is
 locked by `playerModeStore.test.ts`, the player-mode block of
 `useAppState.test.tsx` and `StreamPreview.player.test.tsx`.
 
+### WHEP Client
+**`web/src/lib/whepClient.ts`** — the dashboard preview's top ladder rung:
+one SDP offer POSTed to `/whep`, the answer set on an `RTCPeerConnection`,
+tracks folded into the `<video>` element, and the server session DELETEd on
+teardown. The device's answer carries each track with its own msid
+(`a=msid:- <track>`), so the browser reports each `ontrack` with no shared
+stream: the client accumulates every track into one element `MediaStream`
+instead of replacing `srcObject` per event (a later audio track used to
+overwrite the video track, leaving a black stage while the peer sent VP8
+frames). The media-arrival watchdog is "answer ≠ media": a starved stream
+fires no element `error`, so past `MEDIA_TIMEOUT_MS` the rung tears down and
+reports `error` for the ladder to demote. Only non-zero `videoWidth` cancels
+the watchdog — an audio-only stream also fires `loadeddata`/`playing`, which
+otherwise cancelled the window on a black picture.
+
 ### Stream Network Verdict
 **`web/src/lib/streamStats.ts`** (`previewQualityLevel`; the WHEP lane's
 `roundTripTimeMs`/`packetLossPercent`), **`web/src/components/ConnectionQualityIndicator.tsx`**
@@ -4649,6 +4763,17 @@ the system's legacy code page. Both skins (`AuditCard`, `AuditPanel`) show
 keeps, so "the whole trail" is everything it has. Locked by
 `auditCsv.test.ts`, the download block of `useAuditLog.test.tsx` and the CSV
 case of `download.test.ts`.
+
+The download is now the server-side export (`GET /api/audit/export`)
+honouring the panel's active filters — the client-synthesized CSV over a
+whole-trail fetch survives only as the old-firmware fallback when that
+route 404s. The trail list itself is server-filtered (`q`, outcome,
+actor lane, role, date range) and cursor-paged past the first 50
+(`useAuditLog`'s `loadOlder`), rows expand to the full entry
+(id/actor/role/session/address/detail), and the Download verb hides for
+viewer sessions: the device denies viewers `/api/audit` outright, so
+inviting the click would only earn a 403 (itself audited) — the panel
+no longer pretends otherwise.
 
 ### Session Rows
 **`web/src/lib/sessionPresentation.ts`** (`sessionLabel`),
@@ -4734,6 +4859,37 @@ share theirs (the seven catalogs as rendered stay on one line from 320px up)
 and holds the end of whichever line it lands on. The row's geometry is in
 monitor.css under `.nx-monitor*`. Action failures toast through
 `toastFailures` (`ui/toast.ts`), the one effect both shells share.
+
+### Logs View
+**`web/src/components/next/views/LogsView.tsx`** — Web Next's single home
+for records (`#/logs[/<tab>]` in `web/src/lib/router.ts`): Detection
+Events, Audit Log, and Suppressed Episodes as three tabs mirroring the
+System view's sub-tabs, over three separate stores, queries, and
+permissions — Logs is the container, never a merged stream (see GLOSSARY
+"Logs"). The Detection view is configure-only (stats, security,
+automation; its journal moved here), the audit trail left System →
+Admin, the Live inspector's journal/audit sections deep-link here
+instead of mounting second copies, and `MotionDiagnostics` kept only
+the gate counters — the episode record is `SuppressedPanel` in the
+third tab, read against the saved ML gate settings. The audit tab is
+hidden for non-admins (the wire denies viewers the trail; a viewer's
+`#/logs/audit` folds to the events tab, including in `ViewerShell`,
+whose top tabs gained Logs without an audit tab or a badge). The
+operator sidebar's unread badge rides the Logs item and counts unread
+detection events only. Tabs stay mounted-but-hidden while the view is
+open, so cross-tab checks keep each list's place. Classic web and
+Android are unchanged — this consolidation is Web Next only. The Logs
+chrome docks while a list scrolls: panel headers under the chapter
+bar, filter bars under the headers, and each panel's footer (its
+showing count and way to more) at the scrollport's bottom edge
+(`.nx-logs-view` in `web/src/styles/next/layout.css`; the on-screen
+header's height is measured into `--nx-logs-header-h`). Every asset a
+row carries opens in place: event clips and photos in the shared
+media viewer (whose bar goes to the gallery), the event detail
+drawer's snapshot likewise when a saved photo stands behind it, and a
+suppressed episode's snapshot — no gallery entry exists for it, the
+gate having kept the episode back — full-size in its own drawer from
+the row's thumbnail or View key.
 
 ### Web UI Mode
 **`web/src/lib/uiMode.ts`** — the one persisted switch between the two dashboard shells: `'next'` (the operator console, the shipped default) and `'classic'` (the legacy dashboard, still switchable). Stored `lenscast.ui` values are honored — `'classic'` opts out, `'next'` is already home, no stored value takes the default — so promoting the console needed no migration marker: `DEFAULT_UI_MODE` and the `parseUiMode` predicate ("anything but `'classic'` is the default") flipped together. The pre-paint snippet in `web/index.html` mirrors that predicate so `data-ui`/`data-theme` land before first paint; `uiMode.boot.test.ts` pins both halves against a future half-flip. Each shell offers a switch into the other (`nav.newUi` = "Default UI" in the classic navbar, `nav.exitNewUi` = "Classic UI (deprecated)" in the console's utility row) on the same storage key; theme storage stays disjoint (`lenscast.theme` vs `lenscast.nextTheme`), and App's dispatcher applies only the active shell's theme while keeping the browser's `theme-color` in step. The mode is a preference and the session's role outranks it: `Shell` is the two modes plus `'viewer'`, and `shellFor` is the dispatcher's whole decision (see Viewer Shell).
@@ -5486,7 +5642,12 @@ handler-error payload, never a silently empty feed), and `GET
 /api/detection/events/export` downloads the log as RFC-4180 CSV (default) or
 a bare JSON array — snapshots deliberately omitted; the CSV's
 `clipFileName` cell lists every clip of the event, a motion session's
-segments joined by `; `, where the JSON carries them as `clips`. CSV cells that begin
+segments joined by `; `, where the JSON carries them as `clips`. The export
+honours the list read's full filter (see Detection Event Log), validates
+`format` strictly (garbage no longer silently downloads as CSV), sets its
+own `Content-Disposition` filename, and appends the diagnostics columns
+(`value`, gate fields, label scores, motion cells, photo/clip ids,
+acknowledged stamp) after the nine historical ones. CSV cells that begin
 with a formula trigger (`=`, `+`, `-`, `@`, TAB) carry an apostrophe guard,
 so a user-authored zone or label like `=SUM(A1)` never executes as a
 formula when the export opens in a spreadsheet app.

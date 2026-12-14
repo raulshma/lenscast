@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   createWhepPlayer,
   isFatalIceState,
@@ -87,8 +87,18 @@ function makeVideo() {
       video.videoWidth = 640
       for (const cb of listeners['loadeddata'] ?? []) cb()
     },
+    /** An audio-only stream: bytes are ready, but no video frame exists. */
+    emitAudioReady() {
+      video.readyState = 4
+      for (const cb of listeners['loadeddata'] ?? []) cb()
+      for (const cb of listeners['playing'] ?? []) cb()
+    },
   }
-  return video as unknown as HTMLVideoElement & { emitMediaError(): void; emitMediaReady(): void }
+  return video as unknown as HTMLVideoElement & {
+    emitMediaError(): void
+    emitMediaReady(): void
+    emitAudioReady(): void
+  }
 }
 
 const ANSWER_SDP = 'v=0\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\na=recvonly\r\n'
@@ -144,6 +154,22 @@ describe('isFatalIceState', () => {
   })
 })
 
+/** The element stream the client builds for answers without a shared msid. */
+class FakeMediaStream {
+  private readonly tracks: unknown[]
+  constructor(tracks: unknown[] = []) {
+    this.tracks = [...tracks]
+  }
+  getTracks() {
+    return this.tracks
+  }
+  addTrack(track: unknown) {
+    this.tracks.push(track)
+  }
+}
+
+afterEach(() => vi.unstubAllGlobals())
+
 // ── the offer/answer state machine ──
 
 function setupPlayer(postOffer: (offer: string) => Promise<WhepAnswerResponse>, mediaTimeoutMs?: number) {
@@ -186,6 +212,26 @@ describe('createWhepPlayer handshake', () => {
     pc.ontrack?.({ streams: [stream] })
     expect(video.srcObject).toBe(stream)
     expect(video.play).toHaveBeenCalled()
+  })
+
+  it('folds ungrouped track events into one element stream', async () => {
+    // The device's answer carries each track with its own msid, so the
+    // browser reports no shared stream: replacing srcObject per event made
+    // the later audio track overwrite the video one and left a black stage.
+    vi.stubGlobal('MediaStream', FakeMediaStream)
+    const { pc, player } = setupPlayer(() => Promise.resolve(answerResponse()))
+    const video = makeVideo()
+    pc.gatherComplete()
+    await player.start(video)
+
+    const videoTrack = { kind: 'video' }
+    const audioTrack = { kind: 'audio' }
+    pc.ontrack?.({ streams: [], track: videoTrack })
+    pc.ontrack?.({ streams: [], track: audioTrack })
+
+    const stream = video.srcObject as unknown as FakeMediaStream
+    expect(stream.getTracks()).toEqual([videoTrack, audioTrack])
+    expect(video.play).toHaveBeenCalledTimes(2)
   })
 
   it('waits out the gather cap when gathering never completes', async () => {
@@ -398,6 +444,19 @@ describe('createWhepPlayer media-arrival watchdog', () => {
     await new Promise((r) => setTimeout(r, 80))
     expect(statuses).toEqual(['negotiating', 'playing'])
     expect(deleteSession).not.toHaveBeenCalled()
+  })
+
+  it('audio-only readiness does not cancel the watchdog', async () => {
+    // loadeddata/playing fire for an audio track too; only non-zero video
+    // dimensions prove the picture exists.
+    const { pc, statuses, deleteSession, player } = setupPlayer(() => Promise.resolve(answerResponse()), 40)
+    const video = makeVideo()
+    pc.gatherComplete()
+    await player.start(video)
+    video.emitAudioReady()
+    await new Promise((r) => setTimeout(r, 80))
+    expect(statuses).toEqual(['negotiating', 'playing', 'idle', 'error'])
+    expect(deleteSession).toHaveBeenCalledWith('abc123')
   })
 
   it('stop cancels the watchdog so a later window is inert', async () => {

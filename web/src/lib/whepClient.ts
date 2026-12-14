@@ -96,6 +96,8 @@ export function createWhepPlayer(
   let onElementError: (() => void) | null = null
   let mediaTimer: ReturnType<typeof setTimeout> | null = null
   let onMediaReady: (() => void) | null = null
+  /** The fallback element stream for answers whose tracks carry no shared msid. */
+  let trackStream: MediaStream | null = null
 
   const defaultNewPeerConnection = (): RTCPeerConnection => new RTCPeerConnection()
 
@@ -151,7 +153,10 @@ export function createWhepPlayer(
     if (video.readyState >= 2 && video.videoWidth > 0) return
     onMediaReady = () => {
       if (run !== myRun) return
-      clearMediaWatchdog()
+      // An audio-only stream also reaches readyState >= 2 and fires
+      // loadeddata/playing: those say bytes arrived, not that a video frame
+      // did. Only non-zero video dimensions cancel the window.
+      if (video.videoWidth > 0) clearMediaWatchdog()
     }
     for (const ev of MEDIA_READY_EVENTS) video.addEventListener(ev, onMediaReady)
     mediaTimer = setTimeout(() => {
@@ -211,7 +216,14 @@ export function createWhepPlayer(
 
       peer.ontrack = (event) => {
         if (run !== myRun || !target) return
-        target.srcObject = event.streams[0] ?? new MediaStream([event.track])
+        // The answer's tracks can carry no shared msid (`a=msid:- <track>`),
+        // so the browser reports each in its own event with no streams.
+        // Accumulate them into one element stream: replacing srcObject per
+        // track made a later audio track overwrite the video one, leaving a
+        // black preview while the peer sent frames.
+        const stream = event.streams[0] ?? (trackStream ??= new MediaStream())
+        if (event.track && !stream.getTracks().includes(event.track)) stream.addTrack(event.track)
+        if (target.srcObject !== stream) target.srcObject = stream
         void target.play().catch(() => {})
       }
       peer.oniceconnectionstatechange = () => {
@@ -294,6 +306,7 @@ export function createWhepPlayer(
     pc = null
     const id = sessionId
     sessionId = null
+    trackStream = null
     if (target) {
       if (onElementError) {
         try { target.removeEventListener('error', onElementError) } catch { /* detached element */ }

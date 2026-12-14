@@ -18,9 +18,33 @@ import EventLog from './next/views/detection/EventLog'
 
 const held = vi.hoisted(() => ({ events: null as Accessor<DetectionEvent[]> | null }))
 
-vi.mock('../hooks/useEventStream', () => ({
-  useEventStream: () => ({ events: () => held.events?.() ?? [], mode: () => 'live', clear: async () => {} }),
-}))
+vi.mock('../hooks/useEventStream', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../hooks/useEventStream')>()
+  return {
+    ...actual,
+    useEventStream: () => ({
+      events: () => held.events?.() ?? [],
+      mode: () => 'live' as const,
+      total: () => (held.events?.() ?? []).length,
+      unread: () => 0,
+      hasMore: () => false,
+      loading: () => false,
+      loadingMore: () => false,
+      error: () => '',
+      filters: () => ({
+        type: 'all' as const, labels: [], zones: [], readState: 'all' as const,
+        gateOutcome: null, hasClip: false, hasPhoto: false, q: '', fromDay: '', toDay: '',
+      }),
+      setFilters: () => {},
+      refresh: async () => {},
+      loadOlder: async () => {},
+      clear: async () => true,
+      ack: async () => true,
+      ackMatching: async () => true,
+      deleteEvents: async () => true,
+    }),
+  }
+})
 
 const event = (patch: Partial<DetectionEvent> = {}): DetectionEvent => ({
   id: 'e1',
@@ -35,8 +59,15 @@ const event = (patch: Partial<DetectionEvent> = {}): DetectionEvent => ({
 const SNAPSHOT = 'QUJD'
 const LINKED = { snapshotJpegBase64: SNAPSHOT, photoId: 'photo-1', photoFileName: 'photo-1.jpg' }
 
-const SKINS: { name: string; mount: () => JSX.Element; thumb: string; key: string }[] = [
-  { name: 'EventFeed (classic)', mount: () => <EventFeed />, thumb: '.event-thumb-btn', key: '.event-clip-btn' },
+const SKINS: {
+  name: string
+  mount: () => JSX.Element
+  thumb: string
+  key: string
+  /** Next skin: a snapshot with no photo is a button into the detail drawer; classic keeps a plain picture. */
+  thumbOpensDetail: boolean
+}[] = [
+  { name: 'EventFeed (classic)', mount: () => <EventFeed />, thumb: '.event-thumb-btn', key: '.event-clip-btn', thumbOpensDetail: false },
   {
     name: 'EventLog (next)',
     mount: () => (
@@ -46,6 +77,7 @@ const SKINS: { name: string; mount: () => JSX.Element; thumb: string; key: strin
     ),
     thumb: '.nx-log-thumb-btn',
     key: '.nx-log-clip',
+    thumbOpensDetail: true,
   },
 ]
 
@@ -65,7 +97,7 @@ afterEach(() => {
   held.events = null
 })
 
-describe.each(SKINS)('$name — the event photo', ({ mount, thumb, key }) => {
+describe.each(SKINS)('$name — the event photo', ({ mount, thumb, key, thumbOpensDetail }) => {
   const mountSkinOver = (events: DetectionEvent[]) => mountSkin(mount, events)
 
   it('a linked photo makes the snapshot a way into it', () => {
@@ -93,11 +125,21 @@ describe.each(SKINS)('$name — the event photo', ({ mount, thumb, key }) => {
 
   it('a snapshot with no photo behind it stays a plain picture', () => {
     mountSkinOver([event({ snapshotJpegBase64: SNAPSHOT })])
-    expect(document.querySelector(thumb)).toBeNull()
-    expect(document.querySelector(key)).toBeNull()
     const picture = document.querySelector<HTMLImageElement>('img.event-thumb, img.nx-log-thumb')!
-    expect(picture.closest('button')).toBeNull()
     expect(picture.alt).toBe(en['events.snapshotAlt'].replace('{type}', 'motion'))
+    if (thumbOpensDetail) {
+      // Next skin: the picture is the way into the detail drawer instead.
+      const button = document.querySelector<HTMLButtonElement>(thumb)!
+      expect(button).toBeTruthy()
+      expect(button.getAttribute('aria-label')).toBe(en['events.viewDetails'])
+      expect(picture.closest('button')).toBe(button)
+      fireEvent.click(button)
+      expect(screen.queryByText(en['events.detailTitle'])).toBeTruthy()
+    } else {
+      expect(document.querySelector(thumb)).toBeNull()
+      expect(document.querySelector(key)).toBeNull()
+      expect(picture.closest('button')).toBeNull()
+    }
   })
 
   it('a linked photo with no snapshot still gets its key, and an empty frame', () => {
@@ -121,6 +163,8 @@ describe.each(SKINS)('$name — the event photo', ({ mount, thumb, key }) => {
   it('says nothing of a photo where the event took none', () => {
     mountSkinOver([event({ dispatchedActions: [] })])
     expect(viewPhotoButtons()).toHaveLength(0)
-    expect(document.querySelector(key)).toBeNull()
+    // Classic adds no key at all; next still offers the Details key (a
+    // different button, named for the drawer — not for a photo).
+    if (!thumbOpensDetail) expect(document.querySelector(key)).toBeNull()
   })
 })

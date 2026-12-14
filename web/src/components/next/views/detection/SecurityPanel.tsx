@@ -409,13 +409,14 @@ export default function SecurityPanel(props: Props) {
         </Show>
       </div>
 
-      {/* Motion diagnostics: what object detection has done, and the record
-          of what it kept back. Only while the gate is running — there is
-          nothing to read into, or tune, with it off, or on but inactive. */}
+      {/* Motion diagnostics: what object detection has done with the motion
+          it saw. Only while the gate is running — there is nothing to read
+          into, or tune, with it off, or on but inactive. The record of
+          what it kept back lives in Logs > Suppressed. */}
       <Show when={form.mlActive()}>
         <div class="nx-security-section">
           <SettingItem id="security.diag">
-            <MotionDiagnostics gate={form.mlGate} />
+            <MotionDiagnostics />
           </SettingItem>
         </div>
       </Show>

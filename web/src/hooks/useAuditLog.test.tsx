@@ -43,7 +43,7 @@ describe('createAuditLog refresh', () => {
     const { log } = mountAudit({ getAuditLog })
 
     await vi.waitFor(() => expect(log().audit()).not.toBeNull())
-    expect(getAuditLog).toHaveBeenCalledWith(AUDIT_LOG_LIMIT)
+    expect(getAuditLog).toHaveBeenCalledWith(AUDIT_LOG_LIMIT, {})
     expect(AUDIT_LOG_LIMIT).toBe(50)
     expect(log().audit()).toEqual(FULL)
     expect(log().error()).toBe('')
@@ -225,25 +225,45 @@ describe('createAuditLog download — the whole trail as a file (issue #41)', ()
     ],
     total: 3,
   }
-  const wholeUnlessPaged = vi.fn(async (limit?: number) => (limit === undefined ? WHOLE : PAGE))
+  const wholeUnlessPaged = vi.fn(async (limit?: number) => (limit === undefined || limit >= 1000 ? WHOLE : PAGE))
 
-  it("fetches the device's whole trail — no limit — and saves it as one CSV", async () => {
+  it("downloads the server-side filtered export as one CSV", async () => {
     const saveCsv = vi.fn()
-    const { log } = mountAudit({ getAuditLog: wholeUnlessPaged, saveCsv })
+    const exportAuditLogText = vi.fn(async () => 'SERVER,EXPORT\r\nrow')
+    const { log } = mountAudit({ getAuditLog: wholeUnlessPaged, exportAuditLogText, saveCsv })
     await vi.waitFor(() => expect(log().audit()).toEqual(PAGE))
 
     expect(await log().download()).toBe(true)
 
-    // Called with nothing at all — no limit, not a default one.
-    expect(wholeUnlessPaged.mock.calls.at(-1)).toEqual([])
+    expect(exportAuditLogText).toHaveBeenCalledWith('csv', {})
+    expect(saveCsv).toHaveBeenCalledTimes(1)
+    const [text, fileName] = saveCsv.mock.calls[0]
+    expect(text).toBe('SERVER,EXPORT\r\nrow')
+    expect(fileName).toMatch(/^lenscast-audit-\d{8}-\d{6}\.csv$/)
+    expect(log().busy()).toBe(false)
+    expect(log().error()).toBe('')
+  })
+
+  it("falls back to the client-synthesized CSV when the device predates the export route", async () => {
+    const saveCsv = vi.fn()
+    const exportAuditLogText = vi.fn(async () => {
+      const err = new Error('Request failed: 404') as Error & { status?: number }
+      err.status = 404
+      throw err
+    })
+    const { log } = mountAudit({ getAuditLog: wholeUnlessPaged, exportAuditLogText, saveCsv })
+    await vi.waitFor(() => expect(log().audit()).toEqual(PAGE))
+
+    expect(await log().download()).toBe(true)
+
+    // The whole filtered trail fetch: the cap-sized explicit limit + filters.
+    expect(wholeUnlessPaged.mock.calls.at(-1)).toEqual([1000, {}])
     expect(saveCsv).toHaveBeenCalledTimes(1)
     const [text, fileName] = saveCsv.mock.calls[0]
     expect(text).toBe(auditCsv(WHOLE.entries))
     expect(text.split('\r\n')).toHaveLength(5)
     expect(text).toContain('login.failed,,error,192.0.2.20')
     expect(fileName).toMatch(/^lenscast-audit-\d{8}-\d{6}\.csv$/)
-    expect(log().busy()).toBe(false)
-    expect(log().error()).toBe('')
   })
 
   it('the download leaves the page on screen as it was', async () => {
@@ -312,4 +332,45 @@ describe('createAuditLog download — the whole trail as a file (issue #41)', ()
     expect(saveCsv).toHaveBeenCalledTimes(1)
     release(PAGE)
   })
+})
+
+describe('createAuditLog filters + cursor paging', () => {
+  const page1: AuditLogResponse = {
+    entries: [{ ...ENTRY, id: 'a1' }, { ...ENTRY, id: 'a2', action: 'login.success' }],
+    total: 3,
+    nextBeforeId: 'a2',
+  }
+  const page2: AuditLogResponse = {
+    entries: [{ ...ENTRY, id: 'a3', action: 'logout' }],
+    total: 3,
+    nextBeforeId: null,
+  }
+
+  it('loadOlder appends the cursor page and clears hasMore at the end', async () => {
+    const getAuditLog = vi.fn(async (_limit?: number, params?: { beforeId?: string }) =>
+      params?.beforeId === 'a2' ? page2 : page1,
+    )
+    const { log } = mountAudit({ getAuditLog })
+    await vi.waitFor(() => expect(log().audit()).toEqual(page1))
+    expect(log().hasMore()).toBe(true)
+
+    await log().loadOlder()
+
+    expect(getAuditLog).toHaveBeenCalledWith(AUDIT_LOG_LIMIT, { beforeId: 'a2' })
+    expect(log().audit()!.entries.map((entry) => entry.id)).toEqual(['a1', 'a2', 'a3'])
+    expect(log().hasMore()).toBe(false)
+  })
+
+  it('setFilters refetches with the server-side facets', async () => {
+    const getAuditLog = vi.fn(async () => PAGE_FILTERED)
+    const { log } = mountAudit({ getAuditLog })
+    await vi.waitFor(() => expect(log().audit()).toEqual(PAGE_FILTERED))
+
+    log().setFilters({ outcome: 'error', actorKind: 'token' })
+    await vi.waitFor(() =>
+      expect(getAuditLog).toHaveBeenCalledWith(AUDIT_LOG_LIMIT, { outcome: 'error', actorKind: 'token' }),
+    )
+  })
+
+  const PAGE_FILTERED: AuditLogResponse = { entries: [], total: 0 }
 })

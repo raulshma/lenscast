@@ -143,6 +143,24 @@ typealias RemoteDetectionEvent = DetectionEventDto
 /** GET /api/detection/events — the event-log page. */
 typealias DetectionEventsResponse = DetectionEventsResponseDto
 
+/** The ack/delete verbs' answer (POST …/ack, POST …/batch-delete, DELETE …/{id}). */
+typealias DetectionEventMutationResponse = com.raulshma.lenscast.streaming.model.DetectionEventMutationResponseDto
+
+/** POST /api/detection/events/ack's body (ids or a filter). */
+typealias AckEventsRequest = com.raulshma.lenscast.streaming.model.AckEventsRequestDto
+
+/** The bulk-ack/export filter facets on the wire. */
+typealias DetectionEventFilter = com.raulshma.lenscast.streaming.model.DetectionEventFilterDto
+
+/** GET /api/detection/suppressed — the suppressed-episode record page. */
+typealias SuppressedEpisodesResponse = com.raulshma.lenscast.streaming.model.SuppressedEpisodesResponseDto
+
+/** One suppressed episode on GET /api/detection/suppressed. */
+typealias RemoteSuppressedEpisode = com.raulshma.lenscast.streaming.model.SuppressedEpisodeDto
+
+/** GET /api/detection/suppressed/{id}/snapshot — the entry's snapshot base64, or none. */
+typealias SuppressedSnapshotResponse = com.raulshma.lenscast.streaming.model.SuppressedSnapshotResponseDto
+
 /** One per-UTC-day total in the detection stats series. */
 typealias DailyCount = DailyCountDto
 

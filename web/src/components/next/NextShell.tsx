@@ -1,4 +1,5 @@
-import { For, Show, createEffect, createMemo, createSignal, type Accessor } from 'solid-js'
+import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount, type Accessor } from 'solid-js'
+import { getDetectionEvents } from '../../api/client'
 import type { NextState } from './NextState'
 import type { NextThemeMode } from '../../hooks/useNextTheme'
 import { uiModeStore } from '../../lib/uiMode'
@@ -11,6 +12,7 @@ import {
   IconLive,
   IconMedia,
   IconShield,
+  IconLogs,
   IconSliders,
   IconSun,
   IconMoon,
@@ -44,6 +46,7 @@ import {
 import LiveView from './views/LiveView'
 import MediaView from './views/MediaView'
 import DetectionView from './views/DetectionView'
+import LogsView from './views/LogsView'
 import SystemView from './views/SystemView'
 import ShortcutsOverlay from '../ShortcutsOverlay'
 import { MediaViewerOverlay } from '../MediaViewer'
@@ -116,6 +119,8 @@ export default function NextShell(props: Props) {
         return t('view.media')
       case 'detection':
         return t('view.detection')
+      case 'logs':
+        return t('view.logs')
       case 'system':
         return t('view.system')
       default:
@@ -127,6 +132,7 @@ export default function NextShell(props: Props) {
     live: IconLive,
     media: IconMedia,
     detection: IconShield,
+    logs: IconLogs,
     system: IconSliders,
   }
 
@@ -134,6 +140,34 @@ export default function NextShell(props: Props) {
   // console never fails silently (classic shows these in a banner). The
   // viewer shell answers the same reports the same way (toastFailures).
   toastFailures(state.errorReport)
+
+  // The logs nav badge: the retained unread detection count, polled on
+  // the same quiet cadence as the stats cards. An old device without the
+  // count simply never badges. Leaving the Logs view re-reads it right
+  // away, since triage happens there.
+  const [unreadCount, setUnreadCount] = createSignal(0)
+  const refreshUnread = async () => {
+    try {
+      const result = await getDetectionEvents(1)
+      if (result.unread != null) setUnreadCount(result.unread)
+    } catch {
+      // Keep the last known count; the next poll retries.
+    }
+  }
+  onMount(() => {
+    void refreshUnread()
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return
+      void refreshUnread()
+    }, 30_000)
+    onCleanup(() => clearInterval(timer))
+  })
+  let lastView: string | undefined
+  createEffect(() => {
+    const current = view()
+    if (lastView === 'logs' && current !== 'logs') void refreshUnread()
+    lastView = current
+  })
 
   createEffect(() => {
     const msg = state.captureMsg()
@@ -199,7 +233,7 @@ export default function NextShell(props: Props) {
         </div>
 
         <div class="nx-side-nav">
-          <For each={['live', 'media', 'detection', 'system'] as RouteName[]}>
+          <For each={['live', 'media', 'detection', 'logs', 'system'] as RouteName[]}>
             {(name) => {
               const Icon = VIEW_ICONS[name]
               return (
@@ -208,6 +242,11 @@ export default function NextShell(props: Props) {
                   class="nx-side-item"
                   classList={{ 'nx-side-item-active': view() === name }}
                   onClick={() => router.navigate({ name })}
+                  aria-label={
+                    name === 'logs' && unreadCount() > 0
+                      ? `${viewLabel(name)} — ${t('events.unreadBadge', { count: unreadCount() })}`
+                      : undefined
+                  }
                   data-tooltip={viewLabel(name)}
                   data-tooltip-edge={compact() ? 'left' : undefined}
                 >
@@ -216,6 +255,11 @@ export default function NextShell(props: Props) {
                   <Show when={name === 'live' && isLive()}>
                     <span class="nx-side-item-glyph">
                       <Led tone="rec" />
+                    </span>
+                  </Show>
+                  <Show when={name === 'logs' && unreadCount() > 0}>
+                    <span class="nx-side-item-glyph">
+                      <Badge tone="warning" mono>{unreadCount()}</Badge>
                     </span>
                   </Show>
                 </button>
@@ -427,7 +471,11 @@ export default function NextShell(props: Props) {
 
         <Show when={view() === 'live'} fallback={
           <Show when={view() === 'media'} fallback={
-            <Show when={view() === 'detection'} fallback={<SystemView state={state} />}>
+            <Show when={view() === 'detection'} fallback={
+              <Show when={view() === 'logs'} fallback={<SystemView state={state} />}>
+                <LogsView state={state} />
+              </Show>
+            }>
               <DetectionView state={state} />
             </Show>
           }>

@@ -177,10 +177,38 @@ class CompanionGraph(
      */
     fun eventsSource(deviceId: String): com.raulshma.lenscast.capture.EventsSource =
         cachedSource(eventsSources, deviceId) { device ->
+            // The credential KIND rides the gates, not just the role: a
+            // token pairing may ack (its allow-list carries the ack lane)
+            // but never delete or clear — the device 403s those verbs for
+            // tokens, so they hide entirely. A viewer pairing likewise
+            // keeps ack and loses delete/clear.
+            val canWrite = device != null && device.role != ROLE_VIEWER
+            val tokenPaired =
+                credentials.get(deviceId)?.kind == com.raulshma.lenscast.companion.model.CompanionAuthKind.TOKEN
             com.raulshma.lenscast.companion.console.RemoteEventsSource(
                 session = sessions.session(deviceId),
                 api = device?.let { apiClient(it) },
-                canClear = device != null && device.role != ROLE_VIEWER,
+                canClear = canWrite && !tokenPaired,
+                scope = scope,
+                canDelete = canWrite && !tokenPaired,
+                canAck = device != null,
+            )
+        }
+
+    /**
+     * The suppressed-episode record's REMOTE backend for one device — the
+     * events screen's second tab, cached per device beside [eventsSource]
+     * (same pairing-key invalidation). The clear gate mirrors the events
+     * delete verdict: admin, non-token pairings only.
+     */
+    fun suppressedSource(deviceId: String): com.raulshma.lenscast.capture.SuppressedSource =
+        cachedSource(suppressedSources, deviceId) { device ->
+            val canWrite = device != null && device.role != ROLE_VIEWER
+            val tokenPaired =
+                credentials.get(deviceId)?.kind == com.raulshma.lenscast.companion.model.CompanionAuthKind.TOKEN
+            com.raulshma.lenscast.companion.console.RemoteSuppressedSource(
+                api = device?.let { apiClient(it) },
+                canClear = canWrite && !tokenPaired,
                 scope = scope,
             )
         }
@@ -314,10 +342,18 @@ class CompanionGraph(
      */
     fun settingsDiagnostics(deviceId: String): com.raulshma.lenscast.companion.console.SettingsDiagnostics =
         cachedSource(settingsDiagnostics, deviceId) { device ->
+            // Audit clear is the one diagnostics verb a token pairing may
+            // not take (DELETE is session/Basic-only on the device); the
+            // maintenance verbs ride the token allow-list, so canManage
+            // stays role-only and the clear gets its own verdict.
+            val canWrite = device != null && device.role != ROLE_VIEWER
+            val tokenPaired =
+                credentials.get(deviceId)?.kind == com.raulshma.lenscast.companion.model.CompanionAuthKind.TOKEN
             com.raulshma.lenscast.companion.console.RemoteDiagnosticsSource(
                 api = device?.let { apiClient(it) },
-                canManage = device != null && device.role != ROLE_VIEWER,
+                canManage = canWrite,
                 scope = scope,
+                canClearAudit = canWrite && !tokenPaired,
             )
         }
 
@@ -333,12 +369,21 @@ class CompanionGraph(
      * sources' shared state.
      */
     private fun pairingKey(device: CompanionDevice?): List<Any?> =
-        device?.let { listOf(it.host, it.port, it.useTls, it.tlsFingerprint, it.role) }
-            ?: emptyList()
+        device?.let {
+            // The credential kind rides the key too: a token↔basic re-pair
+            // against the same endpoint flips the baked delete/clear
+            // verdicts (tokens may ack, never delete), so a kind change
+            // must invalidate the cached sources like a role change does.
+            listOf(it.host, it.port, it.useTls, it.tlsFingerprint, it.role, credentials.get(it.id)?.kind)
+        } ?: emptyList()
 
     /** The remote event backends, one per device, process-lifetime. */
     private val eventsSources =
         mutableMapOf<String, CachedSource<com.raulshma.lenscast.capture.EventsSource>>()
+
+    /** The remote suppressed-record backends, one per device, process-lifetime. */
+    private val suppressedSources =
+        mutableMapOf<String, CachedSource<com.raulshma.lenscast.capture.SuppressedSource>>()
 
     /** The remote capture backends, one per device, process-lifetime. */
     private val captureSources =

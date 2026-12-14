@@ -6,6 +6,7 @@ import com.raulshma.lenscast.companion.client.dto.LensesResponse
 import com.raulshma.lenscast.companion.client.dto.RemoteAuditEntry
 import com.raulshma.lenscast.companion.client.dto.StreamClientsInfo
 import com.raulshma.lenscast.companion.client.dto.SystemInfo
+import com.raulshma.lenscast.streaming.web.AuditQuery
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -29,7 +30,8 @@ import java.util.concurrent.atomic.AtomicInteger
 /**
  * The remote App-settings screen's diagnostics seam — the System tab's
  * diagnostics cards, folded into the paired device's settings surface as one
- * source (P6): the `GET /api/system` info card (plus its lens list), the
+ * source (P6, the audit trail also rendering locally — see
+ * LocalAuditSection): the `GET /api/system` info card (plus its lens list), the
  * `GET /api/audit` trail (paged like the tab's), the `GET /api/stream/clients`
  * roster with kick, the restart/reset camera maintenance actions, and the
  * settings export/import pair. The LOCAL App settings screen never gains any
@@ -67,8 +69,28 @@ interface SettingsDiagnostics {
     /** Whether the maintenance actions render at all (the roster's admin verdict). */
     val canManage: Boolean
 
+    /**
+     * Whether the audit CLEAR renders: stricter than [canManage] — clearing
+     * is a session/Basic-only DELETE on the device (tokens may read/export
+     * the trail but never wipe it), so a token pairing hides the verb
+     * instead of presenting a clear the device will refuse.
+     */
+    val canClearAudit: Boolean get() = canManage
+
+    /** Swaps the audit filter facets and re-reads the first page under them. */
+    fun applyAuditFilter(query: AuditQuery) {}
+
     /** Widens the audit page by one page size (the tab's paging rule). */
     fun loadMoreAudit()
+
+    /** Clears the device's audit trail (`DELETE /api/audit`); gated by [canClearAudit]. */
+    fun clearAudit() {}
+
+    /**
+     * `GET /api/audit/export?format=csv|json` — the filtered trail's download
+     * body as raw text. Null on failure (or for a non-admin pairing).
+     */
+    suspend fun exportAudit(format: String = "csv"): String? = null
 
     /** Drops one HTTP viewer's connection (`DELETE /api/stream/clients/{id}`). */
     fun kickClient(id: String)
@@ -141,12 +163,18 @@ class RemoteDiagnosticsSource(
     private val timings: ConsoleTimings = ConsoleTimings(),
     /** The scope the beat and the action round trips run on. */
     private val scope: CoroutineScope,
+    /** The audit-clear verdict (see the interface): defaults to [canManage] for non-token pairings. */
+    override val canClearAudit: Boolean = canManage,
 ) : SettingsDiagnostics {
 
     private val _info = MutableStateFlow<SystemInfo?>(null)
     private val _lenses = MutableStateFlow<LensesResponse?>(null)
     private val _clients = MutableStateFlow<StreamClientsInfo?>(null)
     private val _audit = MutableStateFlow<AuditBlock?>(null)
+
+    /** The live audit filter facets the pages/exports answer to. */
+    @Volatile
+    private var currentAuditQuery: AuditQuery = AuditQuery()
     private val _maintenanceStatus = MutableStateFlow<MaintenanceStatus?>(null)
 
     override val maintenanceStatus: StateFlow<MaintenanceStatus?> = _maintenanceStatus.asStateFlow()
@@ -202,7 +230,7 @@ class RemoteDiagnosticsSource(
         val client = api ?: return false
         val generation = auditGeneration.get()
         val page = try {
-            client.auditEntries(limit)
+            client.auditEntriesFiltered(limit, currentAuditQuery)
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
@@ -302,6 +330,20 @@ class RemoteDiagnosticsSource(
     }
 
 
+    override fun applyAuditFilter(query: AuditQuery) {
+        if (query == currentAuditQuery) return
+        currentAuditQuery = query
+        scope.launch {
+            try {
+                refreshAudit(SYSTEM_AUDIT_PAGE_LIMIT)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // The beat's next refresh re-reads under the new facets.
+            }
+        }
+    }
+
     override fun loadMoreAudit() {
         val client = api ?: return
         val current = _audit.value ?: return
@@ -316,7 +358,7 @@ class RemoteDiagnosticsSource(
                 // land over the refreshed page.
                 val myGeneration = auditGeneration.incrementAndGet()
                 val page = try {
-                    client.auditEntries(nextLimit)
+                    client.auditEntriesFiltered(nextLimit, currentAuditQuery)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
@@ -339,6 +381,52 @@ class RemoteDiagnosticsSource(
             } catch (e: CancellationException) {
                 throw e
             }
+        }
+    }
+
+    override fun clearAudit() {
+        val client = api ?: return
+        if (!canClearAudit) return
+        scope.launch {
+            actionMutex.withLock {
+                try {
+                    client.clearAudit()
+                    // The device reopens the trail with the clear's own
+                    // entry (its router audits the DELETE) — re-read so the
+                    // card shows exactly that fresh first page.
+                    auditGeneration.incrementAndGet()
+                    loadAudit(_audit.value?.limit ?: SYSTEM_AUDIT_PAGE_LIMIT)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // A failed clear leaves the trail standing (the screen's
+                    // confirm already happened; the next beat re-reads).
+                }
+            }
+        }
+    }
+
+    override suspend fun exportAudit(format: String): String? {
+        val client = api ?: return null
+        if (!canManage) return null
+        return try {
+            actionMutex.withLock {
+                val q = currentAuditQuery
+                client.exportAudit(
+                    format = format,
+                    q = q.query,
+                    outcome = q.outcome,
+                    actorKind = q.actorKind,
+                    role = q.role,
+                    fromMs = q.fromMs,
+                    toMs = q.toMs,
+                    order = "newest",
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -438,6 +526,19 @@ class RemoteDiagnosticsSource(
             false
         }
     }
+
+    /** The filtered audit fetch — one facet mapping for load and load-more. */
+    private suspend fun LenscastApiClient.auditEntriesFiltered(limit: Int, query: AuditQuery) =
+        auditEntries(
+            limit = limit,
+            q = query.query,
+            outcome = query.outcome,
+            actorKind = query.actorKind,
+            role = query.role,
+            fromMs = query.fromMs,
+            toMs = query.toMs,
+            order = "newest",
+        )
 
     companion object {
 

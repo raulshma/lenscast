@@ -131,11 +131,36 @@ object Routes {
      * the plain form against the pattern with the query arg null), an id
      * opens the log against the paired device's remote feed.
      */
-    const val DETECTION_EVENTS = "$DETECTION_EVENTS_ROUTE?device={device}"
+    const val DETECTION_EVENTS = "$DETECTION_EVENTS_ROUTE?device={device}&unread={unread}"
 
-    /** Builds [DETECTION_EVENTS]: null (or omitted) is the local log's plain form. */
-    fun detectionEvents(deviceId: String? = null): String =
-        if (deviceId == null) DETECTION_EVENTS_ROUTE else "$DETECTION_EVENTS_ROUTE?device=$deviceId"
+    /**
+     * Builds [DETECTION_EVENTS]: null (or omitted) is the local log's plain
+     * form; `unread = true` presets the read-state filter on Unread (the
+     * detection notification's deep link lands here).
+     */
+    fun detectionEvents(deviceId: String? = null, unread: Boolean = false): String =
+        buildString {
+            append(DETECTION_EVENTS_ROUTE)
+            val params = listOfNotNull(
+                deviceId?.let { "device=$it" },
+                if (unread) "unread=true" else null,
+            )
+            if (params.isNotEmpty()) {
+                append("?")
+                append(params.joinToString("&"))
+            }
+        }
+
+    /**
+     * One detection event's detail route pattern — the log row's tap-through
+     * target, over the same optional `device` backend argument as
+     * [DETECTION_EVENTS] (built with [detectionEventDetail]).
+     */
+    const val DETECTION_EVENT_DETAIL = "detection-event/{eventId}?device={device}"
+
+    /** Builds [DETECTION_EVENT_DETAIL] for one event id (and, remotely, its device backend). */
+    fun detectionEventDetail(eventId: String, deviceId: String? = null): String =
+        if (deviceId == null) "detection-event/$eventId" else "detection-event/$eventId?device=$deviceId"
 
     /**
      * The media viewer route pattern; the `mediaId` argument is [viewer]'s

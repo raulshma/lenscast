@@ -3,7 +3,7 @@ import type { DetectionEvent } from '../types'
 import { useEventStream } from '../hooks/useEventStream'
 import { detectionEventsExportUrl } from '../api/client'
 import { collectLabels, eventClips, filterEvents, type EventFilter } from '../hooks/eventStreamCore'
-import { TYPE_FILTERS, actionLabel, eventLabels, exportFilter, openClip, openPhoto, orderedActions, timeLabel } from '../lib/eventPresentation'
+import { TYPE_FILTERS, actionLabel, eventLabels, eventTypeLabel, exportFilter, openClip, openPhoto, orderedActions, timeLabel } from '../lib/eventPresentation'
 import SettingsCard from './SettingsCard'
 import { t, tCount } from '../lib/i18n'
 
@@ -22,6 +22,7 @@ function SnapshotImage(props: { event: DetectionEvent }) {
       class="event-thumb"
       alt={t('events.snapshotAlt', { type: props.event.type })}
       src={`data:image/jpeg;base64,${props.event.snapshotJpegBase64}`}
+      loading="lazy"
     />
   )
 }
@@ -39,12 +40,23 @@ function SnapshotImage(props: { event: DetectionEvent }) {
  * gallery and the recording timeline use.
  */
 export default function EventFeed(props: { readOnly?: () => boolean } = {}) {
-  const { events, mode, clear } = useEventStream()
+  const stream = useEventStream()
+  const { events, mode, total, loading, error } = stream
   const [typeFilter, setTypeFilter] = createSignal<EventFilter['type']>('all')
   const [labelFilter, setLabelFilter] = createSignal<string | null>(null)
 
-  const filteredEvents = () => filterEvents(events(), { type: typeFilter(), label: labelFilter() })
+  const filteredEvents = () => {
+    const filtered = filterEvents(events(), { type: typeFilter(), label: labelFilter() })
+    // The shared hook's persisted order (set in the next skin) reads through.
+    return stream.filters().order === 'oldest' ? [...filtered].reverse() : filtered
+  }
   const knownLabels = () => collectLabels(events())
+
+  const onClear = async () => {
+    // The destructive verb always asks first (classic confirmation dialect:
+    // the native prompt with the localized text, as elsewhere in this skin).
+    if (window.confirm(t('events.clearConfirm'))) await stream.clear()
+  }
 
   return (
     <SettingsCard
@@ -86,11 +98,17 @@ export default function EventFeed(props: { readOnly?: () => boolean } = {}) {
             <span>JSON</span>
           </a>
           <Show when={props.readOnly?.() !== true}>
-            <button type="button" class="action-btn action-btn-ghost" disabled={events().length === 0} onClick={clear}>
+            <button type="button" class="action-btn action-btn-ghost" disabled={events().length === 0} onClick={() => void onClear()}>
               <span>{t('events.clearAll')}</span>
             </button>
           </Show>
         </div>
+
+        <Show when={error()}>
+          <span class="clients-cap-row" role="alert">
+            {error()}
+          </span>
+        </Show>
 
         <Show when={events().length > 0}>
           <div class="event-feed-filters">
@@ -142,7 +160,7 @@ export default function EventFeed(props: { readOnly?: () => boolean } = {}) {
               fallback={
               <div class="status-banner status-banner-info stream-mode-hint" role="note">
                 <span class="status-banner-dot" aria-hidden="true" />
-                <span>{t('events.empty')}</span>
+                <span>{loading() ? t('events.loading') : t('events.empty')}</span>
               </div>
             }
           >
@@ -171,8 +189,11 @@ export default function EventFeed(props: { readOnly?: () => boolean } = {}) {
               </Show>
               <div class="event-feed-body">
                 <div class="event-feed-line">
-                  <span class={`event-badge event-badge-${event.type}`}>{event.type}</span>
+                  <span class={`event-badge event-badge-${event.type}`}>{eventTypeLabel(event.type)}</span>
                   <span class="event-feed-time">{timeLabel(event.timestampMs)}</span>
+                  <Show when={event.acknowledgedAtMs == null}>
+                    <span title={t('events.unreadBadge', { count: 1 })} aria-hidden="true">●</span>
+                  </Show>
                 </div>
                 <div class="event-feed-line">
                   <Show when={event.dispatchedActions.length > 0} fallback={<span class="event-feed-actions">{t('events.noActions')}</span>}>
@@ -225,6 +246,21 @@ export default function EventFeed(props: { readOnly?: () => boolean } = {}) {
             </div>
           )}
         </For>
+        <Show when={total() != null && stream.hasMore()}>
+          <div class="field-row">
+            <span class="field-label">
+              {t('events.showing', { shown: filteredEvents().length, total: total()! })}
+            </span>
+            <button
+              type="button"
+              class="action-btn action-btn-ghost"
+              disabled={stream.loadingMore()}
+              onClick={() => void stream.loadOlder()}
+            >
+              <span>{t('events.loadOlder')}</span>
+            </button>
+          </div>
+        </Show>
       </Show>
     </SettingsCard>
   )

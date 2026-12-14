@@ -37,8 +37,53 @@ import { downloadCsv } from '../lib/download'
  * success and failure alike (the next panel's semantics).
  */
 
-/** How many audit entries the dashboard surface reads. */
+/** How many audit entries the dashboard surface reads per page. */
 export const AUDIT_LOG_LIMIT = 50
+
+/** The audit list's filter state (server-side facets, held skin-side). */
+export interface AuditFilters {
+  q: string
+  outcome: string | null
+  actorKind: string | null
+  role: string | null
+  fromDay: string
+  toDay: string
+}
+
+const DEFAULT_AUDIT_FILTERS: AuditFilters = {
+  q: '',
+  outcome: null,
+  actorKind: null,
+  role: null,
+  fromDay: '',
+  toDay: '',
+}
+
+function dayStartMs(day: string): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day)
+  if (!match) return null
+  return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])).getTime()
+}
+
+function nextDayStartMs(day: string): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day)
+  if (!match) return null
+  return new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]) + 1).getTime()
+}
+
+/** The filter state as server params. */
+export function auditFilterParams(filters: AuditFilters): api.AuditLogParams {
+  const params: api.AuditLogParams = {}
+  if (filters.q.trim()) params.q = filters.q.trim()
+  if (filters.outcome) params.outcome = filters.outcome
+  if (filters.actorKind) params.actorKind = filters.actorKind
+  if (filters.role) params.role = filters.role
+  const from = filters.fromDay ? dayStartMs(filters.fromDay) : null
+  if (from != null) params.from = from
+  const to = filters.toDay ? nextDayStartMs(filters.toDay) : null
+  if (to != null) params.to = to
+  return params
+}
 
 export interface AuditLogDeps {
   /** True for a viewer-role session (next panel): clear verbs gate off; reads stay open. */
@@ -46,6 +91,8 @@ export interface AuditLogDeps {
   /** Fetch seams — production defaults are the api client; tests inject fakes. */
   getAuditLog?: typeof api.getAuditLog
   clearAuditLog?: typeof api.clearAuditLog
+  /** The server-side export text seam; tests inject a fake, production falls back to client CSV on old devices. */
+  exportAuditLogText?: typeof api.exportAuditLogText
   /**
    * The classic card's native confirm prompt. Production default is
    * `window.confirm(t('audit.clearConfirm'))`; tests inject a fake, and
@@ -63,6 +110,17 @@ export interface AuditLog {
   audit: Accessor<AuditLogResponse | null>
   busy: Accessor<boolean>
   error: Accessor<string>
+  /** The server-side filter state; setting it refetches the first page. */
+  filters: Accessor<AuditFilters>
+  setFilters: (patch: Partial<AuditFilters>) => void
+  /** True while a cursor page behind the loaded one exists. */
+  hasMore: Accessor<boolean>
+  loadingMore: Accessor<boolean>
+  /** Append the next cursor page (50) to the loaded trail. */
+  loadOlder: () => Promise<void>
+  /** The expanded row's entry id (the detail view), or null. */
+  expandedId: Accessor<string | null>
+  setExpandedId: Setter<string | null>
   /** The next panel's clear-confirm dialog open state (unused by the classic card). */
   confirmClear: Accessor<boolean>
   setConfirmClear: Setter<boolean>
@@ -78,9 +136,11 @@ export interface AuditLog {
   /** The next panel's dialog-confirmed clear: same choreography as `clear`, minus the prompt. */
   confirmClearLog: () => Promise<boolean>
   /**
-   * The whole trail as a CSV file (issue #41) — everything the device keeps,
-   * not the page on screen, which is capped at [AUDIT_LOG_LIMIT]. A read:
-   * open to a viewer as far as the device allows one. Resolves false when
+   * The filtered trail as a CSV file (issue #41) — the server-side export
+   * honouring the active filters, falling back to the client-synthesized
+   * CSV over a whole-trail fetch only when the device predates the export
+   * route. Admin-only server-side (viewers are denied `/api/audit`
+   * outright, so the skins hide the verb for them). Resolves false when
    * it failed, with the reason in `error`.
    */
   download: () => Promise<boolean>
@@ -89,6 +149,7 @@ export interface AuditLog {
 export function createAuditLog(deps: AuditLogDeps = {}): AuditLog {
   const getAuditLogApi = deps.getAuditLog ?? api.getAuditLog
   const clearAuditLogApi = deps.clearAuditLog ?? api.clearAuditLog
+  const exportAuditLogText = deps.exportAuditLogText ?? api.exportAuditLogText
   const confirmFn = deps.confirm ?? (() => window.confirm(t('audit.clearConfirm')))
   const limit = deps.limit ?? AUDIT_LOG_LIMIT
   const saveCsv = deps.saveCsv ?? ((text: string, fileName: string) => downloadCsv(text, fileName))
@@ -100,14 +161,46 @@ export function createAuditLog(deps: AuditLogDeps = {}): AuditLog {
   const [busy, setBusy] = createSignal(false)
   const [error, setError] = createSignal('')
   const [confirmClear, setConfirmClear] = createSignal(false)
+  const [filters, setFiltersSignal] = createSignal<AuditFilters>({ ...DEFAULT_AUDIT_FILTERS })
+  const [loadingMore, setLoadingMore] = createSignal(false)
+  const [expandedId, setExpandedId] = createSignal<string | null>(null)
 
   // The one fetch: writes the trail and clears any stale error. Callers
   // own the busy flag and the error mapping (load vs clear failures read
   // differently), which is exactly why the post-clear refetch can ride
   // this directly instead of the busy-guarded refresh().
   async function fetchAudit() {
-    setAudit(await getAuditLogApi(limit))
+    setAudit(await getAuditLogApi(limit, auditFilterParams(filters())))
     setError('')
+  }
+
+  function setFilters(patch: Partial<AuditFilters>) {
+    setFiltersSignal((prev) => ({ ...prev, ...patch }))
+    setExpandedId(null)
+    void refresh()
+  }
+
+  async function loadOlder() {
+    const cursor = audit()?.nextBeforeId
+    if (!cursor || loadingMore() || busy()) return
+    setLoadingMore(true)
+    try {
+      const page = await getAuditLogApi(limit, { ...auditFilterParams(filters()), beforeId: cursor })
+      setAudit((prev) => {
+        if (!prev) return page
+        const known = new Set(prev.entries.map((entry) => entry.id))
+        return {
+          entries: [...prev.entries, ...page.entries.filter((entry) => !known.has(entry.id))],
+          total: page.total,
+          nextBeforeId: page.nextBeforeId ?? null,
+        }
+      })
+      setError('')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : t('audit.loadFailed'))
+    } finally {
+      setLoadingMore(false)
+    }
   }
 
   function refresh() {
@@ -173,9 +266,17 @@ export function createAuditLog(deps: AuditLogDeps = {}): AuditLog {
         onError: (e: unknown) => setError(e instanceof Error ? e.message : t('audit.downloadFailed')),
       },
       async () => {
-        // No limit: the device's whole trail, whatever the list on screen shows.
-        const whole = await getAuditLogApi()
-        saveCsv(auditCsv(whole.entries), auditCsvFileName(now()))
+        const params = auditFilterParams(filters())
+        try {
+          // The server-side export: the filtered trail, server-shaped.
+          saveCsv(await exportAuditLogText('csv', params), auditCsvFileName(now()))
+        } catch {
+          // Older firmware predates the export route: the client-synthesized
+          // CSV over a whole filtered fetch is the same trail, built here.
+          // The explicit cap-sized limit overrides the list's default page.
+          const whole = await getAuditLogApi(1000, params)
+          saveCsv(auditCsv(whole.entries), auditCsvFileName(now()))
+        }
         saved = true
       },
     )
@@ -190,6 +291,13 @@ export function createAuditLog(deps: AuditLogDeps = {}): AuditLog {
     audit,
     busy,
     error,
+    filters,
+    setFilters,
+    hasMore: () => audit()?.nextBeforeId != null,
+    loadingMore,
+    loadOlder,
+    expandedId,
+    setExpandedId,
     confirmClear, setConfirmClear,
     refresh,
     clear,

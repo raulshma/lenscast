@@ -1,4 +1,4 @@
-import { createSignal, onMount, type Accessor, type Setter } from 'solid-js'
+import { createSignal, onCleanup, onMount, type Accessor, type Setter } from 'solid-js'
 import * as api from '../api/client'
 import type { DetectionStats } from '../types'
 import { t } from '../lib/i18n'
@@ -15,7 +15,8 @@ import { runGuarded } from '../lib/runGuarded'
  * by a store of their own. They are not derived from the event feed on
  * screen, so the log's retention and size cap do not reach them — which is
  * why resetting is its own verb (DELETE /api/detection/stats) that leaves
- * the log alone, and why the card reads once per mount instead of polling.
+ * the log alone. The card polls on a visibility-gated minute so the counts
+ * stay beside the live journal instead of freezing at mount.
  *
  * Confirm presentation stays skin-level: the classic `reset()` verb asks
  * through the injectable `confirm` seam (production default:
@@ -60,6 +61,8 @@ export interface DetectionStatsState {
   /** The next panel's dialog-confirmed reset: same choreography as `reset`, minus the prompt. */
   confirmResetStats: () => Promise<boolean>
 }
+
+const STATS_POLL_INTERVAL_MS = 60_000
 
 export function createDetectionStats(deps: DetectionStatsDeps = {}): DetectionStatsState {
   const getStats = deps.getDetectionStats ?? api.getDetectionStats
@@ -134,6 +137,14 @@ export function createDetectionStats(deps: DetectionStatsDeps = {}): DetectionSt
 
   onMount(() => {
     void refresh()
+    // Stay fresh beside the live journal (the MotionDiagnostics pattern):
+    // a visibility-gated minute poll, keeping the last good reading on
+    // failure instead of blanking the card.
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return
+      void refresh()
+    }, STATS_POLL_INTERVAL_MS)
+    onCleanup(() => clearInterval(timer))
   })
 
   return {

@@ -11,7 +11,7 @@ import type { NextState } from './NextState'
 import ViewerShell from './ViewerShell'
 
 // The viewer shell (issue #40): the screen a read-only session gets instead
-// of the operator console. One chrome row — three tabs, a quiet note of the
+// of the operator console. One chrome row — four tabs, a quiet note of the
 // role, the way out — and under it the picture on the monitoring deck or a
 // read-only view. The views and the stream host are stubbed to markers (their
 // own suites pin them): what is under test is the shell's own row, the routes
@@ -19,6 +19,7 @@ import ViewerShell from './ViewerShell'
 
 vi.mock('./views/MediaView', () => ({ default: () => <div data-view="media" /> }))
 vi.mock('./views/DetectionView', () => ({ default: () => <div data-view="detection" /> }))
+vi.mock('./views/LogsView', () => ({ default: () => <div data-view="logs" /> }))
 vi.mock('../MediaViewer', () => ({
   MediaViewerOverlay: (props: { canDelete: boolean }) => <div data-overlay="viewer" data-can-delete={String(props.canDelete)} />,
 }))
@@ -55,10 +56,10 @@ afterEach(() => {
 })
 
 describe('ViewerShell — the chrome row', () => {
-  it('is three tabs — Live, Media, Detection — each an icon with its text label', () => {
+  it('is four tabs — Live, Media, Detection, Logs — each an icon with its text label', () => {
     const { state } = shellState()
     render(() => <ViewerShell state={state} />)
-    expect(tabLabels()).toEqual(['Live', 'Media', 'Detection'])
+    expect(tabLabels()).toEqual(['Live', 'Media', 'Detection', 'Logs'])
     for (const tab of tabs()) {
       expect(tab.querySelector('svg'), tab.textContent ?? '').not.toBeNull()
     }
@@ -68,13 +69,18 @@ describe('ViewerShell — the chrome row', () => {
     const { state } = shellState()
     render(() => <ViewerShell state={state} />)
     expect(activeTabs().map((tab) => tab.textContent?.trim())).toEqual(['Live'])
-    expect(tabs().map((tab) => tab.getAttribute('aria-current'))).toEqual(['page', null, null])
+    expect(tabs().map((tab) => tab.getAttribute('aria-current'))).toEqual(['page', null, null, null])
 
     fireEvent.click(tabs()[2])
     expect(route()).toEqual({ name: 'detection' })
     expect(activeTabs().map((tab) => tab.textContent?.trim())).toEqual(['Detection'])
-    expect(tabs().map((tab) => tab.getAttribute('aria-current'))).toEqual([null, null, 'page'])
+    expect(tabs().map((tab) => tab.getAttribute('aria-current'))).toEqual([null, null, 'page', null])
     expect(document.querySelector('[data-view="detection"]')).not.toBeNull()
+
+    fireEvent.click(tabs()[3])
+    expect(route()).toEqual({ name: 'logs' })
+    expect(activeTabs().map((tab) => tab.textContent?.trim())).toEqual(['Logs'])
+    expect(document.querySelector('[data-view="logs"]')).not.toBeNull()
   })
 
   it('holds nothing else: no operator navigation, no theme or UI switch', () => {
@@ -82,7 +88,7 @@ describe('ViewerShell — the chrome row', () => {
     render(() => <ViewerShell state={state} />)
     // Every button the shell renders itself sits in the chrome row.
     const buttons = [...document.querySelectorAll('.nx-monitor > * button')]
-    expect(buttons).toHaveLength(3)
+    expect(buttons).toHaveLength(4)
     expect(buttons.every((button) => button.closest('.nx-monitor-tabs'))).toBe(true)
   })
 

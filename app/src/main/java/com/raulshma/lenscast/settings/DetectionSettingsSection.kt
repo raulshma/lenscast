@@ -85,7 +85,13 @@ import com.raulshma.lenscast.ui.components.DayMaskChips
  * Settings Applier applies values to the runtime detectors.
  */
 @Composable
-fun DetectionSettingsSection(source: SettingsSource, onOpenEventLog: (() -> Unit)? = null) {
+fun DetectionSettingsSection(
+    source: SettingsSource,
+    onOpenEventLog: (() -> Unit)? = null,
+    /** The retained unread count for the entry badge; null hides it. */
+    unreadEvents: kotlinx.coroutines.flow.StateFlow<Int>? = null,
+) {
+    val unreadCount by unreadEvents?.collectAsState() ?: remember { mutableStateOf(0) }
     val capabilities = source.capabilities
     val motionDetectionEnabled = source.rememberSetting(motionDetectionEnabledPref)
     val motionSensitivity = source.rememberSetting(motionSensitivityPref)
@@ -134,7 +140,13 @@ fun DetectionSettingsSection(source: SettingsSource, onOpenEventLog: (() -> Unit
         )
         if (onOpenEventLog != null) {
             TextButton(onClick = onOpenEventLog) {
-                Text(stringResource(R.string.detection_open_event_log))
+                Text(
+                    if (unreadCount > 0) {
+                        stringResource(R.string.detection_open_event_log_unread, unreadCount)
+                    } else {
+                        stringResource(R.string.detection_open_event_log)
+                    },
+                )
             }
         }
         if (motionDetectionEnabled.value) {

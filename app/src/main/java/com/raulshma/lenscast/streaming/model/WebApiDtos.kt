@@ -384,6 +384,8 @@ data class StreamingSettingsDto(
      * statistics outlive the events they count.
      */
     val statsRetentionDays: Int = StreamDefaults.RETENTION_DAYS_DISABLED,
+    /** Audit-trail retention window in days; 0 keeps the trail forever (subject to its entry cap). */
+    val auditRetentionDays: Int = StreamDefaults.RETENTION_DAYS_DISABLED,
     /**
      * The capture-history storage quota in MB (100 MB–32 GB): the oldest
      * captures age out once LensCast's media passes it.
@@ -1109,12 +1111,63 @@ data class DetectionEventDto(
     val gateReason: String? = null,
     /** The score each label was seen at, by label. */
     val labelScores: Map<String, Float>? = null,
+    /**
+     * The detector's metric for the event — motion: the episode's peak luma
+     * distance at the opening sample; sound: RMS percent; tamper: battery
+     * percent. Absent on events recorded before the log persisted it.
+     */
+    val value: Double? = null,
+    /** When the event was triaged read; absent while it stands unread, and on events recorded before ack existed. */
+    val acknowledgedAtMs: Long? = null,
 )
 
 @JsonClass(generateAdapter = true)
 data class DetectionEventsResponseDto(
     val events: List<DetectionEventDto>,
     val total: Int,
+    /** Retained events nobody has triaged read yet — the unread badge's count, unfiltered by the list's facets. */
+    val unread: Int = 0,
+    /** The last loaded event's id when another cursor page stands behind it; absent at the end of the filtered log. */
+    val nextBeforeId: String? = null,
+)
+
+/**
+ * The bulk-ack-by-filter body: the same facets the list read takes, as a
+ * JSON object. Every facet optional; absent facets do not filter.
+ */
+@JsonClass(generateAdapter = true)
+data class DetectionEventFilterDto(
+    val type: String? = null,
+    val zones: List<String> = emptyList(),
+    val labels: List<String> = emptyList(),
+    val actions: List<String> = emptyList(),
+    val gateOutcome: String? = null,
+    val hasClip: Boolean? = null,
+    val hasPhoto: Boolean? = null,
+    val acknowledged: Boolean? = null,
+    val q: String? = null,
+    val fromMs: Long? = null,
+    val toMs: Long? = null,
+)
+
+/**
+ * POST /api/detection/events/ack's body: ack (or un-ack, with
+ * [acknowledged] false) either the named [ids] or, when [filter] is
+ * present, every retained event matching it.
+ */
+@JsonClass(generateAdapter = true)
+data class AckEventsRequestDto(
+    val ids: List<String> = emptyList(),
+    val acknowledged: Boolean = true,
+    val filter: DetectionEventFilterDto? = null,
+)
+
+/** The ack/delete verbs' answer: what was actually removed or re-stamped. */
+@JsonClass(generateAdapter = true)
+data class DetectionEventMutationResponseDto(
+    val success: Boolean = true,
+    val deletedIds: List<String> = emptyList(),
+    val updatedCount: Int = 0,
 )
 
 // ── Detection Test-Alert DTOs ──
@@ -1198,12 +1251,22 @@ data class AuditEntryDto(
      * known and on entries recorded before the field existed.
      */
     val remoteIp: String = "",
+    /** The entry's own id — the cursor paging anchor. Empty only on entries recorded before ids existed and not yet re-minted. */
+    val id: String = "",
+    /** The credential lane that acted: `session` | `basic` | `token` | `local`. Empty on pre-lane entries. */
+    val actorKind: String = "",
+    /** The caller's role: `admin` | `viewer`. Empty on pre-lane entries. */
+    val role: String = "",
+    /** The session token's public prefix (session lane only); empty otherwise. */
+    val sessionPrefix: String = "",
 )
 
 @JsonClass(generateAdapter = true)
 data class AuditLogResponseDto(
     val entries: List<AuditEntryDto>,
     val total: Int,
+    /** The last loaded entry's id when another cursor page stands behind it; absent at the end of the filtered trail. */
+    val nextBeforeId: String? = null,
 )
 
 // ── System Info DTOs ──

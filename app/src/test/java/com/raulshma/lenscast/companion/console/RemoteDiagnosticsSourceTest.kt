@@ -147,6 +147,9 @@ class RemoteDiagnosticsSourceTest {
                     ok("""{"lenses":[{"index":0,"id":"0","label":"Main","focalLength":6.0,"isFront":false,"selected":true}],"selectedIndex":0}""")
                 request.method == "GET" && path == "/api/stream/clients" -> ok(clientsJson(streamClients.get()))
                 request.method == "GET" && path == "/api/audit" -> ok(auditEntries.get())
+                request.method == "DELETE" && path == "/api/audit" -> ok("""{"success":true}""")
+                request.method == "GET" && path == "/api/audit/export" ->
+                    ok("timestamp,action,detail,outcome,ip,actorKind,role,sessionPrefix,id\r\n2026-01-01T00:00:00Z,POST /api/settings,,ok,192.168.1.5,basic,admin,,x")
                 request.method == "DELETE" && path.startsWith("/api/stream/clients/") -> {
                     // The device's own answer: the kicked client is gone, so
                     // every roster read AFTER the delete reflects the removal.
@@ -367,6 +370,64 @@ class RemoteDiagnosticsSourceTest {
             // The posted body is the picked string, byte for byte.
             assertEquals(pickedBody, awaitBody("import body") { it == pickedBody })
             Unit
+        } finally {
+            parent.cancel()
+        }
+    }
+
+    @Test
+    fun `clearAudit DELETEs the trail and reloads the fresh first page`() = runBlocking {
+        val parent = Job()
+        val src = source(parent)
+        try {
+            withTimeout(5_000) { src.audit.first { it != null } }
+            // The device reopens the trail with the clear's own entry.
+            auditEntries.set(
+                """{"entries":[{"timestampMs":1700000000000,"action":"DELETE /api/audit",""" +
+                    """"detail":"","outcome":"ok"}],"total":1}""",
+            )
+            src.clearAudit()
+            awaitRequest("audit clear") { it.startsWith("DELETE /api/audit") }
+            val cleared = withTimeout(5_000) {
+                src.audit.first { it != null && it.entries.singleOrNull()?.action == "DELETE /api/audit" }
+            }!!
+            assertEquals(1, cleared.total)
+            Unit
+        } finally {
+            parent.cancel()
+        }
+    }
+
+    @Test
+    fun `exportAudit returns the download body verbatim`() = runBlocking {
+        val parent = Job()
+        val src = source(parent)
+        try {
+            withTimeout(5_000) { src.info.first { it != null } }
+            val csv = src.exportAudit()
+            assertTrue(csv != null && csv.startsWith("timestamp,action,detail,outcome,ip"))
+            awaitRequest("audit export") { it.contains("/api/audit/export") }
+            Unit
+        } finally {
+            parent.cancel()
+        }
+    }
+
+    @Test
+    fun `a viewer pairing cannot clear or export the audit trail`() = runBlocking {
+        val parent = Job()
+        val src = source(parent, canManage = false)
+        try {
+            withTimeout(5_000) { src.clients.first { it != null } }
+            requests.clear()
+            src.clearAudit()
+            val exported = src.exportAudit()
+            delay(250)
+            assertNull(exported)
+            assertTrue(
+                "a viewer's audit writes must never dial; saw: $requests",
+                requests.none { it.startsWith("DELETE /api/audit") || it.contains("/api/audit/export") },
+            )
         } finally {
             parent.cancel()
         }

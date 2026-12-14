@@ -270,6 +270,7 @@ private object Keys {
     val CAPTURE_RETENTION_DAYS = intPreferencesKey("capture_retention_days")
     val EVENT_RETENTION_DAYS = intPreferencesKey("event_retention_days")
     val STATS_RETENTION_DAYS = intPreferencesKey("stats_retention_days")
+    val AUDIT_RETENTION_DAYS = intPreferencesKey("audit_retention_days")
     val STORAGE_QUOTA_MB = intPreferencesKey("storage_quota_mb")
     val MEDIA_ENCRYPTION_ENABLED = stringPreferencesKey("media_encryption_enabled")
     val AUTOMATION_ENABLED = stringPreferencesKey("automation_enabled")
@@ -1055,6 +1056,13 @@ internal val eventRetentionDaysPref = intPref(
 /** Detection-statistics retention in days; 0 keeps the lifetime statistics forever. Clamped to 0..365. */
 internal val statsRetentionDaysPref = intPref(
     Keys.STATS_RETENTION_DAYS,
+    StreamDefaults.RETENTION_DAYS_DISABLED,
+    IntBounds(StreamDefaults.RETENTION_DAYS_MIN, StreamDefaults.RETENTION_DAYS_MAX),
+)
+
+/** Audit-trail retention in days; 0 keeps the trail forever (subject to its entry cap). Clamped to 0..365. */
+internal val auditRetentionDaysPref = intPref(
+    Keys.AUDIT_RETENTION_DAYS,
     StreamDefaults.RETENTION_DAYS_DISABLED,
     IntBounds(StreamDefaults.RETENTION_DAYS_MIN, StreamDefaults.RETENTION_DAYS_MAX),
 )
@@ -2138,6 +2146,17 @@ class SettingsDataStore(
     val eventRetentionDays: StateFlow<Int> = shared(eventRetentionDaysPref)
 
     val statsRetentionDays: StateFlow<Int> = shared(statsRetentionDaysPref)
+
+    val auditRetentionDays: StateFlow<Int> = shared(auditRetentionDaysPref)
+
+    /**
+     * The audit window's disk truth, for the trail's retention prune: the
+     * shared flow replays the descriptor default (0 = forever) until
+     * DataStore's first read lands, and a prune gated on that placeholder
+     * would silently never prune a configured window (the hydration race
+     * the `*FromDisk()` twins exist to close).
+     */
+    suspend fun auditRetentionDaysFromDisk(): Int = disk(auditRetentionDaysPref)
 
     val storageQuotaMb: StateFlow<Int> = shared(storageQuotaMbPref)
 

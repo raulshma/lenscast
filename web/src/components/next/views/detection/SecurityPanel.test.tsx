@@ -8,8 +8,6 @@ import detectionStatsFixture from '../../../../../contract/detection-stats.json'
 import settingsFixture from '../../../../../contract/settings.json'
 import suppressedEpisodesFixture from '../../../../../contract/suppressed-episodes.json'
 import { en } from '../../../../i18n/en'
-/** String-keyed view of the catalog for the dynamic-key lookups below. */
-const enTable: Readonly<Record<string, string>> = en
 import { getDetectionStats, getSuppressedEpisodes, getSuppressedSnapshot } from '../../../../api/client'
 import {
   maskEditActive,
@@ -26,8 +24,8 @@ import { InspectorSectionContext } from '../../ui/SettingItem'
 import SecurityPanel from './SecurityPanel'
 
 // The form's own calls go unmocked where they are never made; the motion
-// diagnostics block polls the device on mount, so its three reads are the
-// ones answered here.
+// diagnostics block polls the device on mount, so its read is answered here
+// (the suppressed-record reads stay mocked for the suites that pin them).
 vi.mock('../../../../api/client', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../api/client')>()),
   getDetectionStats: vi.fn(),
@@ -131,16 +129,13 @@ describe('SecurityPanel inspector bindings', () => {
 })
 
 // The motion diagnostics stand under the object-detection controls and read
-// the device while the form is open. The block's own wording, snapshots and
-// clear are MotionDiagnostics's (MotionDiagnostics.test.tsx); what this file
-// owns is when it stands, and that it reads against this form's settings.
+// the device while the form is open. The block's own wording is
+// MotionDiagnostics's (MotionDiagnostics.test.tsx); the record of suppressed
+// episodes lives in Logs > Suppressed (SuppressedPanel.test.tsx). What this
+// file owns is when the block stands.
 describe('SecurityPanel — motion diagnostics', () => {
   const block = () => document.querySelector<HTMLElement>('.nx-motion-diag')
-  const whyLines = () => [...document.querySelectorAll<HTMLElement>('.nx-diag-why')].map((line) => line.textContent)
   const gateOn: Partial<AllSettings['streaming']> = { mlDetectionEnabled: true }
-  /** An en string with its placeholders filled, the way t() fills them. */
-  const text = (key: string, params: Record<string, string | number> = {}): string =>
-    Object.entries(params).reduce((out, [name, value]) => out.replace(`{${name}}`, String(value)), enTable[key])
 
   beforeEach(() => {
     readStats.mockReset().mockResolvedValue(detectionStatsFixture as DetectionStats)
@@ -157,28 +152,14 @@ describe('SecurityPanel — motion diagnostics', () => {
     setState(settings([], gateOn))
     await waitFor(() => expect(block()).not.toBeNull())
     expect(readStats).toHaveBeenCalledTimes(1)
-    expect(readRecord).toHaveBeenCalledTimes(1)
+    // The suppressed record is Logs' now — this panel reads no record.
+    expect(readRecord).not.toHaveBeenCalled()
     // Its own section: under the object-detection controls, above continuous recording.
     const section = block()!.closest('.nx-security-section')!
     expect(section.previousElementSibling!.textContent).toContain(en['security.model'])
     expect(section.nextElementSibling!.textContent).toContain(en['security.continuous'])
   })
 
-  it('reads the record against the form’s settings as they are saved', async () => {
-    const { setState } = mount(false, [], null, [], gateOn)
-    await waitFor(() => expect(whyLines()).toHaveLength(2))
-    expect(whyLines()[0]).toBe(text('security.diag.whyBelowFloor', { label: 'cat', pct: 44, floor: 60 }))
-
-    // The floor drops below the cat's score: it would alert now.
-    const current = settings([], gateOn)
-    setState({ ...current, streaming: { ...current.streaming, mlMinScorePercent: 40 } })
-    expect(whyLines()[0]).toBe(text('security.diag.whyPassesNow', { label: 'cat', pct: 44, floor: 40 }))
-
-    // Pets switched off instead.
-    const lowered = settings([], gateOn)
-    setState({ ...lowered, streaming: { ...lowered.streaming, mlIncludePets: false } })
-    expect(whyLines()[0]).toBe(text('security.diag.whyClassOff', { label: 'cat', pct: 44 }))
-  })
 
   it('hides with its inspector item', () => {
     mount(false, ['security.diag'], null, [], gateOn)

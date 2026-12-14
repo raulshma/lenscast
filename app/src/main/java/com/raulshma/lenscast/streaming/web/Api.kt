@@ -23,6 +23,12 @@ data class ApiRequest(
     val query: Map<String, String> = emptyMap(),
     val sessionRole: SessionRole = SessionRole.ADMIN,
     val remoteIp: String = "",
+    /** The credential lane that authenticated this request (`session`/`basic`/`token`), for the audit trail; empty when unknown. */
+    val actorKind: String = "",
+    /** The caller's role wire name beside [actorKind]; empty when unknown. */
+    val actorRole: String = "",
+    /** The session token's public prefix (session lane only), for the audit trail; empty otherwise. */
+    val sessionPrefix: String = "",
 )
 
 /**
@@ -34,6 +40,8 @@ data class ApiResponse(
     val httpStatus: Int,
     val contentType: String,
     val body: String,
+    /** Extra response headers (e.g. a download's `Content-Disposition`); empty on the ordinary JSON answer. */
+    val headers: Map<String, String> = emptyMap(),
 ) {
     companion object {
         private val errorAdapter = AppJson.moshi.adapter(ErrorResponse::class.java)

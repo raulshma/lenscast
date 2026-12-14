@@ -18,6 +18,7 @@ import NextShell from './NextShell'
 vi.mock('./views/LiveView', () => ({ default: () => null }))
 vi.mock('./views/MediaView', () => ({ default: () => null }))
 vi.mock('./views/DetectionView', () => ({ default: () => null }))
+vi.mock('./views/LogsView', () => ({ default: () => null }))
 vi.mock('./views/SystemView', () => ({ default: () => null }))
 vi.mock('../ShortcutsOverlay', () => ({ default: () => null }))
 vi.mock('../MediaViewer', () => ({ MediaViewerOverlay: () => null }))

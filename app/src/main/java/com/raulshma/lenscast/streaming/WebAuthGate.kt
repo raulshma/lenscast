@@ -562,6 +562,14 @@ class WebAuthGate(
             ?.substring(COOKIE_NAME.length + 1)
     }
 
+    /**
+     * The session token's public prefix — the name the sessions list and
+     * revocation already use ([SESSION_TOKEN_PREFIX_CHARS] hex characters),
+     * never a credential. Empty when the cookie carries no token.
+     */
+    fun sessionPrefixFor(cookieHeader: String?): String =
+        tokenFromCookie(cookieHeader)?.take(SESSION_TOKEN_PREFIX_CHARS).orEmpty()
+
     private fun createSession(role: SessionRole, remoteIp: String): String {
         cleanExpiredSessions()
         // Enforce maximum session count to prevent OOM via session flooding

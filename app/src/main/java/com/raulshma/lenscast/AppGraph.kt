@@ -27,6 +27,7 @@ import com.raulshma.lenscast.onboarding.OnboardingGate
 import com.raulshma.lenscast.onboarding.SetupStatus
 import com.raulshma.lenscast.settings.CameraApplier
 import com.raulshma.lenscast.streaming.StreamingManager
+import com.raulshma.lenscast.streaming.web.AuditLog
 import com.raulshma.lenscast.streaming.StreamStateJournal
 import com.raulshma.lenscast.streaming.StreamingSession
 import com.raulshma.lenscast.update.UpdateChecker
@@ -143,6 +144,26 @@ interface AppGraph {
      * [com.raulshma.lenscast.companion.di.CompanionGraph.eventsSource].
      */
     val localEventsSource: com.raulshma.lenscast.capture.EventsSource
+    /**
+     * The suppressed-episode record's LOCAL backend — [SuppressedSource] over
+     * the coordinator-owned [com.raulshma.lenscast.capture.SuppressedEpisodeStore]]
+     * (the events screen's second tab). The remote counterpart is
+     * [com.raulshma.lenscast.companion.di.CompanionGraph.suppressedSource].
+     */
+    val localSuppressedSource: com.raulshma.lenscast.capture.SuppressedSource
+    /**
+     * The one audit trail instance: the web stack's router/transport audit
+     * through it and the on-device sources record their local actions into
+     * the same file, so the phone's own trail and the web's can never fork.
+     */
+    val auditLog: AuditLog
+    /**
+     * The LOCAL audit trail's backend — [com.raulshma.lenscast.settings.AuditSource]
+     * over [auditLog] (the on-device audit section of this phone's app
+     * settings). The remote counterpart rides the diagnostics seam's audit
+     * block (`GET /api/audit`).
+     */
+    val localAuditSource: com.raulshma.lenscast.settings.AuditSource
     /**
      * The capture screen's LOCAL backend —
      * [com.raulshma.lenscast.capture.CaptureSource] over this phone's

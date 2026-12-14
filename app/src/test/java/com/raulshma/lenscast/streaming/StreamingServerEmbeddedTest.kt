@@ -147,7 +147,16 @@ class StreamingServerEmbeddedTest {
         // and the request carries its peer address — the field the session
         // roster and the audit log name the requester by (issue #41).
         coVerify(exactly = 1) {
-            router.dispatch(ApiRequest(method = ApiMethod.GET, path = "/api/status", remoteIp = "127.0.0.1"))
+            router.dispatch(
+                ApiRequest(
+                    method = ApiMethod.GET,
+                    path = "/api/status",
+                    remoteIp = "127.0.0.1",
+                    // Auth-off requests ride the session lane in the audit actor fields.
+                    actorKind = "session",
+                    actorRole = "admin",
+                ),
+            )
         }
     }
 

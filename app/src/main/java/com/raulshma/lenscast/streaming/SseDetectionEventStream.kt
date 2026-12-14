@@ -1,6 +1,6 @@
 package com.raulshma.lenscast.streaming
 
-import com.raulshma.lenscast.capture.DetectionEvent
+import com.raulshma.lenscast.capture.DetectionEventMutation
 import com.raulshma.lenscast.streaming.web.DetectionEventsWebHandler
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
@@ -10,13 +10,17 @@ import java.io.InputStream
 
 /**
  * The SSE detection-event channel: GET /api/detection/events/stream replays
- * the latest [REPLAY_EVENTS] events as `data:` frames on connect, then streams
- * every newly recorded (or clip-linked) event live, sending a `: ping`
- * comment whenever [pingIntervalMs] passes with no event. Served by the
- * [StreamingServer] outside the JSON router — the same never-ending chunked
- * response shape as the `/api/events` status stream ([SseStatusStream]), on
- * the shared [SseClientPump] transport (client cap, whole-chunk queue, one
- * writer thread per client, bounded lifetime).
+ * the latest [REPLAY_EVENTS] events as `data:` frames on connect, then
+ * streams every log mutation live — upserts (recorded, clip-linked,
+ * acknowledged) as the same unnamed `data:` frames the polling GET
+ * returns, deletions as `event: deleted` frames carrying the removed ids,
+ * and a clear as `event: cleared`. Clients that predate the named frames
+ * simply miss a live deletion until their next refetch. A `: ping` comment
+ * goes out whenever [pingIntervalMs] passes with no mutation. Served by
+ * the [StreamingServer] outside the JSON router — the same never-ending
+ * chunked response shape as the `/api/events` status stream
+ * ([SseStatusStream]), on the shared [SseClientPump] transport (client
+ * cap, whole-chunk queue, one writer thread per client, bounded lifetime).
  */
 class SseDetectionEventStream(
     private val events: DetectionEventsWebHandler,
@@ -27,16 +31,16 @@ class SseDetectionEventStream(
 
     /** Null when the client cap is reached — the transport answers 503. */
     fun open(): InputStream? = pump.open {
-        val live = Channel<DetectionEvent>(Channel.UNLIMITED)
+        val live = Channel<DetectionEventMutation>(Channel.UNLIMITED)
         runBlocking {
             // The live subscription lands BEFORE the backlog snapshot:
-            // with the flow at replay = 0, an event recorded between
-            // snapshot and subscribe would fall in the gap forever.
-            // It buffers here instead and flushes after the backlog
-            // (a duplicate frame can reach the client — it dedupes by
-            // event id, the same way it survives a reconnect replay).
+            // with the flow at replay = 0, a mutation between snapshot and
+            // subscribe would fall in the gap forever. It buffers here
+            // instead and flushes after the backlog (a duplicate frame can
+            // reach the client — it dedupes by event id, the same way it
+            // survives a reconnect replay).
             val subscription = launch {
-                events.eventFlow().collect { live.trySend(it) }
+                events.mutationFlow().collect { live.trySend(it) }
             }
             try {
                 // Connect-time backlog: the latest events, oldest first, in
@@ -45,14 +49,16 @@ class SseDetectionEventStream(
                     enqueue("data: ${events.eventJson(event)}\n\n")
                 }
                 while (isOpen && !lifetimeSpent) {
-                    val event = nextEventWithin(pingIntervalMs, live)
+                    val mutation = nextMutationWithin(pingIntervalMs, live)
                     if (!isOpen) break
-                    if (event != null) {
-                        enqueue("data: ${events.eventJson(event)}\n\n")
-                    } else {
-                        // Keep-alive comment: holds proxies open and tells a
-                        // healthy client the channel lives.
-                        enqueue(": ping\n\n")
+                    when (mutation) {
+                        null -> enqueue(": ping\n\n")
+                        is DetectionEventMutation.Upsert ->
+                            enqueue("data: ${events.eventJson(mutation.event)}\n\n")
+                        is DetectionEventMutation.Deleted ->
+                            enqueue("event: deleted\ndata: ${deletedJson(mutation.ids)}\n\n")
+                        DetectionEventMutation.Cleared ->
+                            enqueue("event: cleared\ndata: {}\n\n")
                     }
                 }
             } finally {
@@ -61,11 +67,17 @@ class SseDetectionEventStream(
         }
     }
 
-    /** The next live event, or null when [timeoutMs] passed with none. */
-    private suspend fun nextEventWithin(
+    /** `{"ids":[...]}` — hand-built like the pump's own frames; ids are UUIDs, but quote-escape anyway. */
+    private fun deletedJson(ids: List<String>): String =
+        ids.joinToString(separator = ",", prefix = "{\"ids\":[", postfix = "]}") { id ->
+            "\"" + id.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+        }
+
+    /** The next live mutation, or null when [timeoutMs] passed with none. */
+    private suspend fun nextMutationWithin(
         timeoutMs: Long,
-        live: Channel<DetectionEvent>,
-    ): DetectionEvent? {
+        live: Channel<DetectionEventMutation>,
+    ): DetectionEventMutation? {
         return try {
             withTimeoutOrNull(timeoutMs) { live.receive() }
         } catch (_: Exception) {

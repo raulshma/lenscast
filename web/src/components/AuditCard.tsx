@@ -15,7 +15,7 @@ export default function AuditCard() {
   // Refresh/clear choreography is shared with the next AuditPanel
   // (createAuditLog) — including the post-clear refetch the classic
   // card's busy-guarded refresh used to swallow (see the factory doc).
-  const { audit, busy, error, refresh, clear, download } = createAuditLog()
+  const { audit, busy, error, refresh, clear, download, hasMore, loadingMore, loadOlder } = createAuditLog()
 
   const outcomeBadge = (entry: AuditEntry) =>
     entry.outcome === 'ok' ? 'audit-badge-ok' : 'audit-badge-error'
@@ -78,6 +78,16 @@ export default function AuditCard() {
             <span class="clients-cap-row">
               {t('audit.showing', { shown: audit()!.entries.length, total: audit()!.total })}
             </span>
+          </Show>
+          <Show when={hasMore()}>
+            <button
+              type="button"
+              class="action-btn action-btn-ghost"
+              disabled={loadingMore() || busy()}
+              onClick={() => void loadOlder()}
+            >
+              {t('audit.loadMore')}
+            </button>
           </Show>
         </Show>
       </div>

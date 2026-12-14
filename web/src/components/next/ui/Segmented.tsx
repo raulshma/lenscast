@@ -24,6 +24,7 @@ export default function Segmented(props: Props) {
             type="button"
             class="nx-segment-btn"
             classList={{ 'nx-segment-btn-active': props.value === option.value }}
+            aria-pressed={props.value === option.value}
             disabled={props.disabled}
             onClick={() => props.onChange(option.value)}
           >

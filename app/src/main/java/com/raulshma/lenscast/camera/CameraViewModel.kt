@@ -32,6 +32,7 @@ import com.raulshma.lenscast.camera.model.RecordingToggle
 import com.raulshma.lenscast.camera.model.SelfTimerMode
 import com.raulshma.lenscast.camera.model.SelfTimerPolicy
 import com.raulshma.lenscast.camera.model.StreamKind
+import com.raulshma.lenscast.camera.model.StreamStartOutcome
 import com.raulshma.lenscast.camera.model.StreamStatus
 import com.raulshma.lenscast.camera.model.StreamToggle
 import com.raulshma.lenscast.camera.model.stickyCameraState
@@ -71,6 +72,8 @@ class CameraViewModel(
     private val recordingController: com.raulshma.lenscast.capture.RecordingController,
     private val photoCaptureManager: com.raulshma.lenscast.capture.PhotoCaptureManager,
     private val lightSensorMonitor: LightSensorMonitor,
+    /** The one audit trail; this screen's stream/record toggles record into it. */
+    private val auditLog: com.raulshma.lenscast.streaming.web.AuditLog? = null,
     ) : ViewModel(), CameraConsole {
         private val context: Context = context.applicationContext
 
@@ -444,15 +447,33 @@ class CameraViewModel(
         },
     )
 
+    /**
+     * Records one landed local toggle outcome: a start that actually started
+     * (`Started`) or a stop (`Stopped`) — a gated/failed start records
+     * nothing, so the trail only claims what is live.
+     */
+    private fun auditStreamOutcome(outcome: StreamStartOutcome, kind: String) {
+        val action = when (outcome) {
+            StreamStartOutcome.Started -> com.raulshma.lenscast.core.AuditActions.STREAM_START
+            StreamStartOutcome.Stopped -> com.raulshma.lenscast.core.AuditActions.STREAM_STOP
+            else -> return
+        }
+        auditLog?.let { runCatching { it.recordLocal(action, kind) } }
+    }
+
     override fun toggleWebStreaming() {
         viewModelScope.launch {
-            streamOutcomeReporter.handleStreamOutcome(streamToggle.toggleWeb())
+            val outcome = streamToggle.toggleWeb()
+            streamOutcomeReporter.handleStreamOutcome(outcome)
+            auditStreamOutcome(outcome, "web")
         }
     }
 
     override fun toggleRtspStreaming() {
         viewModelScope.launch {
-            streamOutcomeReporter.handleStreamOutcome(streamToggle.toggleRtsp())
+            val outcome = streamToggle.toggleRtsp()
+            streamOutcomeReporter.handleStreamOutcome(outcome)
+            auditStreamOutcome(outcome, "rtsp")
         }
     }
 
@@ -461,12 +482,15 @@ class CameraViewModel(
             if (_streamStatus.value.isServerRunning) {
                 // Stopped outcome needs no user-facing report — the derived
                 // StreamStatus flips on its own.
-                streamToggle.stopServer()
+                val outcome = streamToggle.stopServer()
+                auditStreamOutcome(outcome, "server")
             } else {
                 // The whole-server ladder is StreamToggle.startServer's
                 // (ensure server → session begin → rollback); the outcome
                 // rides the same mapping as the outputs'.
-                streamOutcomeReporter.handleStreamOutcome(streamToggle.startServer())
+                val outcome = streamToggle.startServer()
+                streamOutcomeReporter.handleStreamOutcome(outcome)
+                auditStreamOutcome(outcome, "server")
             }
         }
     }
@@ -620,8 +644,25 @@ class CameraViewModel(
             startConfig = RecordingConfig(includeAudio = recordingAudioEnabled.value),
             onBeforeStart = micGate.recordingConfigConsult(label = "Recording video"),
         )) {
-            is RecordingToggle.ToggleDecision.Start -> recordingController.start(decision.config)
-            RecordingToggle.ToggleDecision.Stop -> recordingController.stop()
+            is RecordingToggle.ToggleDecision.Start -> {
+                if (recordingController.start(decision.config) ==
+                    com.raulshma.lenscast.capture.RecordingStart.Accepted
+                ) {
+                    auditLog?.let {
+                        runCatching {
+                            it.recordLocal(com.raulshma.lenscast.core.AuditActions.RECORDING_START)
+                        }
+                    }
+                }
+            }
+            RecordingToggle.ToggleDecision.Stop -> {
+                recordingController.stop()
+                auditLog?.let {
+                    runCatching {
+                        it.recordLocal(com.raulshma.lenscast.core.AuditActions.RECORDING_STOP)
+                    }
+                }
+            }
         }
     }
 
@@ -637,13 +678,14 @@ class CameraViewModel(
         private val recordingController: com.raulshma.lenscast.capture.RecordingController,
         private val photoCaptureManager: com.raulshma.lenscast.capture.PhotoCaptureManager,
         private val lightSensorMonitor: LightSensorMonitor,
+        private val auditLog: com.raulshma.lenscast.streaming.web.AuditLog? = null,
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             return CameraViewModel(
                 context, cameraService, streamingManager, thermalMonitor,
                 settingsDataStore, streamingSession, streamWatchdog, connectivityMonitor,
-                recordingController, photoCaptureManager, lightSensorMonitor
+                recordingController, photoCaptureManager, lightSensorMonitor, auditLog
             ) as T
         }
     }

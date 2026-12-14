@@ -42,6 +42,7 @@ class HttpAuthFilter(
         method: String,
         uri: String,
         headers: Map<String, String?>,
+        remoteIp: String = "",
     ): HttpResult? = when {
         uri == "/api/auth/status" -> HttpResult(
             statusCode = 200,
@@ -66,7 +67,7 @@ class HttpAuthFilter(
                 headers = NO_STORE,
             )
         }
-        uri == "/api/auth/logout" && method == "POST" -> handleLogout(headers)
+        uri == "/api/auth/logout" && method == "POST" -> handleLogout(headers, remoteIp)
         else -> null
     }
 
@@ -171,6 +172,7 @@ class HttpAuthFilter(
             val whepToken = apiTokenFrom(headers)
             if (whepToken != null && webAuthGate.isApiTokenArmed) {
                 if (!webAuthGate.authorizeApiToken(whepToken, "GET", uri)) {
+                    auditAuthFailed(AuditEntry.ACTOR_TOKEN, "token $method $uri", remoteIp)
                     return unauthorized()
                 }
                 return null
@@ -179,6 +181,7 @@ class HttpAuthFilter(
         val apiToken = apiTokenFrom(headers)
         if (apiToken != null && webAuthGate.isApiTokenArmed) {
             if (!webAuthGate.authorizeApiToken(apiToken, method, uri)) {
+                auditAuthFailed(AuditEntry.ACTOR_TOKEN, "token $method $uri", remoteIp)
                 return unauthorized()
             }
             return null
@@ -194,7 +197,10 @@ class HttpAuthFilter(
         val basic = basicCredentialsFrom(headers["authorization"])
         if (basic != null) {
             val role = webAuthGate.basicRole(basic.first, basic.second)
-                ?: return unauthorized()
+            if (role == null) {
+                auditAuthFailed(AuditEntry.ACTOR_BASIC, "basic $method $uri", remoteIp)
+                return unauthorized()
+            }
             // Header credentials are a full bearer of the role: the viewer
             // allowance is the same for reads and writes. The old
             // non-GET-only check let a viewer Basic caller read the
@@ -204,14 +210,7 @@ class HttpAuthFilter(
                 role == SessionRole.VIEWER &&
                 RoleGatePolicy.decide(SessionRole.VIEWER, method, uri) == RoleGatePolicy.Verdict.DENY
             ) {
-                runCatching {
-                    auditLog?.record(
-                        action = "access.denied",
-                        detail = "$method $uri",
-                        outcome = AuditEntry.OUTCOME_ERROR,
-                        remoteIp = remoteIp,
-                    )
-                }
+                auditAccessDenied("$method $uri", remoteIp, AuditEntry.ACTOR_BASIC, role.wireName, "")
                 return HttpResult.jsonError(403, "Admin access required")
             }
             return null
@@ -223,19 +222,25 @@ class HttpAuthFilter(
         // (the server maps it before dispatch) and skips the CSRF origin
         // check exactly as GET does.
         if (method != "GET" && method != "HEAD" && !isCsrfSafe(headers)) {
+            auditAccessDenied(
+                "csrf $method $uri",
+                remoteIp,
+                AuditEntry.ACTOR_SESSION,
+                webAuthGate.sessionRoleFor(headers["cookie"]).wireName,
+                webAuthGate.sessionPrefixFor(headers["cookie"]),
+            )
             return HttpResult.jsonError(403, "CSRF check failed")
         }
         if (webAuthGate.sessionRoleFor(headers["cookie"]) == SessionRole.VIEWER &&
             RoleGatePolicy.decide(SessionRole.VIEWER, method, uri) == RoleGatePolicy.Verdict.DENY
         ) {
-            runCatching {
-                auditLog?.record(
-                    action = "access.denied",
-                    detail = "$method $uri",
-                    outcome = AuditEntry.OUTCOME_ERROR,
-                    remoteIp = remoteIp,
-                )
-            }
+            auditAccessDenied(
+                "$method $uri",
+                remoteIp,
+                AuditEntry.ACTOR_SESSION,
+                SessionRole.VIEWER.wireName,
+                webAuthGate.sessionPrefixFor(headers["cookie"]),
+            )
             return HttpResult.jsonError(403, "Admin access required")
         }
         return null
@@ -293,6 +298,65 @@ class HttpAuthFilter(
         return webAuthGate.sessionRoleFor(headers["cookie"])
     }
 
+    /** The audit identity of an already-authorized request: its credential lane, role wire name, and session prefix. */
+    data class AuditActor(val kind: String, val role: String, val sessionPrefix: String)
+
+    /**
+     * The lane resolution behind the audit trail's actor fields, mirroring
+     * [authorize]'s precedence: an armed token presentation is the token
+     * lane (role admin — a token holder is admin, full stop), then a Basic
+     * presentation, then the session cookie. Auth-off reads as the session
+     * lane — the dashboard acting without a login is session-shaped — with
+     * the admin role. Only ever called on requests [authorize] admitted, so
+     * a presented Basic pair here has already verified.
+     */
+    fun auditActor(headers: Map<String, String?>): AuditActor {
+        if (!webAuthGate.isEnabled) {
+            return AuditActor(AuditEntry.ACTOR_SESSION, SessionRole.ADMIN.wireName, "")
+        }
+        if (webAuthGate.isApiTokenArmed && apiTokenFrom(headers) != null) {
+            return AuditActor(AuditEntry.ACTOR_TOKEN, SessionRole.ADMIN.wireName, "")
+        }
+        val basic = basicCredentialsFrom(headers["authorization"])
+        if (basic != null) {
+            val role = webAuthGate.basicRole(basic.first, basic.second)
+            return AuditActor(AuditEntry.ACTOR_BASIC, role?.wireName.orEmpty(), "")
+        }
+        return AuditActor(
+            AuditEntry.ACTOR_SESSION,
+            webAuthGate.sessionRoleFor(headers["cookie"]).wireName,
+            webAuthGate.sessionPrefixFor(headers["cookie"]),
+        )
+    }
+
+    /** One `access.denied` line (viewer gate or CSRF), actor-enriched; never breaks the denial. */
+    private fun auditAccessDenied(detail: String, remoteIp: String, actorKind: String, role: String, sessionPrefix: String) {
+        runCatching {
+            auditLog?.record(
+                action = "access.denied",
+                detail = detail,
+                outcome = AuditEntry.OUTCOME_ERROR,
+                remoteIp = remoteIp,
+                actorKind = actorKind,
+                role = role,
+                sessionPrefix = sessionPrefix,
+            )
+        }
+    }
+
+    /** One throttled `auth.failed` line for a Basic/token-lane 401; the credential itself never reaches the trail. */
+    private fun auditAuthFailed(actorKind: String, detail: String, remoteIp: String) {
+        runCatching {
+            auditLog?.recordAuthFailure(
+                action = "auth.failed",
+                detail = detail,
+                remoteIp = remoteIp,
+                actorKind = actorKind,
+                role = if (actorKind == AuditEntry.ACTOR_TOKEN) SessionRole.ADMIN.wireName else "",
+            )
+        }
+    }
+
     /**
      * The WebSocket media routes (`/ws/video`, `/ws/talkback`) — protected
      * like the stream transports. An actual upgrade never reaches the HTTP
@@ -320,14 +384,34 @@ class HttpAuthFilter(
         uri == "/stream" || uri == "/audio" || uri.startsWith("/snapshot") ||
             uri.startsWith("/hls/") || isWhepRoute(uri)
 
-    private fun handleLogout(headers: Map<String, String?>): HttpResult {
+    private fun handleLogout(headers: Map<String, String?>, remoteIp: String = ""): HttpResult {
         if (!webAuthGate.authenticate(headers["cookie"])) {
             return HttpResult.jsonError(401, "Authentication required")
         }
         if (!isCsrfSafe(headers)) {
+            auditAccessDenied(
+                "csrf POST /api/auth/logout",
+                remoteIp,
+                AuditEntry.ACTOR_SESSION,
+                webAuthGate.sessionRoleFor(headers["cookie"]).wireName,
+                webAuthGate.sessionPrefixFor(headers["cookie"]),
+            )
             return HttpResult.jsonError(403, "CSRF check failed")
         }
+        // The actor identity is captured before the logout invalidates the
+        // session it names — afterwards the prefix would name nothing.
+        val actor = auditActor(headers)
         webAuthGate.logout(webAuthGate.tokenFromCookie(headers["cookie"]))
+        runCatching {
+            auditLog?.record(
+                action = "logout",
+                outcome = AuditEntry.OUTCOME_OK,
+                remoteIp = remoteIp,
+                actorKind = actor.kind,
+                role = actor.role,
+                sessionPrefix = actor.sessionPrefix,
+            )
+        }
         return HttpResult(
             statusCode = 200,
             mimeType = "application/json",

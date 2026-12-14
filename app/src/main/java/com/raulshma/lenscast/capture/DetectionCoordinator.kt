@@ -1372,6 +1372,9 @@ class DetectionCoordinator(
                         gateOutcome = motion?.gateOutcome,
                         gateReason = motion?.gateReason,
                         labelScores = motion?.takeIf { it.labelScores.isNotEmpty() }?.labelScores,
+                        // The log keeps the metric the sinks already carry, so
+                        // the feed can say how hard the detector fired.
+                        value = value,
                     ),
                 )
             }.onFailure { Log.w(TAG, "Event log write failed: ${it.message}") }

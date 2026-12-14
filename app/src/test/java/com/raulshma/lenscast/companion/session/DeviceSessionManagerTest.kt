@@ -282,10 +282,17 @@ class DeviceSessionManagerTest {
                 withTimeout(15.seconds) {
                     // BOTH rebuilds must land here — the detection lane's
                     // re-dial trails the status lane's, and under suite-load
-                    // the gap has stretched past an immediate assert.
-                    while (openedUrls.none { it.first == LaneKind.STATUS && it.second.startsWith("https://") } ||
-                        openedUrls.none { it.first == LaneKind.DETECTION && it.second.startsWith("https://") }
-                    ) {
+                    // the gap has stretched past an immediate assert. The
+                    // snapshot copies under the list's own mutex: iterating a
+                    // synchronizedList bare races the lane threads appending
+                    // (ConcurrentModificationException under load).
+                    while (true) {
+                        val snapshot = synchronized(openedUrls) { openedUrls.toList() }
+                        if (snapshot.any { it.first == LaneKind.STATUS && it.second.startsWith("https://") } &&
+                            snapshot.any { it.first == LaneKind.DETECTION && it.second.startsWith("https://") }
+                        ) {
+                            break
+                        }
                         delay(10)
                     }
                 }
@@ -299,15 +306,16 @@ class DeviceSessionManagerTest {
                 throw e
             }
             // The first dials were plain http on the exact SSE routes...
+            val openedSnapshot = synchronized(openedUrls) { openedUrls.toList() }
             assertTrue(
-                openedUrls.any { it.first == LaneKind.STATUS && it.second.startsWith("http://") && it.second.endsWith(STATUS_SSE_PATH) },
+                openedSnapshot.any { it.first == LaneKind.STATUS && it.second.startsWith("http://") && it.second.endsWith(STATUS_SSE_PATH) },
             )
             assertTrue(
-                openedUrls.any { it.first == LaneKind.DETECTION && it.second.startsWith("http://") && it.second.endsWith(DETECTION_SSE_PATH) },
+                openedSnapshot.any { it.first == LaneKind.DETECTION && it.second.startsWith("http://") && it.second.endsWith(DETECTION_SSE_PATH) },
             )
             // ...and the rebuild re-dialed BOTH lanes onto the announced scheme.
-            assertTrue(openedUrls.any { it.first == LaneKind.STATUS && it.second.startsWith("https://") })
-            assertTrue(openedUrls.any { it.first == LaneKind.DETECTION && it.second.startsWith("https://") })
+            assertTrue(openedSnapshot.any { it.first == LaneKind.STATUS && it.second.startsWith("https://") })
+            assertTrue(openedSnapshot.any { it.first == LaneKind.DETECTION && it.second.startsWith("https://") })
             // The roster entry keeps its pairing-time snapshot — the override is session-local.
             assertEquals(false, roster.find(DEVICE_ID)?.useTls)
             session.stop()

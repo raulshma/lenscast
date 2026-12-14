@@ -27,6 +27,7 @@ import com.raulshma.lenscast.data.apiTokenHashPref
 import com.raulshma.lenscast.data.audioDeviceIdPref
 import com.raulshma.lenscast.data.autoDeterrenceCooldownSecondsPref
 import com.raulshma.lenscast.data.autoSirenPref
+import com.raulshma.lenscast.data.auditRetentionDaysPref
 import com.raulshma.lenscast.data.autoTorchPref
 import com.raulshma.lenscast.data.backupEnabledPref
 import com.raulshma.lenscast.data.backupTargetPref
@@ -526,6 +527,7 @@ internal object StreamingFieldCatalog {
         Plain(captureRetentionDaysPref, "captureRetentionDays") { it.captureRetentionDays },
         Plain(eventRetentionDaysPref, "eventRetentionDays") { it.eventRetentionDays },
         Plain(statsRetentionDaysPref, "statsRetentionDays") { it.statsRetentionDays },
+        Plain(auditRetentionDaysPref, "auditRetentionDays") { it.auditRetentionDays },
         Plain(storageQuotaMbPref, "storageQuotaMb") { it.storageQuotaMb },
         Plain(mediaEncryptionEnabledPref, "mediaEncryptionEnabled") { it.mediaEncryptionEnabled },
         Plain(mlDetectionEnabledPref, "mlDetectionEnabled") { it.mlDetectionEnabled },

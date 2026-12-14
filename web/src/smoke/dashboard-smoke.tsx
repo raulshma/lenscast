@@ -62,7 +62,7 @@ try {
 // ?view= presets the route, but an explicit hash (deep-link screenshots)
 // always wins — the harness must not clobber what it is meant to render.
 if (!window.location.hash) {
-  window.location.hash = startView === 'live' || startView === 'media' || startView === 'detection' || startView === 'system'
+  window.location.hash = startView === 'live' || startView === 'media' || startView === 'detection' || startView === 'logs' || startView === 'system'
     ? `#/${startView}`
     : '#/live'
 }

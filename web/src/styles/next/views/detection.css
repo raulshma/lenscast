@@ -64,10 +64,10 @@
   color: var(--color-ink);
 }
 
-/* ── The news band — journal + stats as one cut surface ─────────────
-   The .nx-cut seam joins the two panels: 1px of rule colour between
-   them, one radius, no floating cards. The journal takes the field;
-   the stats read in a fixed side column ≥1100px. */
+/* ── The news band — the aggregate stats read on their own cut ──────
+   Since the event journal moved to Logs this surface holds one panel,
+   so the panel takes the whole band instead of being pinned to the old
+   320px side column (which left the cut's ground bare beside it). */
 
 [data-ui='next'] .nx-detect-news > .nx-panel {
   border: none;
@@ -82,31 +82,28 @@
   border-radius: 0;
 }
 
-@media (min-width: 1100px) {
-  [data-ui='next'] .nx-detect-news {
-    flex-direction: row;
-    align-items: stretch;
-  }
-
-  [data-ui='next'] .nx-detect-news > .nx-panel:first-child {
-    flex: 1 1 auto;
-  }
-
-  [data-ui='next'] .nx-detect-news > .nx-panel:last-child {
-    flex: 0 0 320px;
-  }
-}
-
 /* ── Event journal — quiet instrument rows ──────────────────────────
    One row per event: snapshot, then the reading — event code and
    timestamp on the first line, dispatched actions under it. Hairlines
    carry the structure; colour stays out except a genuine fault:
    tamper ticks red, everything else keeps quiet ink. */
 
+/* The filter bar flows: the segmented groups, the search, the chip
+   groups and the gate/media/date row wrap onto as few lines as the
+   panel width allows, the search taking the slack — the journal starts
+   within the first screen instead of under a five-row stack. */
 [data-ui='next'] .nx-log-filters {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-2xs);
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2xs) var(--space-xs);
+}
+
+/* The one full-size input in the bar is the search; the small date
+   inputs keep their fitted width beside the gate select. */
+[data-ui='next'] .nx-log-filters > .nx-input:not(.nx-input-sm) {
+  flex: 1 1 240px;
+  min-width: 0;
 }
 
 [data-ui='next'] .nx-log-labels {
@@ -184,6 +181,13 @@
   flex-shrink: 0;
   cursor: pointer;
   overflow: hidden;
+  transition: transform var(--dur-micro) var(--ease-out);
+}
+
+/* Press answers like every other key on the console: a micro scale,
+   the picture itself never moving. */
+[data-ui='next'] .nx-log-thumb-btn:active {
+  transform: scale(0.98);
 }
 
 [data-ui='next'] .nx-log-thumb-btn:hover .nx-log-thumb,
@@ -295,7 +299,8 @@
   white-space: nowrap;
   transition:
     background var(--dur-micro) var(--ease-out),
-    color var(--dur-micro) var(--ease-out);
+    color var(--dur-micro) var(--ease-out),
+    transform var(--dur-micro) var(--ease-out);
 }
 
 [data-ui='next'] .nx-log-clip::before {
@@ -309,6 +314,12 @@
   color: var(--color-ink);
 }
 
+/* The text keys answer the hand like the kit buttons do — a micro
+   press, no travel. */
+[data-ui='next'] .nx-log-clip:active {
+  transform: scale(0.97);
+}
+
 /* Several keys on one line — two clips, a clip and the photo — stay grouped
    at the right edge: a second auto margin would split the free room and
    float the first key mid-line. */
@@ -316,12 +327,123 @@
   margin-left: 0;
 }
 
+/* Unread triage state: the row stays quiet, the dot and a firmer time
+   carry it — read rows recede one step instead. */
+[data-ui='next'] .nx-log-row:not(.nx-log-row-unread) .nx-log-time {
+  color: var(--color-muted);
+}
+
+[data-ui='next'] .nx-log-unread-dot {
+  color: var(--color-accent, var(--color-ink));
+  font-size: var(--text-2xs);
+  line-height: 1;
+}
+
+/* Selection is the operator's mark — amber at the row's edge, so a
+   selected row reads at rest and not only under the hover well. */
+[data-ui='next'] .nx-log-row-selected {
+  background: var(--color-paper-3);
+  box-shadow: inset 2px 0 0 var(--color-accent);
+}
+
+[data-ui='next'] .nx-log-select {
+  align-self: center;
+  flex-shrink: 0;
+}
+
+[data-ui='next'] .nx-log-bulk {
+  padding: var(--space-2xs) var(--space-xs);
+  border-top: 1px solid var(--color-rule);
+  border-bottom: 1px solid var(--color-rule);
+}
+
+/* The detail drawer's body: the snapshot at reading size, then one
+   FieldRow per fact — the row's fields, unellipsized. */
+[data-ui='next'] .nx-event-detail-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+  min-width: 0;
+}
+
+[data-ui='next'] .nx-event-detail-nav {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2xs);
+}
+
+[data-ui='next'] .nx-event-detail-img {
+  width: 100%;
+  height: auto;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-rule);
+}
+
+/* The detail snapshot, when the saved photo stands behind it: the
+   picture is a key to the shared viewer, pressed like the row
+   thumbnail. The picture itself never moves. */
+[data-ui='next'] .nx-event-detail-img-btn {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: none;
+  cursor: pointer;
+  transition: transform var(--dur-micro) var(--ease-out);
+}
+
+[data-ui='next'] .nx-event-detail-img-btn:active {
+  transform: scale(0.99);
+}
+
+[data-ui='next'] .nx-event-detail-value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+
+[data-ui='next'] .nx-event-detail-id {
+  font-size: var(--text-2xs);
+}
+
+[data-ui='next'] .nx-event-detail-unread {
+  color: var(--color-accent, var(--color-ink));
+  font-size: var(--text-2xs);
+}
+
+[data-ui='next'] .nx-event-detail-media {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2xs);
+  align-items: flex-start;
+}
+
+[data-ui='next'] .nx-event-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2xs);
+  margin-top: var(--space-sm);
+}
+
+/* The audit panel's expanded entry: the FieldRows under the row, indented
+   with the row's own reading column. */
+[data-ui='next'] .nx-audit-expanded {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3xs);
+  margin-top: var(--space-2xs);
+  padding-left: var(--space-sm);
+  border-left: 2px solid var(--color-rule);
+}
+
 /* ── Stats — one big tabular numeral leads each metric ──────────────
    The reading is the headline: mono (the markup's .nx-num) at 22px,
    28px for the lead metric; the label is the caption — Golos, muted,
    12px. Counts are measurements: the instrument's cool voice. The
-   single-column grid holds in the band's 320px side panel and stacked
-   on phones alike. */
+   single-column grid holds in the inspector's 320px column and stacked
+   on phones; in Detection's full-width band ≥1100px the metrics take
+   the wide column and the seven-day trace reads beside them. */
 
 [data-ui='next'] .nx-stats-rows {
   display: grid;
@@ -402,9 +524,17 @@
 
 [data-ui='next'] .nx-stats-lifetime-text {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: var(--space-2xs);
+  gap: 0 var(--space-2xs);
   min-width: 0;
+}
+
+/* Keep the measured count and its noun together: in a narrow column
+   the pair wraps to its own line instead of orphaning "events" under
+   the label. */
+[data-ui='next'] .nx-stats-lifetime-text > .nx-mono {
+  white-space: nowrap;
 }
 
 /* ── Seven-day sparkline — quiet cool columns over a hairline floor ── */
@@ -484,6 +614,21 @@
   flex-direction: column;
   gap: var(--space-3xs);
   min-width: 0;
+}
+
+/* Detection's single full-width band: at desktop the metrics column
+   and the seven-day trace share the row, with the top zones/labels
+   pairing underneath instead of stacking in the old 320px side rail. */
+@media (min-width: 1100px) {
+  [data-ui='next'] .nx-detect-news .nx-stats-rows {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: var(--space-lg);
+  }
+
+  [data-ui='next'] .nx-detect-news .nx-stats-top {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-md) var(--space-lg);
+  }
 }
 
 /* ── Security form — one surface, hairline sections ─────────────────
@@ -595,10 +740,18 @@
   margin-left: auto;
 }
 
-/* The show-all verb under the rows hugs its text, and its text sits flush
-   with the rows' hairlines — the button's own padding is given back. */
-[data-ui='next'] .nx-diag-record > .nx-btn {
-  align-self: flex-start;
+/* The caption shares the head line and takes the slack; the clear verb
+   keeps the end of the line, on its own line only when the column
+   truly runs out. */
+[data-ui='next'] .nx-diag-head > .nx-field-hint {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+/* The show-all verb in the record's footer hugs its text, and its text
+   sits flush with the rows' hairlines — the button's own padding is
+   given back. */
+[data-ui='next'] .nx-diag-record .nx-log-foot > .nx-btn {
   margin-left: calc(var(--space-sm) * -1);
 }
 

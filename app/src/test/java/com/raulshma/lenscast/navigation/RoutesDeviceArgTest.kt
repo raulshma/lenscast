@@ -44,9 +44,10 @@ class RoutesDeviceArgTest {
 
     @Test
     fun `the events pattern wraps the capture const and the builder preserves the deep-link form`() {
-        assertEquals("detection-events?device={device}", Routes.DETECTION_EVENTS)
-        // The plain form is the value the detection notifier's deep-link
-        // extra carries — it must stay exactly the capture package's const.
+        assertEquals("detection-events?device={device}&unread={unread}", Routes.DETECTION_EVENTS)
+        // The plain form must stay exactly the capture package's const (the
+        // no-arg route still resolves against the pattern with both query
+        // args null).
         assertEquals("detection-events", Routes.detectionEvents())
         assertEquals("detection-events", Routes.detectionEvents(null))
     }
@@ -56,6 +57,23 @@ class RoutesDeviceArgTest {
         val route = Routes.detectionEvents("dev-2")
         assertEquals("detection-events?device=dev-2", route)
         assertEquals("dev-2", parseDevice(route))
+    }
+
+    @Test
+    fun `the unread preset builds the notification deep-link form`() {
+        // The detection notifier's preset: unread=true, with or without a device.
+        assertEquals("detection-events?unread=true", Routes.detectionEvents(unread = true))
+        assertEquals(
+            "detection-events?device=dev-2&unread=true",
+            Routes.detectionEvents("dev-2", unread = true),
+        )
+    }
+
+    @Test
+    fun `the event detail pattern carries the event id and the optional device arg`() {
+        assertEquals("detection-event/{eventId}?device={device}", Routes.DETECTION_EVENT_DETAIL)
+        assertEquals("detection-event/e-9", Routes.detectionEventDetail("e-9"))
+        assertEquals("detection-event/e-9?device=dev-2", Routes.detectionEventDetail("e-9", "dev-2"))
     }
 
     // ── viewer ──

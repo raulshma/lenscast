@@ -190,11 +190,48 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
             scope = appScope,
         )
     }
+    // The one audit trail: built here (not in the web stack) so the
+    // on-device sources record local actions into the same file the
+    // router audits web writes into — one instance, never two logs.
+    override val auditLog: com.raulshma.lenscast.streaming.web.AuditLog by lazy {
+        // The retention prune gates on disk truth, never the shared flow's
+        // placeholder default (0 = forever would silently disarm a
+        // configured window — the default-first race). The first prune
+        // resolves the persisted window once (a bounded DataStore read) and
+        // caches it; later appends re-read only if the cache is somehow
+        // still empty.
+        val resolvedRetention = java.util.concurrent.atomic.AtomicReference<Int?>(null)
+        com.raulshma.lenscast.streaming.web.AuditLog(
+            file = java.io.File(filesDir, "audit_log.json"),
+            retentionDays = {
+                resolvedRetention.get()
+                    ?: kotlinx.coroutines.runBlocking { settingsDataStore.auditRetentionDaysFromDisk() }
+                        .also { resolvedRetention.set(it) }
+            },
+        )
+    }
     // The event log's LOCAL backend: the detection screen's old inline
     // store tail, lifted into a source over the same singleton store.
     override val localEventsSource: EventsSource by lazy {
         LocalEventsSource(
             store = detectionEventStore,
+            scope = appScope,
+            auditLog = auditLog,
+        )
+    }
+    // The suppressed record's LOCAL backend: the store instance the
+    // coordinator owns (resolved lazily so the coordinator builds first).
+    override val localSuppressedSource: com.raulshma.lenscast.capture.SuppressedSource by lazy {
+        com.raulshma.lenscast.capture.LocalSuppressedSource(
+            storeProvider = { detectionCoordinator.suppressedEpisodes() },
+            scope = appScope,
+        )
+    }
+    // The LOCAL audit section's backend: cursor pages + clear + CSV export
+    // over the one audit log above.
+    override val localAuditSource: com.raulshma.lenscast.settings.AuditSource by lazy {
+        com.raulshma.lenscast.settings.LocalAuditSource(
+            auditLog = auditLog,
             scope = appScope,
         )
     }
@@ -210,6 +247,7 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
             settingsDataStore = settingsDataStore,
             timelapseComposer = timelapseComposer,
             scope = appScope,
+            auditLog = auditLog,
         )
     }
     // The automation screen's LOCAL backend: the settings store's automation
@@ -224,6 +262,7 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
             torchMaxLevel = cameraService.torchStrengthMaxLevel,
             lightSensorMonitor = lightSensorMonitor,
             scope = appScope,
+            auditLog = auditLog,
         )
     }
     // The settings screens' LOCAL backend: the settings store's passthrough
@@ -239,6 +278,7 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
             readMotionCounters = { detectionCoordinator.motionCounters() },
             webAuthGate = streamingManager.webAuthGate,
             scope = appScope,
+            auditLog = auditLog,
         )
     }
     override val recordingController: RecordingController by lazy {

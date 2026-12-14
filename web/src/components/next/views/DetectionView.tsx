@@ -5,7 +5,6 @@ import { t } from '../../../lib/i18n'
 import { Led, Skeleton } from '../ui'
 import { InspectorSectionContext } from '../ui/SettingItem'
 import StatsPanel from './detection/StatsPanel'
-import EventLog from './detection/EventLog'
 import SecurityPanel from './detection/SecurityPanel'
 import AutomationPanel from './detection/AutomationPanel'
 
@@ -22,9 +21,9 @@ function minuteOfDay(now: Date): number {
  * armed-state line opens the surface (the amber tick strip + spoken verdict
  * while armed motion detection is inside its live window; schedule-aware:
  * motion on, and when the arm schedule gates it, today armed between the
- * hours). The news leads: the event journal with its aggregate stats beside
- * it ≥1100px, one cut surface. Configuration follows: the security form,
- * then automation as the deepest layer in the side column ≥1100px.
+ * hours). The aggregate stats lead; configuration follows: the security
+ * form, then automation as the deepest layer in the side column ≥1100px.
+ * The records themselves — the event journal above all — live in Logs.
  */
 export default function DetectionView(props: { state: NextState }) {
   const state = props.state
@@ -72,10 +71,8 @@ export default function DetectionView(props: { state: NextState }) {
           </span>
         </div>
 
-        {/* The news: the journal leads, its aggregate reads beside it. One
-            cut surface — two panels joined by the 1px seam. */}
+        {/* The news: the aggregate stats read on their own cut surface. */}
         <div class="nx-cut nx-detect-news">
-          <EventLog readOnly={state.isViewer} />
           <StatsPanel readOnly={state.isViewer} />
         </div>
 

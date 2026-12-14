@@ -94,13 +94,20 @@ class ApiRouter(
      * broken audit write fail the audited request.
      */
     private fun auditDispatch(request: ApiRequest, failure: String?) {
-        if (request.method == ApiMethod.GET) return
+        // Ordinary reads stay untrailed (the journal's 10 s poll fallback
+        // would flood the cap); the sensitive-read allow-list — the audit
+        // trail itself and the export/config/session reads — is audited
+        // like a write so a download is never invisible either.
+        if (request.method == ApiMethod.GET && request.path !in SENSITIVE_READS) return
         runCatching {
             auditLog.record(
                 action = "${request.method.name} ${request.path}",
                 detail = failure.orEmpty(),
                 outcome = if (failure == null) AuditEntry.OUTCOME_OK else AuditEntry.OUTCOME_ERROR,
                 remoteIp = request.remoteIp,
+                actorKind = request.actorKind,
+                role = request.actorRole,
+                sessionPrefix = request.sessionPrefix,
             )
         }
     }
@@ -108,9 +115,37 @@ class ApiRouter(
     companion object {
         private const val TAG = "ApiRouter"
 
+        /**
+         * The GET routes whose reads land in the audit trail beside the
+         * writes: the trail itself (list + export), the event export, the
+         * settings export, and the live-session registry — the reads that
+         * disclose configuration or who is signed in.
+         */
+        val SENSITIVE_READS: Set<String> = setOf(
+            "/api/audit",
+            "/api/audit/export",
+            "/api/detection/events/export",
+            "/api/settings/export",
+            "/api/auth/sessions",
+        )
+
         /** The suppressed record's snapshot routes, of which the router matches any entry id. */
         private const val SUPPRESSED_SNAPSHOT_PREFIX = "/api/detection/suppressed/"
         private const val SUPPRESSED_SNAPSHOT_SUFFIX = "/snapshot"
+
+        /** The one-event routes' prefix: the id is the segment behind it. */
+        private const val DETECTION_EVENT_PREFIX = "/api/detection/events/"
+
+        /**
+         * True when this path remainder is one event id — a single segment
+         * that is not one of the literal routes sharing the prefix
+         * (`export`, `stream`, `ack`, `batch-delete` answer elsewhere, and
+         * their handles decline so the walk reaches them).
+         */
+        private fun String.isEventIdSegment(): Boolean =
+            isNotEmpty() && !contains('/') && this !in EVENT_LITERAL_SEGMENTS
+
+        private val EVENT_LITERAL_SEGMENTS = setOf("export", "stream", "ack", "batch-delete")
 
         /** One entry's snapshot route: the shape the router answers, and the one the record's entries name. */
         fun suppressedSnapshotRoute(id: String): String = "$SUPPRESSED_SNAPSHOT_PREFIX$id$SUPPRESSED_SNAPSHOT_SUFFIX"
@@ -130,6 +165,24 @@ class ApiRouter(
                         "schema" to mapOf(
                             "type" to "array",
                             "items" to mapOf("\$ref" to "#/components/schemas/DetectionEventDto"),
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        /** The audit export's answer: a CSV document by default, a bare JSON array for `format=json`. */
+        private val AUDIT_EXPORT_RESPONSES: Map<String, Any?> = mapOf(
+            "200" to mapOf(
+                "description" to "`text/csv` (default) or a JSON array for `format=json`",
+                "content" to mapOf(
+                    "text/csv" to mapOf(
+                        "schema" to mapOf("type" to "string", "description" to "RFC 4180 CSV with a header row"),
+                    ),
+                    "application/json" to mapOf(
+                        "schema" to mapOf(
+                            "type" to "array",
+                            "items" to mapOf("\$ref" to "#/components/schemas/AuditEntryDto"),
                         ),
                     ),
                 ),
@@ -581,13 +634,21 @@ class ApiRouter(
                     RouteParameter("limit", "Page size (clamped 1..200, default 50)", mapOf("type" to "integer")),
                     RouteParameter("type", "`motion` | `sound` | `tamper`"),
                     RouteParameter("day", "Local calendar day filter, `YYYY-MM-DD`", DATE_PATTERN),
+                    RouteParameter("beforeId", "Cursor anchor: the page strictly after this event id"),
+                    RouteParameter("order", "`newest` (default) | `oldest`"),
+                    RouteParameter("zone", "Comma-separated zone names (any match)"),
+                    RouteParameter("label", "Comma-separated ML/sound labels (any match)"),
+                    RouteParameter("action", "Comma-separated dispatched actions (any match)"),
+                    RouteParameter("gateOutcome", "`passed` | `no_verdict` | `off`"),
+                    RouteParameter("hasClip", "Only events with a linked clip", mapOf("type" to "boolean")),
+                    RouteParameter("hasPhoto", "Only events with a linked photo", mapOf("type" to "boolean")),
+                    RouteParameter("acknowledged", "Only read (`true`) or only unread (`false`) events", mapOf("type" to "boolean")),
+                    RouteParameter("q", "Substring over id, zones, labels, actions, file names"),
+                    RouteParameter("from", "Range start, epoch milliseconds (inclusive)", mapOf("type" to "integer")),
+                    RouteParameter("to", "Range end, epoch milliseconds (exclusive)", mapOf("type" to "integer")),
                 ),
                 result = "DetectionEventsResponseDto",
-                handle = { r ->
-                    ApiResponse.ok(
-                        detectionEvents.list(r.query["limit"]?.toIntOrNull(), r.query["type"], r.query["day"]),
-                    )
-                },
+                handle = { r -> ApiResponse.ok(detectionEvents.listQuery(r.query)) },
             ),
             Route(
                 method = ApiMethod.DELETE, path = "/api/detection/events",
@@ -604,9 +665,74 @@ class ApiRouter(
                 parameters = listOf(
                     RouteParameter("format", "`csv` (default) or `json`"),
                     RouteParameter("type", "`motion` | `sound` | `tamper`"),
+                    RouteParameter("zone", "Comma-separated zone names (any match)"),
+                    RouteParameter("label", "Comma-separated labels (any match)"),
+                    RouteParameter("action", "Comma-separated dispatched actions (any match)"),
+                    RouteParameter("gateOutcome", "`passed` | `no_verdict` | `off`"),
+                    RouteParameter("hasClip", "Only events with a linked clip", mapOf("type" to "boolean")),
+                    RouteParameter("hasPhoto", "Only events with a linked photo", mapOf("type" to "boolean")),
+                    RouteParameter("acknowledged", "Only read or only unread events", mapOf("type" to "boolean")),
+                    RouteParameter("q", "Substring filter, as on the list read"),
+                    RouteParameter("day", "Local calendar day filter, `YYYY-MM-DD`", DATE_PATTERN),
+                    RouteParameter("from", "Range start, epoch milliseconds (inclusive)", mapOf("type" to "integer")),
+                    RouteParameter("to", "Range end, epoch milliseconds (exclusive)", mapOf("type" to "integer")),
+                    RouteParameter("order", "`newest` (default) | `oldest`"),
                 ),
                 responses = EXPORT_RESPONSES,
-                handle = { r -> detectionEvents.export(r.query["format"], r.query["type"]) },
+                handle = { r -> detectionEvents.exportQuery(r.query) },
+            ),
+            Route(
+                method = ApiMethod.GET, path = DETECTION_EVENT_PREFIX, specPath = "/api/detection/events/{id}",
+                summary = "One detection event by id (feed shape)",
+                tags = listOf("detection"),
+                parameters = listOf(RouteParameter("id", "The event id")),
+                result = "DetectionEventDto",
+                handle = { r ->
+                    r.path.removePrefix(DETECTION_EVENT_PREFIX).takeIf { it.isEventIdSegment() }
+                        ?.let { ApiResponse.ok(detectionEvents.getOne(it)) }
+                },
+            ),
+            Route(
+                method = ApiMethod.DELETE, path = DETECTION_EVENT_PREFIX, specPath = "/api/detection/events/{id}",
+                summary = "Delete one event (log row only; its clip/photo files stay in the gallery)",
+                tags = listOf("detection"),
+                parameters = listOf(RouteParameter("id", "The event id")),
+                result = "DetectionEventMutationResponseDto",
+                handle = { r ->
+                    r.path.removePrefix(DETECTION_EVENT_PREFIX).takeIf { it.isEventIdSegment() }
+                        ?.let { ApiResponse.ok(detectionEvents.deleteOne(it)) }
+                },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/detection/events/batch-delete",
+                summary = "Delete the named events (log rows only)",
+                tags = listOf("detection"),
+                body = "BatchDeleteRequest",
+                result = "DetectionEventMutationResponseDto",
+                handle = { r -> ApiResponse.ok(detectionEvents.batchDelete(r.body)) },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/detection/events/ack",
+                summary = "Triage events read/unread by ids, or by filter when the body carries one",
+                tags = listOf("detection"),
+                body = "AckEventsRequestDto",
+                result = "DetectionEventMutationResponseDto",
+                handle = { r -> ApiResponse.ok(detectionEvents.ackBulk(r.body)) },
+            ),
+            Route(
+                method = ApiMethod.POST, path = DETECTION_EVENT_PREFIX, specPath = "/api/detection/events/{id}/ack",
+                summary = "Triage one event read/unread",
+                tags = listOf("detection"),
+                parameters = listOf(RouteParameter("id", "The event id")),
+                body = "AckEventsRequestDto",
+                result = "DetectionEventMutationResponseDto",
+                handle = { r ->
+                    val rest = r.path.removePrefix(DETECTION_EVENT_PREFIX)
+                    rest.takeIf { it.endsWith("/ack") }
+                        ?.removeSuffix("/ack")
+                        ?.takeIf { it.isEventIdSegment() }
+                        ?.let { ApiResponse.ok(detectionEvents.ackOne(it, r.body)) }
+                },
             ),
             Route(
                 method = ApiMethod.GET, path = "/api/detection/stats",
@@ -784,9 +910,37 @@ class ApiRouter(
                 method = ApiMethod.GET, path = "/api/audit",
                 summary = "The audit trail (newest first; admin sessions only)",
                 tags = listOf("audit"),
-                parameters = listOf(RouteParameter("limit", "Page size", mapOf("type" to "integer"))),
+                parameters = listOf(
+                    RouteParameter("limit", "Page size (default 50, clamped 1..1000)", mapOf("type" to "integer")),
+                    RouteParameter("beforeId", "Cursor anchor: the page strictly after this entry id"),
+                    RouteParameter("order", "`newest` (default) | `oldest`"),
+                    RouteParameter("q", "Substring over action, detail, address, actor fields"),
+                    RouteParameter("outcome", "`ok` | `error`"),
+                    RouteParameter("actorKind", "`session` | `basic` | `token` | `local`"),
+                    RouteParameter("role", "`admin` | `viewer`"),
+                    RouteParameter("from", "Range start, epoch milliseconds (inclusive)", mapOf("type" to "integer")),
+                    RouteParameter("to", "Range end, epoch milliseconds (exclusive)", mapOf("type" to "integer")),
+                ),
                 result = "AuditLogResponseDto",
-                handle = { r -> ApiResponse.ok(audit.list(r.query["limit"]?.toIntOrNull())) },
+                handle = { r -> ApiResponse.ok(audit.listQuery(r.query)) },
+            ),
+            Route(
+                method = ApiMethod.GET, path = "/api/audit/export",
+                summary = "Download the filtered audit trail as CSV (default) or a bare JSON array; "
+                          + "admin sessions only",
+                tags = listOf("audit"),
+                parameters = listOf(
+                    RouteParameter("format", "`csv` (default) or `json`"),
+                    RouteParameter("q", "Substring filter, as on the list read"),
+                    RouteParameter("outcome", "`ok` | `error`"),
+                    RouteParameter("actorKind", "`session` | `basic` | `token` | `local`"),
+                    RouteParameter("role", "`admin` | `viewer`"),
+                    RouteParameter("from", "Range start, epoch milliseconds (inclusive)", mapOf("type" to "integer")),
+                    RouteParameter("to", "Range end, epoch milliseconds (exclusive)", mapOf("type" to "integer")),
+                    RouteParameter("order", "`newest` (default) | `oldest`"),
+                ),
+                responses = AUDIT_EXPORT_RESPONSES,
+                handle = { r -> audit.export(r.query) },
             ),
             Route(
                 method = ApiMethod.DELETE, path = "/api/audit",

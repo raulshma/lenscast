@@ -70,6 +70,14 @@ export const IconSliders = icon(
   </>,
 )
 
+/** Logs — the record list: rows with their markers. */
+export const IconLogs = icon(
+  <>
+    <path d="M8 6h13M8 12h13M8 18h13" />
+    <path d="M3.5 6h.01M3.5 12h.01M3.5 18h.01" stroke-width="2.5" />
+  </>,
+)
+
 /** Theme: sun (shown when dark — click for light). */
 export const IconSun = icon(
   <>

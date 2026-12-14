@@ -171,6 +171,9 @@ class RemoteEventsSourceTest {
             api = LenscastApiClient(device) { credentials.get(device.id) },
             canClear = canClear,
             scope = newScope(parent),
+            // The factory's verdicts: delete rides the clear verdict, ack stays open.
+            canDelete = canClear,
+            canAck = true,
         )
 
     @Test
@@ -284,6 +287,75 @@ class RemoteEventsSourceTest {
             src.refresh()
             delay(250)
             assertEquals(3, src.events.first().size)
+        } finally {
+            session.stop()
+            parent.cancel()
+        }
+    }
+
+    @Test
+    fun `ack triages the row through the ack route and stamps it locally`() = runBlocking {
+        val parent = Job()
+        val session = attachedSession(parent)
+        routePollPage { detectionPage(eventJson("e1", 100L), eventJson("e2", 200L)) }
+        val src = source(parent, session)
+        try {
+            withTimeout(5.seconds) { src.events.first { it.size == 2 } }
+            src.setAcknowledged(listOf("e1"), acknowledged = true)
+            val events = withTimeout(5.seconds) {
+                src.events.first { list -> list.firstOrNull { it.id == "e1" }?.acknowledgedAtMs != null }
+            }
+            assertTrue(events.first { it.id == "e1" }.acknowledgedAtMs != null)
+            // The unread twin from the same page shape: total/unread ride the
+            // ack answer's local adjustment until the next page lands.
+            assertTrue(requests.any { it.startsWith("POST /api/detection/events/ack") })
+        } finally {
+            parent.cancel()
+        }
+    }
+
+    @Test
+    fun `delete removes the row through the single-delete route`() = runBlocking {
+        val parent = Job()
+        val session = attachedSession(parent)
+        routePollPage { detectionPage(eventJson("e1", 100L), eventJson("e2", 200L)) }
+        val src = source(parent, session)
+        try {
+            withTimeout(5.seconds) { src.events.first { it.size == 2 } }
+            src.deleteEvents(listOf("e1"))
+            val events = withTimeout(5.seconds) { src.events.first { it.size == 1 } }
+            assertEquals(listOf("e2"), events.map { it.id })
+            assertTrue(requests.any { it.startsWith("DELETE /api/detection/events/e1") })
+        } finally {
+            parent.cancel()
+        }
+    }
+
+    @Test
+    fun `the SSE deleted frame removes the named row from the feed`() = runBlocking {
+        val parent = Job()
+        val session = attachedSession(parent)
+        route("/api/status") { ok(statusJson()) }
+        route("/api/events") {
+            heldOpenSse("event: status\ndata: ${statusJson()}")
+        }
+        route("/api/detection/events/stream") {
+            heldOpenSse(
+                detectionFrame("e1", 100L),
+                detectionFrame("e2", 200L),
+                "event: deleted\ndata: {\"ids\":[\"e1\"]}",
+            )
+        }
+        routePollPage { """{"events":[],"total":0}""" }
+        val src = source(parent, session)
+        session.start()
+        try {
+            // Wait out the transient single-frame emissions: the settled
+            // feed holds e2 alone (e1 arrived, then the deleted frame cut it).
+            val events = withTimeout(15.seconds) {
+                src.events.first { list -> list.any { it.id == "e2" } && list.none { it.id == "e1" } }
+            }
+            assertEquals(listOf("e2"), events.map { it.id })
         } finally {
             session.stop()
             parent.cancel()

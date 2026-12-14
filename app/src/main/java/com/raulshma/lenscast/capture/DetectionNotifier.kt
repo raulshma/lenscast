@@ -44,10 +44,12 @@ class DetectionNotifier(private val context: Context) {
             Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
                 // Tapping a detection alert opens the event log directly —
-                // the same navigate-to extra the update notification rides.
+                // the same navigate-to extra the update notification rides —
+                // preset on the Unread facet, since the alert's event is by
+                // definition one nobody has triaged yet.
                 putExtra(
                     com.raulshma.lenscast.update.UpdateNotifier.EXTRA_NAVIGATE_TO,
-                    DETECTION_EVENTS_ROUTE,
+                    "$DETECTION_EVENTS_ROUTE?unread=true",
                 )
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,

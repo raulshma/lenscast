@@ -67,7 +67,7 @@ export const FIELD_EXCLUSIONS: Readonly<Record<string, string>> = {
   'unifiedpush.subscription': 'panel-only: UnifiedPushPanel pairing management',
   'mqtt.enabled': 'not custom-eligible: MqttPanel toggle with connection config beside it',
   'mqtt.connection': 'panel-only: MqttPanel connection status/config block',
-  'events.list': 'panel-only: EventLog feed',
+  'events.list': 'panel-only: Logs view Detection Events tab',
   'detection.stats': 'panel-only: StatsPanel diagnostics',
   'security.alerts': 'not custom-eligible: SecurityPanel alerts group (quiet hours + tamper siblings)',
   'security.deterrence': 'not custom-eligible: SecurityPanel auto-deterrence group; the manual siren/torch verbs are fields',
@@ -77,7 +77,7 @@ export const FIELD_EXCLUSIONS: Readonly<Record<string, string>> = {
   'auth.config': 'panel-only: AuthPanel credential forms',
   'backup.config': 'panel-only: BackupPanel scheduling/config block',
   'configBackup.actions': 'panel-only: ConfigBackupPanel export/import actions',
-  'audit.list': 'panel-only: AuditPanel log list',
+  'audit.list': 'panel-only: Logs view Audit Log tab',
 }
 
 const ITEM_LABEL_KEYS: Readonly<Record<string, MessageKey>> = {

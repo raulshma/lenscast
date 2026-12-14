@@ -513,7 +513,7 @@
   font-weight: var(--display-weight);
 }
 
-.nx-systab-active::after {
+.nx-systab::after {
   content: '';
   position: absolute;
   left: 0;
@@ -521,6 +521,71 @@
   bottom: -1px;
   height: 2px;
   background: var(--color-accent);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform var(--dur-short) var(--ease-out);
+}
+
+.nx-systab-active::after {
+  transform: scaleX(1);
+}
+
+/* The Logs panels' headers dock under the chapter bar while their lists
+   scroll: the journal and the trail run long, and their title, counts
+   and actions (export, refresh, clear) stay one reach away. Scoped to
+   the Logs view — panels elsewhere keep the ordinary flow. The offset
+   is the systabs wrap's height (the 37px tab plus its 1px rule) less
+   the view's top padding — the same cancellation the wrap's own
+   negative top makes — tracked by --nx-logs-pad-top, which follows the
+   view's padding at the phone breakpoint below. */
+.nx-logs-view {
+  --nx-logs-pad-top: var(--space-lg);
+  --nx-logs-pad-bottom: var(--space-xl);
+}
+
+.nx-logs-view .nx-panel-header {
+  position: sticky;
+  top: calc(38px - var(--nx-logs-pad-top));
+  z-index: calc(var(--z-sticky) - 1);
+  background: var(--color-paper-2);
+}
+
+/* The filter bar docks under the header, one seam below it: journal and
+   trail filters stay reachable mid-scroll instead of only at the top.
+   The bar bleeds to the panel's edges like the header does (negative
+   margins given back as padding, so controls keep their places) and
+   its rule closes the bar off from the rows sliding beneath. The dock
+   offset is the tab bar plus the measured on-screen header height
+   (--nx-logs-header-h, published by LogsView; the 49px fallback is the
+   desktop header). */
+.nx-logs-view .nx-log-filters {
+  position: sticky;
+  top: calc(38px - var(--nx-logs-pad-top) + var(--nx-logs-header-h, 49px));
+  z-index: calc(var(--z-sticky) - 2);
+  margin-inline: calc(-1 * var(--space-md));
+  padding: var(--space-2xs) var(--space-md);
+  border-bottom: 1px solid var(--color-rule);
+  background: var(--color-paper-2);
+}
+
+/* The footers dock at the scrollport's bottom edge while the lists
+   scroll: how much is on screen and the way to more of it (Load
+   older/more, Show All) stay one reach away instead of only at the
+   end of a long journal or trail. The mirror of the filter dock: the
+   bar bleeds to the panel's edges — sideways and down, the given-back
+   padding keeping controls in their places — and its rule closes
+   the bar off from the rows sliding beneath. The dock offset cancels
+   the view's bottom padding (--nx-logs-pad-bottom, following the
+   phone breakpoint below), as the header's does at the top. */
+.nx-logs-view .nx-log-foot {
+  position: sticky;
+  bottom: calc(-1 * var(--nx-logs-pad-bottom));
+  z-index: calc(var(--z-sticky) - 2);
+  margin-inline: calc(-1 * var(--space-md));
+  margin-bottom: calc(-1 * var(--space-md));
+  padding: var(--space-2xs) var(--space-md) var(--space-md);
+  border-top: 1px solid var(--color-rule);
+  background: var(--color-paper-2);
 }
 
 /* ── View outlet ──────────────────────────────────────────────────── */
@@ -1343,6 +1408,13 @@
   .nx-systabs-wrap {
     top: calc(-1 * var(--space-sm));
     margin: 0 calc(-1 * var(--space-sm)) var(--space-sm);
+  }
+
+  /* The view's top padding is --space-sm here (its bottom --space-lg);
+     the Logs dock offsets cancel against them (see .nx-logs-view). */
+  .nx-logs-view {
+    --nx-logs-pad-top: var(--space-sm);
+    --nx-logs-pad-bottom: var(--space-lg);
   }
 
   .nx-systabs {

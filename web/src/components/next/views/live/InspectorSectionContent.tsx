@@ -30,13 +30,13 @@ import MqttPanel from '../system/cards/MqttPanel'
 import AuthPanel from '../system/cards/AuthPanel'
 import BackupPanel from '../system/cards/BackupPanel'
 import ConfigBackupPanel from '../system/cards/ConfigBackupPanel'
-import AuditPanel from '../system/cards/AuditPanel'
+import { hashRouter, type LogsTab } from '../../../../lib/router'
+import { Button, Panel } from '../../ui'
 import ChannelMatrix from './ChannelMatrix'
 import ClientsPanel from './ClientsPanel'
 import MaskingQuickPanel from './masking/MaskingQuickPanel'
 import CustomSectionPanel from './CustomSectionPanel'
 import { webStreamActive } from './masking/webStreamActive'
-import EventLog from '../detection/EventLog'
 import StatsPanel from '../detection/StatsPanel'
 import SecurityPanel from '../detection/SecurityPanel'
 import AutomationPanel from '../detection/AutomationPanel'
@@ -48,6 +48,25 @@ interface Props {
   items: readonly string[]
   customTitle?: string | null
   readOnly: boolean
+}
+
+/**
+ * The records moved to Logs: the inspector keeps the section (so a saved
+ * layout still resolves) but mounts no second copy of the journal or the
+ * trail — it deep-links to the tab that owns them.
+ */
+function LogsTabLink(props: { tab: LogsTab; title: string }) {
+  return (
+    <Panel title={props.title}>
+      <Button
+        size="sm"
+        variant="ghost"
+        onClick={() => hashRouter().navigate({ name: 'logs', tab: props.tab })}
+      >
+        {t('logs.openInLogs')}
+      </Button>
+    </Panel>
+  )
 }
 
 export default function InspectorSectionContent(props: Props): JSX.Element {
@@ -218,7 +237,7 @@ export default function InspectorSectionContent(props: Props): JSX.Element {
     case 'mqtt':
       return <MqttPanel settings={state.settings} updateStreamingAndSave={state.updateStreamingAndSave} updateStreamingDebounced={state.updateStreamingDebounced} />
     case 'event-log':
-      return <EventLog readOnly={state.isViewer} />
+      return <LogsTabLink tab="events" title={t('events.title')} />
     case 'detection-stats':
       return <StatsPanel />
     case 'security':
@@ -239,7 +258,7 @@ export default function InspectorSectionContent(props: Props): JSX.Element {
     case 'config-backup':
       return <ConfigBackupPanel />
     case 'audit':
-      return <AuditPanel />
+      return <LogsTabLink tab="audit" title={t('audit.title')} />
     default:
       return <div class="nx-inspector-empty">{t('next.inspector.unknownSection')}</div>
   }

@@ -30,6 +30,7 @@ import com.raulshma.lenscast.automation.AutomationScreen
 import com.raulshma.lenscast.camera.CameraScreen
 import com.raulshma.lenscast.companion.ui.DevicesScreen
 import com.raulshma.lenscast.capture.CaptureScreen
+import com.raulshma.lenscast.capture.DetectionEventDetailScreen
 import com.raulshma.lenscast.capture.DetectionEventsScreen
 import com.raulshma.lenscast.gallery.GalleryScreen
 import com.raulshma.lenscast.gallery.GalleryViewModel
@@ -59,6 +60,17 @@ private const val EXIT_DURATION = 200
  * route tests navigate the registered destinations to pin the binding.
  */
 internal val deviceNavArgument = navArgument("device") {
+    type = NavType.StringType
+    nullable = true
+    defaultValue = null
+}
+
+/**
+ * The detection-events destination's optional `unread` query argument: the
+ * value `"true"` presets the read-state filter on Unread (the detection
+ * notification's deep link); anything else (or absent) opens on All.
+ */
+internal val detectionUnreadNavArgument = navArgument("unread") {
     type = NavType.StringType
     nullable = true
     defaultValue = null
@@ -262,6 +274,16 @@ fun NavigationGraph() {
                             diagnostics = remoteDeviceId?.let {
                                 app.companion.settingsDiagnostics(it)
                             },
+                            // The local audit section: this phone's own trail,
+                            // only on the local backend.
+                            audit = if (remoteDeviceId == null) app.localAuditSource else null,
+                            // The detection entry's unread badge rides the same
+                            // device argument as the log route itself.
+                            eventUnreadCount = if (remoteDeviceId == null) {
+                                app.localEventsSource.unreadCount
+                            } else {
+                                app.companion.eventsSource(remoteDeviceId).unreadCount
+                            },
                         )
                     }
                 }
@@ -306,9 +328,11 @@ fun NavigationGraph() {
 
                 composable(
                     Routes.DETECTION_EVENTS,
-                    arguments = listOf(deviceNavArgument),
+                    arguments = listOf(deviceNavArgument, detectionUnreadNavArgument),
                 ) { backStackEntry ->
                     val remoteDeviceId = backStackEntry.arguments?.getString("device")
+                    // The notification deep link presets the Unread facet.
+                    val presetUnread = backStackEntry.arguments?.getString("unread") == "true"
                     CompositionLocalProvider(LocalAnimatedVisibilityScope provides this@composable) {
                         DetectionEventsScreen(
                             source = if (remoteDeviceId == null) {
@@ -316,7 +340,45 @@ fun NavigationGraph() {
                             } else {
                                 app.companion.eventsSource(remoteDeviceId)
                             },
+                            suppressedSource = if (remoteDeviceId == null) {
+                                app.localSuppressedSource
+                            } else {
+                                app.companion.suppressedSource(remoteDeviceId)
+                            },
+                            presetUnread = presetUnread,
                             onNavigateBack = { navController.popBackStack() },
+                            onOpenEvent = { eventId ->
+                                navController.navigate(Routes.detectionEventDetail(eventId, remoteDeviceId))
+                            },
+                            onOpenMedia = { mediaId ->
+                                navController.navigate(
+                                    Routes.viewer(resolveViewerMediaId(app, remoteDeviceId, mediaId), remoteDeviceId),
+                                )
+                            },
+                        )
+                    }
+                }
+
+                composable(
+                    Routes.DETECTION_EVENT_DETAIL,
+                    arguments = listOf(deviceNavArgument),
+                ) { backStackEntry ->
+                    val eventId = backStackEntry.arguments?.getString("eventId") ?: ""
+                    val remoteDeviceId = backStackEntry.arguments?.getString("device")
+                    CompositionLocalProvider(LocalAnimatedVisibilityScope provides this@composable) {
+                        DetectionEventDetailScreen(
+                            source = if (remoteDeviceId == null) {
+                                app.localEventsSource
+                            } else {
+                                app.companion.eventsSource(remoteDeviceId)
+                            },
+                            eventId = eventId,
+                            onNavigateBack = { navController.popBackStack() },
+                            onOpenMedia = { mediaId ->
+                                navController.navigate(
+                                    Routes.viewer(resolveViewerMediaId(app, remoteDeviceId, mediaId), remoteDeviceId),
+                                )
+                            },
                         )
                     }
                 }
@@ -437,4 +499,24 @@ fun NavigationGraph() {
             }
         }
     }
+}
+
+/**
+ * The viewer resolves media by capture-history id on this phone, while a
+ * detection event's clip names its MediaStore number — the same dual
+ * id-space the web media route resolves server-side. Locally, map the
+ * numeric clip id back to its history entry here; a photo id (already a
+ * history id) and any remote-device id pass through untouched (the
+ * remote media route resolves both spaces itself).
+ */
+private fun resolveViewerMediaId(
+    app: com.raulshma.lenscast.AppGraph,
+    remoteDeviceId: String?,
+    mediaId: String,
+): String {
+    if (remoteDeviceId != null) return mediaId
+    val numeric = mediaId.toLongOrNull() ?: return mediaId
+    return app.captureHistoryStore.history.value.firstOrNull { entry ->
+        com.raulshma.lenscast.capture.DetectionEvent.clipMediaIdFromContentUri(entry.filePath) == numeric
+    }?.id ?: mediaId
 }

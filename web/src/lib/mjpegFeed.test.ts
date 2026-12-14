@@ -54,7 +54,12 @@ describe('createMjpegFeed', () => {
     const feed = createMjpegFeed(() => {})
     pendingReader()
     feed.start(7)
-    expect(streamMjpegFrames).toHaveBeenCalledWith('/stream?t=7', expect.any(AbortSignal), expect.any(Function))
+    expect(streamMjpegFrames).toHaveBeenCalledWith(
+      '/stream?t=7',
+      expect.any(AbortSignal),
+      expect.any(Function),
+      expect.any(Function),
+    )
   })
 
   it('revokes the frame it replaces', () => {
@@ -135,5 +140,57 @@ describe('createMjpegFeed', () => {
     pendingReader()
     feed.start(1)
     expect(streamMjpegFrames).toHaveBeenCalledTimes(2)
+  })
+
+  it('reports a body that opens but never delivers a first frame', async () => {
+    const onTerminated = vi.fn()
+    const feed = createMjpegFeed(onTerminated, { firstFrameTimeoutMs: 30 })
+    let signal: AbortSignal | undefined
+    streamMjpegFrames.mockImplementationOnce(
+      (_url: string, s: AbortSignal, _frame: (frame: Blob) => void, onOpen?: () => void) => {
+        signal = s
+        onOpen?.()
+        return new Promise<void>((_resolve, reject) => {
+          s.addEventListener('abort', () => reject(new Error('aborted')))
+        })
+      },
+    )
+    feed.start(1)
+    await vi.waitFor(() => expect(onTerminated).toHaveBeenCalledTimes(1))
+    expect(signal?.aborted).toBe(true)
+    expect(feed.frameUrl()).toBe(MJPEG_PLACEHOLDER)
+  })
+
+  it('a first frame cancels the open watchdog', async () => {
+    const onTerminated = vi.fn()
+    const feed = createMjpegFeed(onTerminated, { firstFrameTimeoutMs: 30 })
+    let onFrame: ((frame: Blob) => void) | undefined
+    streamMjpegFrames.mockImplementationOnce(
+      (_url: string, _s: AbortSignal, frame: (frame: Blob) => void, onOpen?: () => void) => {
+        onFrame = frame
+        onOpen?.()
+        return new Promise<void>(() => {})
+      },
+    )
+    feed.start(1)
+    onFrame?.({ __n: 1 } as unknown as Blob)
+    await new Promise((r) => setTimeout(r, 80))
+    expect(onTerminated).not.toHaveBeenCalled()
+    expect(feed.frameUrl()).toBe('blob:1')
+  })
+
+  it('stop cancels the open watchdog', async () => {
+    const onTerminated = vi.fn()
+    const feed = createMjpegFeed(onTerminated, { firstFrameTimeoutMs: 30 })
+    streamMjpegFrames.mockImplementationOnce(
+      (_url: string, _s: AbortSignal, _frame: (frame: Blob) => void, onOpen?: () => void) => {
+        onOpen?.()
+        return new Promise<void>(() => {})
+      },
+    )
+    feed.start(1)
+    feed.stop()
+    await new Promise((r) => setTimeout(r, 80))
+    expect(onTerminated).not.toHaveBeenCalled()
   })
 })

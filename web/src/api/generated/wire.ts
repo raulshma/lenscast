@@ -41,6 +41,7 @@ export const VOCABULARY = {
   CrashRelaunchState: ["ARM", "BACKOFF", "GIVE_UP"],
   AuditOutcome: ["ok", "error"],
   SessionRole: ["admin", "viewer"],
+  AuditActorKind: ["session", "basic", "token", "local"],
 } as const
 
 // ── the wire types, one interface per schema ──
@@ -148,6 +149,8 @@ export type AuditOutcome = (typeof VOCABULARY)["AuditOutcome"][number]
 
 /** The role a web session was minted with (SessionRole wire names) */
 export type SessionRole = (typeof VOCABULARY)["SessionRole"][number]
+
+export type AuditActorKind = (typeof VOCABULARY)["AuditActorKind"][number]
 
 export interface SuccessResponse {
   success: boolean
@@ -640,6 +643,7 @@ export interface StreamingSettingsDto {
   captureRetentionDays: number
   eventRetentionDays: number
   statsRetentionDays: number
+  auditRetentionDays: number
   storageQuotaMb: number
   mediaEncryptionEnabled: boolean
   mlDetectionEnabled: boolean
@@ -990,6 +994,8 @@ export interface BatchDeleteResponse {
 export interface DetectionEventsResponseDto {
   events: DetectionEventDto[]
   total: number
+  unread?: number
+  nextBeforeId?: string | null
 }
 
 export interface DetectionEventDto {
@@ -1027,12 +1033,42 @@ export interface DetectionEventDto {
   gateReason?: string | null
 /** Motion only: the score each label was seen at, by label */
   labelScores?: Record<string, number> | null
+/** The detector's metric: motion peak luma distance, sound RMS percent, or tamper battery percent; absent on events recorded before the log persisted it */
+  value?: number | null
+/** When the event was triaged read; absent while unread */
+  acknowledgedAtMs?: number | null
 }
 
 export interface DetectionEventClipDto {
 /** MediaStore id of the clip */
   clipMediaId: number
   clipFileName: string
+}
+
+export interface DetectionEventFilterDto {
+  type?: string | null
+  zones: string[]
+  labels: string[]
+  actions: string[]
+  gateOutcome?: string | null
+  hasClip?: boolean | null
+  hasPhoto?: boolean | null
+  acknowledged?: boolean | null
+  q?: string | null
+  fromMs?: number | null
+  toMs?: number | null
+}
+
+export interface AckEventsRequestDto {
+  ids: string[]
+  acknowledged: boolean
+  filter?: DetectionEventFilterDto | null
+}
+
+export interface DetectionEventMutationResponseDto {
+  success: boolean
+  deletedIds: string[]
+  updatedCount: number
 }
 
 export interface DetectionStatsResponseDto {
@@ -1201,6 +1237,7 @@ export interface HeartbeatTelemetryDto {
 export interface AuditLogResponseDto {
   entries: AuditEntryDto[]
   total: number
+  nextBeforeId?: string | null
 }
 
 export interface AuditEntryDto {
@@ -1212,6 +1249,14 @@ export interface AuditEntryDto {
   outcome: AuditOutcome
 /** The address the request came from; empty where none is known and on entries recorded before the field existed */
   remoteIp?: string
+/** The entry's own id — the cursor paging anchor; empty only on entries recorded before ids existed */
+  id?: string
+/** The credential lane that acted: `session` | `basic` | `token` | `local`; empty on pre-lane entries */
+  actorKind?: AuditActorKind
+/** The caller's role (`admin` | `viewer`); empty on pre-lane entries */
+  role?: SessionRole
+/** The session token's public prefix (session lane only); empty otherwise */
+  sessionPrefix?: string
 }
 
 export interface AuthConfigDto {
@@ -1570,6 +1615,7 @@ export const WIRE = {
   "StreamingSettingsDto.captureRetentionDays": 0,
   "StreamingSettingsDto.eventRetentionDays": 0,
   "StreamingSettingsDto.statsRetentionDays": 0,
+  "StreamingSettingsDto.auditRetentionDays": 0,
   "StreamingSettingsDto.storageQuotaMb": 2048,
   "StreamingSettingsDto.mediaEncryptionEnabled": false,
   "StreamingSettingsDto.mlDetectionEnabled": false,
@@ -1637,14 +1683,25 @@ export const WIRE = {
   "GalleryResponseDto.hasMore": false,
   "GalleryItemDto.favorite": false,
   "BatchDeleteResponse.success": true,
+  "DetectionEventsResponseDto.unread": 0,
   "DetectionEventDto.dispatchedActions": [],
   "DetectionEventDto.zones": [],
   "DetectionEventDto.labels": [],
   "DetectionEventDto.clips": [],
+  "DetectionEventFilterDto.zones": [],
+  "DetectionEventFilterDto.labels": [],
+  "DetectionEventFilterDto.actions": [],
+  "AckEventsRequestDto.ids": [],
+  "AckEventsRequestDto.acknowledged": true,
+  "DetectionEventMutationResponseDto.success": true,
+  "DetectionEventMutationResponseDto.deletedIds": [],
+  "DetectionEventMutationResponseDto.updatedCount": 0,
   "MotionLiveDto.detections": [],
   "AuditEntryDto.detail": "",
   "AuditEntryDto.outcome": "ok",
   "AuditEntryDto.remoteIp": "",
+  "AuditEntryDto.id": "",
+  "AuditEntryDto.sessionPrefix": "",
   "AuthConfigDto.enabled": false,
   "AuthConfigDto.username": "",
   "AuthConfigDto.password": "",
@@ -1717,6 +1774,7 @@ export const WIRE_BOUNDS = {
   "StreamingSettingsDto.captureRetentionDays": { min: 0, max: 365 },
   "StreamingSettingsDto.eventRetentionDays": { min: 0, max: 365 },
   "StreamingSettingsDto.statsRetentionDays": { min: 0, max: 365 },
+  "StreamingSettingsDto.auditRetentionDays": { min: 0, max: 365 },
   "StreamingSettingsDto.storageQuotaMb": { min: 100, max: 32768 },
   "StreamingSettingsDto.mlMinScorePercent": { min: 10, max: 95 },
   "StreamingSettingsDto.continuousSegmentMinutes": { min: 5, max: 60 },
@@ -1775,6 +1833,10 @@ export const PATHS = [
   "/api/media/batch-delete",
   "/api/detection/events",
   "/api/detection/events/export",
+  "/api/detection/events/{id}",
+  "/api/detection/events/batch-delete",
+  "/api/detection/events/ack",
+  "/api/detection/events/{id}/ack",
   "/api/detection/stats",
   "/api/detection/motion/live",
   "/api/detection/suppressed",
@@ -1789,6 +1851,7 @@ export const PATHS = [
   "/api/auth/sessions",
   "/api/auth/sessions/{sessionId}",
   "/api/audit",
+  "/api/audit/export",
   "/api/push/vapid-public",
   "/api/push/subscriptions",
   "/api/push/unifiedpush",

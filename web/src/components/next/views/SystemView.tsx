@@ -41,7 +41,6 @@ import MqttPanel from './system/cards/MqttPanel'
 import AuthPanel from './system/cards/AuthPanel'
 import BackupPanel from './system/cards/BackupPanel'
 import ConfigBackupPanel from './system/cards/ConfigBackupPanel'
-import AuditPanel from './system/cards/AuditPanel'
 
 /**
  * System view: one settings topic per sub-tab (#/system/<tab>), so nothing
@@ -56,7 +55,8 @@ import AuditPanel from './system/cards/AuditPanel'
  * in a single readable column — no floating cards, no masonry. The rack's
  * own name is the grouping's aria heading only (`.nx-rack-title` is visually
  * hidden): the tab names the chapter, each panel's own title is the one
- * visible heading per idea, and the seams alone carry the grouping.
+ * visible heading per idea, and the seams alone carry the grouping. (The
+ * audit trail is no longer a rack here — it lives in Logs > Audit Log.)
  */
 
 /**
@@ -64,7 +64,7 @@ import AuditPanel from './system/cards/AuditPanel'
  * rack's accessible heading (the t() key stays wired 1:1); `single` marks
  * one-card racks so the pane grid can pair them side by side; `wide`
  * (single-card racks whose panel genuinely wants width — the camera lens
- * rack, the QR share, the audit log) spans both columns instead.
+ * rack, the QR share) spans both columns instead.
  */
 function Rack(props: { id: string; title: string; single?: boolean; wide?: boolean; children: JSX.Element }) {
   return (
@@ -332,9 +332,6 @@ export default function SystemView(props: { state: NextState }) {
                 updateStreamingDebounced={state.updateStreamingDebounced}
               />
               <ConfigBackupPanel />
-            </Rack>
-            <Rack id={sectionId('audit')} title={t('system.section.audit')} single wide>
-              <AuditPanel />
             </Rack>
           </Show>
         </div>

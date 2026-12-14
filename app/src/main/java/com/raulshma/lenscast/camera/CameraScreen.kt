@@ -316,7 +316,7 @@ fun CameraScreen(
                 context, app.cameraService, app.streamingManager,
                 app.thermalMonitor, app.settingsDataStore, app.streamingSession,
                 app.streamWatchdog, app.connectivityMonitor, app.recordingController,
-                app.photoCaptureManager, app.lightSensorMonitor
+                app.photoCaptureManager, app.lightSensorMonitor, app.auditLog
             )
         )
         console = local

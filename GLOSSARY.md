@@ -125,6 +125,37 @@ reliability wave — each term names a real module or invariant in the code now.
   from wire bytes; `ROUTE_TABLE` rows declare dispatch and document once.
   Regenerate the golden `openapi.json` plus `npm run gen` per field/route.
 
+- **Acknowledged event / unread** — a detection event's triage stamp: it
+  stands *unread* until a reader marks it read (`acknowledgedAtMs`, server-
+  persisted so web, on-device, and companion agree). Acknowledging is a
+  reader's act, never a detection — it publishes on the mutations flow
+  only, so it can never re-fire the automation the event itself fired.
+  Severity stays derived (tamper is the fault), never stored.
+
+- **Actor kind** — the credential lane an audit entry came from
+  (`session` | `basic` | `token` | `local`), with the caller's role beside
+  it. `local` is the phone's own user acting on-device; the API token and
+  the on-device user both record role `admin`. The session lane also
+  carries the session token's public prefix — a name, never a credential.
+
+- **Sensitive read** — one of the five GET route classes that land in the
+  audit trail like a write (`/api/audit`, `/api/audit/export`,
+  `/api/detection/events/export`, `/api/settings/export`,
+  `/api/auth/sessions`): reads that disclose configuration, the trail
+  itself, or who is signed in. Ordinary reads, media, and SSE connects
+  stay unaudited.
+
+- **Cursor page** — the list paging contract both logs share: items
+  strictly after a `beforeId` anchor in the current order, `total`
+  counted over the filtered set, `nextBeforeId` absent at the end. An
+  unknown anchor is an error, never a silent restart.
+
+- **Logs** — the single review view housing detection events, the audit
+  log, and suppressed episodes as separate tabs. *Logs* names the
+  container only: the tabbed records keep their own models, queries, and
+  read permissions, and nothing in Logs is a merged stream.
+  _Avoid_: Events (the detection tab alone), Activity.
+
 - **MessageKey** — the literal union of the web console's message keys,
   derived from the English catalog (`keyof typeof en` in
   `web/src/i18n/en.ts`, a const object). `t()` takes a `MessageKey` and the

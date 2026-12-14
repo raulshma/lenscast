@@ -108,7 +108,23 @@ export function actionLabel(action: string): string {
     case 'torch': return t('events.action.torch')
     case 'mqtt': return t('events.action.mqtt')
     case 'notify': return t('events.action.notify')
+    case 'push': return t('events.action.push')
     default: return action
+  }
+}
+
+/**
+ * The detector's metric as the row/detail reads it, or null while the
+ * event predates the persisted value. Units ride the kind (see
+ * DetectionAlert): motion is a peak luma distance (unitless), sound an
+ * RMS percent, tamper the battery percent.
+ */
+export function eventValueLabel(event: DetectionEvent): string | null {
+  if (event.value == null) return null
+  switch (event.type) {
+    case 'tamper': return `${Math.round(event.value)}%`
+    case 'sound': return `${event.value.toFixed(1)}%`
+    default: return event.value.toFixed(1)
   }
 }
 

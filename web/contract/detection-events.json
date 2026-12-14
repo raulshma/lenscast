@@ -40,8 +40,12 @@
       "gateReason": "first_frame",
       "labelScores": {
         "person": 0.91
-      }
+      },
+      "value": 42.5,
+      "acknowledgedAtMs": 1788825660000
     }
   ],
-  "total": 1
+  "total": 2,
+  "unread": 1,
+  "nextBeforeId": "3f2b8c4e-1a5d-4e6f-9a7b-2c8d0e1f2a3b"
 }

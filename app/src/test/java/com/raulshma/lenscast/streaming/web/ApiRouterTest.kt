@@ -116,9 +116,13 @@ class ApiRouterTest {
     }
 
     @Test
-    fun `detection event reads pass limit and type with null fallbacks`() {
-        coEvery { detectionEvents.list(5, "person") } returns """{"limit":5}"""
-        coEvery { detectionEvents.list(null, null) } returns """{"all":true}"""
+    fun `detection event reads pass the raw query map to the handler`() {
+        // The router no longer parses limit/type itself: the whole query map
+        // rides through (the handler owns defaults, clamps, and facet
+        // validation — a malformed limit is its default-page fallback).
+        coEvery { detectionEvents.listQuery(mapOf("limit" to "5", "type" to "person")) } returns """{"limit":5}"""
+        coEvery { detectionEvents.listQuery(emptyMap()) } returns """{"all":true}"""
+        coEvery { detectionEvents.listQuery(mapOf("limit" to "abc")) } returns """{"all":true}"""
         coEvery { detectionEvents.stats() } returns """{"stats":true}"""
 
         assertEquals(
@@ -127,11 +131,38 @@ class ApiRouterTest {
         )
         assertEquals("""{"all":true}""", dispatch(ApiRequest(ApiMethod.GET, "/api/detection/events")).body)
         assertEquals(
-            // A malformed limit is absent, not zero.
             """{"all":true}""",
             dispatch(ApiRequest(ApiMethod.GET, "/api/detection/events", query = mapOf("limit" to "abc"))).body,
         )
         assertEquals("""{"stats":true}""", dispatch(ApiRequest(ApiMethod.GET, "/api/detection/stats")).body)
+    }
+
+    @Test
+    fun `one-event routes dispatch by id segment and never swallow the literals`() {
+        coEvery { detectionEvents.getOne("e1") } returns """{"id":"e1"}"""
+        coEvery { detectionEvents.deleteOne("e1") } returns """{"deletedIds":["e1"]}"""
+        coEvery { detectionEvents.ackOne("e1", "{}") } returns """{"updatedCount":1}"""
+        coEvery { detectionEvents.ackBulk("{}") } returns """{"updatedCount":2}"""
+        coEvery { detectionEvents.batchDelete("""{"ids":["e1"]}""") } returns """{"deletedIds":["e1"]}"""
+
+        assertEquals("""{"id":"e1"}""", dispatch(ApiRequest(ApiMethod.GET, "/api/detection/events/e1")).body)
+        assertEquals("""{"deletedIds":["e1"]}""", dispatch(ApiRequest(ApiMethod.DELETE, "/api/detection/events/e1")).body)
+        assertEquals(
+            """{"updatedCount":1}""",
+            dispatch(ApiRequest(ApiMethod.POST, "/api/detection/events/e1/ack", body = "{}")).body,
+        )
+        assertEquals(
+            """{"updatedCount":2}""",
+            dispatch(ApiRequest(ApiMethod.POST, "/api/detection/events/ack", body = "{}")).body,
+        )
+        assertEquals(
+            """{"deletedIds":["e1"]}""",
+            dispatch(ApiRequest(ApiMethod.POST, "/api/detection/events/batch-delete", body = """{"ids":["e1"]}""")).body,
+        )
+        // The literal segments are not event ids: no GET route answers them
+        // through the id prefix (export/stream live elsewhere).
+        assertEquals(404, dispatch(ApiRequest(ApiMethod.GET, "/api/detection/events/ack")).httpStatus)
+        assertEquals(404, dispatch(ApiRequest(ApiMethod.GET, "/api/detection/events/batch-delete")).httpStatus)
     }
 
     @Test
@@ -158,9 +189,9 @@ class ApiRouterTest {
     }
 
     @Test
-    fun `the audit read passes its limit`() {
-        coEvery { audit.list(3) } returns """{"limit":3}"""
-        coEvery { audit.list(null) } returns """{"all":true}"""
+    fun `the audit read passes the raw query map`() {
+        coEvery { audit.listQuery(mapOf("limit" to "3")) } returns """{"limit":3}"""
+        coEvery { audit.listQuery(emptyMap()) } returns """{"all":true}"""
         coEvery { auth.get() } returns """{"auth":true}"""
         coEvery { auth.listSessions() } returns """{"sessions":1}"""
 
@@ -329,7 +360,7 @@ class ApiRouterTest {
         // The only route whose handler answers with its own ApiResponse —
         // the router must not re-wrap it into the JSON content type.
         val csv = ApiResponse(200, "text/csv", "zone,file")
-        coEvery { detectionEvents.export("csv", "person") } returns csv
+        coEvery { detectionEvents.exportQuery(mapOf("format" to "csv", "type" to "person")) } returns csv
 
         assertEquals(csv, dispatch(ApiRequest(ApiMethod.GET, "/api/detection/events/export", query = mapOf("format" to "csv", "type" to "person"))))
     }
@@ -449,13 +480,20 @@ class ApiRouterTest {
     }
 
     @Test
-    fun `reads never audit`() {
+    fun `ordinary reads never audit, but the sensitive reads do`() {
         coEvery { status.get() } returns """{"status":true}"""
 
         dispatch(ApiRequest(ApiMethod.GET, "/api/status"))
-        dispatch(ApiRequest(ApiMethod.GET, "/api/audit"))
+        dispatch(ApiRequest(ApiMethod.GET, "/api/detection/events"))
 
         verify(exactly = 0) { auditLog.record(any(), any(), any()) }
+
+        // The audit trail read itself is on the sensitive-read allow-list:
+        // downloading the trail must never be invisible.
+        dispatch(ApiRequest(ApiMethod.GET, "/api/audit", remoteIp = "192.0.2.10"))
+        verify(exactly = 1) {
+            auditLog.record("GET /api/audit", "", AuditEntry.OUTCOME_OK, "192.0.2.10")
+        }
     }
 
     @Test

@@ -3,10 +3,11 @@ import type { NextState } from './NextState'
 import { VIEWER_ROUTE_NAMES, hashRouter, isViewerRoute, toViewerRoute, type RouteName, type ViewerRouteName } from '../../lib/router'
 import { registerStageSlot } from '../../lib/pipStore'
 import { t, type MessageKey } from '../../lib/i18n'
-import { IconLive, IconMedia, IconShield, IconLogout, IconWarning } from '../icons'
+import { IconLive, IconMedia, IconShield, IconLogs, IconLogout, IconWarning } from '../icons'
 import { Badge, Toaster, toastFailures } from './ui'
 import { MediaViewerOverlay } from '../MediaViewer'
 import DetectionView from './views/DetectionView'
+import LogsView from './views/LogsView'
 import MediaView from './views/MediaView'
 import StreamPipHost from './StreamPipHost'
 
@@ -15,6 +16,7 @@ const TAB_SKIN: Record<ViewerRouteName, { label: MessageKey; Icon: typeof IconLi
   live: { label: 'view.live', Icon: IconLive },
   media: { label: 'view.media', Icon: IconMedia },
   detection: { label: 'view.detection', Icon: IconShield },
+  logs: { label: 'view.logs', Icon: IconLogs },
 }
 
 /**
@@ -22,9 +24,10 @@ const TAB_SKIN: Record<ViewerRouteName, { label: MessageKey; Icon: typeof IconLi
  * of the operator console with its keys refused one by one. One chrome row —
  * the tabs, a quiet note of the session's role, the way out — and under it
  * the picture on the monitoring deck (StreamPreview `monitor`), taking all
- * the room the row leaves. Media and Detection stay as tabs: both are
- * already read-only for the role, and they are all the console has to offer
- * someone who cannot change anything.
+ * the room the row leaves. Media, Detection and Logs stay as tabs: all are
+ * already read-only for the role (the Logs audit tab is not rendered — the
+ * wire denies it), and they are all the console has to offer someone who
+ * cannot change anything.
  *
  * The role outranks the stored UI mode (lib/uiMode shellFor), so this shell
  * has no classic skin and no switch back: the dispatcher keeps the next
@@ -112,6 +115,9 @@ export default function ViewerShell(props: { state: NextState }) {
         </Show>
         <Show when={view() === 'detection'}>
           <DetectionView state={state} />
+        </Show>
+        <Show when={view() === 'logs'}>
+          <LogsView state={state} />
         </Show>
         <Show when={view() === 'live'}>
           <div class="nx-stage-slot" ref={stageSlotRef} />

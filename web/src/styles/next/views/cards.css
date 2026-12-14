@@ -180,6 +180,12 @@
   color: var(--color-muted);
 }
 
+/* The trail's footer: how much of the trail is on screen at the left,
+   the way to more of it at the right — one line, not two. */
+[data-ui='next'] .nx-audit-foot {
+  justify-content: space-between;
+}
+
 /* Privacy Masking — the zone list. One zone per row, and the row's open key
    is the kit's own button stretched over the zone's name and type. It sets
    neither a height nor a hit of its own, so it keeps the kit's: a 36px box
@@ -721,8 +727,12 @@
 }
 
 /* The shared media viewer: the room is the theme's deepest surface,
-   near-opaque, and the hand's bar sits on the panel plate. */
+   near-opaque, and the hand's bar sits on the panel plate. It sits
+   above the console's docked chrome and open drawers (--z-modal) so a
+   photo opened from Logs is never covered by sticky tabs, headers or
+   filter bars; toasts and tooltips still ride on top. */
 [data-ui='next'] .gallery-viewer {
+  z-index: calc(var(--z-toast) - 1);
   background: color-mix(in oklab, var(--color-paper-3) 92%, transparent);
   backdrop-filter: none;
 }

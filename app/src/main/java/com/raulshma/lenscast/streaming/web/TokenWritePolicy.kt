@@ -58,6 +58,11 @@ object TokenWritePolicy {
         // Test alert: fires the alert sinks once (webhook/MQTT/notification);
         // it persists nothing, records no event, and cannot arm deterrence.
         "/api/detection/test",
+        // Detection-event ack (bulk/filter form): triage-read state, the
+        // viewer's act above — a token holder may mark events read for the
+        // same reason it may read them. The single-event form rides
+        // `allowsPost`'s `/ack` suffix rule below; deletes stay absent.
+        "/api/detection/events/ack",
         // Motion capture: records the detector's samples to the cache for an
         // off-phone replay — a diagnostic in the test alert's class (it
         // persists no setting, fires no alert, and is bounded by its length).
@@ -101,8 +106,14 @@ object TokenWritePolicy {
     // /api/ui/layout. Its write verb is PUT (there is no POST alias), and the
     // route stays session-cookie-only for writes; tokens retain read access.
 
-    /** True when a POST carrying a valid API token may proceed to [path]. */
-    fun allowsPost(path: String): Boolean = path in TOKEN_WRITABLE_POST_ROUTES
+    /**
+     * True when a POST carrying a valid API token may proceed to [path]:
+     * the allow-listed routes, plus the single-event ack
+     * (`/api/detection/events/{id}/ack` — the id makes the path unlistable,
+     * and the suffix is the ack verb's whole shape).
+     */
+    fun allowsPost(path: String): Boolean =
+        path in TOKEN_WRITABLE_POST_ROUTES || DetectionAckPath.matches(path)
 
     /**
      * Path prefixes a token never touches, on any verb: credential and

@@ -141,7 +141,12 @@ describe('usePreviewRungs mode gating', () => {
     players.h264Stop.mockClear()
     h.setPlayerMode('mjpeg')
     await vi.waitFor(() =>
-      expect(players.streamMjpegFrames).toHaveBeenCalledWith('/stream?t=0', expect.any(AbortSignal), expect.any(Function)),
+      expect(players.streamMjpegFrames).toHaveBeenCalledWith(
+        '/stream?t=0',
+        expect.any(AbortSignal),
+        expect.any(Function),
+        expect.any(Function),
+      ),
     )
     expect(players.h264Stop).toHaveBeenCalled()
     const mjpegSignal = players.streamMjpegFrames.mock.calls[0][1] as AbortSignal

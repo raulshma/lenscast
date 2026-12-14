@@ -84,11 +84,13 @@ export async function streamMjpegFrames(
   url: string,
   signal: AbortSignal,
   onFrame: (frame: Blob) => void,
+  onOpen?: () => void,
 ): Promise<void> {
   const res = await window.fetch(url, { signal })
   if (!res.ok || !res.body) {
     throw new Error(`MJPEG fetch failed: HTTP ${res.status}`)
   }
+  onOpen?.()
   const reader = res.body.getReader()
   // An abort must also cancel a pending read on engines where aborting the
   // fetch does not settle it promptly.

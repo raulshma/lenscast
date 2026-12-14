@@ -5,15 +5,24 @@
       "action": "PUT /api/settings",
       "detail": "",
       "outcome": "ok",
-      "remoteIp": "192.0.2.10"
+      "remoteIp": "192.0.2.10",
+      "id": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+      "actorKind": "session",
+      "role": "admin",
+      "sessionPrefix": "3f9a1c2e5b7d"
     },
     {
       "timestampMs": 1788825540000,
       "action": "login.failed",
-      "detail": "192.168.1.20",
+      "detail": "",
       "outcome": "error",
-      "remoteIp": "198.51.100.25"
+      "remoteIp": "198.51.100.25",
+      "id": "9b2f8c1d-3a4e-4f5a-8b9c-0d1e2f3a4b5c",
+      "actorKind": "session",
+      "role": "",
+      "sessionPrefix": ""
     }
   ],
-  "total": 2
+  "total": 3,
+  "nextBeforeId": "9b2f8c1d-3a4e-4f5a-8b9c-0d1e2f3a4b5c"
 }

@@ -59,7 +59,9 @@ import com.raulshma.lenscast.AppGraph
 import com.raulshma.lenscast.R
 import com.raulshma.lenscast.core.StreamDefaults
 import com.raulshma.lenscast.data.adaptiveBitrateEnabledPref
+import com.raulshma.lenscast.data.auditRetentionDaysPref
 import com.raulshma.lenscast.data.audioDeviceIdPref
+import com.raulshma.lenscast.data.eventRetentionDaysPref
 import com.raulshma.lenscast.data.continuousRecordingPref
 import com.raulshma.lenscast.data.continuousSegmentMinutesPref
 import com.raulshma.lenscast.data.dynamicThemingEnabledPref
@@ -148,6 +150,19 @@ fun AppSettingsScreen(
      * System tab's cards beneath the settings sections.
      */
     diagnostics: com.raulshma.lenscast.companion.console.SettingsDiagnostics? = null,
+    /**
+     * This phone's LOCAL audit trail seam — non-null ONLY on the local
+     * backend (the route's null device argument built it). Its section
+     * renders beside the settings on this phone, reversing the former
+     * remote-only placement: the on-device trail is this phone's own record.
+     */
+    audit: AuditSource? = null,
+    /**
+     * The event log's retained unread count for the detection section's
+     * entry badge — wired by the route (local store or the paired device's
+     * events source). Null hides the badge.
+     */
+    eventUnreadCount: kotlinx.coroutines.flow.StateFlow<Int>? = null,
 ) {
     val context = LocalContext.current
     val activity = context as ComponentActivity
@@ -219,6 +234,8 @@ fun AppSettingsScreen(
     val ecoIdleFpsEnabled = source.rememberSetting(ecoIdleFpsEnabledPref)
     val storageQuotaMb = source.rememberSetting(storageQuotaMbPref)
     val mediaEncryptionEnabled = source.rememberSetting(mediaEncryptionEnabledPref)
+    val eventRetentionDays = source.rememberSetting(eventRetentionDaysPref)
+    val auditRetentionDays = source.rememberSetting(auditRetentionDaysPref)
 
     val updateState by updateViewModel.updateState.collectAsState()
     val autoCheckEnabled by updateViewModel.autoCheckEnabled.collectAsState()
@@ -231,6 +248,11 @@ fun AppSettingsScreen(
     // picker's result callback mid-flow. Null on the local surface (the
     // section itself is remote-only).
     val export = diagnostics?.let { rememberRemoteSettingsExport(it) }
+    // The audit exports are held here too (destination-level, see
+    // RemoteSettingsExport): the local and remote trails' CSV flows both
+    // survive LazyColumn-item disposal mid-scroll.
+    val remoteAuditExport = diagnostics?.let { rememberRemoteAuditExport(it) }
+    val localAuditExport = audit?.let { rememberLocalAuditExport(it) }
 
     val listState = rememberLazyListState()
     // The landing happens once per visit and is saved across recreation:
@@ -593,17 +615,31 @@ fun AppSettingsScreen(
                 DetectionSettingsSection(
                     source,
                     onOpenEventLog = onOpenEventLog,
+                    unreadEvents = eventUnreadCount,
                 )
+            }
+
+            // This phone's LOCAL audit section: visible always on-device
+            // (the route's null device argument built the seam) — the
+            // on-device trail, reusing the remote card's surface.
+            if (audit != null && localAuditExport != null) {
+                item {
+                    LocalAuditSection(
+                        audit = audit,
+                        export = localAuditExport,
+                    )
+                }
             }
 
             // The folded diagnostics section: remote-only (the route's device
             // argument built the seam), rendered beneath the settings so the
             // legacy System tab's cards retire into this surface (P7).
-            if (diagnostics != null && export != null) {
+            if (diagnostics != null && export != null && remoteAuditExport != null) {
                 item {
                     RemoteDiagnosticsSection(
                         diagnostics = diagnostics,
                         export = export,
+                        auditExport = remoteAuditExport,
                     )
                 }
             }
@@ -648,6 +684,31 @@ fun AppSettingsScreen(
                     )
                     Text(
                         text = stringResource(R.string.settings_storage_quota_description),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    // Retention windows (descriptor-bound like every other
+                    // row here; both ride the streaming settings document
+                    // remotely): 0 days = keep forever.
+                    SliderSetting(
+                        title = stringResource(R.string.settings_event_retention),
+                        value = eventRetentionDays.value.toFloat(),
+                        range = StreamDefaults.RETENTION_DAYS_MIN.toFloat()..StreamDefaults.RETENTION_DAYS_MAX.toFloat(),
+                        steps = StreamDefaults.RETENTION_DAYS_MAX - StreamDefaults.RETENTION_DAYS_MIN - 1,
+                        onValueChange = { eventRetentionDays.set(it.toInt()) },
+                        enabled = canEdit,
+                    )
+                    SliderSetting(
+                        title = stringResource(R.string.settings_audit_retention),
+                        value = auditRetentionDays.value.toFloat(),
+                        range = StreamDefaults.RETENTION_DAYS_MIN.toFloat()..StreamDefaults.RETENTION_DAYS_MAX.toFloat(),
+                        steps = StreamDefaults.RETENTION_DAYS_MAX - StreamDefaults.RETENTION_DAYS_MIN - 1,
+                        onValueChange = { auditRetentionDays.set(it.toInt()) },
+                        enabled = canEdit,
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_retention_days_description),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

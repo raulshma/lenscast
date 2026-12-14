@@ -396,7 +396,11 @@ class CoreDtosFixtureTest {
     @Test
     fun `detection events fixture decodes into DetectionEventsResponse`() {
         val response = decode<DetectionEventsResponse>("detection-events.json")
-        assertEquals(1, response.total)
+        // The fixture page is one loaded event of a two-event filtered log:
+        // one unread retained, and the cursor anchor names the loaded row.
+        assertEquals(2, response.total)
+        assertEquals(1, response.unread)
+        assertEquals("3f2b8c4e-1a5d-4e6f-9a7b-2c8d0e1f2a3b", response.nextBeforeId)
         val event = response.events.single()
         assertEquals("3f2b8c4e-1a5d-4e6f-9a7b-2c8d0e1f2a3b", event.id)
         assertEquals("motion", event.type)
@@ -428,6 +432,9 @@ class CoreDtosFixtureTest {
         assertEquals("passed", event.gateOutcome)
         assertEquals("first_frame", event.gateReason)
         assertEquals(0.91f, event.labelScores?.get("person") ?: 0f, 0.0f)
+        // The detector's metric and the triage stamp ride the same row.
+        assertEquals(42.5, event.value ?: 0.0, 0.0)
+        assertEquals(1_788_825_660_000L, event.acknowledgedAtMs)
     }
 
     @Test
@@ -559,15 +566,22 @@ class CoreDtosFixtureTest {
     @Test
     fun `audit log fixture decodes into AuditResponse`() {
         val audit = decode<AuditResponse>("audit-log.json")
-        assertEquals(2, audit.total)
+        // Two loaded entries of a three-entry filtered trail, cursor open.
+        assertEquals(3, audit.total)
+        assertEquals("9b2f8c1d-3a4e-4f5a-8b9c-0d1e2f3a4b5c", audit.nextBeforeId)
+        assertEquals(2, audit.entries.size)
         val ok = audit.entries[0]
         assertEquals("PUT /api/settings", ok.action)
         assertEquals("", ok.detail)
         assertEquals("ok", ok.outcome)
         assertEquals("192.0.2.10", ok.remoteIp)
+        assertEquals("7c9e6679-7425-40de-944b-e07fc1f90ae7", ok.id)
+        assertEquals("session", ok.actorKind)
+        assertEquals("admin", ok.role)
+        assertEquals("3f9a1c2e5b7d", ok.sessionPrefix)
         val failed = audit.entries[1]
         assertEquals("login.failed", failed.action)
-        assertEquals("192.168.1.20", failed.detail)
+        assertEquals("", failed.detail)
         assertEquals("error", failed.outcome)
         assertEquals("198.51.100.25", failed.remoteIp)
         assertEquals(1_788_825_540_000L, failed.timestampMs)

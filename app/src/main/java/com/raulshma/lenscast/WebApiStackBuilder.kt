@@ -3,7 +3,6 @@ package com.raulshma.lenscast
 import com.raulshma.lenscast.streaming.StreamingManager
 import com.raulshma.lenscast.streaming.WebApiStack
 import com.raulshma.lenscast.streaming.web.ApiRouter
-import com.raulshma.lenscast.streaming.web.AuditLog
 import com.raulshma.lenscast.streaming.web.AuditWebHandler
 import com.raulshma.lenscast.streaming.web.AuthWebHandler
 import com.raulshma.lenscast.streaming.web.AutomationTestWebHandler
@@ -58,9 +57,9 @@ internal fun buildWebApiStack(
         suppressedStore = { app.detectionCoordinator.suppressedEpisodes() },
     )
     val authHandler = AuthWebHandler(app.settingsDataStore, manager.webAuthGate)
-    val auditLog = AuditLog(
-        file = java.io.File(context.filesDir, AUDIT_LOG_FILE),
-    )
+    // The graph's one audit instance (also the on-device sources' local
+    // trail) — never a second log beside it.
+    val auditLog = app.auditLog
     val auditHandler = AuditWebHandler(auditLog)
     val detectionTest = DetectionTestWebHandler(
         coordinator = { app.detectionCoordinator },
@@ -184,6 +183,3 @@ internal fun buildWebApiStack(
         },
     )
 }
-
-/** The Web API audit trail, inside app-private files. */
-private const val AUDIT_LOG_FILE = "audit_log.json"

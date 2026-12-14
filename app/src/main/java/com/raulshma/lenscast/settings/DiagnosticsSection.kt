@@ -41,9 +41,10 @@ import kotlinx.coroutines.withContext
  * kick, the audit trail — plus the device maintenance actions (soft/deep
  * restart, reset camera) and the settings export/import pair, all rendered
  * from the one [SettingsDiagnostics] seam. Rendered ONLY when the route
- * carries a paired device (the local App settings surface never gains this
- * section — parity is the local surface, this is the folded remote-only
- * addition).
+ * carries a paired device — this folded section (device info, clients,
+ * maintenance, settings export) is the remote-only addition; the audit
+ * trail alone also renders locally ([LocalAuditSection] below) now that
+ * on-device actions record local entries.
  *
  * The info and audit cards are the tab's composables re-homed
  * ([SystemInfoCard], [AuditCard] in this package) with the tab's
@@ -60,6 +61,7 @@ import kotlinx.coroutines.withContext
 fun RemoteDiagnosticsSection(
     diagnostics: SettingsDiagnostics,
     export: RemoteSettingsExport,
+    auditExport: RemoteAuditExport,
     modifier: Modifier = Modifier,
 ) {
     val info by diagnostics.info.collectAsState()
@@ -108,7 +110,23 @@ fun RemoteDiagnosticsSection(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
-                AuditCard(block = currentAudit, onLoadMore = { diagnostics.loadMoreAudit() })
+                // Clear/export are admin verbs (the card hides them without
+                // the callbacks): a viewer pairing reads the trail only.
+                AuditCard(
+                    block = currentAudit,
+                    onLoadMore = { diagnostics.loadMoreAudit() },
+                    onClear = if (diagnostics.canClearAudit) ({ diagnostics.clearAudit() }) else null,
+                    onExport = if (diagnostics.canManage) auditExport.start else null,
+                    onApplyAuditFilter = { diagnostics.applyAuditFilter(it) },
+                )
+                auditExport.noteRes?.let { res ->
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = stringResource(res),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
 
@@ -525,6 +543,189 @@ private fun ConfigBackupCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+    }
+}
+
+// ── Audit export flows (held at the settings destination, like the
+// settings export above: a card-scoped fetch/picker would die with the
+// LazyColumn item's disposal mid-scroll). ──
+
+/** The audit-export flow's destination-held state (single-flight). */
+class RemoteAuditExport internal constructor(
+    val inFlight: Boolean,
+    val noteRes: Int?,
+    val start: () -> Unit,
+)
+
+/** [RemoteAuditExport] over the diagnostics seam's audit-export route. */
+@Composable
+fun rememberRemoteAuditExport(diagnostics: SettingsDiagnostics): RemoteAuditExport {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var noteRes by remember { mutableStateOf<Int?>(null) }
+    var inFlight by remember { mutableStateOf(false) }
+    var pendingCsv by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv"),
+    ) { uri ->
+        if (uri == null) {
+            pendingCsv = null
+            inFlight = false
+            return@rememberLauncherForActivityResult
+        }
+        val csv = pendingCsv
+        pendingCsv = null
+        if (csv == null) {
+            noteRes = R.string.audit_export_failed
+            inFlight = false
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
+            noteRes = runCatching {
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.buffered()?.use { out ->
+                        out.write(csv.toByteArray(Charsets.UTF_8))
+                    } ?: error("No output stream for the picked document")
+                }
+            }.fold(
+                onSuccess = { R.string.audit_export_done },
+                onFailure = { R.string.audit_export_failed },
+            )
+            inFlight = false
+        }
+    }
+
+    return RemoteAuditExport(
+        inFlight = inFlight,
+        noteRes = noteRes,
+        start = {
+            if (!inFlight) {
+                inFlight = true
+                scope.launch {
+                    val csv = diagnostics.exportAudit()
+                    if (csv == null) {
+                        noteRes = R.string.audit_export_failed
+                        inFlight = false
+                    } else {
+                        pendingCsv = csv
+                        exportLauncher.launch("lenscast-audit.csv")
+                    }
+                }
+            }
+        },
+    )
+}
+
+/** The local audit-export flow's destination-held state (single-flight). */
+class LocalAuditExport internal constructor(
+    val inFlight: Boolean,
+    val noteRes: Int?,
+    val start: () -> Unit,
+)
+
+/** [LocalAuditExport] over the local audit source's CSV build. */
+@Composable
+fun rememberLocalAuditExport(audit: AuditSource): LocalAuditExport {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var noteRes by remember { mutableStateOf<Int?>(null) }
+    var inFlight by remember { mutableStateOf(false) }
+    var pendingCsv by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv"),
+    ) { uri ->
+        if (uri == null) {
+            pendingCsv = null
+            inFlight = false
+            return@rememberLauncherForActivityResult
+        }
+        val csv = pendingCsv
+        pendingCsv = null
+        if (csv == null) {
+            noteRes = R.string.audit_export_failed
+            inFlight = false
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
+            noteRes = runCatching {
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.buffered()?.use { out ->
+                        out.write(csv.toByteArray(Charsets.UTF_8))
+                    } ?: error("No output stream for the picked document")
+                }
+            }.fold(
+                onSuccess = { R.string.audit_export_done },
+                onFailure = { R.string.audit_export_failed },
+            )
+            inFlight = false
+        }
+    }
+
+    return LocalAuditExport(
+        inFlight = inFlight,
+        noteRes = noteRes,
+        start = {
+            if (!inFlight) {
+                inFlight = true
+                scope.launch {
+                    val csv = runCatching { audit.exportCsv() }.getOrNull()
+                    if (csv == null) {
+                        noteRes = R.string.audit_export_failed
+                        inFlight = false
+                    } else {
+                        pendingCsv = csv
+                        exportLauncher.launch("lenscast-audit.csv")
+                    }
+                }
+            }
+        },
+    )
+}
+
+/**
+ * This phone's own audit section — the local twin of the remote diagnostics
+ * audit card, rendered on the LOCAL App-settings surface (visible always
+ * on-device). Reuses [AuditCard] verbatim over the local source's block:
+ * load-more, the confirmed clear (which reopens the trail with its own
+ * entry), CSV export, and the per-entry detail dialog all behave as they do
+ * against the paired device.
+ */
+@Composable
+fun LocalAuditSection(
+    audit: AuditSource,
+    export: LocalAuditExport,
+    modifier: Modifier = Modifier,
+) {
+    val block by audit.entries.collectAsState()
+    val error by audit.error.collectAsState()
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SettingsSection(title = stringResource(R.string.settings_section_local_audit)) {
+            AuditCard(
+                block = block,
+                onLoadMore = { audit.loadMore() },
+                onClear = { audit.clear() },
+                onExport = export.start,
+                onApplyAuditFilter = { audit.applyFilter(it) },
+            )
+            export.noteRes?.let { res ->
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = stringResource(res),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            error?.let { message ->
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
         }
     }
 }

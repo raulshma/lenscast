@@ -1,5 +1,6 @@
 package com.raulshma.lenscast.capture
 
+import com.raulshma.lenscast.core.AuditActions
 import android.content.Context
 import android.util.Log
 import com.raulshma.lenscast.capture.model.IntervalCaptureConfig
@@ -216,6 +217,8 @@ class LocalCaptureSource(
     private val timelapseComposer: TimelapseComposer? = null,
     /** The scope the status tail, the recording clock and the timelapse run on. */
     private val scope: CoroutineScope,
+    /** The one audit trail; this phone's record toggles record into it. */
+    private val auditLog: com.raulshma.lenscast.streaming.web.AuditLog? = null,
 ) : CaptureSource {
 
     override val canCapturePhoto = true
@@ -343,7 +346,11 @@ class LocalCaptureSource(
         // ever. The choreography rides the main looper: the mic gate's
         // warning sink is a Toast, and pre-seam it fired from the click.
         scope.launch(Dispatchers.Main.immediate) {
-            hydrationGatedStartDraft(draft)?.let { recordingController.start(consultMic(it)) }
+            hydrationGatedStartDraft(draft)?.let { gated ->
+                if (recordingController.start(consultMic(gated)) == RecordingStart.Accepted) {
+                    auditLog?.let { runCatching { it.recordLocal(AuditActions.RECORDING_START) } }
+                }
+            }
         }
     }
 
@@ -351,6 +358,7 @@ class LocalCaptureSource(
         // The control's intended stop: sent without the audio hydration gate
         // at all — hydration is a start's concern, a stop carries no config.
         recordingController.stop()
+        auditLog?.let { runCatching { it.recordLocal(AuditActions.RECORDING_STOP) } }
     }
 
     override fun startScheduledRecording(draft: RecordingConfig) {
@@ -361,7 +369,13 @@ class LocalCaptureSource(
         // verdict is asked. Same audio hydration gate as the toggle, and
         // the same main-looper ride for the consult's warning sink.
         scope.launch(Dispatchers.Main.immediate) {
-            hydrationGatedStartDraft(draft)?.let { recordingController.start(consultMic(it)) }
+            hydrationGatedStartDraft(draft)?.let { gated ->
+                if (recordingController.start(consultMic(gated)) == RecordingStart.Accepted) {
+                    auditLog?.let {
+                        runCatching { it.recordLocal(AuditActions.RECORDING_START, "scheduled") }
+                    }
+                }
+            }
         }
     }
 

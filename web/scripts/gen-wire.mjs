@@ -34,9 +34,12 @@ export const WEB_OPTIONAL = {
   // Additive status/settings fields: the device always answers them today,
   // but a dashboard served to an older build tolerated their absence — the
   // hand types marked exactly these optional for that firmware span.
-  AuditEntryDto: ['remoteIp'],
+  AuditEntryDto: ['remoteIp', 'id', 'actorKind', 'role', 'sessionPrefix'],
   AuthConfigDto: ['username', 'password', 'viewerPassword'],
   DetectionEventDto: ['labels', 'clips'],
+  // The cursor page's unread count arrived with paging; older builds answer
+  // events+total only (nextBeforeId is nullable in the document already).
+  DetectionEventsResponseDto: ['unread'],
   MaskingZoneDto: ['color'],
   MotionZoneDto: ['color'],
   RecordingStatusDto: ['isScheduled'],

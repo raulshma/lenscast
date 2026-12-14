@@ -418,6 +418,8 @@ class LocalSettingsSource(
     private val webAuthGate: WebAuthGate? = null,
     /** The scope the writes launch on (the graph's app scope). */
     private val scope: CoroutineScope,
+    /** The one audit trail; plain descriptor saves record `local.settings.save` into it. */
+    private val auditLog: com.raulshma.lenscast.streaming.web.AuditLog? = null,
 ) : SettingsSource {
 
     override val capabilities: SettingsCapabilities = SettingsCapabilities.local()
@@ -438,7 +440,48 @@ class LocalSettingsSource(
                     revokeWhen = { before, after -> authRevoked(before, after) },
                 ),
             )
-            else -> save { settingsDataStore.set(pref, value) }
+            else -> save {
+                settingsDataStore.set(pref, value)
+                // Audited AFTER the save lands, at this source seam (never in
+                // the store): the phone's own settings writes read back in
+                // the local trail beside the web's, detail = the pref's key.
+                // The camera/auth funnels above keep their own paths and are
+                // not double-recorded here.
+                auditLog?.let { log ->
+                    runCatching {
+                        log.recordLocal(
+                            com.raulshma.lenscast.core.AuditActions.SETTINGS_SAVE,
+                            prefKeyName(pref),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    /** Resolved audit-detail names per descriptor (the probe below runs once per pref). */
+    private val prefKeyNames = java.util.concurrent.ConcurrentHashMap<SettingPref<*>, String>()
+
+    /**
+     * The pref's storage key name for the audit detail: the descriptor's
+     * declared [SettingPref.keyName] when it has one (every factory-made
+     * pref does); otherwise a one-time probe encode into an empty map,
+     * honoured only when it writes exactly one key — a composite
+     * descriptor's key set has no single name to claim, and guessing
+     * `firstOrNull()` from a multi-key encode would mislabel the trail.
+     */
+    @Suppress("UNCHECKED_CAST")
+    private fun prefKeyName(pref: SettingPref<*>): String {
+        pref.keyName?.let { return it }
+        // No computeIfAbsent: it needs API 24 and the app's min is 23.
+        prefKeyNames[pref]?.let { return it }
+        return synchronized(prefKeyNames) {
+            prefKeyNames[pref] ?: runCatching {
+                val probe = androidx.datastore.preferences.core.emptyPreferences().toMutablePreferences()
+                (pref as SettingPref<Any?>).encode(probe, pref.default)
+                val keys = probe.asMap().keys
+                if (keys.size == 1) keys.single().name else null
+            }.getOrNull()?.also { prefKeyNames[pref] = it } ?: "unknown"
         }
     }
 

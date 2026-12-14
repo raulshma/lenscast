@@ -6,8 +6,14 @@ import com.raulshma.lenscast.companion.client.dto.AuthStatusInfo
 import com.raulshma.lenscast.companion.client.dto.BatchDeleteRequest
 import com.raulshma.lenscast.companion.client.dto.BatchDeleteResponse
 import com.raulshma.lenscast.companion.client.dto.CommandResponse
+import com.raulshma.lenscast.companion.client.dto.AckEventsRequest
+import com.raulshma.lenscast.companion.client.dto.DetectionEventFilter
+import com.raulshma.lenscast.companion.client.dto.DetectionEventMutationResponse
 import com.raulshma.lenscast.companion.client.dto.DetectionEventsResponse
 import com.raulshma.lenscast.companion.client.dto.DetectionStats
+import com.raulshma.lenscast.companion.client.dto.RemoteDetectionEvent
+import com.raulshma.lenscast.companion.client.dto.SuppressedEpisodesResponse
+import com.raulshma.lenscast.companion.client.dto.SuppressedSnapshotResponse
 import com.raulshma.lenscast.companion.client.dto.DetectionTestResponse
 import com.raulshma.lenscast.companion.client.dto.AllSettings
 import com.raulshma.lenscast.companion.client.dto.AuthConfigInfo
@@ -145,9 +151,29 @@ class LenscastApiClient(
      * GET /api/detection/events — the event-log page. `limit <= 0` omitted
      * (server's default page size); `type` is `motion`|`sound`|`tamper`;
      * `day` (YYYY-MM-DD) narrows to one day on newer servers and is omitted
-     * otherwise — older devices still answer the unfiltered route.
+     * otherwise — older devices still answer the unfiltered route. The facet
+     * params mirror the server's list read exactly: `zone`/`label`/`action`
+     * comma-separated, `gateOutcome`, `hasClip`/`hasPhoto` booleans,
+     * `acknowledged`, substring `q`, epoch-ms `from`/`to`, `order`
+     * (`newest`|`oldest`), and the `beforeId` cursor anchor.
      */
-    suspend fun getDetectionEvents(limit: Int? = null, type: String? = null, day: String? = null): DetectionEventsResponse =
+    suspend fun getDetectionEvents(
+        limit: Int? = null,
+        type: String? = null,
+        day: String? = null,
+        zones: List<String>? = null,
+        labels: List<String>? = null,
+        actions: List<String>? = null,
+        gateOutcome: String? = null,
+        hasClip: Boolean? = null,
+        hasPhoto: Boolean? = null,
+        acknowledged: Boolean? = null,
+        q: String? = null,
+        fromMs: Long? = null,
+        toMs: Long? = null,
+        order: String? = null,
+        beforeId: String? = null,
+    ): DetectionEventsResponse =
         decode(
             send(
                 Verb.GET,
@@ -156,9 +182,116 @@ class LenscastApiClient(
                     "limit" to limit?.takeIf { it > 0 }?.toString(),
                     "type" to type,
                     "day" to day?.takeIf { DAY_REGEX.matches(it) },
+                    "zone" to zones?.takeIf { it.isNotEmpty() }?.joinToString(","),
+                    "label" to labels?.takeIf { it.isNotEmpty() }?.joinToString(","),
+                    "action" to actions?.takeIf { it.isNotEmpty() }?.joinToString(","),
+                    "gateOutcome" to gateOutcome,
+                    "hasClip" to hasClip?.toString(),
+                    "hasPhoto" to hasPhoto?.toString(),
+                    "acknowledged" to acknowledged?.toString(),
+                    "q" to q?.takeIf { it.isNotBlank() },
+                    "from" to fromMs?.toString(),
+                    "to" to toMs?.toString(),
+                    "order" to order,
+                    "beforeId" to beforeId,
                 ),
             ),
         )
+
+    /** GET /api/detection/events/{id} — the one event, feed shape. */
+    suspend fun getDetectionEvent(id: String): RemoteDetectionEvent =
+        decode(send(Verb.GET, "/api/detection/events/${encodeSegment(id)}"))
+
+    /** DELETE /api/detection/events/{id} — row-only removal; the answer names what went. */
+    suspend fun deleteDetectionEvent(id: String): DetectionEventMutationResponse =
+        decode(send(Verb.DELETE, "/api/detection/events/${encodeSegment(id)}"))
+
+    /** POST /api/detection/events/batch-delete — bulk row removal; the answer names what went. */
+    suspend fun batchDeleteDetectionEvents(ids: List<String>): DetectionEventMutationResponse =
+        decode(send(Verb.POST, "/api/detection/events/batch-delete", BatchDeleteRequest(ids)))
+
+    /** POST /api/detection/events/{id}/ack — triage one event read (or back to unread). */
+    suspend fun ackDetectionEvent(id: String, acknowledged: Boolean): DetectionEventMutationResponse =
+        decode(
+            send(
+                Verb.POST,
+                "/api/detection/events/${encodeSegment(id)}/ack",
+                AckEventsRequest(ids = listOf(id), acknowledged = acknowledged),
+            ),
+        )
+
+    /**
+     * POST /api/detection/events/ack — bulk triage: the named [ids], or every
+     * retained event matching [filter] when one is present.
+     */
+    suspend fun ackDetectionEvents(
+        ids: List<String> = emptyList(),
+        acknowledged: Boolean,
+        filter: DetectionEventFilter? = null,
+    ): DetectionEventMutationResponse =
+        decode(
+            send(
+                Verb.POST,
+                "/api/detection/events/ack",
+                AckEventsRequest(ids = ids, acknowledged = acknowledged, filter = filter),
+            ),
+        )
+
+    /**
+     * GET /api/detection/events/export?format=csv|json — the filtered log as
+     * a download body (raw text; the caller saves/shares it). Same facets as
+     * [getDetectionEvents]; the server sets the filename, snapshots omitted.
+     */
+    suspend fun exportDetectionEvents(
+        format: String = "csv",
+        type: String? = null,
+        zones: List<String>? = null,
+        labels: List<String>? = null,
+        actions: List<String>? = null,
+        gateOutcome: String? = null,
+        hasClip: Boolean? = null,
+        hasPhoto: Boolean? = null,
+        acknowledged: Boolean? = null,
+        q: String? = null,
+        fromMs: Long? = null,
+        toMs: Long? = null,
+        order: String? = null,
+        day: String? = null,
+    ): String =
+        send(
+            Verb.GET,
+            queryUrl(
+                "/api/detection/events/export",
+                "format" to format,
+                "type" to type,
+                "day" to day?.takeIf { DAY_REGEX.matches(it) },
+                "zone" to zones?.takeIf { it.isNotEmpty() }?.joinToString(","),
+                "label" to labels?.takeIf { it.isNotEmpty() }?.joinToString(","),
+                "action" to actions?.takeIf { it.isNotEmpty() }?.joinToString(","),
+                "gateOutcome" to gateOutcome,
+                "hasClip" to hasClip?.toString(),
+                "hasPhoto" to hasPhoto?.toString(),
+                "acknowledged" to acknowledged?.toString(),
+                "q" to q?.takeIf { it.isNotBlank() },
+                "from" to fromMs?.toString(),
+                "to" to toMs?.toString(),
+                "order" to order,
+            ),
+        )
+
+    // ── Suppressed episodes (the ML gate's rolling record) ──
+
+    /** GET /api/detection/suppressed — the record, newest first. */
+    suspend fun getSuppressedEpisodes(): SuppressedEpisodesResponse =
+        decode(send(Verb.GET, "/api/detection/suppressed"))
+
+    /** GET /api/detection/suppressed/{id}/snapshot — one entry's snapshot base64, or none. */
+    suspend fun getSuppressedSnapshot(id: String): SuppressedSnapshotResponse =
+        decode(send(Verb.GET, "/api/detection/suppressed/${encodeSegment(id)}/snapshot"))
+
+    /** DELETE /api/detection/suppressed — clear the record, snapshots included. */
+    suspend fun clearSuppressedEpisodes(): CommandResponse =
+        decode(send(Verb.DELETE, "/api/detection/suppressed"))
 
     /** GET /api/detection/stats — the lifetime detection statistics, kept by their own store. */
     suspend fun getDetectionStats(): DetectionStats =
@@ -409,9 +542,73 @@ class LenscastApiClient(
 
     // ── Audit ──
 
-    /** GET /api/audit — the audit trail page; `limit <= 0` means the server default. */
-    suspend fun auditEntries(limit: Int = 100): AuditResponse =
-        decode(send(Verb.GET, queryUrl("/api/audit", "limit" to limit.takeIf { it > 0 }?.toString())))
+    /**
+     * GET /api/audit — the audit trail page; `limit <= 0` means the server
+     * default. Facets mirror the server's list read: substring `q`,
+     * `outcome` (`ok`|`error`), `actorKind`, `role`, epoch-ms `from`/`to`,
+     * `order` (`newest`|`oldest`), and the `beforeId` cursor anchor.
+     */
+    suspend fun auditEntries(
+        limit: Int = 100,
+        q: String? = null,
+        outcome: String? = null,
+        actorKind: String? = null,
+        role: String? = null,
+        fromMs: Long? = null,
+        toMs: Long? = null,
+        order: String? = null,
+        beforeId: String? = null,
+    ): AuditResponse =
+        decode(
+            send(
+                Verb.GET,
+                queryUrl(
+                    "/api/audit",
+                    "limit" to limit.takeIf { it > 0 }?.toString(),
+                    "q" to q?.takeIf { it.isNotBlank() },
+                    "outcome" to outcome,
+                    "actorKind" to actorKind,
+                    "role" to role,
+                    "from" to fromMs?.toString(),
+                    "to" to toMs?.toString(),
+                    "order" to order,
+                    "beforeId" to beforeId,
+                ),
+            ),
+        )
+
+    /** DELETE /api/audit — clear the trail (the clear itself opens the fresh trail server-side). */
+    suspend fun clearAudit(): CommandResponse =
+        decode(send(Verb.DELETE, "/api/audit"))
+
+    /**
+     * GET /api/audit/export?format=csv|json — the filtered trail as a
+     * download body (raw text). Same facets as [auditEntries].
+     */
+    suspend fun exportAudit(
+        format: String = "csv",
+        q: String? = null,
+        outcome: String? = null,
+        actorKind: String? = null,
+        role: String? = null,
+        fromMs: Long? = null,
+        toMs: Long? = null,
+        order: String? = null,
+    ): String =
+        send(
+            Verb.GET,
+            queryUrl(
+                "/api/audit/export",
+                "format" to format,
+                "q" to q?.takeIf { it.isNotBlank() },
+                "outcome" to outcome,
+                "actorKind" to actorKind,
+                "role" to role,
+                "from" to fromMs?.toString(),
+                "to" to toMs?.toString(),
+                "order" to order,
+            ),
+        )
 
     // ── Pure URL builders (no network) ──
     // The playback/media/UI lanes open these directly (media player, image

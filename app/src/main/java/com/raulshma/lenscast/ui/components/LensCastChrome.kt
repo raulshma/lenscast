@@ -19,6 +19,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.raulshma.lenscast.R
 
@@ -33,9 +34,13 @@ fun LensCastTopBar(
     TopAppBar(
         modifier = modifier,
         title = {
+            // One line, always: a crowded action row (selection mode) must
+            // ellipsize the title, never wrap it mid-word across the bar.
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleLargeEmphasized,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         },
         navigationIcon = {

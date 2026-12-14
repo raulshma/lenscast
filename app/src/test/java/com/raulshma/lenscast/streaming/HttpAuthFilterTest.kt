@@ -458,14 +458,23 @@ class HttpAuthFilterTest {
         val auditLog = io.mockk.mockk<com.raulshma.lenscast.streaming.web.AuditLog>(relaxed = true)
         val gate = viewerGate()
         val filter = HttpAuthFilter(gate, port = 8080, auditLog = auditLog)
+        val viewerToken = gate.login("1.2.3.4", "door", "viewer-pw").token!!
         val viewer = mapOf(
-            cookieFor(gate.login("1.2.3.4", "door", "viewer-pw").token!!),
+            cookieFor(viewerToken),
             "x-requested-with" to "XMLHttpRequest", // CSRF cover: the denial is the role gate's, not CSRF's
         )
         // The refusal names the address it came from (issue #41).
         filter.authorize("PUT", "/whep", viewer, remoteIp = "192.0.2.10")
         io.mockk.verify(exactly = 1) {
-            auditLog.record("access.denied", "PUT /whep", "error", "192.0.2.10")
+            auditLog.record(
+                action = "access.denied",
+                detail = "PUT /whep",
+                outcome = "error",
+                remoteIp = "192.0.2.10",
+                actorKind = "session",
+                role = "viewer",
+                sessionPrefix = viewerToken.take(12),
+            )
         }
     }
 
@@ -641,15 +650,124 @@ class HttpAuthFilterTest {
         val auditLog = io.mockk.mockk<com.raulshma.lenscast.streaming.web.AuditLog>(relaxed = true)
         val gate = viewerGate()
         val filter = HttpAuthFilter(gate, port = 8080, auditLog = auditLog)
-        val viewer = mapOf(cookieFor(gate.login("1.2.3.4", "door", "viewer-pw").token!!))
+        val viewerToken = gate.login("1.2.3.4", "door", "viewer-pw").token!!
+        val viewer = mapOf(cookieFor(viewerToken))
         filter.authorize("GET", "/api/auth/config", viewer)
         io.mockk.verify(exactly = 1) {
-            auditLog.record("access.denied", "GET /api/auth/config", "error")
+            auditLog.record(
+                action = "access.denied",
+                detail = "GET /api/auth/config",
+                outcome = "error",
+                remoteIp = "",
+                actorKind = "session",
+                role = "viewer",
+                sessionPrefix = viewerToken.take(12),
+            )
         }
         filter.authorize("GET", "/api/settings", viewer)
         io.mockk.verify(exactly = 1) {
-            auditLog.record(any(), any(), any())
+            auditLog.record(any(), any(), any(), any(), any(), any(), any())
         }
+    }
+
+    @Test
+    fun `logout audits with the session actor captured before invalidation`() {
+        val auditLog = io.mockk.mockk<com.raulshma.lenscast.streaming.web.AuditLog>(relaxed = true)
+        val gate = viewerGate()
+        val filter = HttpAuthFilter(gate, port = 8080, auditLog = auditLog)
+        val token = gate.login("1.2.3.4", "admin", "admin-pw").token!!
+        val headers = mapOf(
+            cookieFor(token),
+            "x-requested-with" to "XMLHttpRequest",
+        )
+
+        val result = filter.handleBodylessAuthRoute("POST", "/api/auth/logout", headers, remoteIp = "192.0.2.10")!!
+
+        assertEquals(200, result.statusCode)
+        io.mockk.verify(exactly = 1) {
+            auditLog.record(
+                action = "logout",
+                detail = "",
+                outcome = "ok",
+                remoteIp = "192.0.2.10",
+                actorKind = "session",
+                role = "admin",
+                sessionPrefix = token.take(12),
+            )
+        }
+    }
+
+    @Test
+    fun `failed basic and token presentations audit auth-failed through the throttled lane`() {
+        val auditLog = io.mockk.mockk<com.raulshma.lenscast.streaming.web.AuditLog>(relaxed = true)
+        val basicFilter = HttpAuthFilter(viewerGate(), port = 8080, auditLog = auditLog)
+        val basic = mapOf(
+            "authorization" to "Basic " + java.util.Base64.getEncoder()
+                .encodeToString("admin:wrong-pw".toByteArray()),
+        )
+        assertEquals(401, basicFilter.authorize("GET", "/api/settings", basic, remoteIp = "203.0.113.9")!!.statusCode)
+        io.mockk.verify(exactly = 1) {
+            auditLog.recordAuthFailure(
+                action = "auth.failed",
+                detail = "basic GET /api/settings",
+                remoteIp = "203.0.113.9",
+                actorKind = "basic",
+                role = "",
+            )
+        }
+
+        val tokenFilter = HttpAuthFilter(tokenGate(), port = 8080, auditLog = auditLog)
+        val tokenHeaders = mapOf("authorization" to "Bearer not-the-token")
+        assertEquals(401, tokenFilter.authorize("GET", "/api/settings", tokenHeaders, remoteIp = "203.0.113.10")!!.statusCode)
+        io.mockk.verify(exactly = 1) {
+            auditLog.recordAuthFailure(
+                action = "auth.failed",
+                detail = "token GET /api/settings",
+                remoteIp = "203.0.113.10",
+                actorKind = "token",
+                role = "admin",
+            )
+        }
+    }
+
+    @Test
+    fun `a csrf refusal audits as access-denied with the csrf reason`() {
+        val auditLog = io.mockk.mockk<com.raulshma.lenscast.streaming.web.AuditLog>(relaxed = true)
+        val gate = viewerGate()
+        val filter = HttpAuthFilter(gate, port = 8080, auditLog = auditLog)
+        val token = gate.login("1.2.3.4", "admin", "admin-pw").token!!
+        // No X-Requested-With and no Origin: the CSRF check is what refuses.
+        val headers = mapOf(cookieFor(token))
+
+        val result = filter.authorize("POST", "/api/settings", headers, remoteIp = "192.0.2.10")!!
+
+        assertEquals(403, result.statusCode)
+        io.mockk.verify(exactly = 1) {
+            auditLog.record(
+                action = "access.denied",
+                detail = "csrf POST /api/settings",
+                outcome = "error",
+                remoteIp = "192.0.2.10",
+                actorKind = "session",
+                role = "admin",
+                sessionPrefix = token.take(12),
+            )
+        }
+    }
+
+    @Test
+    fun `a viewer may ack detection events but still may not delete them`() {
+        val gate = viewerGate()
+        val filter = HttpAuthFilter(gate, port = 8080)
+        val viewer = mapOf(
+            cookieFor(gate.login("1.2.3.4", "door", "viewer-pw").token!!),
+            "x-requested-with" to "XMLHttpRequest",
+        )
+
+        assertNull(filter.authorize("POST", "/api/detection/events/e1/ack", viewer))
+        assertNull(filter.authorize("POST", "/api/detection/events/ack", viewer))
+        assertEquals(403, filter.authorize("DELETE", "/api/detection/events/e1", viewer)!!.statusCode)
+        assertEquals(403, filter.authorize("POST", "/api/detection/events/batch-delete", viewer)!!.statusCode)
     }
 
     // ── the RFC 7617 Basic lane (the companion's username/password pairing) ──

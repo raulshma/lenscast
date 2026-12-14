@@ -392,23 +392,120 @@ export async function setSiren(on: boolean): Promise<{ success: boolean }> {
   })
 }
 
+/** The event feed's full server-side filter/paging params (see `DetectionEventQuery` device-side). */
+export interface DetectionEventsParams {
+  beforeId?: string
+  order?: 'newest' | 'oldest'
+  zone?: string[]
+  label?: string[]
+  action?: string[]
+  gateOutcome?: string
+  hasClip?: boolean
+  hasPhoto?: boolean
+  acknowledged?: boolean
+  q?: string
+  from?: number
+  to?: number
+  day?: string
+}
+
+function appendEventParams(params: URLSearchParams, extra: DetectionEventsParams | undefined): void {
+  if (!extra) return
+  if (extra.beforeId) params.set('beforeId', extra.beforeId)
+  if (extra.order) params.set('order', extra.order)
+  if (extra.zone?.length) params.set('zone', extra.zone.join(','))
+  if (extra.label?.length) params.set('label', extra.label.join(','))
+  if (extra.action?.length) params.set('action', extra.action.join(','))
+  if (extra.gateOutcome) params.set('gateOutcome', extra.gateOutcome)
+  if (extra.hasClip != null) params.set('hasClip', String(extra.hasClip))
+  if (extra.hasPhoto != null) params.set('hasPhoto', String(extra.hasPhoto))
+  if (extra.acknowledged != null) params.set('acknowledged', String(extra.acknowledged))
+  if (extra.q?.trim()) params.set('q', extra.q.trim())
+  if (extra.from != null) params.set('from', String(extra.from))
+  if (extra.to != null) params.set('to', String(extra.to))
+  if (extra.day && /^\d{4}-\d{2}-\d{2}$/.test(extra.day)) params.set('day', extra.day)
+}
+
 /**
  * `limit` omitted or non-positive means the server's default page size; `type`
  * narrows to one wire-name kind. `day` (YYYY-MM-DD, local calendar key)
  * narrows to one day on newer servers — callers keep their client-side day
  * filter as the fallback so the request works unchanged against older builds.
+ * `extra` carries the full facet/cursor set; the positional triple rides
+ * along for the historical callers (the recording timeline).
  */
 export async function getDetectionEvents(
   limit?: number,
   type?: DetectionEventType,
   day?: string,
+  extra?: DetectionEventsParams,
 ): Promise<import('../types').DetectionEventsResponse> {
   const params = new URLSearchParams()
   if (limit != null && limit > 0) params.set('limit', String(limit))
   if (type) params.set('type', type)
   if (day && /^\d{4}-\d{2}-\d{2}$/.test(day)) params.set('day', day)
+  appendEventParams(params, extra)
   const url = params.toString() ? `/api/detection/events?${params.toString()}` : '/api/detection/events'
   return requestJson(url)
+}
+
+/** GET /api/detection/events/{id} — one event, feed shape. */
+export async function getDetectionEvent(id: string): Promise<import('../types').DetectionEvent> {
+  return requestJson(`/api/detection/events/${encodeURIComponent(id)}`)
+}
+
+/** POST /api/detection/events/{id}/ack — triage one event read (or unread again). */
+export async function ackDetectionEvent(
+  id: string,
+  acknowledged = true,
+): Promise<import('../types').DetectionEventMutationResponse> {
+  return requestJson(`/api/detection/events/${encodeURIComponent(id)}/ack`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ acknowledged }),
+  })
+}
+
+/** POST /api/detection/events/ack — bulk triage by selected ids. */
+export async function ackDetectionEvents(
+  ids: string[],
+  acknowledged = true,
+): Promise<import('../types').DetectionEventMutationResponse> {
+  return requestJson('/api/detection/events/ack', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ids, acknowledged }),
+  })
+}
+
+/** POST /api/detection/events/ack — bulk triage by server-side filter (every retained match). */
+export async function ackDetectionEventsByFilter(
+  filter: import('../types').DetectionEventFilter,
+  acknowledged = true,
+): Promise<import('../types').DetectionEventMutationResponse> {
+  return requestJson('/api/detection/events/ack', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ filter, acknowledged }),
+  })
+}
+
+/** DELETE /api/detection/events/{id} — row only; the event's media files stay in the gallery. */
+export async function deleteDetectionEvent(
+  id: string,
+): Promise<import('../types').DetectionEventMutationResponse> {
+  return requestJson(`/api/detection/events/${encodeURIComponent(id)}`, { method: 'DELETE' })
+}
+
+/** POST /api/detection/events/batch-delete — the selected-ids bulk form. */
+export async function deleteDetectionEvents(
+  ids: string[],
+): Promise<import('../types').DetectionEventMutationResponse> {
+  return requestJson('/api/detection/events/batch-delete', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ids }),
+  })
 }
 
 export async function clearDetectionEvents(): Promise<{ success: boolean }> {
@@ -458,10 +555,18 @@ export async function getRecordingSessions(day: string): Promise<import('../type
   return requestJson(`/api/recordings/sessions?${params.toString()}`)
 }
 
-/** The event-log export URL: CSV by default, JSON on demand, snapshots omitted. */
-export function detectionEventsExportUrl(format: 'csv' | 'json' = 'csv', type?: DetectionEventType): string {
+/**
+ * The event-log export URL: CSV by default, JSON on demand, snapshots
+ * omitted, honouring the same facets as the list read (`extra`).
+ */
+export function detectionEventsExportUrl(
+  format: 'csv' | 'json' = 'csv',
+  type?: DetectionEventType,
+  extra?: DetectionEventsParams,
+): string {
   const params = new URLSearchParams({ format })
   if (type) params.set('type', type)
+  appendEventParams(params, extra)
   return `/api/detection/events/export?${params.toString()}`
 }
 
@@ -571,12 +676,66 @@ export async function importSettings(exported: unknown): Promise<{ success: bool
   })
 }
 
-/** `limit` omitted or non-positive means the server's full trail. */
-export async function getAuditLog(limit?: number): Promise<import('../types').AuditLogResponse> {
+/** The audit trail's server-side filter/paging params. */
+export interface AuditLogParams {
+  beforeId?: string
+  order?: 'newest' | 'oldest'
+  q?: string
+  outcome?: string
+  actorKind?: string
+  role?: string
+  from?: number
+  to?: number
+}
+
+function appendAuditParams(params: URLSearchParams, extra: AuditLogParams | undefined): void {
+  if (!extra) return
+  if (extra.beforeId) params.set('beforeId', extra.beforeId)
+  if (extra.order) params.set('order', extra.order)
+  if (extra.q?.trim()) params.set('q', extra.q.trim())
+  if (extra.outcome) params.set('outcome', extra.outcome)
+  if (extra.actorKind) params.set('actorKind', extra.actorKind)
+  if (extra.role) params.set('role', extra.role)
+  if (extra.from != null) params.set('from', String(extra.from))
+  if (extra.to != null) params.set('to', String(extra.to))
+}
+
+/** `limit` omitted or non-positive means the server's full (filtered) trail. */
+export async function getAuditLog(
+  limit?: number,
+  extra?: AuditLogParams,
+): Promise<import('../types').AuditLogResponse> {
   const params = new URLSearchParams()
   if (limit != null && limit > 0) params.set('limit', String(limit))
+  appendAuditParams(params, extra)
   const url = params.toString() ? `/api/audit?${params.toString()}` : '/api/audit'
   return requestJson(url)
+}
+
+/** The audit export URL: the filtered trail as CSV (default) or JSON, server-named. */
+export function auditExportUrl(format: 'csv' | 'json' = 'csv', extra?: AuditLogParams): string {
+  const params = new URLSearchParams({ format })
+  appendAuditParams(params, extra)
+  return `/api/audit/export?${params.toString()}`
+}
+
+/**
+ * The audit export as raw text (for the blob-save download path): the
+ * server-filtered bytes. Throws with the HTTP status riding the error,
+ * like [requestJson], so callers can fall back on an old device's 404.
+ */
+export async function exportAuditLogText(format: 'csv' | 'json' = 'csv', extra?: AuditLogParams): Promise<string> {
+  const response = await fetch(auditExportUrl(format, extra), {
+    cache: 'no-store',
+    credentials: 'same-origin',
+    headers: { 'X-Requested-With': 'XMLHttpRequest' },
+  })
+  if (!response.ok) {
+    const err = new Error(`Request failed: ${response.status}`)
+    ;(err as any).status = response.status
+    throw err
+  }
+  return response.text()
 }
 
 export async function clearAuditLog(): Promise<{ success: boolean }> {

@@ -186,6 +186,8 @@ class LocalAutomationSource(
     private val lightSensorMonitor: LightSensorMonitor,
     /** The scope the journal poll and the writes run on. */
     private val scope: CoroutineScope,
+    /** The one audit trail; whole-document rule saves record into it. */
+    private val auditLog: com.raulshma.lenscast.streaming.web.AuditLog? = null,
 ) : AutomationSource {
 
     override val automationEnabled: StateFlow<Boolean> = settingsDataStore.automationEnabled
@@ -314,6 +316,17 @@ class LocalAutomationSource(
         scope.async {
             writeMutex.withLock {
                 settingsDataStore.saveAutomationRules(rules)
+                // The one rules-write seam audits its own landing (after the
+                // save commits): this phone's automation edits read back in
+                // the local trail beside the web's PUT /api/automation.
+                auditLog?.let {
+                    runCatching {
+                        it.recordLocal(
+                            com.raulshma.lenscast.core.AuditActions.AUTOMATION_SAVE,
+                            "rules=${rules.size}",
+                        )
+                    }
+                }
                 // Publish the settled disk truth BEFORE the handle completes:
                 // the acknowledgment watcher (and any later edit's base)
                 // sees the write's own truth without waiting out the share-in's

@@ -61,6 +61,37 @@ class EventStreamBuffer(private val capacity: Int = DEFAULT_CAPACITY) {
         synchronized(lock) { snapshot = emptyList() }
     }
 
+    /**
+     * Removes the named events (the SSE `deleted` frame's ids): the rows the
+     * device's log no longer holds leave the local feed with them — media
+     * files are untouched, exactly as the server's row-only delete.
+     */
+    fun remove(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        val gone = ids.toSet()
+        synchronized(lock) {
+            snapshot = snapshot.filterNot { it.id in gone }
+        }
+    }
+
+    /**
+     * One live upsert where the INCOMING copy wins: an SSE frame already on
+     * the wire is newer than the buffered copy (an ack stamp, a clip link),
+     * so unlike the poll-merge's existing-wins quirk this replaces the held
+     * event in place. Dedupe by id is unchanged — one entry per event.
+     */
+    fun upsert(event: RemoteDetectionEvent) {
+        synchronized(lock) {
+            val key = eventKey(event)
+            val merged = (snapshot.filterNot { eventKey(it) == key } + event).toMutableList()
+            merged.sortWith { a, b ->
+                val byTime = b.timestampMs.compareTo(a.timestampMs)
+                if (byTime != 0) byTime else eventKey(a).compareTo(eventKey(b))
+            }
+            snapshot = if (merged.size > capacity) merged.take(capacity) else merged
+        }
+    }
+
     /** The current feed, newest-first, at most [capacity] entries. */
     fun snapshot(): List<RemoteDetectionEvent> = synchronized(lock) { snapshot }
 

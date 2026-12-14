@@ -11,16 +11,16 @@ import DetectionView from './DetectionView'
 
 // The Detection view as the Security panel's host: what the view owes the
 // panel is its verdict — read-only or not — through the inspector-section
-// context, as the Live view does for its decks. The journal, the stats and
-// the automation panel poll and fetch, so they are stood in for by marked
-// elements; the Security panel is the real one.
+// context, as the Live view does for its decks. The stats and the
+// automation panel poll and fetch, so they are stood in for by marked
+// elements; the Security panel is the real one. (The journal lives in
+// Logs now — its own suite pins it there.)
 
 // (vi.mock is hoisted above everything else, so the helper has to be hoisted with it.)
 const { standIn } = vi.hoisted(() => ({
   standIn: (id: string) => () => <div data-testid={id} />,
 }))
 
-vi.mock('./detection/EventLog', () => ({ default: standIn('event-log') }))
 vi.mock('./detection/StatsPanel', () => ({ default: standIn('stats') }))
 vi.mock('./detection/AutomationPanel', () => ({ default: standIn('automation') }))
 
@@ -63,7 +63,7 @@ describe('DetectionView — the Security panel takes its verdict from the view',
     const { state, updateStreamingAndSave } = fixtureState()
     render(() => <DetectionView state={state} />)
 
-    expect(screen.getByTestId('event-log')).toBeTruthy()
+    expect(screen.getByTestId('stats')).toBeTruthy()
     expect(motionSwitch().disabled).toBe(false)
     fireEvent.click(motionSwitch())
     expect(updateStreamingAndSave).toHaveBeenCalledWith({ motionDetectionEnabled: false })

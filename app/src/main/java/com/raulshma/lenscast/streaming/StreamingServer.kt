@@ -246,12 +246,16 @@ class StreamingServer(
                 auditAuthOutcome(
                     succeeded = result.statusCode == 200,
                     remoteIp = clientIp,
+                    role = loginRoleOf(result),
+                    sessionPrefix = loginTokenOf(result)?.let {
+                        webAuthGate.sessionPrefixFor("${WebAuthGate.COOKIE_NAME}=$it")
+                    }.orEmpty(),
                 )
             }
             return translate(result).apply { addSecurityHeaders() }
         }
 
-        authFilter.handleBodylessAuthRoute(method.name, uri, session.headers)?.let {
+        authFilter.handleBodylessAuthRoute(method.name, uri, session.headers, clientIp)?.let {
             return translate(it).apply { addSecurityHeaders() }
         }
 
@@ -571,6 +575,7 @@ class StreamingServer(
         // session's role otherwise; the role gate already rejected viewers
         // past their allowance before dispatch).
         val sessionRole = authFilter.callerRole(session.headers)
+        val auditActor = authFilter.auditActor(session.headers)
         val response = try {
             runBlocking {
                 withTimeout(API_DISPATCH_TIMEOUT_MS) {
@@ -582,6 +587,9 @@ class StreamingServer(
                             query = query,
                             sessionRole = sessionRole,
                             remoteIp = clientIp,
+                            actorKind = auditActor.kind,
+                            actorRole = auditActor.role,
+                            sessionPrefix = auditActor.sessionPrefix,
                         ),
                     )
                 }
@@ -594,18 +602,13 @@ class StreamingServer(
             return translate(HttpResult.jsonError(500, "Internal handler error"))
         }
 
-        if (isHead) {
-            return newFixedLengthResponse(
-                Response.Status.lookup(response.httpStatus) ?: Response.Status.OK,
-                response.contentType,
-                "",
-            )
-        }
-        return newFixedLengthResponse(
+        val apiResponse = newFixedLengthResponse(
             Response.Status.lookup(response.httpStatus) ?: Response.Status.OK,
             response.contentType,
-            response.body
+            if (isHead) "" else response.body,
         )
+        response.headers.forEach { (name, value) -> apiResponse.addHeader(name, value) }
+        return apiResponse
     }
 
     /**
@@ -617,14 +620,43 @@ class StreamingServer(
      * `detail` stays free. Auditing must never break login — failures are
      * swallowed.
      */
-    private fun auditAuthOutcome(succeeded: Boolean, remoteIp: String) {
+    private fun auditAuthOutcome(succeeded: Boolean, remoteIp: String, role: String = "", sessionPrefix: String = "") {
         runCatching {
-            webApi.auditLog.record(
-                action = if (succeeded) "login.success" else "login.failed",
-                outcome = if (succeeded) AuditEntry.OUTCOME_OK else AuditEntry.OUTCOME_ERROR,
-                remoteIp = remoteIp,
-            )
+            if (succeeded) {
+                webApi.auditLog.record(
+                    action = "login.success",
+                    outcome = AuditEntry.OUTCOME_OK,
+                    remoteIp = remoteIp,
+                    actorKind = AuditEntry.ACTOR_SESSION,
+                    role = role,
+                    sessionPrefix = sessionPrefix,
+                )
+            } else {
+                // Failures ride the throttled lane: a password-spraying run
+                // cannot flood the trail cap and evict the evidence.
+                webApi.auditLog.recordAuthFailure(
+                    action = "login.failed",
+                    detail = "",
+                    remoteIp = remoteIp,
+                    actorKind = AuditEntry.ACTOR_SESSION,
+                )
+            }
         }
+    }
+
+    /** The minted session's role, asked of the gate itself (never scraped from the answer body); empty on a failure (no session was minted). */
+    private fun loginRoleOf(result: HttpResult): String {
+        val token = loginTokenOf(result) ?: return ""
+        return webAuthGate.sessionRoleFor("${WebAuthGate.COOKIE_NAME}=$token").wireName
+    }
+
+    /** The minted session token off the login answer's Set-Cookie header; null on a failure answer. */
+    private fun loginTokenOf(result: HttpResult): String? {
+        val cookie = result.headers.entries.firstOrNull { it.key.equals("Set-Cookie", ignoreCase = true) }?.value
+            ?: return null
+        val prefix = "${WebAuthGate.COOKIE_NAME}="
+        val start = cookie.indexOf(prefix).takeIf { it >= 0 } ?: return null
+        return cookie.substring(start + prefix.length).substringBefore(';').takeIf { it.isNotEmpty() }
     }
 
     /** The 413 answer for a body beyond its route's cap — the one `{"error":…}` shape, via [HttpResult]. */

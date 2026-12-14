@@ -127,10 +127,16 @@ class TokenWritePolicyTest {
 
     @Test
     fun `the POST rows left off the allow-list are exactly the session-only writes`() {
-        val postRows = ApiRouter.ROUTE_TABLE.filter { it.method == ApiMethod.POST }.map { it.path }.toSet()
+        // By specPath through `allows` (not the raw set): the single-event ack
+        // route is prefix-shaped, token-writable by the `/ack` suffix rule.
+        val offList = ApiRouter.ROUTE_TABLE
+            .filter { it.method == ApiMethod.POST }
+            .filterNot { TokenWritePolicy.allows("POST", it.specPath) }
+            .map { it.specPath }
+            .toSet()
         // The list's negative space, deliberately: persisted configuration,
-        // credential control, destructive media actions, and the browser's
-        // own push subscription never ride a token.
+        // credential control, destructive media/event actions, and the
+        // browser's own push subscription never ride a token.
         assertEquals(
             setOf(
                 "/api/settings",
@@ -138,9 +144,10 @@ class TokenWritePolicyTest {
                 "/api/settings/import",
                 "/api/auth/config",
                 "/api/media/batch-delete",
+                "/api/detection/events/batch-delete",
                 "/api/push/subscriptions",
             ),
-            postRows - TokenWritePolicy.TOKEN_WRITABLE_POST_ROUTES,
+            offList,
         )
     }
 
