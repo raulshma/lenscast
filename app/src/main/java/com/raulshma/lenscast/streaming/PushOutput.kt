@@ -3,6 +3,8 @@ package com.raulshma.lenscast.streaming
 import android.util.Log
 import com.raulshma.lenscast.streaming.rtsp.RtspVideoCodec
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * The push outputs' shared lifecycle state — the open base the three
@@ -81,7 +83,10 @@ internal enum class PushRestartTrigger {
  * even while the output is stopped, so the next start picks it all up), the
  * enabled gate, the start-time validation ladder (enabled → URL parse →
  * optional H.264 codec gate), the publisher lifecycle with
- * restart-on-config-change, and the status mirror. Everything "the RTMP
+ * restart-on-config-change, and the status mirror. This module is the one
+ * owner of the status/active/enabled flow mirrors ([statusState],
+ * [activeState], [enabledState]), written where the underlying bits move;
+ * the manager's named flows delegate to them. Everything "the RTMP
  * output" (or SRT's, or WHIP's) means sits behind this one class;
  * [com.raulshma.lenscast.streaming.rtmp.RtmpOutput] and its two siblings are
  * thin configurations of it — they supply the per-transport parameters and
@@ -211,6 +216,22 @@ internal class PushOutput<C : PushConnectConfig, P, H, S : PushStatus>(
     @Volatile
     private var statusValue: S = idleStatus
 
+    // The flow mirrors, written where the volatile/atomic truth moves below —
+    // the one owner of each push output's status/active/enabled facts. The
+    // manager's named flows delegate to these instances (the MicArbiter
+    // precedent in StreamingManager); the [onStatusChanged]/[onActiveChanged]
+    // callbacks stay as transition hooks for the transport constructors that
+    // pin them. The enabled mirror lands AFTER the disable-stop settles,
+    // exactly where the manager's adapter used to write it.
+    private val _statusState = MutableStateFlow(idleStatus)
+    val statusState: StateFlow<S> = _statusState
+
+    private val _activeState = MutableStateFlow(false)
+    val activeState: StateFlow<Boolean> = _activeState
+
+    private val _enabledState = MutableStateFlow(false)
+    val enabledState: StateFlow<Boolean> = _enabledState
+
     // ── flags & state reads ──
 
     /**
@@ -223,6 +244,7 @@ internal class PushOutput<C : PushConnectConfig, P, H, S : PushStatus>(
     fun setEnabled(on: Boolean): Boolean {
         val changed = enabled.getAndSet(on) != on
         if (changed && !on) stopQuietly()
+        if (changed) _enabledState.value = on
         return changed
     }
 
@@ -279,6 +301,7 @@ internal class PushOutput<C : PushConnectConfig, P, H, S : PushStatus>(
     fun stop() {
         synchronized(transitionLock) {
             if (!active.getAndSet(false)) return
+            _activeState.value = false
             onActiveChanged(false)
             teardownPublisher()
         }
@@ -317,6 +340,7 @@ internal class PushOutput<C : PushConnectConfig, P, H, S : PushStatus>(
     private fun stopQuietly() {
         synchronized(transitionLock) {
             if (!active.getAndSet(false)) return
+            _activeState.value = false
             onActiveChanged(false)
             teardownPublisher()
         }
@@ -397,6 +421,7 @@ internal class PushOutput<C : PushConnectConfig, P, H, S : PushStatus>(
                 )
             }
             active.set(true)
+            _activeState.value = true
             onActiveChanged(true)
             // The status sink binds to THIS handle, not the field: a
             // superseded publisher (a restart, or a stop) must not keep
@@ -423,6 +448,7 @@ internal class PushOutput<C : PushConnectConfig, P, H, S : PushStatus>(
 
     private fun publishStatus(status: S) {
         statusValue = status
+        _statusState.value = status
         onStatusChanged(status)
     }
 }

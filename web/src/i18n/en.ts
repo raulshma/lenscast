@@ -1,12 +1,14 @@
 /**
- * English catalog — the i18n source of truth. `en`'s keys are the union every
- * other locale is typed against (Partial<Record<MessageKey, string>>), so a
- * key that exists in de but not here is a type error. Plural families use the
- * `_one/_few/_many/_other` suffix convention: en carries all four suffixes of
- * each family (the `_few`/`_many` strings equal `_other`), so ru's richer
- * categories stay inside the en key set and lookup can fall back strictly.
+ * English catalog — the one declaration of the key set. `en` is a const
+ * object (`as const`), so `MessageKey` below is the literal union of its
+ * keys and every other locale is typed `Record<MessageKey, string>`: a
+ * missing translation is a type error, never a silent English fallback.
+ * Plural families use the `_one/_few/_many/_other` suffix convention: en
+ * carries all four suffixes of each family (the `_few`/`_many` strings
+ * equal `_other`), so ru's richer categories stay inside the en key set
+ * and lookup can fall back strictly.
  */
-export const en: Record<string, string> = {
+export const en = {
   // ── Navbar ──
   'nav.theme.dark': 'Switch to dark theme',
   'nav.theme.light': 'Switch to light theme',
@@ -1532,6 +1534,7 @@ export const en: Record<string, string> = {
   'error.stopInterval': 'Failed to stop interval capture',
   'error.startRecording': 'Failed to start recording',
   'error.stopRecording': 'Failed to stop recording',
-}
+} as const
 
+/** Every message key, as the literal union of `en`'s keys — the type `t()` takes. */
 export type MessageKey = keyof typeof en

@@ -534,10 +534,11 @@ class CameraServiceCaptureBundleTest {
         // separately below); the rungs are forced re-applies and do.
         assertEquals(1, meterings.size)
 
-        // The bind's deferred ladder, on the main looper the rungs ride.
-        CameraService::class.java.getDeclaredMethod("schedulePostBindControlsApply").apply {
-            isAccessible = true
-        }.invoke(fixture.service)
+        // The bind's deferred ladder, on the main looper the rungs ride:
+        // a real bind over the fake binding schedules the rungs.
+        fixture.plantStandardProvider()
+        fixture.service.acquireKeepAlive()
+        assertTrue(fixture.service.rebindUseCases())
         val looper = mainLooper()
         looper.idle()
         // Scheduled, not fired: the settle window is still open.
@@ -560,8 +561,7 @@ class CameraServiceCaptureBundleTest {
 
     @Test
     fun `a first observed OPEN re-asserts the controls and a re-stated OPEN does not`() {
-        observeCameraOpenState()
-        mainLooper().idle() // the posted attach lands; the camera has not opened yet
+        bindAndAttachOpenObservation() // the posted attach lands; the camera has not opened yet
         assertEquals(0, submitted.size)
 
         // The camera opens LATER than every timed rung: the observed OPEN is
@@ -583,8 +583,7 @@ class CameraServiceCaptureBundleTest {
 
     @Test
     fun `an OPEN from a camera a newer bind replaced does not re-assert`() {
-        observeCameraOpenState()
-        mainLooper().idle()
+        bindAndAttachOpenObservation()
         // A newer bind landed before this camera's open was observed.
         fixture.setLiveCamera(mockk<Camera>(relaxed = true))
 
@@ -633,9 +632,11 @@ class CameraServiceCaptureBundleTest {
 
     private val cameraState get() = fixture.cameraState
 
-    private fun observeCameraOpenState() {
-        CameraService::class.java.getDeclaredMethod("observeCameraOpenState", Camera::class.java).apply {
-            isAccessible = true
-        }.invoke(fixture.service, fixture.camera)
+    /** Binds over the fake binding — the posted observation attach rides the bind's attach rung. */
+    private fun bindAndAttachOpenObservation() {
+        fixture.plantStandardProvider()
+        fixture.service.acquireKeepAlive()
+        assertTrue(fixture.service.rebindUseCases())
+        mainLooper().idle()
     }
 }

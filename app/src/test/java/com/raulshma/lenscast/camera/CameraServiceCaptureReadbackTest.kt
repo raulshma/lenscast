@@ -8,7 +8,6 @@ import android.os.Looper
 import android.util.Log
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.UseCase
-import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.Recorder
 import androidx.camera.video.VideoCapture
 import com.raulshma.lenscast.camera.model.CameraSettings
@@ -65,7 +64,7 @@ class CameraServiceCaptureReadbackTest {
     @Before
     fun setUp() {
         fixture.install()
-        hook = fixture.serviceField("captureReadbackCallback")
+        hook = fixture.service.captureReadbackCallback
     }
 
     private fun setCaptureSupport(support: CaptureSupport) = fixture.setCaptureSupport(support)
@@ -333,7 +332,7 @@ class CameraServiceCaptureReadbackTest {
         val bound = bindUseCases()
 
         assertTrue(bound)
-        assertEquals(known, fixture.serviceField<CaptureSupport>("captureSupport"))
+        assertEquals(known, fixture.service.captureSupport)
         assertTrue(
             "the failure is logged",
             ShadowLog.getLogsForTag("CameraService")
@@ -370,13 +369,10 @@ class CameraServiceCaptureReadbackTest {
         shadowOf(Looper.getMainLooper()).idle()
     }
 
+    /** Binds through the public rebind entry over the fake binding (keep-alive demand, planted provider). */
     private fun bindUseCases(): Boolean {
-        val provider = fixture.serviceField<ProcessCameraProvider>("cameraProvider")
-        val owner = fixture.service.getEffectiveLifecycleOwner()!!
-        return CameraService::class.java
-            .getDeclaredMethod("bindUseCases", ProcessCameraProvider::class.java, androidx.lifecycle.LifecycleOwner::class.java)
-            .apply { isAccessible = true }
-            .invoke(fixture.service, provider, owner) as Boolean
+        fixture.service.acquireKeepAlive()
+        return fixture.service.rebindUseCases()
     }
 
     /**

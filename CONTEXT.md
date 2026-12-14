@@ -63,8 +63,9 @@ not a persisted setting.
 
 ### Settings Applier
 **`settings/SettingsApplier.kt`** — the single owner of "persisted settings →
-runtime" application. It watches `SettingsDataStore` flows and applies new
-values to the StreamingManager, CameraService, Stream Watchdog, and the MQTT
+runtime" application. It collects the store's placeholder-free `live { … }`
+projections (Store Hydration below) and applies their values to the
+StreamingManager, CameraService, Stream Watchdog, and the MQTT
 alert publisher's connection lifecycle. Every other
 module (ViewModels, Web API Settings Handler) only *writes* settings to the
 store; nobody else applies persisted settings. Direct runtime calls that are
@@ -98,47 +99,64 @@ fact (`isTorchOn`), because live-only writers (deterrence coordinator,
 store-answering snapshot rewound the LED to the wrong state (the 0.2.2
 on-device repro); torch strength stays the stored intent, which no live
 flip ever carries. The RTSP
-group's combine sits at the typed five-flow limit — the independent
-`rtspTlsEnabled` flag (issue #18's decoupled RTSPS) applies through its own
-single-flow collector onto `StreamingManager.setRtspTlsEnabled` (an
-early-return no-op when unchanged), not a sixth combine argument. The
+group is one `live` projection — the independent `rtspTlsEnabled` flag
+(issue #18's decoupled RTSPS) applies through its own single-projection
+collector onto `StreamingManager.setRtspTlsEnabled` (an early-return
+no-op when unchanged). The
 Boot Receiver Gate (issue #29) is a rule of the same single-flow shape:
 the resume-on-boot setting owns the manifest-registered `BOOT_COMPLETED`
 receiver's component state through `streaming/BootReceiverGate`, and the
-applier is that gate's only writer. Its first apply reads the DISK truth
-(`resumeStreamsOnBootNow`, the store's suspend twin): the shared
-StateFlow's first value is the descriptor default (off), so applying it
-outright would flip an opted-in user's receiver off and on again on every
-cold start — and that disk read is what an upgrade lands, since the
+applier is that gate's only writer. Its rule collects `live { it[resumeStreamsOnBootPref] }`: the first
+emission is the DISK truth, so an opted-in user's receiver is never
+flipped off and on again by the descriptor default (off) on every cold
+start — one apply, and nothing skipped, neither positionally (`drop(1)`,
+which discards a toggle landing between a disk read and a subscription)
+nor by value (`dropWhile`, which re-applies the default when two reads
+interleave). That first apply is also what an upgrade lands, since the
 receiver shipped manifest-enabled before the gate and a user with the
-setting off must have the explicit DISABLED state written once. That disk
-read is also the rule's hydration anchor (the Store Hydration rule below):
-it suspends until the same DataStore read that populates the shared flow
-has landed, so the collector that follows applies the flow plainly, with
-nothing skipped — neither a positional skip (`drop(1)`, which discards a
-toggle landing between the disk read and the subscription) nor a value
-skip (`dropWhile`, which re-applies the descriptor default when the two
-reads interleave the other way). Emission position and value are never
-hydration signals; the disk read is.
+setting off must have the explicit DISABLED state written once. Emission
+position and value are never hydration signals; the disk read behind
+`live` is.
 The push outputs' apply-now seam (issue #41) is the fourth application
 path: the RTMP/WHIP/SRT collectors' bodies live in three private named
 applies (`applyRtmp`/`applyWhip`/`applySrt` — the target, and WHIP's token
 and STUN, land first and the enable after), and
-`applyPushSettingsNow(id)` runs the same function over the store's disk
-twins (`rtmpUrlFromDisk()`, `whipTokenFromDisk()`, `srtEnabledFromDisk()`,
-…). It is the resume's push landing: a push start is refused unless the
+`applyPushSettingsNow(id)` runs the same function over ONE untorn
+`read { … }` pass (the output's enable and its target fields together). It is the resume's push landing: a push start is refused unless the
 output's enable AND its target are already on the manager, and in a fresh
-process neither is (see Stream State Journal).
+process neither is (see Stream State Journal). The light sensor's two
+settings-driven inputs are applier rules too (the automation demand and
+the overlay-while-streaming pair, moved from the composition root); its
+dashboard pulse loop stays with the host — each monitor input has exactly
+one writer. The automation executor and the Automation Test drive the
+camera through the `CameraApplier` seam (`AppGraph.cameraApplier`): the
+intent-honored apply, the flush join and the direct apply — never the
+concrete applier, whose push landing (`applyPushSettingsNow`) stays
+host-only for the resume re-arm.
 
 ### Settings Store
 **`data/SettingsDataStore.kt`** — persistence for camera, streaming, watchdog,
 auth, and update settings. The only writer-facing surface for configuration:
 change a setting by saving it; the Settings Applier reacts. Every setting is
-one internal `SettingPref` declaration (key, encode, decode, clamp) — the
+one `SettingPref` descriptor declaration (key, encode, decode, clamp; the
+descriptor factories stay internal, while the descriptor class itself is
+public because the settings screens' descriptor core names it in its
+signatures) — the
 encode/decode conventions (including the default-true vs default-false
 boolean reads) and every numeric clamp through `StreamDefaults` live in the
 descriptor mechanism, JVM-tested for round-trip and bounds; saver clamping is
-the one home (watchdog setters no longer re-clamp). One descriptor per key:
+the one home (watchdog setters no longer re-clamp). The four boolean/string
+defaults the wire document publishes — `rtspBasicAuthCompat`,
+`watchdogEnabled`, `mjpegStaleReapEnabled` and `rtspInputFormat` —
+are named constants in `StreamDefaults` (`RTSP_BASIC_AUTH_COMPAT_DEFAULT`,
+`WATCHDOG_ENABLED_DEFAULT`, `MJPEG_STALE_REAP_ENABLED_DEFAULT`,
+`RTSP_INPUT_FORMAT_AUTO`) referenced by BOTH the descriptor here (the last
+via `RtspInputFormat.AUTO`, whose name a test pins to the constant) and the
+`StreamingSettingsDto` default argument — a documented default must equal
+the store default, because PUT writes only touched keys and GET is built
+from prefs, so the DTO default is the published truth, never a write
+fallback; `StoreDefaultsTest` pins every `Plain` catalog entry's descriptor
+default to the `StreamingSettingsDto()` default. One descriptor per key:
 the composite `cameraSettingsPref` owns frame rate and night-vision mode, and
 no second descriptor or dead pref trio survives over the same keys. The
 camera composite's encode clamps the same way — focus distance, color
@@ -169,9 +187,18 @@ serialize through App Json (a Moshi codec with the legacy org.json field
 names kept decode-compatible), not a second JSON stack. Enum strings parse
 through the one `core/EnumParsing.parseEnum(name, fallback)` with each
 site's fallback an explicit argument. Each setting is share-in'd exactly
-once, inside the store, and exposed as a `StateFlow` — the settings
-screens' `SettingsSource`, and Web API handlers, read those flows directly,
-no re-wrapping and no re-typed defaults. The screens hold no mirror state
+once, inside the store — memoized per descriptor behind `shared(pref)` —
+and exposed as a `StateFlow` for rendering: the settings screens'
+`SettingsSource` (`flow(pref)` over the same memoized instance), and
+Web API handlers, read those flows directly, no
+re-wrapping and no re-typed defaults. Beside the shared flows the store
+is the placeholder-free read/write capability acting code rides:
+`live { … }` (a deduplicated projection of one `SettingsDocument`),
+`read { … }` (one untorn pass), and descriptor `set`/`update` writes —
+every `*FromDisk()` twin is a one-line delegate to them. The DataStore
+itself is a constructor parameter (production keeps the process-wide
+delegate; a test hands in a private file), so tests never share the
+delegate's singleton file. The screens hold no mirror state
 (and no pass-through ViewModel): the source is a graph-scoped singleton
 passthrough, so it needs no lifecycle. Auth settings are a plain value type; hashing/verification lives in
 Stream Auth Crypto. RTSP TLS is its own `rtsp_tls` flag, not a derived read:
@@ -1486,8 +1513,11 @@ inverted; now consumers cast to `AppGraph` and depend on the graph's types.
 `val`s are the overrides, so singleton identity and lazy-init timing are
 unchanged — and the Application class is only the graph's Android host (the
 class the OS instantiates). The surface is exactly the members consumers
-pull; composition-only wiring no consumer reads (the Settings Applier, the
-push sender, the update pipeline) stays off it and private to the host. The
+pull; composition-only wiring no consumer reads (the concrete Settings
+Applier, the push sender, the update pipeline) stays off it and private
+to the host — the applier's `CameraApplier` seam and the one
+`SirenAutoStop` timer are graph members because the automation executor
+and the Automation Test pull them. The
 deliberate `as? MainApplication` cold-start guards in the boot/tile/widget
 receivers keep their Application-class cast: those guards exist to fail
 early in a process that has no composition root yet (or a Robolectric
@@ -1541,7 +1571,26 @@ promotion (see Hosted Recording Backend) can only capture audio if that
 promotion already carries the type. The five outputs' lifecycle fan-outs
 (start/stop/pause, snapshot/restore, the enable gates, roster counts, the
 any-live flow) delegate to the Output Set (below); the manager keeps the
-public surface and the transport couplings behind its thin adapters.
+public surface and the transport couplings behind its thin adapters. The
+app-graph facts it needs (settings store, camera state, charging bit, TLS
+identity, continuous-recording controller) arrive through the
+constructor-injected `StreamingGraph` (default: the `AppGraphStreamingGraph`
+adapter, the one remaining `as AppGraph` cast in this file's stead) — the
+manager no longer names `AppGraph`. Its push flows (`rtmpStatus`/`srtStatus`/
+`whipStatus`, the three `isXEnabled`) delegate to the deep `PushOutput`
+modules' own mirrors (see Push Transport Outputs).
+
+### Streaming Graph
+**`streaming/StreamingGraph.kt`** — the internal seam between
+`StreamingManager` and the app graph: the app-graph facts the manager needs
+(settings store, camera state, charging bit, TLS identity,
+continuous-recording controller) arrive through it instead of
+`(applicationContext as AppGraph)` casts. `AppGraphStreamingGraph` is the
+one adapter holding that single lazy cast; all six former cast sites read
+`graph`. The manager's primary constructor is internal (the graph
+defaulted there) behind a public secondary constructor carrying the exact
+pre-seam signature, because a public constructor cannot expose the
+internal seam type.
 
 ### Mic Arbiter
 **`streaming/MicArbiter.kt`** — the deep module behind the manager's mic
@@ -1588,9 +1637,9 @@ flip answering whether it changed, the live bit and its mirror flow, the
 gated start/stop, the roster count), and `OutputSet` owning the fan-outs
 that used to be re-assembled by hand at every site — start-all, stop-all,
 pause-all, the recovery snapshot/restore pair, the enable-gate
-suspend/resume matrix, the roster counts (`getConnectInfo` and the clients
-roster now read its one map; WHEP/WS/HLS are hub adjuncts, not outputs, and
-stay assembled locally), the `activeStates` flow
+suspend/resume matrix, the roster counts (`getConnectInfo` reads the five
+output lanes by id through `connectedCount(id)`; WHEP/WS/HLS are hub
+adjuncts, not outputs, and stay assembled locally), the `activeStates` flow
 (`StateFlow<Map<OutputId, Boolean>>` — the single per-output liveness
 inventory, combined from the same mirrors), and the derived any-live flow
 (`StreamingManager.isStreaming` is its `anyLive`, derived from
@@ -1611,9 +1660,8 @@ consumer re-assembles them by hand anymore. The manager's adapters are thin
 wrappers over the existing lifecycle methods — web over
 `startWebStreaming`/`stopWebStreaming`
 (the server bring-up coupling inside), RTSP over its hub-refreshing pair,
-and one generic push adapter collapsing the RTMP/SRT/WHIP start/stop
-mappings over their deep PushOutput modules — so no transport coupling
-moved. Registration pins the historical matrix verbatim: WEB is decisive
+and one `PushLiveOutput` per push output over its deep PushOutput module —
+so no transport coupling moved. Registration pins the historical matrix verbatim: WEB is decisive
 (a failed web start short-circuits start-all before any other output runs,
 as the old ladder did; every other output's failure is absorbed, the
 verdict stays true, and restore was never decisive); WEB/RTSP/RTMP resume
@@ -1635,7 +1683,13 @@ stream-state sequence. `OutputId.PUSH` (RTMP, WHIP, SRT — the lifecycle
 order above) is the list the push restore ladders iterate (`executePush`,
 the soft restart's re-arm); a push output's enable gate here only arms it,
 which is why a restore is keyed on the journal and not on this matrix
-(Stream State Journal).
+(Stream State Journal). Outputs are addressed by id for lifecycle, liveness,
+enabled and roster count: `start(id)`/`stop(id)`/`connectedCount(id)` are the
+one start path — the set's own fan-outs (start-all, restore, the resume
+branch of the enable setter) call them, and the manager's by-id push seam
+and frozen-name start/stop verbs route through them. Push outputs adapt
+through the one `PushLiveOutput`; transport-typed facts (status type, SRT
+stats, URLs, RTSP clients) stay typed reads on the manager.
 
 ### Web Transport
 **`streaming/WebTransport.kt`** — the web transport: the phone's HTTP/HTTPS
@@ -1763,7 +1817,7 @@ onto `RecordingStartResponse` — accepted starts stay the byte-identical
 (`recording_active` / `recording_finalizing` / `start_denied`) and an English
 `hint`, the additive-extension convention the restart and reset-camera
 refusals use; the spellings are pinned on the wire by the handler test's
-exact-JSON assertions, `DtoContractFixtureTest`, `OpenApiSpecParityTest`, and
+exact-JSON assertions, `DtoContractFixtureTest`, `WireDocumentTest`, and
 `web/src/contract.test.ts`), `GalleryWebHandler` (media resolution/thumbnails),
 `DeterrenceWebHandler` (the siren route), `DetectionEventsWebHandler` (the
 event log's list/clear plus the per-event JSON the SSE stream reuses),
@@ -1806,7 +1860,8 @@ router audits the clear itself, so a wiped trail reopens with
 `DELETE /api/audit` as its first entry — a cleared log reads as cleared);
 the audit never breaks the audited path. The seam
 is `ApiRouter.dispatch(request): ApiResponse` — I/O-bound handlers suspend and
-`StreamingServer` awaits the router from its worker threads. Handler errors
+`StreamingServer` awaits the router from its worker threads. Dispatch walks
+`ApiRouter.ROUTE_TABLE` and nothing else (see Route Table below). Handler errors
 are encoded in the 200 payload (the web client's contract); non-200 is
 reserved for routing/transport. Binary payloads (media streams, thumbnails,
 snapshots) bypass the JSON router deliberately: the server serves them
@@ -1824,16 +1879,87 @@ the GET route, headers only, CSRF-safe like GET). The WS sidecar
 (`streaming/ws/WsMediaServer`)
 handshakes through the same Web Auth Gate — auth on requires the session
 cookie, and a rejected handshake aborts the upgrade. The
-`web/src/types.ts` mirror of the DTO surface is hand-maintained in lockstep:
-fields the Kotlin side deletes are deleted from the client too (the web UI
-ships no control with no runtime effect), and the plaintext-password /
-hashed-at-rest contract is documented at the type. Lockstep is enforced, not
-just disciplined: representative Kotlin DTOs serialize through App Json into
-checked-in `web/contract/*.json` fixtures — `DtoContractFixtureTest` fails
-when a Kotlin DTO drifts from its fixture, and the web contract test fails
-when `types.ts` or the client's `API_DEFAULTS` drifts from the same fixtures
-— and `buildWebUi` runs `tsc --noEmit` + vitest before vite, so type errors
-and contract drift stop shipping inside the APK.
+`web/src/types.ts` mirror of the DTO surface is no longer hand-maintained:
+it re-exports the generated interfaces in `web/src/api/generated/wire.ts`
+(emitted by `npm run gen` from the committed `web/contract/openapi.json`
+golden) plus the hand UI vocabularies a generator cannot know, so its
+importers are untouched and a deleted Kotlin field deletes the client type
+with it (the web UI ships no control with no runtime effect). The
+plaintext-password / hashed-at-rest contract rides along on the generated
+descriptions. Lockstep is enforced, not just disciplined: the wire samples
+serialize through App Json into the checked-in `web/contract/*.json`
+fixtures — `DtoContractFixtureTest` fails when a Kotlin DTO drifts from its
+fixture, `WireDocumentTest` pins `OpenApiSpec.json()` byte-for-byte to the
+golden, probes every documented route against the stubbed router, and
+checks every `$ref` resolves — and the web contract test plus
+`wire.test.ts` fail when the generated types or the client's `API_DEFAULTS`
+(built on the generated `WIRE`/`WIRE_BOUNDS` with its commented
+`WEB_OVERRIDES` for deliberate web-only divergences) drift from the same
+document — and `buildWebUi` runs `tsc --noEmit` + vitest before vite, so type
+errors and contract drift stop shipping inside the APK.
+
+### Route Table
+**`streaming/web/ApiRouter.kt`** — the one declaration of the wire's routes.
+`ApiRouter.ROUTE_TABLE` holds one `Route` row per (method, path): the
+literal [path] the walk matches (a trailing `/` marks a prefix row whose
+handle digs the id out itself), the [specPath] template the document names
+it by, the operation facts ([summary], [tags], [result]/[body] schema
+names, [parameters], or a spelled-out [responses] map for non-JSON answers),
+and the [handle] lambda itself. `dispatch` walks the table in order — the
+first row whose `answers(method)` holds (a PUT is also offered the POST
+rows, the write paths' historical alias, UI layout excepted as the one
+PUT-only path) and whose path matches exactly or by prefix wins; a handle
+answering null declines and the walk goes on. There is no 405 branch: a
+method mismatch against a known path is simply no row. Authentication is
+never written on a row: `OpenApiSpec` derives each operation's `security`
+from `TokenWritePolicy.allows(method, path)` over the row — `[sessionCookie,
+bearerToken]` iff the gate admits it, else `[sessionCookie]` alone — the
+same verdict `WebAuthGate.authorizeApiToken` enforces. To add a route: add
+one row. It is dispatched, documented, and probed (a row that 404s fails
+`WireDocumentTest`'s stub-router probe) from that alone; the constructor and
+`dispatch` signature are unchanged, so `WebApiStackBuilder` is untouched.
+
+### Wire Shape
+**`streaming/web/WireShape.kt`** — the one registry of maximal wire
+instances. One `Sample` per named schema: its fixture-pinned (or maximal)
+instance, [variants] whose keys no single answer carries together, the
+`file.json#/pointer` fixture pin, its Moshi, and [neverSent] for declared
+properties the device never puts on the wire (e.g.
+`SystemRestartResponse.step`). Hand-written inputs are only the samples,
+the prose [descriptions] map (hand text wins over the mapper's generic
+line) and the constant-referenced [numericBounds] / [vocabularies] tables —
+never a re-typed literal. Everything else about a schema is DERIVED from
+the wire bytes (no reflection, so it behaves identically minified):
+property set = union of the demonstrated instances' wire keys in wire
+order; wire type from the demonstrated value; `default` = the no-arg
+instance's value (via decoding `{}` and supplying each key Moshi names
+missing, which also yields decode-truth `required`); `nullable` = present
+in the maximal wire, absent in the default wire; `minimum`/`maximum`/
+`enum` only from the constant tables; `x-fixture` from the pin.
+`OpenApiSpec.document` is composition only — `paths` from the route table,
+`schemas` from `WireShape.schemas()`, which fails construction loudly on a
+row naming an undocumented schema or a table entry naming a property no
+sample carries. Companion leniency is declared once on the shared server
+types: every field the old companion mirrors read as
+nullable-with-null-default (`StatusResponseDto.lightSensorAvailable`/
+`rawCaptureSupported`, `LensDto.kind`, the system battery-optimization
+trio and battery-detail facts, watchdog's `lastFailureReason`, and the
+encoded/WHEP lane facts) is `? = null` there, so an older device's
+payload missing those keys decodes to "no answer" through the same alias
+the companion now uses — while fields the server defaults (the push
+trio, `whepClients`, `isScheduled`) fold to the server default, the one
+shared reading. The companion's status-family twins are
+`typealias`es to the server DTOs in `companion/client/dto/CoreDtos.kt`
+(same package, names and members, so `companion/console/**` compiles
+untouched); the settings family stays its own mirror — the companion reads
+secrets as plain strings and `focusDistance` as `Double?` where the server
+declares `Secret`/`Float?` — gated by the fixture-map tests in
+`SettingsDtosTest`. Add a DTO field = extend one sample, regenerate the
+golden under `web/contract/openapi.json` from `OpenApiSpec.json()` (a
+one-off JVM dump, never a test that writes on a normal run), then
+`npm run gen`: `WireDocumentTest` (JVM) and
+`web/src/api/generated/wire.test.ts` (a bare `npm test`) both fail if
+regeneration is skipped.
 
 ### Contract Fixture Test Support
 **`app/src/test/java/com/raulshma/lenscast/contracttest/ContractFixtures.kt`** —
@@ -1848,7 +1974,7 @@ encode, so fixture-only nulls would otherwise read as drift), and
 `stringAnyMapAdapter` is the `Map<String, Any?>` adapter over
 `AppJson.moshi` (parameterized `Map`/`String`/`Any`) every fixture wire
 comparison parses through. Consumers: `DtoContractFixtureTest`
-(streaming.model), `OpenApiSpecParityTest` (streaming.web), the companion
+(streaming.model), `WireDocumentTest` (streaming.web), the companion
 client's `CoreDtosFixtureTest`/`SettingsDtosTest` (companion.client.dto),
 `DetectionClassPolicyTest` (capture.model) and the motion sidecars in
 `MotionReplay` (capture.motion).
@@ -2552,11 +2678,11 @@ strip with a hint instead of silent 403s.
 ### Web Label Keys
 **`web/src/lib/labelKeys.ts`** — the non-camera wire→i18n label-key maps
 every streaming/recording surface shares in both skins: `POS_KEYS`
-(`Record<OverlayPosition, string>`, the overlay-position options),
-`MASK_KEYS` (`Record<MaskingType, string>`, the masking-type options),
-`QUALITY_KEYS` (`Record<RecordingQuality, string>`, the recording-quality
-options) and `PHOTO_RESOLUTION_KEYS` (`Record<PhotoResolution, string>`)
-+ `PHOTO_ASPECT_KEYS` (`Record<PhotoAspectRatio, string>`), the
+(`Record<OverlayPosition, MessageKey>`, the overlay-position options),
+`MASK_KEYS` (`Record<MaskingType, MessageKey>`, the masking-type options),
+`QUALITY_KEYS` (`Record<RecordingQuality, MessageKey>`, the recording-quality
+options) and `PHOTO_RESOLUTION_KEYS` (`Record<PhotoResolution, MessageKey>`)
++ `PHOTO_ASPECT_KEYS` (`Record<PhotoAspectRatio, MessageKey>`), the
 still-photo resolution/aspect options both photo-capture surfaces
 enumerate (`PhotoCaptureCard`, and `PhotoResolutionField`/
 `PhotoAspectRatioField` in `cards/fields.tsx` behind
@@ -2564,14 +2690,19 @@ enumerate (`PhotoCaptureCard`, and `PhotoResolutionField`/
 `PrivacyMaskingCard`, `RecordingCard`), the next panels
 (`OverlayPanel`, `PrivacyMaskingPanel`, `MaskZoneInspector`) and the
 recording-quality registry field in `cards/fields.tsx`, so a renamed wire
-value or catalog key lands everywhere at once. The split from
+value or catalog key lands everywhere at once. Every map's values are
+`MessageKey` — the literal key union `en` declares as a const object
+(`web/src/i18n/en.ts`); the six other catalogs are complete
+`Record<MessageKey, string>`, `t()` takes `MessageKey`, and
+`catalogs.test.ts` mirrors the key-set equality and placeholder parity
+at runtime. The split from
 `web/src/lib/cameraLabels.ts` is the camera/non-camera boundary both
 files' headers state: the camera-capture maps (lens chips, focus/WB, and
 the scene/HDR/night-vision/flash maps consolidated there) stay in
 `cameraLabels.ts`; overlay position, masking type, recording quality and
 the still-photo options are streaming/recording concerns, not camera
 capture, and live here. The one gallery-shaped exception:
-`GALLERY_FILTER_KEYS` (`Record<GalleryFilter, string>`) is homed beside
+`GALLERY_FILTER_KEYS` (`Record<GalleryFilter, MessageKey>`) is homed beside
 the factory that owns the filter state (`createGalleryPager` in
 `web/src/hooks/useGalleryPager.ts`), not here — both gallery skins
 (classic `Gallery`, next `MediaView`) enumerate that Record with
@@ -3200,11 +3331,18 @@ The UnifiedPush routes are the one deliberate persisted-state exception:
 a token holder can enroll a receiver and therefore route future detection
 alerts to it, so treat the token as a push-enrollment credential; the
 browser subscription list is session-only (GET/HEAD included) and
-invisible to tokens. The Web Auth Gate's token verdict consults this list
-for the method check, and the list is a deliberate subset of the
-ApiRouter's registered POST routes — every listed route is one the router
-registers, and a route the router does not register has no business being
-token-writable.
+invisible to tokens. The whole method-and-path verdict is
+`TokenWritePolicy.allows(method, path)`: GET/HEAD anywhere outside the
+session-only prefixes (`/api/auth/`, `/api/push/subscriptions`), POST on
+exactly the allow-list above, and nothing else — a PUT or DELETE is never a
+token's to send. The Web Auth Gate's `authorizeApiToken` calls it (then
+compares the token itself), and `OpenApiSpec` derives each operation's
+`security` from it, so the document cannot promise a bearer token the gate
+refuses. The list is a deliberate subset of the ApiRouter's POST rows —
+every listed route is one the router declares, and a route the router does
+not register has no business being token-writable (the negative space —
+persisted configuration, credential control, destructive media actions,
+browser subscriptions — is pinned as exactly the POST rows left off).
 
 ### Frame Pipeline
 **`streaming/FramePipeline.kt`** — the web frame path: YUV in, overlaid JPEG
@@ -3390,6 +3528,18 @@ when the tail parses as a port in 1..65535 — otherwise the default port
 applies and bracketed IPv6 literals keep their colons. Pure Kotlin, no
 Android; JVM-pinned by `PushUrlAuthorityTest`.
 
+### Push Live Output
+**`streaming/PushLiveOutput.kt`** — the one `LiveOutput` adapter for all
+three push transports, over the `PushOutput` core each transport exposes
+as `core`. It owns the push family's enabled gate (`start()` logs and
+refuses when disabled, maps `PushOutput`'s Started result to the set's
+Boolean, and reproduces the manager's historical log lines), the dark-stop
+no-op, and the phase-based connected count. It replaces the manager's
+private `PushLiveAdapter`; the manager's frozen public push verbs guard
+`PUSH` and route through `OutputSet`'s by-id verbs (`start`/`stop`/
+`connectedCount`), so one start path exists. Pinned by
+`PushLiveOutputTest` over a real `RtmpOutput` with a fake handle.
+
 ### Push Transport Outputs
 **`streaming/PushOutput.kt`** — the deep module the three push transports
 are configurations of (the `RtspOutput` pattern collapsed across the
@@ -3399,7 +3549,8 @@ the retained connect config (`RtmpPushConfig`/`SrtPushConfig`/
 land even while stopped, so the next start picks them all up), the enabled
 gate, the start-time validation ladder (enabled → URL parse → optional
 H.264 codec gate), the publisher lifecycle with restart-on-config-change
-through one `update(trigger, transform)` entry, and the status mirror. The
+through one `update(trigger, transform)` entry, and the status/active/
+enabled flow mirrors it owns. The
 per-transport configuration points: `parse` (the pure `RtmpUrl`/`SrtUrl`/
 `WhipUrl` decode — all three delegate the `[user:pass@]host[:port]`
 authority head to the shared pure `PushUrlAuthority` parser (see Push Url
@@ -3421,10 +3572,17 @@ mic-arbitration restart rides `PushRestartTrigger.WHILE_ACTIVE`: the verdict is 
 publisher-construction input, so `onMicVerdictChanged` restarts a live
 output without a config field moving. The `RtmpStatus`/`SrtStatus`/
 `WhipStatus` wire contracts are unchanged; they extend the shared
-`PushStatus` base. `StreamingManager`'s push setters keep their names and
+`PushStatus` base. `PushOutput` owns `statusState`/`activeState`/
+`enabledState`, written at the transition where the underlying bits move
+(the enabled mirror lands after the disable-stop, as the manager's adapter
+used to write it); the constructor callbacks remain transition hooks, and
+the manager's named push flows delegate to these instances. Each thin
+transport exposes its deep module as `core` for the one `PushLiveOutput`
+adapter. `StreamingManager`'s push setters keep their names and
 semantics; the JVM suites are `PushOutputTest` (the shared lifecycle run
 against all three configurations) plus the per-transport suites
-(transport-distinct wiring only).
+(transport-distinct wiring only) and `PushLiveOutputTest` (the adapter
+over a real `RtmpOutput`).
 
 ### RTMP Push Output
 **`streaming/rtmp/`** — the RTMP configuration of the shared
@@ -3646,10 +3804,11 @@ JVM-tested instead of being device-only behavior.
 
 ### Camera Binding Seam
 **`camera/CameraService.kt` `bindRecording()` / `unbindRecording()`** — the
-recording entry point on the camera module. One shared ladder
-(`bindLargestCompatible`) backs both preview-start and recording-start, so
-they fall back identically on constraint-limited devices; callers never pull
-use-case getters or call the provider directly. `BindChoreography.recordingBindPlan`
+recording entry point on the camera module. Both producers run one
+`SessionBindPlan` through the Session Bind Executor (below), so they fall
+back identically on constraint-limited devices; callers never pull
+use-case getters or call the provider directly.
+`BindChoreography.recordingBindAttempts`
 orders `ImageAnalysis` ahead of `ImageCapture` so fallback on stream-limited
 devices keeps Web/RTSP streaming and motion detection alive during recording
 (issue #34). Callers bracket a recording
@@ -3659,7 +3818,53 @@ attempt, so a refused `bindRecording()` leaves that session down too — the
 caller owes the `unbindRecording()` rebind after a failed bind as much as
 after a finished recording (Recording Service keeps it on its ledger), and
 the rebind is skipped while an exclusive session is active, so the session
-ends before the binding is restored.
+ends before the binding is restored. `startPreview` consults the arbiter
+(RebindCheck) like every other entry: under an exclusive session it records
+the demand and the view and binds nothing — re-entering the camera screen
+mid-recording no longer unbinds the recording's `VideoCapture`; the
+viewfinder stays dark until the recording's owed `unbindRecording()` rebind
+attaches it (deliberate change, pinned by `CameraServiceLifecycleTest`; the
+old path's on-device symptom was never verified).
+
+### Session Bind Executor
+**`camera/SessionBindExecutor.kt` + `BindChoreography.sessionBindPlan`** —
+the one interpretation of a session bind plan: the rung order and the
+standard-vs-recording differences are pure data (`BindStep` list), the
+executor runs them synchronously in plan order over `CameraBinding` (the
+only CameraX surface: unbind / bind with optional session-fps range /
+camera presence; production `CameraXBinding`, tests a recording fake) and
+`BindEffects` (the service's own mutations: build, detach, bound
+write-back, observe, capability reads, schedule, publish). Invariants:
+`DetachOutgoingSession` is `sessionDetaching()` then `unbindAll()`; the
+bind rung walks combinations × passes (session-fps first, legacy second),
+unbinding before every attempt; `IllegalArgumentException("No available
+camera…")` aborts the ladder at once; a failed bind ends in
+`sessionUnbound()` and false with no later rung; only `PublishOutcome`
+writes camera state, through the effects' publish. A capability read that
+owes a corrective rebind aborts the remaining rungs with the session still
+bound — the corrective bind supersedes schedule/publish and publishes its
+own outcome. This is an executor, not a lease: who may bind when stays
+caller-owned (the recording bracket), and the deferred structural lease
+stays deferred. The five differences (D1–D5) are `BindSession` data plus
+the standard-only rungs:
+
+| Difference | STANDARD | RECORDING |
+|---|---|---|
+| D1 session-fps passes | SessionConfig pass, then legacy | legacy only |
+| D2 field write-back | bound combo + bound fps range written back | fields untouched (`unbindRecording()` restores) |
+| D3 capability reads | `ReadBoundCapabilities` rung (ranges, capture support, RAW fold, corrective abort) | none |
+| D4 lens retry | failed ladder re-enumerates once when cameras exist | none |
+| D5 publication | Ready on success, Error on failure | nothing either way (a stale Ready may stand) |
+
+Add-a-rung day one: add a `BindStep`, list it in `sessionBindPlan`, pin the
+order in `BindChoreographyTest` and `SessionBindExecutorTest`, implement
+one arm and its effect. Verdicts funnel through the same shape:
+`CameraService.runVerdict` (caller-thread consult-and-execute) and
+`runVerdictMainRechecked` (consult off-main, hop to Main, re-check
+exclusive, execute) are the only `CameraSessionArbiter.decide` call sites'
+executors; camera-state writes have one syntactic owner,
+`publishCameraState(state, claim)` (`StateClaim` = provider / bind claim /
+observed / recovery / lifecycle).
 
 ### Camera Control Plan
 **`camera/model/CameraControlPlan.kt`** — the CaptureRequest *decisions*
@@ -3757,8 +3962,9 @@ controls, and the observed open is the first receipt that it can. An edge,
 not an emission — LiveData re-delivers OPEN on every attach — because a
 re-assert carries a force-focus apply that would cancel a deliberate
 tap-to-focus. `bindRecording` rebinds with
-`writeBack=false` — the fresh session starts at platform defaults — so the
-same ladder runs for the recording session, and the returned Camera is
+`writeBack=false` (`BindStep.BindSession` data on the shared
+`SessionBindPlan`) — the fresh session starts at platform defaults — so the
+same protocol runs for the recording session, and the bound Camera is
 tracked in `liveCamera` (the camera of the LIVE session): every remote,
 gesture, and settings-apply seam (controls, torch, zoom, focus, the
 observer identity guards) targets `liveCamera` first, so mid-recording
@@ -4930,7 +5136,12 @@ race DataStore's first read.
 ### Stream Defaults
 **`core/StreamDefaults.kt`** — the single home for stream configuration
 defaults *and* validation bounds (ports, JPEG quality, fps, audio config,
-watchdog limits, video bitrate, RTSP fps ceiling). The store, manager,
+watchdog limits, video bitrate, RTSP fps ceiling), including the boolean/
+string setting defaults (`RTSP_BASIC_AUTH_COMPAT_DEFAULT`,
+`WATCHDOG_ENABLED_DEFAULT`, `MJPEG_STALE_REAP_ENABLED_DEFAULT`,
+`RTSP_INPUT_FORMAT_AUTO`) that both the wire DTO and the store descriptor
+name, so a default is declared once and never re-typed on either side (see
+Settings Store). The store, manager,
 encoders, Web API DTOs, and quality monitors all reference it; default
 literals and (min,max) bounds are never re-copied. `OverlaySettings.DEFAULT` /
 `MaskingZone.DEFAULT` play the same role for overlay and masking fallbacks,
@@ -5475,7 +5686,11 @@ them as toasts). Playback is the `ConsolePlaybackController` over a
 AndroidView per rung, overlays as corner chips that never block the
 preview's gestures). The console does NOT own the session: it starts it
 once if IDLE, mirrors its flows, and `dispose` follows the device shell's
-freeze-then-stop contract; composition visibility rides `setActive`.
+freeze-then-stop contract; composition visibility rides `setActive`. Its
+settings-section quick-edits serialize through the cached settings
+source's `withSettingsWrite` gate (wired in the console Factory off the
+interface, no cast to the remote class), so whole-section PUTs from the
+dashboard and the settings screens share the one remote write mutex.
 
 ### Coalescing Confirmed Writer
 **`companion/console/CoalescingConfirmedWriter.kt`** — one control's
@@ -5557,7 +5772,10 @@ backends: `RemoteGallerySource` (`/api/gallery` paging + wire delete),
 `RemoteEventsSource` (the device's detection feed), `RemoteCaptureSource`
 (interval/scheduled capture routes), `RemoteAutomationSource`
 (`GET/PUT /api/automation`), `RemoteSettingsSource` (the settings document
-on a WhileSubscribed poll beat, and the motion counters on a beat of their
+on a WhileSubscribed poll beat — every streaming pref derives from the
+document through the `StreamingFieldCatalog` lens over the wire value
+tree, memoized per descriptor with `pref.default` as the placeholder —
+and the motion counters on a beat of their
 own — see Motion Suggestion Policy) and `RemoteDiagnosticsSource` (the folded
 App-settings diagnostics: `/api/system` + lenses + stream clients + kick,
 restart/reset-camera maintenance, settings export/import, and the paged
@@ -5599,8 +5817,67 @@ paired device's dashboard gate armed, holding the last reading through a
 failed poll. Only a rule editor whose draft reads light
 (`RuleDraft.readsIlluminance` — trigger or condition is the illuminance id)
 collects it; the ViewModel's `illuminanceReadout` maps the record onto the
-value/waiting/unavailable lines, and "no sensor" is claimed only on a known
+value/waiting/unavailable lines, and “no sensor” is claimed only on a known
 false verdict — silence waits.
+
+The settings pair (`settings/SettingsSource.kt`) is a **descriptor core
+plus named depth**, not a member-per-setting mirror: `flow(pref)` /
+`set(pref, value)` / `edit(pref, transform)` over the store's `SettingPref`
+descriptors, plus `withSettingsWrite` (the remote write mutex; a no-op
+gate locally). Screens bind one control per line with
+`rememberSetting(pref)` — a `SettingHandle` (collected `State` + its
+`set`) — so day one for a persisted setting is: descriptor line +
+catalog entry (streaming) + one `live` rule (core half), and day one for
+its screen control is the one `rememberSetting` line. Kept by name are
+only the live facts no single pref carries (camera ranges/RAW verdict,
+model-download states, motion counters, battery-optimization state), the
+camera/auth document reads, and the writes a bare descriptor write cannot
+express (`updateQuickSetting`, `resetToDefaults`, the three auth updates,
+the two secret-guarded updates, the model downloads, the battery
+operations, the three string-typed enum writes). Camera leaves read
+`settings` and write `edit(cameraSettingsPref) { … }`. The two ordered
+chains never moved: locally the camera/auth submission-ordered drains in
+`LocalSettingsSource` (now behind `edit`/`set` for those two prefs, with
+ordering tests), remotely `launchWrite`/`writeTail` + the optimistic
+overlay in `RemoteSettingsSource`.
+
+`settings/SettingsLanes.kt` partitions prefs for the remote adapter —
+viewer-local (bound to this phone's store even remotely) checked first
+because `showPreviewPref` is also a streaming catalog entry, phone-only
+(geotag, VAPID subject, the resume levers) checked next because
+`fsiCameraResumePref` is likewise catalog-carried but remotely pinned,
+then streaming (a `StreamingFieldCatalog` entry), camera, auth, else
+`error("no lane")` — gated by `SettingsLanesTest` for every catalog and
+viewer-local pref. The remote adapter derives each streaming pref
+through the catalog's additive lens at the tail of
+`StreamingFieldCatalog.kt`, typed on the wire JSON value tree
+(`Map<String, Any?>`, never the server DTO — the companion's settings
+DTOs stay their own declaration): `value(pref, tree)` interprets the
+tree through the owning convention (tolerant enum parse falling back to
+the descriptor default, blank reads for write-only secrets, the enabled
+flag for the hash gate, `toOverlaySettings` for the composite), and
+`wireValue(pref, value)` encodes the descriptor into scratch prefs and
+reads the entry's wire shape back out — except `SecretOverwrite`, whose
+decode is blank by design, so its patch carries the presented plaintext
+once (the server's keep-or-overwrite still owns the outcome). Remote
+per-pref flows are memoized projections of the one published tree with
+`pref.default` placeholders (the old bare-literal initials are gone);
+`RemoteSettingsSourceDescriptorTest` loops every catalog entry through
+both directions of the lens, replacing the old per-field sentinel
+tables.
+
+### Settings Lanes
+**`settings/SettingsLanes.kt`** — `laneOf(pref)` partitions every
+persisted pref into the lane a `SettingsSource` adapter must serve it
+from, checked in this order: viewer-local first (bound to this phone's
+store even remotely, and checked ahead of streaming because
+`showPreviewPref` is also a catalog entry), phone-only next (geotag,
+VAPID subject, the resume levers — remotely pinned to the descriptor
+default), then streaming (a `StreamingFieldCatalog` entry), camera, and
+auth; anything else is `error("no lane")`. Gated by `SettingsLanesTest`
+for every catalog and viewer-local pref, so a new catalog or viewer-local
+pref without a lane verdict fails loudly; a plain non-catalog pref needs
+an explicit lane decision (and a test entry) of its own.
 
 ### Self-Timer Runner
 **`camera/SelfTimerRunner.kt`** — the self-timer countdown's shared holder:
@@ -6318,32 +6595,43 @@ parameter-schema authority — the enums are the decode/compare form.
 
 ### Store Hydration (the default-first race)
 **`data/SettingsDataStore.kt`** — cross-cutting rule for every consumer of
-the store's shared flows. The shared flows (`SettingPref.shared()`) are
-`stateIn(Eagerly, default)`: the eager collector STARTS immediately, but
-the flow's VALUE holds the descriptor default — the empty/zero
-placeholder — until DataStore's first disk read lands (the store's KDocs
-call this the default-first race). Subscribing replays that current
-value, so a first emission is never a hydration signal. The store's
-`*FromDisk()` twins (`settingsFromDisk()`, `automationRulesFromDisk()`,
-`resumeStreamsOnBootNow()`, …) suspend until that read lands — they are
-the one hydration signal, and every consumer that gates a whole-document
-write on "has the store hydrated" must anchor on them (the Automation
-Test Controller's arm-time snapshot, the Automation Action Runner's
-merge base, the boot receivers' startup-critical reads, the onboarding
-gate's first-run decision — all do). Content heuristics are always racy and review rejects them: equality
-with an earlier snapshot mis-classifies any write landing inside the
-window — a wholesale deletion can empty the shared flow while the
-snapshot read a nonempty list, and the StateFlow's dedupe never re-fires
-the check, wedging the latch shut forever; non-emptiness is safer (the
-placeholder is empty, so non-empty is necessarily post-read) but cannot
-classify the empty cases — exactly the placeholder/truth ambiguity. The
-worked example is the rules mirror's readiness latch:
-`LocalAutomationSource.rulesReady` took three review rounds (a pinned
-`true`; equality-with-snapshot arming on the replayed placeholder; the
-deletion wedge) before collapsing to the disk-twin anchor;
-`LocalAutomationSourceTest` pins the value contract (a placeholder
-replay never arms; an empty persisted list is a hydrated verdict; the
-deletion window arms through the disk re-consult). Where a consumer's only
+the store's flows. The shared flows (one per descriptor, memoized by the
+store's `shared(pref)`) are `stateIn(Eagerly, default)`: the eager
+collector STARTS immediately, but the flow's VALUE holds the descriptor
+default — the empty/zero placeholder — until DataStore's first disk read
+lands (the store's KDocs call this the default-first race). Subscribing
+replays that current value, so a first emission — and any `.value` read —
+is never a hydration signal; the shared flows are for rendering (the
+settings screens' source, Web API handlers), not for acting.
+
+Acting consumers read through the store's placeholder-free capability:
+`live { … }` collects a deduplicated projection of one
+`SettingsDocument` over DataStore's `data` flow, which suspends until
+the first disk read lands and then emits the cached document — so a
+`live` rule's first value is the persisted truth and it can never act
+on a default nobody persisted (the Settings Applier's rules,
+`KeepAwakeController`, and `CaptureSource`'s audio seed all ride it).
+Whole-document acts take one untorn `read { … }` pass, or a one-line
+`*FromDisk()` twin over it: the Automation Test Controller's arm-time
+snapshot, the Automation Action Runner's merge base, the boot receivers'
+startup-critical reads, the onboarding gate's first-run decision.
+`SettingsDataStoreLiveTest` pins the DataStore behavior this rests on —
+first `live` emission is disk truth under a parked share-in, `read {}`
+is untorn, `shared(pref)` identity — so a DataStore upgrade cannot
+silently break it. Everything else is still forbidden, and review rejects it: a flow's
+first value, a positional or value skip, a `hydrated` flag that only
+orders the read, and content heuristics — equality with an earlier
+snapshot mis-classifies any write landing inside the window (a wholesale
+deletion can empty the shared flow while the snapshot read a nonempty
+list, and the StateFlow's dedupe never re-fires the check, wedging the
+latch shut forever), and non-emptiness cannot classify the empty cases
+— exactly the placeholder/truth ambiguity. The worked example stays the
+rules mirror's readiness latch: `LocalAutomationSource.rulesReady` is
+anchored on the disk twin (wake-up flow plus disk re-read — correct
+there, because the mirror is a StateFlow other code reads `.value`
+from); `LocalAutomationSourceTest` pins the value contract (a
+placeholder replay never arms; an empty persisted list is a hydrated
+verdict; the deletion window arms through the disk re-consult). Where a consumer's only
 harmful act on a value is a *change*, the baseline is the cheaper anchor:
 the Web Auth Gate's expiry policy takes the first value it is handed as
 its starting point and tightens sessions only on a later off → on flip —
@@ -6550,7 +6838,7 @@ contracts.
 | `TorchState` | `CameraService` (only writer) | `camera/model/TorchState.kt` | Off / On(strengthLevel?) | LIVE truth — persisted settings are intent, remote writers drive live only; unbound ⇒ Off |
 | `QuickSettingsUiState` | CameraScreen (`remember`, the three transitions) | `camera/model/QuickSettingsUiState.kt` | Collapsed / Expanded / Sheet(setting) | sheet-open ⇒ bar-expanded structurally; intentionally does not survive rotation |
 | `ZoomIndicatorState` | CameraScreen `zoomIndicator` (the gesture writes and the retire timer both land here) | `camera/model/ZoomIndicatorState.kt` | Hidden / Visible(ratio) | the whole state is the retire effect's key, so every pinch write re-arms the hide deadline — the retired flag+float pair's exit transition was dead and the pill never left the viewfinder |
-| `SessionDemand` | `CameraService` via `updateDemand` (Main only) | `camera/model/SessionDemand.kt` | previewRequested / exclusiveSessionRefCount / keepAliveRefCount / isActivityForeground / currentPreviewView | ONE immutable record swapped copy-on-write; `demandState()` maps it to the arbiter's `CameraDemandState`; `release()` intentionally does NOT reset keepAliveRefCount (documented decision) |
+| `SessionDemand` | `CameraService` via `updateDemand` (Main only) | `camera/model/SessionDemand.kt` | previewRequested / exclusiveSessionRefCount / keepAliveRefCount / isActivityForeground / currentPreviewView | ONE immutable record swapped copy-on-write; `demandState()` maps it to the arbiter's `CameraDemandState`; `release()` intentionally does NOT reset keepAliveRefCount (documented decision); `startPreview` is the arbiter's Noop too |
 | `SpiritLevelMonitor.Registration` | `SpiritLevelMonitor` (private) | `camera/SpiritLevelMonitor.kt` | Attached(sensor) / NoSensor / Detached | "registered" is derived from the two gates, not stored; the no-accelerometer verdict is memoized |
 | `LightSensorMonitor.registered` | `LightSensorMonitor` (lock-confined Boolean) | `camera/LightSensorMonitor.kt` | Registered / Unregistered over the demand gates (automation / overlay+stream/preview / dashboard — SSE count or status-poll pulse / editor open) | registration re-derives from the gate booleans per flip, one register/unregister per edge; the last close resets the published lux AND the smoother state — a stale reading never survives a gate close, so the next reading is always a first sample |
 | `StreamStartOutcome` | `StreamToggle` | `camera/model/StreamToggle.kt` | Started / Stopped / Disabled / StartFailed / BeginFailedRolledBack | the gate→start→begin→rollback ladder, exactly once; a failed session begin rolls back the just-started output |

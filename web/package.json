@@ -8,6 +8,7 @@
   },
   "scripts": {
     "dev": "vite",
+    "gen": "node scripts/gen-wire.mjs",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"

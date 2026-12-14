@@ -39,7 +39,7 @@ export default function EffectsCard(props: Props) {
           }}
         >
           {SCENE_MODE_OPTIONS.map((opt) => (
-            <option value={opt.value}>{t(SCENE_KEYS[opt.value] ?? '') || opt.label}</option>
+            <option value={opt.value}>{SCENE_KEYS[opt.value] ? t(SCENE_KEYS[opt.value]) : opt.label}</option>
           ))}
         </select>
       </div>

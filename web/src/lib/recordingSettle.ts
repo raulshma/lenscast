@@ -1,4 +1,5 @@
 import type { IntervalCaptureStatus, RecordingFailure, RecordingStatus } from '../types'
+import type { MessageKey } from '../i18n/en'
 
 // Pure status-settlement verdicts for recording and interval capture.
 // An accepted start or stop sets a pending action instead of writing flags
@@ -35,7 +36,7 @@ export interface IntervalSettleResult {
 export interface PendingVerbState {
   isPending: boolean
   isStop: boolean
-  labelKey: string
+  labelKey: MessageKey
 }
 
 function settlePending(
@@ -58,7 +59,7 @@ function settlePending(
 export function pendingVerbState(
   pending: PendingAction | null,
   active: boolean,
-  keys: { start: string; starting: string; stop: string; stopping: string },
+  keys: { start: MessageKey; starting: MessageKey; stop: MessageKey; stopping: MessageKey },
 ): PendingVerbState {
   if (pending === 'start') return { isPending: true, isStop: false, labelKey: keys.starting }
   if (pending === 'stop') return { isPending: true, isStop: true, labelKey: keys.stopping }
@@ -77,7 +78,7 @@ export function recordingVerbState(
   pending: PendingAction | null,
   isRecording: boolean,
   isScheduled: boolean,
-  startLabelKey?: string,
+  startLabelKey?: MessageKey,
 ): PendingVerbState {
   return pendingVerbState(pending, isRecording || isScheduled, {
     start: startLabelKey ?? 'recording.start',

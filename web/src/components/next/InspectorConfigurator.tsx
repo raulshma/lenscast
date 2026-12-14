@@ -79,7 +79,7 @@ export default function InspectorConfigurator(props: Props) {
     return customControlItems().filter((item) => {
       const itemCategory = controlCategory(item)
       if (category() !== 'all' && itemCategory !== category()) return false
-      return !needle || [item.id, item.labelKey, t(item.labelKey), ...item.keywords]
+      return !needle || [item.id, item.labelKey ?? '', item.labelKey ? t(item.labelKey) : '', ...item.keywords]
         .join(' ')
         .toLocaleLowerCase()
         .includes(needle)
@@ -97,7 +97,8 @@ export default function InspectorConfigurator(props: Props) {
       && !activeCustomPreset())
 
   function sectionTitle(section: WebUiSectionPlacementDto): string {
-    return section.customTitle || t(inspectorSectionTitle(section.sectionId))
+    const titleKey = inspectorSectionTitle(section.sectionId)
+    return section.customTitle || (titleKey ? t(titleKey) : section.sectionId)
   }
 
   function moveSection(placementId: string, delta: number): void {
@@ -521,7 +522,7 @@ export default function InspectorConfigurator(props: Props) {
                               disabled={readOnly() || custom().items.length >= INSPECTOR_LAYOUT_LIMITS.maxCustomItemsPerSection && !custom().items.includes(item.id)}
                               onChange={() => toggleItem(custom().id, item.id)}
                             />
-                            <span>{t(item.labelKey)}</span>
+                            <span>{item.labelKey ? t(item.labelKey) : item.id}</span>
                           </label>
                         )}
                       </For>
@@ -576,7 +577,7 @@ export default function InspectorConfigurator(props: Props) {
                                   disabled={readOnly()}
                                   onChange={() => toggleItem(placement().id, itemId)}
                                 />
-                                <span>{t(item!.labelKey)}</span>
+                                <span>{item!.labelKey ? t(item!.labelKey) : item!.id}</span>
                               </label>
                             </Show>
                           )

@@ -193,7 +193,7 @@ class StatusSnapshotBuilderTest {
         )
 
         assertEquals(320, response.illuminanceLux)
-        assertTrue(response.lightSensorAvailable)
+        assertTrue(response.lightSensorAvailable == true)
     }
 
     @Test
@@ -211,9 +211,9 @@ class StatusSnapshotBuilderTest {
         val unknown = zero.copy(illuminanceLux = null, lightSensorAvailable = false)
 
         assertEquals(0, zero.illuminanceLux)
-        assertTrue(zero.lightSensorAvailable)
+        assertTrue(zero.lightSensorAvailable == true)
         assertNull(unknown.illuminanceLux)
-        assertFalse(unknown.lightSensorAvailable)
+        assertEquals(false, unknown.lightSensorAvailable)
     }
 
     @Test
@@ -675,7 +675,7 @@ class StatusSnapshotBuilderTest {
             adaptive = adaptive(),
             network = network(),
         )
-        assertFalse(unsupported.rawCaptureSupported)
+        assertEquals(false, unsupported.rawCaptureSupported)
 
         val supported = StatusSnapshotBuilder.build(
             streaming = streaming(),
@@ -698,7 +698,7 @@ class StatusSnapshotBuilderTest {
             adaptive = adaptive(),
             network = network(),
         )
-        assertTrue(supported.rawCaptureSupported)
+        assertTrue(supported.rawCaptureSupported == true)
     }
 
     @Test
@@ -808,9 +808,9 @@ class StatusSnapshotBuilderTest {
         assertEquals(100.0, isoRange!!.min, 0.0)
         assertEquals(3200.0, isoRange.max, 0.0)
         assertEquals(2_000_000, response.encodedVideoBitrate)
-        assertTrue(response.rawCaptureSupported)
+        assertTrue(response.rawCaptureSupported == true)
         assertEquals(321, response.illuminanceLux)
-        assertTrue(response.lightSensorAvailable)
+        assertTrue(response.lightSensorAvailable == true)
 
         // The remaining top-level fields ride along unchanged.
         assertEquals("NORMAL", response.thermal)

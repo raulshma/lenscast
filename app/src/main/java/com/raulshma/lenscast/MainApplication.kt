@@ -13,7 +13,6 @@ import com.raulshma.lenscast.automation.AutomationEventWiring
 import com.raulshma.lenscast.automation.AutomationSnapshotProvider
 import com.raulshma.lenscast.automation.AutomationTestController
 import com.raulshma.lenscast.automation.schedule.AutomationFireJournal
-import com.raulshma.lenscast.automation.schedule.AutomationSchedulePolicy
 import com.raulshma.lenscast.automation.schedule.AutomationScheduler
 import com.raulshma.lenscast.camera.CameraService
 import com.raulshma.lenscast.camera.LightSensorMonitor
@@ -65,6 +64,7 @@ import com.raulshma.lenscast.core.mqtt.MqttAlertPublisher
 import com.raulshma.lenscast.core.mqtt.MqttTopics
 import com.raulshma.lenscast.data.CaptureHistoryStore
 import com.raulshma.lenscast.data.SettingsDataStore
+import com.raulshma.lenscast.data.keepAwakeEnabledPref
 import com.raulshma.lenscast.gallery.GallerySession
 import com.raulshma.lenscast.gallery.GallerySource
 import com.raulshma.lenscast.gallery.LocalGallerySource
@@ -72,6 +72,7 @@ import com.raulshma.lenscast.core.NetworkUtils
 import com.raulshma.lenscast.onboarding.OnboardingGate
 import com.raulshma.lenscast.onboarding.SetupEnv
 import com.raulshma.lenscast.onboarding.SetupStatus
+import com.raulshma.lenscast.settings.CameraApplier
 import com.raulshma.lenscast.settings.SettingsApplier
 import com.raulshma.lenscast.streaming.BootReceiverGate
 import com.raulshma.lenscast.streaming.BootResumePolicy
@@ -513,13 +514,26 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
     override val crashMarkerJournal: CrashMarkerJournal by lazy {
         CrashMarkerJournal(this)
     }
+    // Every setting→runtime rule lives here, started first in [onCreate] so
+    // the store's disk read is the process's first settings touch. Each rule
+    // collects the store's placeholder-free `live` view: it sees nothing
+    // until that read lands, and its first value is the persisted one — no
+    // rule can act on a default.
     val settingsApplier: SettingsApplier by lazy {
         SettingsApplier(
             settingsDataStore, cameraService, streamingManager, streamWatchdog,
             mqttAlertPublisher, onvifServer, fsiResumeController,
             BootReceiverGate.create(this),
+            lightSensorMonitor,
         )
     }
+    // The graph's view of the applier: the automation executor and the
+    // Automation Test drive the camera through this seam ([CameraApplier])
+    // instead of reaching the host class for the concrete applier. The
+    // push landing (`applyPushSettingsNow`) stays off the graph — the resume
+    // re-arm is host composition.
+    override val cameraApplier: CameraApplier
+        get() = settingsApplier
     // The ONVIF device service reads its advertised values live per request
     // (the same IP/URL sources the mDNS registration and the RTSP URL builder
     // use), so only the firmware version and serial are fixed at construction.
@@ -729,7 +743,7 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
     // coordinator's deterrence and the automation receiver's SET_SIREN must
     // land on the same timer, or a stale one owner's timer could cut the
     // other's siren short and a manual stop could not cancel a pending one.
-    val sirenAutoStop: SirenAutoStop by lazy {
+    override val sirenAutoStop: SirenAutoStop by lazy {
         SirenAutoStop(appScope)
     }
     // Lifetime detection statistics (issue #42): one file-backed tally per
@@ -764,15 +778,17 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
     // execute ordering lives in [ResumeController] once — the seam across
     // which drift shipped once (the soft-restart re-arm bug) is structurally
     // ordered there and tested once. The disk reads and the manager gates
-    // ride the lambda-seam idiom (the KeepAwakeController pattern); the
-    // failure-tolerance guards stay with the callers, per the relay
-    // contract.
+    // are lambdas the controller calls at the moment it needs each one —
+    // each read suspends on the store's disk read, so it answers the
+    // persisted truth and never a placeholder; the failure-tolerance guards
+    // stay with the callers, per the relay contract.
     //
-    // The push outputs (issue #41) take the same idiom one level wider: a
+    // The push outputs (issue #41) take the same shape one level wider: a
     // push re-arm lands the output's enable AND its target before its start,
-    // so the landing seam is the applier's own apply-from-disk rather than
-    // a bare gate — a bare gate would be opened onto a target the applier's
-    // collectors might not have landed yet in a fresh process.
+    // so the landing seam is the applier's own apply-from-disk (one `read`
+    // pass over the document) rather than a bare gate — a bare gate would be
+    // opened onto a target the applier's collectors might not have landed
+    // yet in a fresh process.
     val resumeController: ResumeController by lazy {
         ResumeController(
             journal = streamStateJournal,
@@ -1045,38 +1061,20 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
         streamStateJournalWriter.start()
     }
 
+    /**
+     * The dashboard gate's single writer. The setting-driven demands — the
+     * automation rules', and the overlay's while streaming — are the settings
+     * applier's rules, started with the rest of them in [onCreate]; the
+     * monitor's inputs are therefore each owned by exactly one place.
+     *
+     * The gate is demanded by SSE client count, or a plain status GET inside
+     * the pulse TTL. The loop is what expires the pulse — combine only
+     * re-fires on value changes, so when the gate is held by the pulse alone
+     * this sleeps out the remainder, re-runs the verdict at the deadline, and
+     * releases the sensor; a fresh poll or an SSE join/leave re-fires the
+     * combine and cancels the sleep.
+     */
     private fun initializeLightSensorDemand() {
-        appScope.launch {
-            combine(
-                settingsDataStore.automationEnabled,
-                settingsDataStore.automationRules,
-            ) { _, _ ->
-                settingsDataStore.automationEnabledFromDisk() to
-                    settingsDataStore.automationRulesFromDisk()
-            }.collectLatest { (enabled, rules) ->
-                lightSensorMonitor.setAutomationDemand(
-                    AutomationSchedulePolicy.lightSensorDemand(enabled, rules),
-                )
-            }
-        }
-        appScope.launch {
-            combine(
-                settingsDataStore.overlaySettings,
-                streamingManager.isStreaming,
-            ) { _, streaming ->
-                settingsDataStore.overlaySettingsFromDisk() to streaming
-            }.collectLatest { (overlay, streaming) ->
-                lightSensorMonitor.setOverlayEnabled(overlay.enabled && overlay.showIlluminance)
-                lightSensorMonitor.setStreamingActive(streaming)
-            }
-        }
-        // The dashboard gate's single writer: SSE client count, or a plain
-        // status GET inside the pulse TTL. The loop is what expires the
-        // pulse — combine only re-fires on value changes, so when the gate
-        // is held by the pulse alone this sleeps out the remainder, re-runs
-        // the verdict at the deadline, and releases the sensor; a fresh
-        // poll or an SSE join/leave re-fires the combine and cancels the
-        // sleep.
         appScope.launch {
             combine(lightSensorSseClients, lightSensorStatusPollMs) { clients, lastPoll ->
                 clients to lastPoll
@@ -1114,12 +1112,8 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
      * every wakelock — the controller needs no teardown.
      */
     private fun initializeKeepAwake() {
-        KeepAwakeController(
-            keepAwakeEnabledFromDisk = { settingsDataStore.keepAwakeEnabledFromDisk() },
-            keepAwakeEnabled = settingsDataStore.keepAwakeEnabled,
-            powerManager = powerManager,
-            scope = appScope,
-        ).start()
+        KeepAwakeController(powerManager, appScope)
+            .start(settingsDataStore.live { it[keepAwakeEnabledPref] })
     }
 
     /**

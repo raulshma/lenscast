@@ -1,7 +1,7 @@
 package com.raulshma.lenscast.automation
 
 import androidx.camera.core.CameraSelector
-import com.raulshma.lenscast.MainApplication
+import com.raulshma.lenscast.AppGraph
 import com.raulshma.lenscast.automation.schedule.AutomationRule
 import com.raulshma.lenscast.automation.schedule.AutomationActionSpec
 import com.raulshma.lenscast.capture.RecordingState
@@ -13,7 +13,7 @@ import com.raulshma.lenscast.camera.model.StreamToggle
 import com.raulshma.lenscast.capture.RecordingController
 import com.raulshma.lenscast.capture.RecordingStart
 import com.raulshma.lenscast.data.SettingsDataStore
-import com.raulshma.lenscast.settings.SettingsApplier
+import com.raulshma.lenscast.settings.CameraApplier
 import com.raulshma.lenscast.streaming.StreamStateJournal
 import com.raulshma.lenscast.streaming.StreamingManager
 import io.mockk.coEvery
@@ -47,12 +47,12 @@ import org.junit.Test
  */
 class AutomationTestControllerTest {
 
-    private val app: MainApplication = mockk()
+    private val app: AppGraph = mockk()
     private val settingsDataStore: SettingsDataStore = mockk()
     private val cameraService: CameraService = mockk()
     private val streamingManager: StreamingManager = mockk()
     private val recordingController: RecordingController = mockk()
-    private val applier: SettingsApplier = mockk()
+    private val cameraApplier: CameraApplier = mockk()
     private val streamToggle: StreamToggle = mockk(relaxed = true)
     private val streamStateJournal: StreamStateJournal = mockk()
 
@@ -78,7 +78,7 @@ class AutomationTestControllerTest {
         every { app.cameraService } returns cameraService
         every { app.streamingManager } returns streamingManager
         every { app.recordingController } returns recordingController
-        every { app.settingsApplier } returns applier
+        every { app.cameraApplier } returns cameraApplier
         every { app.streamToggle } returns streamToggle
         every { app.streamStateJournal } returns streamStateJournal
 
@@ -116,12 +116,12 @@ class AutomationTestControllerTest {
         // tileStart over the never-lived journal defaults to the WEB output.
         coEvery { streamStateJournal.load() } returns StreamStateJournal.State()
 
-        coEvery { applier.flushCameraApply() } returns Unit
-        coEvery { applier.applyCameraSettingsNow(any()) } returns Unit
+        coEvery { cameraApplier.flushCameraApply() } returns Unit
+        coEvery { cameraApplier.applyCameraSettingsNow(any()) } returns Unit
         // The arm/restore torch actions ride the applier's intent-honored
         // apply (issue #21); the real seam persists the document it applied,
         // so model that read-your-write for the later actions of a run.
-        coEvery { applier.applyCameraAction(any(), any()) } coAnswers {
+        coEvery { cameraApplier.applyCameraAction(any(), any()) } coAnswers {
             settingsDataStore.saveSettings(firstArg())
         }
     }
@@ -156,11 +156,11 @@ class AutomationTestControllerTest {
         // Join FIRST, direct apply SECOND — the ordering that keeps an
         // in-flight arm-side apply from landing after the restore's.
         coVerifyOrder {
-            applier.flushCameraApply()
-            applier.applyCameraSettingsNow(any())
+            cameraApplier.flushCameraApply()
+            cameraApplier.applyCameraSettingsNow(any())
         }
         val applied = slot<CameraSettings>()
-        coVerify { applier.applyCameraSettingsNow(capture(applied)) }
+        coVerify { cameraApplier.applyCameraSettingsNow(capture(applied)) }
         // Snapshot (disk) held auto ISO and torch dark: the live payload
         // must fold both back to auto/off, not carry the fired manual state.
         assertNull(applied.captured.iso)
@@ -183,7 +183,7 @@ class AutomationTestControllerTest {
         controller.restore()
 
         val applied = slot<CameraSettings>()
-        coVerify { applier.applyCameraSettingsNow(capture(applied)) }
+        coVerify { cameraApplier.applyCameraSettingsNow(capture(applied)) }
         // A `.value` snapshot would have restored iso=1600/torch on — the
         // store-left-unreset cycle. The disk snapshot restores auto/off.
         assertNull(applied.captured.iso)
@@ -197,16 +197,16 @@ class AutomationTestControllerTest {
         val controller = controller()
 
         controller.restore()
-        coVerify(exactly = 0) { applier.flushCameraApply() }
-        coVerify(exactly = 0) { applier.applyCameraSettingsNow(any()) }
+        coVerify(exactly = 0) { cameraApplier.flushCameraApply() }
+        coVerify(exactly = 0) { cameraApplier.applyCameraSettingsNow(any()) }
 
         assertTrue(controller.arm("r1"))
         settings.value = CameraSettings(iso = 1600, torchEnabled = true)
         controller.restore()
         controller.restore()
 
-        coVerify(exactly = 1) { applier.flushCameraApply() }
-        coVerify(exactly = 1) { applier.applyCameraSettingsNow(any()) }
+        coVerify(exactly = 1) { cameraApplier.flushCameraApply() }
+        coVerify(exactly = 1) { cameraApplier.applyCameraSettingsNow(any()) }
         assertNull(controller.armedRuleId.value)
     }
 
@@ -215,7 +215,7 @@ class AutomationTestControllerTest {
         val controller = controller()
         assertFalse(controller.arm("nope"))
         coVerify(exactly = 0) { settingsDataStore.saveSettings(any()) }
-        coVerify(exactly = 0) { applier.applyCameraSettingsNow(any()) }
+        coVerify(exactly = 0) { cameraApplier.applyCameraSettingsNow(any()) }
         assertNull(controller.armedRuleId.value)
     }
 
@@ -259,7 +259,7 @@ class AutomationTestControllerTest {
         // the persisted store and the direct live apply both carry lit.
         coVerify { settingsDataStore.saveSettings(match { it.iso == null && it.torchEnabled }) }
         val applied = slot<CameraSettings>()
-        coVerify { applier.applyCameraSettingsNow(capture(applied)) }
+        coVerify { cameraApplier.applyCameraSettingsNow(capture(applied)) }
         assertTrue(applied.captured.torchEnabled)
     }
 
@@ -283,7 +283,7 @@ class AutomationTestControllerTest {
         // the persisted store and the live session — not the stale stored lit.
         coVerify { settingsDataStore.saveSettings(match { !it.torchEnabled }) }
         val applied = slot<CameraSettings>()
-        coVerify { applier.applyCameraSettingsNow(capture(applied)) }
+        coVerify { cameraApplier.applyCameraSettingsNow(capture(applied)) }
         assertFalse(applied.captured.torchEnabled)
     }
 
@@ -301,7 +301,7 @@ class AutomationTestControllerTest {
         // The pre-test LIT live fact survives the restore on both surfaces.
         coVerify { settingsDataStore.saveSettings(match { it.torchEnabled }) }
         val applied = slot<CameraSettings>()
-        coVerify { applier.applyCameraSettingsNow(capture(applied)) }
+        coVerify { cameraApplier.applyCameraSettingsNow(capture(applied)) }
         assertTrue(applied.captured.torchEnabled)
     }
 
@@ -334,7 +334,7 @@ class AutomationTestControllerTest {
         // The rewind lands the snapshot's pre-test mode (OFF) on the live
         // payload — the touched mode axis, with the auto ISO it snapshot too.
         val applied = slot<CameraSettings>()
-        coVerify { applier.applyCameraSettingsNow(capture(applied)) }
+        coVerify { cameraApplier.applyCameraSettingsNow(capture(applied)) }
         assertEquals(NightVisionMode.OFF, applied.captured.nightVisionMode)
         assertNull(applied.captured.iso)
         coVerify { settingsDataStore.saveSettings(match { it.nightVisionMode == NightVisionMode.OFF && it.iso == null }) }
@@ -363,7 +363,7 @@ class AutomationTestControllerTest {
         controller.restore()
 
         val applied = slot<CameraSettings>()
-        coVerify { applier.applyCameraSettingsNow(capture(applied)) }
+        coVerify { cameraApplier.applyCameraSettingsNow(capture(applied)) }
         // Touched axis from the snapshot (auto ISO), untouched axis from the
         // DISK truth — the persisted value the applier will re-assert.
         assertNull(applied.captured.iso)

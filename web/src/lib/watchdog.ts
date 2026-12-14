@@ -1,4 +1,5 @@
 import { formatTime } from './i18n'
+import type { MessageKey } from '../i18n/en'
 
 /**
  * The stream watchdog's display ladder, shared by the classic WatchdogCard
@@ -10,7 +11,7 @@ import { formatTime } from './i18n'
  */
 
 /** Wire watchdog state → i18n key for its display label. */
-export const WATCHDOG_STATE_KEYS: Record<string, string> = {
+export const WATCHDOG_STATE_KEYS: Record<string, MessageKey> = {
   IDLE: 'watchdog.state.idle',
   MONITORING: 'watchdog.state.monitoring',
   RECOVERING: 'watchdog.state.recovering',
@@ -22,7 +23,7 @@ export const WATCHDOG_STATE_KEYS: Record<string, string> = {
  * The i18n key for a watchdog wire state: an absent state (no status
  * snapshot yet) and any unknown future state both read as IDLE.
  */
-export function watchdogStateKey(status: string | undefined | null): string {
+export function watchdogStateKey(status: string | undefined | null): MessageKey {
   return WATCHDOG_STATE_KEYS[status ?? 'IDLE'] ?? WATCHDOG_STATE_KEYS.IDLE
 }
 

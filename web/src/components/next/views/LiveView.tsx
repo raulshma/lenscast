@@ -152,9 +152,11 @@ export default function LiveView(props: {
   const pendingHideTitle = (): string => {
     const section = pendingHide()
     if (!section) return ''
-    return section.kind === 'custom'
-      ? section.customTitle || t('next.inspector.configurator.pinnedControls')
-      : section.customTitle || t(inspectorSectionTitle(section.sectionId))
+    if (section.kind === 'custom') {
+      return section.customTitle || t('next.inspector.configurator.pinnedControls')
+    }
+    const titleKey = inspectorSectionTitle(section.sectionId)
+    return section.customTitle || (titleKey ? t(titleKey) : section.sectionId)
   }
 
   function confirmHide(): void {

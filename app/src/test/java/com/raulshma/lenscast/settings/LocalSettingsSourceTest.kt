@@ -5,11 +5,13 @@ import com.raulshma.lenscast.camera.model.CameraSettings
 import com.raulshma.lenscast.capture.motion.MotionCounters
 import com.raulshma.lenscast.data.SettingsDataStore
 import com.raulshma.lenscast.data.StreamAuthSettings
+import com.raulshma.lenscast.data.cameraSettingsPref
 import com.raulshma.lenscast.streaming.WebAuthGate
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.coVerifyOrder
 import io.mockk.mockk
+import java.io.IOException
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -17,7 +19,6 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
-import java.io.IOException
 
 /**
  * Event-sequence pass over the [LocalSettingsSource]'s two ordered write
@@ -105,7 +106,7 @@ class LocalSettingsSourceTest {
     fun `camera edits and reset fold in submission order into one write`() = sourceTest { source ->
         // Neither drain has run yet — both transforms land in the pending
         // chain, and the fold must apply them in call order.
-        source.updateFocusDistance(2f)
+        source.edit(cameraSettingsPref) { it.copy(focusDistance = 2f) }
         source.resetToDefaults()
         advanceUntilIdle()
 
@@ -120,7 +121,7 @@ class LocalSettingsSourceTest {
     @Test
     fun `reset then edit lands the edit on the defaults`() = sourceTest { source ->
         source.resetToDefaults()
-        source.updateFocusDistance(2f)
+        source.edit(cameraSettingsPref) { it.copy(focusDistance = 2f) }
         advanceUntilIdle()
 
         coVerify(exactly = 1) { settingsDataStore.saveSettings(any()) }
@@ -129,8 +130,8 @@ class LocalSettingsSourceTest {
 
     @Test
     fun `last submitted camera edit wins the folded write`() = sourceTest { source ->
-        source.updateFocusDistance(1f)
-        source.updateFocusDistance(2f)
+        source.edit(cameraSettingsPref) { it.copy(focusDistance = 1f) }
+        source.edit(cameraSettingsPref) { it.copy(focusDistance = 2f) }
         advanceUntilIdle()
 
         // One fold in submission order: the earlier 1f cannot overtake the
@@ -195,6 +196,20 @@ class LocalSettingsSourceTest {
         // Revocation fired once — for the committed save, never for the
         // failed attempt (a failed save must not lock browsers out).
         coVerify(exactly = 1) { webAuthGate.revokeAllSessions() }
+    }
+
+    @Test
+    fun `set on the camera document folds through the same ordered chain as edit`() = sourceTest { source ->
+        // A whole-document set and a field edit submitted back to back ride
+        // ONE chain: the edit folds onto the set's document (submission
+        // order), landed in a single write -- a bare save racing the edit's
+        // queue could otherwise land the stale document last.
+        source.set(cameraSettingsPref, CameraSettings(focusDistance = 1f))
+        source.edit(cameraSettingsPref) { it.copy(focusDistance = 2f) }
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { settingsDataStore.saveSettings(any()) }
+        check(savedCameraDocs.single() == CameraSettings(focusDistance = 2f))
     }
 
     @Test

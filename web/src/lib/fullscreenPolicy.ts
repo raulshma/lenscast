@@ -8,6 +8,8 @@
 // lock* (needs both the API and a secure context). The wake lock is
 // fullscreen-scoped only — an active stream alone never holds the screen.
 
+import type { MessageKey } from '../i18n/en'
+
 export type FullscreenMode = 'native' | 'css' | 'unavailable'
 
 export interface FullscreenSupport {
@@ -106,7 +108,7 @@ export function hintKey(
   mode: FullscreenMode,
   support: FullscreenSupport,
   fullscreenActive: boolean,
-): string | null {
+): MessageKey | null {
   if (mode === 'unavailable') return 'preview.fullscreenUnavailable'
   if (!fullscreenActive) return null
   if (support.wakeLock && !support.secureContext) return 'preview.fullscreenNeedsHttps'

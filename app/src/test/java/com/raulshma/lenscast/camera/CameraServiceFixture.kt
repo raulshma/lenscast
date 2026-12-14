@@ -11,9 +11,11 @@ import androidx.camera.core.CameraState
 import androidx.camera.core.ExposureState
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.FocusMeteringResult
+import androidx.camera.core.SessionConfig
+import androidx.camera.core.UseCase
 import androidx.camera.core.ZoomState
 import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.camera.core.UseCase
+import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.MutableLiveData
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
@@ -28,16 +30,83 @@ import org.robolectric.RuntimeEnvironment
 class CameraServiceTestApplication : Application()
 
 /**
- * The shared Robolectric stand-in for the two [CameraService] suites (the
- * one-bundle and the read-back tests): a bound camera with no flash unit, a
- * recording [CaptureOptionsSubmitter] that records every bundle, and the
- * reflective field seams the suites plant state through. Install it in
- * @Before; a test only adds what makes it different.
+ * The test adapter for [CameraBinding] — the recording fake the bind
+ * ladder runs over on the JVM. Records every successful bind (split by
+ * shape: legacy vararg vs session-config) and every unbind, returns the
+ * fixture's stand-in camera, and scripts failures: [failNextBinds] queues
+ * one exception per upcoming attempt, [refuseSessionFpsBinds] refuses
+ * every session-config bind (the legacy fallback's trigger),
+ * [hasCamerasOverride] stands in for the provider's camera list, and
+ * [onBind] runs inside a landed bind (the torch suite's hardware-reset
+ * simulation). This fake replaces the suites' old stubbing of the real
+ * provider's `bindToLifecycle` — the executor's only CameraX surface is
+ * this interface, so the ladder's fallback order is asserted here
+ * directly instead of through a provider mock's answer blocks.
+ */
+internal class RecordingCameraBinding(
+    private val camera: Camera,
+) : CameraBinding {
+
+    /** Every successful bind's use-case list, in bind order. */
+    val binds = ArrayList<List<UseCase>>()
+
+    /** Every successful session-config bind, in bind order. */
+    val sessionConfigs = ArrayList<SessionConfig>()
+
+    var bindAttempts = 0
+        private set
+
+    var unbindCalls = 0
+        private set
+
+    /** When true, every session-fps bind throws before landing. */
+    var refuseSessionFpsBinds = false
+
+    /** The camera-presence answer; null means cameras exist. */
+    var hasCamerasOverride: (() -> Boolean)? = null
+
+    /** Runs inside each landed bind, before it is recorded. */
+    var onBind: (() -> Unit)? = null
+
+    private val failures = ArrayDeque<Exception>()
+
+    fun failNextBinds(vararg errors: Exception) {
+        failures.addAll(errors)
+    }
+
+    override fun unbindAll() {
+        unbindCalls++
+    }
+
+    override fun bind(owner: LifecycleOwner, useCases: List<UseCase>, sessionFps: Range<Int>?): Camera {
+        bindAttempts++
+        failures.removeFirstOrNull()?.let { throw it }
+        if (sessionFps != null && refuseSessionFpsBinds) {
+            throw IllegalArgumentException("SessionConfig frame rate rejected by mock HAL")
+        }
+        onBind?.invoke()
+        binds += useCases
+        if (sessionFps != null) {
+            sessionConfigs += SessionConfig.Builder(useCases).setFrameRateRange(sessionFps).build()
+        }
+        return camera
+    }
+
+    override fun hasCameras(): Boolean = hasCamerasOverride?.invoke() ?: true
+}
+
+/**
+ * The shared Robolectric stand-in for the [CameraService] suites (the
+ * one-bundle, the read-back, the lifecycle, and the torch tests): a bound
+ * camera with no flash unit, a recording [CaptureOptionsSubmitter] that
+ * records every bundle, a recording [RecordingCameraBinding] the binds
+ * run over, and direct internal seams for the state the suites plant
+ * (`liveCamera`, `captureSupport`) — no reflective reach-ins.
  *
  * JVM-level limits, deliberately not papered over: the bound camera is a
  * mock standing in as `liveCamera`, and the capability lists
- * (`captureSupport`) are planted through the same reflective seam rather
- * than read at a real bind — the bind-time query itself is device-only code.
+ * (`captureSupport`) are planted rather than read at a real bind — the
+ * bind-time query itself is device-only code.
  */
 internal class CameraServiceFixture {
 
@@ -57,11 +126,14 @@ internal class CameraServiceFixture {
     val cameraControl = mockk<CameraControl>(relaxed = true)
     val camera = mockk<Camera>(relaxed = true)
 
-    /** Every standard bind's use-case list, in bind order — what CameraX was handed. */
-    val binds = ArrayList<List<UseCase>>()
+    /** The recording bind surface every bind runs over. */
+    val binding = RecordingCameraBinding(camera)
 
-    /** Every SessionConfig handed to `bindToLifecycle(..., SessionConfig)`, in bind order. */
-    val sessionConfigs = ArrayList<androidx.camera.core.SessionConfig>()
+    /** Every successful bind's use-case list, in bind order — what the fake binding was handed. */
+    val binds: List<List<UseCase>> get() = binding.binds
+
+    /** Every session-config bind, in bind order. */
+    val sessionConfigs: List<SessionConfig> get() = binding.sessionConfigs
 
     /** Runs inside the submit seam after a bundle is recorded — a concurrency test's parking spot. */
     val onSubmitInterceptors = ArrayList<(CaptureRequestOptions) -> Unit>()
@@ -88,48 +160,39 @@ internal class CameraServiceFixture {
             meteringActions += firstArg<FocusMeteringAction>()
             mockk<ListenableFuture<FocusMeteringResult>>(relaxed = true)
         }
-        service = CameraService(RuntimeEnvironment.getApplication(), CaptureOptionsSubmitter { _, bundle ->
-            submitted += bundle
-            onSubmitInterceptors.forEach { it(bundle) }
-            SettableFuture.create<Void?>().also { submitFutures += it }
-        })
+        service = CameraService(
+            RuntimeEnvironment.getApplication(),
+            CaptureOptionsSubmitter { _, bundle ->
+                submitted += bundle
+                onSubmitInterceptors.forEach { it(bundle) }
+                SettableFuture.create<Void?>().also { submitFutures += it }
+            },
+            bindingFactory = { _, _ -> binding },
+        )
         setLiveCamera(camera)
     }
 
-    /** Plants a stand-in provider whose binds record into [binds] and return [camera]. */
+    /**
+     * Plants the provider stand-in the service's non-bind paths read
+     * (`availableCameraInfos` for the missing-lens check, enumeration, and
+     * the pre-bind support query) and ties the fake binding's camera
+     * presence to it. Binds themselves never touch this mock — they run
+     * over [binding].
+     */
     fun plantStandardProvider(): ProcessCameraProvider {
         val provider = mockk<ProcessCameraProvider>(relaxed = true)
-        every { provider.bindToLifecycle(any(), any(), *anyVararg<UseCase>()) } answers {
-            @Suppress("UNCHECKED_CAST")
-            binds += when (val third = args[2]) {
-                is Array<*> -> third.filterIsInstance<UseCase>()
-                is Collection<*> -> third.filterIsInstance<UseCase>()
-                else -> emptyList()
-            }
-            camera
-        }
-        every {
-            provider.bindToLifecycle(any(), any(), any<androidx.camera.core.SessionConfig>())
-        } answers {
-            val sessionConfig = thirdArg<androidx.camera.core.SessionConfig>()
-            sessionConfigs += sessionConfig
-            binds += sessionConfig.useCases
-            camera
-        }
-        setServiceField("cameraProvider", provider)
+        service.cameraProvider = provider
+        binding.hasCamerasOverride = { provider.availableCameraInfos.isNotEmpty() }
         return provider
     }
 
-    fun setServiceField(name: String, value: Any) {
-        CameraService::class.java.getDeclaredField(name).apply { isAccessible = true }.set(service, value)
+    fun setLiveCamera(cam: Camera) {
+        service.liveCamera = cam
     }
 
-    fun <T> serviceField(name: String): T =
-        CameraService::class.java.getDeclaredField(name).apply { isAccessible = true }.get(service) as T
-
-    fun setLiveCamera(cam: Camera) = setServiceField("liveCamera", cam)
-
-    fun setCaptureSupport(support: CaptureSupport) = setServiceField("captureSupport", support)
+    fun setCaptureSupport(support: CaptureSupport) {
+        service.captureSupport = support
+    }
 
     fun apply(settings: CameraSettings) = runBlocking { service.applySettings(settings) }
 

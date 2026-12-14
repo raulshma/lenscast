@@ -13,8 +13,13 @@ import androidx.datastore.preferences.core.Preferences
  * never drift apart. Everything here is a pure function over DataStore's
  * preference maps — JVM tests construct them with `preferencesOf` /
  * `emptyPreferences`, no Context or DataStore required.
+ *
+ * The class is public (its factory helpers stay internal) because the
+ * settings screens' descriptor core names it in public signatures
+ * (`SettingsSource.flow/set/edit`, `rememberSetting`): a descriptor must be
+ * passable wherever a screen binds it.
  */
-internal class SettingPref<T>(
+class SettingPref<T>(
     /** The flow's initial value, exactly as the pre-descriptor store passed it to `shared`. */
     val default: T,
     val decode: (Preferences) -> T,

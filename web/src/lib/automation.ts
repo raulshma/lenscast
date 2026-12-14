@@ -18,6 +18,7 @@ import type {
   AutomationRuleDto,
   AutomationStateDto,
 } from '../types'
+import type { MessageKey } from '../i18n/en'
 import { API_DEFAULTS } from '../api/defaults'
 import { isDayArmed } from '../armDays'
 import { newId } from './ids'
@@ -98,7 +99,7 @@ export function isAutoSentinelParam(
 
 /** One rendered action-summary line: the message key plus its interpolation params (AutomationSummaryLine). */
 export interface AutomationSummaryLine {
-  key: string
+  key: MessageKey
   params?: Record<string, string | number>
 }
 
@@ -110,28 +111,60 @@ export interface AutomationSummaryLine {
  */
 export function joinSummaryLines(
   lines: AutomationSummaryLine[],
-  t: (key: string, params?: Record<string, string | number>) => string,
+  t: (key: MessageKey, params?: Record<string, string | number>) => string,
 ): string {
   return lines.map((line) => t(line.key, line.params)).join(', ')
 }
 
-/** The i18n key for one catalog action id (AutomationViewModel.actionTypeLabelRes); unknown ids fall to the shared "unknown" key. */
-export function automationActionLabelKey(typeId: string): string {
-  return (AUTOMATION_ACTION_TYPES as readonly string[]).includes(typeId)
-    ? `automation.action.${typeId}`
-    : 'automation.action.unknown'
+/**
+ * Catalog action id → its label key (AutomationViewModel.actionTypeLabelRes).
+ * The action ids are derived from the contract fixture above, but the label
+ * keys are an explicit table: `MessageKey` is a literal union, so only a
+ * spelled-out key proves itself against the catalog at compile time. A test
+ * pins every fixture id to a non-unknown label/description key so the table
+ * cannot drift behind the fixture unnoticed.
+ */
+const ACTION_LABEL_KEYS: Record<string, MessageKey> = {
+  camera_exposure: 'automation.action.camera_exposure',
+  camera_ev: 'automation.action.camera_ev',
+  camera_zoom: 'automation.action.camera_zoom',
+  camera_fps: 'automation.action.camera_fps',
+  camera_lens: 'automation.action.camera_lens',
+  night_vision: 'automation.action.night_vision',
+  torch: 'automation.action.torch',
+  stream: 'automation.action.stream',
+  capture_photo: 'automation.action.capture_photo',
+  recording: 'automation.action.recording',
+  siren: 'automation.action.siren',
+  detection: 'automation.action.detection',
+}
+
+/** The i18n key for one catalog action id; unknown ids fall to the shared "unknown" key. */
+export function automationActionLabelKey(typeId: string): MessageKey {
+  return ACTION_LABEL_KEYS[typeId] ?? 'automation.action.unknown'
+}
+
+type AutomationTriggerTypeId = (typeof AUTOMATION_TRIGGER_TYPES)[number]
+type AutomationConditionTypeId = (typeof AUTOMATION_CONDITION_TYPES)[number]
+
+function isAutomationTriggerTypeId(id: string): id is AutomationTriggerTypeId {
+  return (AUTOMATION_TRIGGER_TYPES as readonly string[]).includes(id)
+}
+
+function isAutomationConditionTypeId(id: string): id is AutomationConditionTypeId {
+  return (AUTOMATION_CONDITION_TYPES as readonly string[]).includes(id)
 }
 
 /** The i18n key for one trigger id (AutomationViewModel.triggerTypeLabelRes). */
-export function automationTriggerLabelKey(triggerTypeId: string): string {
-  return (AUTOMATION_TRIGGER_TYPES as readonly string[]).includes(triggerTypeId)
+export function automationTriggerLabelKey(triggerTypeId: string): MessageKey {
+  return isAutomationTriggerTypeId(triggerTypeId)
     ? `automation.trigger.${triggerTypeId}`
     : 'automation.action.unknown'
 }
 
 /** The i18n key for one condition id (AutomationViewModel.conditionTypeLabelRes). */
-export function automationConditionLabelKey(conditionTypeId: string): string {
-  return (AUTOMATION_CONDITION_TYPES as readonly string[]).includes(conditionTypeId)
+export function automationConditionLabelKey(conditionTypeId: string): MessageKey {
+  return isAutomationConditionTypeId(conditionTypeId)
     ? `automation.condition.${conditionTypeId}`
     : 'automation.action.unknown'
 }
@@ -142,7 +175,7 @@ export function automationConditionLabelKey(conditionTypeId: string): string {
  * for one trigger). Checked before the bare-name fallback, the same ladder
  * as AutomationViewModel.PARAM_LABEL_OVERRIDES.
  */
-const PARAM_LABEL_OVERRIDES: Record<string, string> = {
+const PARAM_LABEL_OVERRIDES: Record<string, MessageKey> = {
   'camera_lens/index': 'automation.param.lensIndex',
   'night_vision/mode': 'automation.param.nightVisionMode',
   'torch/enabled': 'automation.param.torch',
@@ -178,12 +211,12 @@ const PARAM_LABEL_OVERRIDES: Record<string, string> = {
 }
 
 /** The i18n key for one param row label (AutomationViewModel.paramLabelRes). */
-export function automationParamLabelKey(typeId: string, paramName: string): string {
+export function automationParamLabelKey(typeId: string, paramName: string): MessageKey {
   return PARAM_LABEL_OVERRIDES[`${typeId}/${paramName}`] ?? automationParamLabelFallback(paramName)
 }
 
 /** The bare-name fallback behind the override ladder. */
-function automationParamLabelFallback(paramName: string): string {
+function automationParamLabelFallback(paramName: string): MessageKey {
   switch (paramName) {
     case 'iso':
       return 'automation.param.iso'
@@ -359,7 +392,7 @@ export function conditionDaysMask(condition: { params: Record<string, string> })
 }
 
 /** "Mon, Wed" over a day mask with the localized day labels (t supplied — no i18n import here). */
-export function dayListLabel(daysMask: number, t: (key: string) => string): string {
+export function dayListLabel(daysMask: number, t: (key: MessageKey) => string): string {
   return [0, 1, 2, 3, 4, 5, 6]
     .filter((day) => isDayArmed(daysMask, day))
     .map((day) => t(automationDayLabelKey(day)))
@@ -653,13 +686,13 @@ export function automationConditionSummaryLines(condition: Pick<AutomationCondit
 /** One labeled group of catalog ids in a picker (AutomationVisuals.PickerGroup). */
 export interface AutomationPickerGroup {
   /** The i18n key of the group heading. */
-  titleKey: string
+  titleKey: MessageKey
   /** The catalog ids in display order. */
   ids: readonly string[]
 }
 
 /** The published group id → heading-key translation; the fallback parks unknown ids under "Other". */
-const GROUP_TITLE_KEYS: Record<string, string> = {
+const GROUP_TITLE_KEYS: Record<string, MessageKey> = {
   // Triggers
   schedule: 'automation.group.schedule',
   device_events: 'automation.group.deviceEvents',
@@ -676,7 +709,7 @@ const GROUP_TITLE_KEYS: Record<string, string> = {
   device_state: 'automation.group.deviceState',
 }
 
-const OTHER_GROUP_TITLE_KEY = 'automation.group.other'
+const OTHER_GROUP_TITLE_KEY: MessageKey = 'automation.group.other'
 
 /**
  * The grouped picker model for one device-published catalog: entries bucket
@@ -688,8 +721,8 @@ const OTHER_GROUP_TITLE_KEY = 'automation.group.other'
 export function catalogPickerGroups(
   entries: readonly { id: string; group?: string }[],
 ): AutomationPickerGroup[] {
-  const groups: { titleKey: string; ids: string[] }[] = []
-  const indexByTitleKey = new Map<string, number>()
+  const groups: { titleKey: MessageKey; ids: string[] }[] = []
+  const indexByTitleKey = new Map<MessageKey, number>()
   for (const entry of entries) {
     const titleKey = (entry.group != null && GROUP_TITLE_KEYS[entry.group]) || OTHER_GROUP_TITLE_KEY
     const existing = indexByTitleKey.get(titleKey)
@@ -703,14 +736,62 @@ export function catalogPickerGroups(
   return groups
 }
 
-/** The i18n key of one picker option's one-line description. */
-export function automationDescKey(kind: 'trigger' | 'action' | 'condition', typeId: string): string {
-  return `automation.${kind}Desc.${typeId}`
+/**
+ * Catalog action id → its one-line description key. Spelled out like
+ * ACTION_LABEL_KEYS above (the literal-union proof), pinned by the same
+ * completeness test against the fixture ids.
+ */
+const ACTION_DESC_KEYS: Record<string, MessageKey> = {
+  camera_exposure: 'automation.actionDesc.camera_exposure',
+  camera_ev: 'automation.actionDesc.camera_ev',
+  camera_zoom: 'automation.actionDesc.camera_zoom',
+  camera_fps: 'automation.actionDesc.camera_fps',
+  camera_lens: 'automation.actionDesc.camera_lens',
+  night_vision: 'automation.actionDesc.night_vision',
+  torch: 'automation.actionDesc.torch',
+  stream: 'automation.actionDesc.stream',
+  capture_photo: 'automation.actionDesc.capture_photo',
+  recording: 'automation.actionDesc.recording',
+  siren: 'automation.actionDesc.siren',
+  detection: 'automation.actionDesc.detection',
 }
 
-/** The i18n key of one ISO day's label (0 = Monday … 6 = Sunday) — the localized replacement for armDays' hardcoded English labels. */
-export function automationDayLabelKey(isoDayIndex: number): string {
-  return `automation.day.${Math.min(Math.max(Math.round(isoDayIndex), 0), 6)}`
+/**
+ * The i18n key of one picker option's one-line description. An id outside
+ * the known catalogs falls to the shared "unknown" label key (the same
+ * fallback the label helpers use) instead of naming a key that does not
+ * exist.
+ */
+export function automationDescKey(kind: 'trigger' | 'action' | 'condition', typeId: string): MessageKey {
+  switch (kind) {
+    case 'trigger':
+      return isAutomationTriggerTypeId(typeId)
+        ? `automation.triggerDesc.${typeId}`
+        : 'automation.action.unknown'
+    case 'condition':
+      return isAutomationConditionTypeId(typeId)
+        ? `automation.conditionDesc.${typeId}`
+        : 'automation.action.unknown'
+    case 'action':
+      return ACTION_DESC_KEYS[typeId] ?? 'automation.action.unknown'
+  }
+}
+
+/** The i18n keys of the ISO days (0 = Monday … 6 = Sunday) — the localized replacement for armDays' hardcoded English labels. */
+const DAY_LABEL_KEYS: readonly MessageKey[] = [
+  'automation.day.0',
+  'automation.day.1',
+  'automation.day.2',
+  'automation.day.3',
+  'automation.day.4',
+  'automation.day.5',
+  'automation.day.6',
+]
+
+/** The i18n key of one ISO day's label (0 = Monday … 6 = Sunday). */
+export function automationDayLabelKey(isoDayIndex: number): MessageKey {
+  const clamped = Math.min(Math.max(Math.round(isoDayIndex), 0), 6)
+  return DAY_LABEL_KEYS[clamped]
 }
 
 // ── editor limits (device-published; pre-fetch fallbacks pinned by the contract test) ──

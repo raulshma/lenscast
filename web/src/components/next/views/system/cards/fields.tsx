@@ -24,7 +24,7 @@ import {
 } from '../../../../../types'
 import { API_DEFAULTS } from '../../../../../api/defaults'
 import { type Deterrence } from '../../../../../hooks/createDeterrence'
-import { t } from '../../../../../lib/i18n'
+import { t, type MessageKey } from '../../../../../lib/i18n'
 import { cachedByKey } from '../../../../../lib/cachedByKey'
 import { FOCUS_MODE_I18N_KEYS, HDR_KEYS, NIGHT_VISION_KEYS, WB_MODE_I18N_KEYS } from '../../../../../lib/cameraLabels'
 import { PHOTO_ASPECT_KEYS, PHOTO_RESOLUTION_KEYS, QUALITY_KEYS } from '../../../../../lib/labelKeys'
@@ -131,7 +131,7 @@ export interface ActionFieldProps {
   isScheduled?: Accessor<boolean>
   recordingPending?: Accessor<PendingAction | null>
   /** Host-owned start label: the recording panel's schedule draft speaks 'recording.schedule'. */
-  recordingStartLabelKey?: Accessor<string>
+  recordingStartLabelKey?: Accessor<MessageKey>
   /** Host-owned start choreography (panel: materialize the schedule draft; custom: clear it). */
   onStartRecording?: () => void
   onStopRecording?: () => void

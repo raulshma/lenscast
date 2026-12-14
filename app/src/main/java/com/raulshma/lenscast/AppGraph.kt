@@ -14,6 +14,7 @@ import com.raulshma.lenscast.capture.ml.DownloadedModelStore
 import com.raulshma.lenscast.core.ConnectivityMonitor
 import com.raulshma.lenscast.core.MediaCrypto
 import com.raulshma.lenscast.core.PowerManager
+import com.raulshma.lenscast.core.SirenAutoStop
 import com.raulshma.lenscast.core.StreamWatchdog
 import com.raulshma.lenscast.core.ThermalMonitor
 import com.raulshma.lenscast.core.TlsCertManager
@@ -24,6 +25,7 @@ import com.raulshma.lenscast.data.SettingsDataStore
 import com.raulshma.lenscast.gallery.GallerySession
 import com.raulshma.lenscast.onboarding.OnboardingGate
 import com.raulshma.lenscast.onboarding.SetupStatus
+import com.raulshma.lenscast.settings.CameraApplier
 import com.raulshma.lenscast.streaming.StreamingManager
 import com.raulshma.lenscast.streaming.StreamStateJournal
 import com.raulshma.lenscast.streaming.StreamingSession
@@ -49,14 +51,29 @@ import kotlinx.coroutines.CoroutineScope
  * The surface is exactly what consumers pull — no wider. A member belongs
  * here when a screen ViewModel factory, a service, a worker, or a streaming
  * component resolves it off the application; app-runtime composition no
- * consumer reads (the onCreate wiring, the settings applier, the update
- * pipeline, the push sender) stays private to the host class.
+ * consumer reads (the onCreate wiring, the concrete settings applier, the
+ * update pipeline, the push sender) stays private to the host class — the
+ * applier's [CameraApplier] seam is the exception its automation consumers
+ * pull.
  */
 interface AppGraph {
     val cameraService: CameraService
     val lightSensorMonitor: LightSensorMonitor
     val streamingManager: StreamingManager
     val settingsDataStore: SettingsDataStore
+    /**
+     * The automation side's camera seam ([CameraApplier]): the executor's
+     * intent-honored apply and the Automation Test's flush/apply ride it, so
+     * they depend on the seam and not on the host class that owns the
+     * concrete applier. The applier's push landing stays host-only.
+     */
+    val cameraApplier: CameraApplier
+    /**
+     * The one siren auto-stop timer: the deterrence coordinator and the
+     * automation executor arm the same instance, so one owner's stop cannot
+     * be missed or duplicated by the other's.
+     */
+    val sirenAutoStop: SirenAutoStop
     val mediaKeyProvider: MediaCrypto.KeyProvider
     val decryptedPhotoCache: DecryptedPhotoCache
     val captureHistoryStore: CaptureHistoryStore

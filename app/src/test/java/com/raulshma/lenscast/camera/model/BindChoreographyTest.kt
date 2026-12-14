@@ -6,7 +6,6 @@ import com.raulshma.lenscast.camera.model.BindChoreography.ErrorMessage
 import com.raulshma.lenscast.camera.model.BindChoreography.ObservationAttach
 import com.raulshma.lenscast.camera.model.BindChoreography.OpenStatePlan
 import com.raulshma.lenscast.camera.model.BindChoreography.PostBindRung
-import com.raulshma.lenscast.camera.model.BindChoreography.RecordingBindStep
 import com.raulshma.lenscast.camera.model.BindChoreography.RungAction
 import com.raulshma.lenscast.camera.model.CameraErrorPolicy.Verdict
 import org.junit.Assert.assertEquals
@@ -335,33 +334,63 @@ class BindChoreographyTest {
         )
     }
 
+    // ── the session bind plans ──
+
+    @Test
+    fun `the standard plan is detach, bind, attach, read, schedule, publish - with write-back, fps passes and lens retry`() {
+        val plan = BindChoreography.sessionBindPlan(BindChoreography.SessionKind.STANDARD)
+        assertEquals(BindChoreography.SessionKind.STANDARD, plan.kind)
+        assertEquals(
+            listOf(
+                BindChoreography.BindStep.DetachOutgoingSession,
+                BindChoreography.BindStep.BindSession(
+                    kind = BindChoreography.SessionKind.STANDARD,
+                    writeBackStandardFields = true,
+                    sessionFpsPasses = true,
+                    retryOnLensEnumeration = true,
+                ),
+                BindChoreography.BindStep.AttachObservations,
+                BindChoreography.BindStep.ReadBoundCapabilities,
+                BindChoreography.BindStep.SchedulePostBindApplies,
+                BindChoreography.BindStep.PublishOutcome,
+            ),
+            plan.steps,
+        )
+    }
+
+    @Test
+    fun `the recording plan is detach, bind, attach, schedule - without write-back, fps passes, retry, read or publish`() {
+        // The 5ad333c order, pinned: the preview-side fields must keep their
+        // values so unbindRecording can restore the standard binding, and
+        // the fresh session must get the settle choreography. D3/D5: no
+        // capability rung, no outcome publication.
+        val plan = BindChoreography.sessionBindPlan(BindChoreography.SessionKind.RECORDING)
+        assertEquals(BindChoreography.SessionKind.RECORDING, plan.kind)
+        assertEquals(
+            listOf(
+                BindChoreography.BindStep.DetachOutgoingSession,
+                BindChoreography.BindStep.BindSession(
+                    kind = BindChoreography.SessionKind.RECORDING,
+                    writeBackStandardFields = false,
+                    sessionFpsPasses = false,
+                    retryOnLensEnumeration = false,
+                ),
+                BindChoreography.BindStep.AttachObservations,
+                BindChoreography.BindStep.SchedulePostBindApplies,
+            ),
+            plan.steps,
+        )
+    }
+
     // ── the recording bind ladder ──
 
     @Test
-    fun `the ladder is detach, bind, reattach, schedule - and binds without write-back`() {
-        // The 5ad333c order, pinned: the preview-side fields must keep their
-        // values so unbindRecording can restore the standard binding, and
-        // the fresh session must get the settle choreography.
-        val plan = BindChoreography.recordingBindPlan(
+    fun `the full standard set ladders largest-first with video riding every attempt`() {
+        val attempts = BindChoreography.recordingBindAttempts(
             previewBound = true,
             imageCaptureBound = true,
             imageAnalysisBound = true,
         )
-        assertEquals(4, plan.steps.size)
-        assertEquals(RecordingBindStep.DetachObservations, plan.steps[0])
-        val bind = plan.steps[1] as RecordingBindStep.BindRecordingSession
-        assertEquals(false, bind.writeBackStandardFields)
-        assertEquals(RecordingBindStep.AttachObservations, plan.steps[2])
-        assertEquals(RecordingBindStep.SchedulePostBindApplies, plan.steps[3])
-    }
-
-    @Test
-    fun `the full standard set ladders largest-first with video riding every attempt`() {
-        val attempts = BindChoreography.recordingBindPlan(
-            previewBound = true,
-            imageCaptureBound = true,
-            imageAnalysisBound = true,
-        ).steps.let { steps -> (steps[1] as RecordingBindStep.BindRecordingSession).attempts }
 
         assertEquals(
             listOf(
@@ -380,11 +409,11 @@ class BindChoreographyTest {
 
     @Test
     fun `a missing standard use case drops from every attempt`() {
-        val attempts = BindChoreography.recordingBindPlan(
+        val attempts = BindChoreography.recordingBindAttempts(
             previewBound = false,
             imageCaptureBound = true,
             imageAnalysisBound = true,
-        ).steps.let { steps -> (steps[1] as RecordingBindStep.BindRecordingSession).attempts }
+        )
 
         assertEquals(
             listOf(
@@ -400,18 +429,18 @@ class BindChoreographyTest {
 
     @Test
     fun `no standard set binds the recording alone`() {
-        val attempts = BindChoreography.recordingBindPlan(
+        val attempts = BindChoreography.recordingBindAttempts(
             previewBound = false,
             imageCaptureBound = false,
             imageAnalysisBound = false,
-        ).steps.let { steps -> (steps[1] as RecordingBindStep.BindRecordingSession).attempts }
+        )
 
         assertEquals(listOf(listOf(BindSlot.VideoCapture)), attempts)
     }
 
     @Test
     fun `the recording attempts are the combination math over the same slots`() {
-        // Composition pin: the plan's ladder is the service's binding math
+        // Composition pin: the ladder is the service's binding math
         // (orderedCombinations) in slot terms — re-derived nowhere.
         for (preview in listOf(false, true)) {
             for (capture in listOf(false, true)) {
@@ -424,8 +453,7 @@ class BindChoreographyTest {
                     assertEquals(
                         "preview=$preview capture=$capture analysis=$analysis",
                         BindChoreography.orderedCombinations(base, BindSlot.VideoCapture),
-                        BindChoreography.recordingBindPlan(preview, capture, analysis)
-                            .steps.let { steps -> (steps[1] as RecordingBindStep.BindRecordingSession).attempts },
+                        BindChoreography.recordingBindAttempts(preview, capture, analysis),
                     )
                 }
             }

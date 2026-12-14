@@ -1081,8 +1081,11 @@ class CoreDtosFixtureTest {
     fun `a status payload missing the additive fields decodes against older devices`() {
         // The wire-tolerance half of the lockstep: older devices omit the
         // optional blocks/fields (rtmp/whip/srt trio, whepClients, ranges,
-        // watchdog), and the client must not crash on them — every optional
-        // field folds to its null default.
+        // watchdog), and the client must not crash on them. The status
+        // twins are aliases of the server DTOs, so an omitted field folds
+        // to the ONE shared reading: the server default where the DTO
+        // declares one (the push trio, whepClients), null where the key is
+        // nullable-with-null-default.
         val older = """
             {
               "streaming": {
@@ -1108,8 +1111,8 @@ class CoreDtosFixtureTest {
         val status = moshi.adapter(DeviceStatus::class.java).fromJson(older) ?: error("decode failed")
         assertEquals(false, status.torchOn)
         assertEquals(false, status.sirenActive)
-        assertNull(status.streaming.whepClients)
-        assertNull(status.streaming.srtEnabled)
+        assertEquals(0, status.streaming.whepClients)
+        assertEquals(false, status.streaming.srtEnabled)
         assertNull(status.watchdog)
         // The measured lane blocks fold to null too (no encoded stream
         // measured — never a fabricated running verdict).
@@ -1156,6 +1159,7 @@ class CoreDtosFixtureTest {
         val recording = moshi.adapter(RecordingStatus::class.java).fromJson(older)
             ?: error("decode failed")
         assertNull(recording.lastFailure)
-        assertNull(recording.isScheduled)
+        // The alias's one reading: the server DTO defaults the flag false.
+        assertEquals(false, recording.isScheduled)
     }
 }

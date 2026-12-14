@@ -170,10 +170,7 @@ class WebAuthGate(
      */
     fun authorizeApiToken(token: String?, method: String, path: String): Boolean {
         val pathOnly = path.substringBefore('?')
-        val methodAllowed = method == "GET" || method == "HEAD" ||
-            (method == "POST" && TokenWritePolicy.allowsPost(pathOnly))
-        if (!methodAllowed) return false
-        if (API_TOKEN_DENIED_PATH_PREFIXES.any { pathOnly.startsWith(it) }) return false
+        if (!TokenWritePolicy.allows(method, pathOnly)) return false
         val config = tokenProvider()
         if (!config.enabled) return false
         if (config.hash.isBlank()) return false
@@ -658,16 +655,5 @@ class WebAuthGate(
         private const val AUTH_LOCKOUT_MS = 60 * 1000L
         private const val MAX_AUTH_ATTEMPTS_TRACKED = 500
         private const val VERIFIED_BASIC_CACHE_SIZE = 8
-
-        /**
-         * Paths the API token can never touch: credential/session control, and
-         * the browser push subscription list — session-cookie state that
-         * enumerates deliver-to endpoints. UnifiedPush receivers use the
-         * token-writable `/api/push/unifiedpush` routes instead.
-         */
-        private val API_TOKEN_DENIED_PATH_PREFIXES = listOf(
-            "/api/auth/",
-            "/api/push/subscriptions",
-        )
     }
 }

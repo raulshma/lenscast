@@ -5,6 +5,7 @@ import { groupGalleryByDay, listCaptureDays, type GalleryDayGroup, type GalleryD
 import { downloadUrl } from '../lib/download'
 import { filterByQuery } from '../lib/mediaSearch'
 import { t } from '../lib/i18n'
+import type { MessageKey } from '../i18n/en'
 
 /**
  * The media browser's paging behavior, one factory consumed by two thin
@@ -64,7 +65,7 @@ export function handGallerySearch(query: string): void {
  * array whose label() defers t() to render, enumerated there by array
  * map, not Object.keys).
  */
-export const GALLERY_FILTER_KEYS: Record<GalleryFilter, string> = {
+export const GALLERY_FILTER_KEYS: Record<GalleryFilter, MessageKey> = {
   ALL: 'gallery.filter.all',
   PHOTO: 'gallery.filter.photos',
   VIDEO: 'gallery.filter.videos',

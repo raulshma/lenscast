@@ -50,20 +50,36 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.raulshma.lenscast.R
+import com.raulshma.lenscast.camera.CameraSettingsEditor
 import com.raulshma.lenscast.camera.model.CameraDashboardPolicy
 import com.raulshma.lenscast.camera.model.CameraSettings
 import com.raulshma.lenscast.camera.model.FocusMode
 import com.raulshma.lenscast.camera.model.GridStyle
+import com.raulshma.lenscast.camera.model.PhotoAspectRatio
+import com.raulshma.lenscast.camera.model.PhotoCapturePlan
+import com.raulshma.lenscast.camera.model.PhotoResolution
 import com.raulshma.lenscast.camera.model.QuickSettingCatalog
 import com.raulshma.lenscast.camera.model.QuickSettingEditor
 import com.raulshma.lenscast.camera.model.QuickSettingRanges
 import com.raulshma.lenscast.camera.model.QuickSettingType
-import com.raulshma.lenscast.camera.model.PhotoCapturePlan
-import com.raulshma.lenscast.camera.model.PhotoAspectRatio
-import com.raulshma.lenscast.camera.model.PhotoResolution
 import com.raulshma.lenscast.camera.model.SelfTimerMode
 import com.raulshma.lenscast.camera.model.WhiteBalance
 import com.raulshma.lenscast.camera.model.chipLabel
+import com.raulshma.lenscast.data.cameraSettingsPref
+import com.raulshma.lenscast.data.geotagEnabledPref
+import com.raulshma.lenscast.data.gridStylePref
+import com.raulshma.lenscast.data.histogramEnabledPref
+import com.raulshma.lenscast.data.mediaEncryptionEnabledPref
+import com.raulshma.lenscast.data.peakingEnabledPref
+import com.raulshma.lenscast.data.photoAspectRatioPref
+import com.raulshma.lenscast.data.photoJpegQualityPref
+import com.raulshma.lenscast.data.photoMaximizeQualityPref
+import com.raulshma.lenscast.data.photoResolutionPref
+import com.raulshma.lenscast.data.rawCaptureEnabledPref
+import com.raulshma.lenscast.data.selfTimerPref
+import com.raulshma.lenscast.data.showPreviewPref
+import com.raulshma.lenscast.data.spiritLevelEnabledPref
+import com.raulshma.lenscast.data.zebrasEnabledPref
 import com.raulshma.lenscast.ui.components.LensCastSectionCard
 
 /**
@@ -106,28 +122,28 @@ fun CameraSettingsScreen(
     }
 
     val settings by source.settings.collectAsState()
-    val capabilities by source.capabilities.collectAsState()
+    val capabilities = source.capabilities
     val zoomRange by source.availableZoomRange.collectAsState()
     val exposureRange by source.availableExposureRange.collectAsState()
     val isoRange by source.availableIsoRange.collectAsState()
     val deviceRanges = remember(isoRange, zoomRange, exposureRange) {
         QuickSettingRanges(iso = isoRange, zoom = zoomRange, exposure = exposureRange)
     }
-    val showPreview by source.showPreview.collectAsState()
-    val gridStyle by source.gridStyle.collectAsState()
-    val selfTimer by source.selfTimer.collectAsState()
-    val spiritLevelEnabled by source.spiritLevelEnabled.collectAsState()
-    val histogramEnabled by source.histogramEnabled.collectAsState()
-    val zebrasEnabled by source.zebrasEnabled.collectAsState()
-    val peakingEnabled by source.peakingEnabled.collectAsState()
-    val photoJpegQuality by source.photoJpegQuality.collectAsState()
-    val photoMaximizeQuality by source.photoMaximizeQuality.collectAsState()
-    val rawCaptureEnabled by source.rawCaptureEnabled.collectAsState()
-    val photoAspectRatio by source.photoAspectRatio.collectAsState()
-    val photoResolution by source.photoResolution.collectAsState()
+    val showPreview = source.rememberSetting(showPreviewPref)
+    val gridStyle = source.rememberSetting(gridStylePref)
+    val selfTimer = source.rememberSetting(selfTimerPref)
+    val spiritLevelEnabled = source.rememberSetting(spiritLevelEnabledPref)
+    val histogramEnabled = source.rememberSetting(histogramEnabledPref)
+    val zebrasEnabled = source.rememberSetting(zebrasEnabledPref)
+    val peakingEnabled = source.rememberSetting(peakingEnabledPref)
+    val photoJpegQuality = source.rememberSetting(photoJpegQualityPref)
+    val photoMaximizeQuality = source.rememberSetting(photoMaximizeQualityPref)
+    val rawCaptureEnabled = source.rememberSetting(rawCaptureEnabledPref)
+    val photoAspectRatio = source.rememberSetting(photoAspectRatioPref)
+    val photoResolution = source.rememberSetting(photoResolutionPref)
     val rawCaptureSupported by source.isRawCaptureSupported.collectAsState()
-    val mediaEncryptionEnabled by source.mediaEncryptionEnabled.collectAsState()
-    val geotagEnabled by source.geotagEnabled.collectAsState()
+    val mediaEncryptionEnabled = source.rememberSetting(mediaEncryptionEnabledPref)
+    val geotagEnabled = source.rememberSetting(geotagEnabledPref)
 
     // Opt-in GPS geotag: the runtime ask happens only on the setting's
     // enable transition, never at launch — the same point-of-need pattern
@@ -147,7 +163,7 @@ fun CameraSettingsScreen(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         locationGranted = granted
-        if (granted) source.updateGeotagEnabled(true)
+        if (granted) geotagEnabled.set(true)
     }
 
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -211,7 +227,6 @@ fun CameraSettingsScreen(
             item {
                 DisplaySettingsSection(
                     showPreview = showPreview,
-                    onTogglePreview = { source.updateShowPreview(it) },
                 )
             }
 
@@ -254,7 +269,7 @@ fun CameraSettingsScreen(
                             title = stringResource(R.string.settings_focus_distance),
                             value = settings.focusDistance ?: 0f,
                             range = QuickSettingCatalog.focusDistanceRange(),
-                            onValueChange = { source.updateFocusDistance(it) },
+                            onValueChange = { source.edit(cameraSettingsPref) { s -> s.copy(focusDistance = it) } },
                             enabled = canEdit,
                         )
                     }
@@ -276,7 +291,7 @@ fun CameraSettingsScreen(
                             title = stringResource(R.string.settings_color_temperature),
                             value = (settings.colorTemperature ?: CameraSettings.DEFAULT_COLOR_TEMPERATURE_K).toFloat(),
                             range = QuickSettingCatalog.colorTemperatureRange(),
-                            onValueChange = { source.updateColorTemperature(it.toInt()) },
+                            onValueChange = { source.edit(cameraSettingsPref) { s -> s.copy(colorTemperature = it.toInt()) } },
                             enabled = canEdit,
                         )
                     }
@@ -338,39 +353,39 @@ fun CameraSettingsScreen(
                     DropdownSetting(
                         title = stringResource(R.string.settings_grid_overlay),
                         options = GridStyle.entries.map { it.name },
-                        selected = gridStyle.name,
+                        selected = gridStyle.value.name,
                         onSelect = { source.updateGridStyle(it) }
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     DropdownSetting(
                         title = stringResource(R.string.settings_self_timer),
                         options = SelfTimerMode.entries.map { it.name },
-                        selected = selfTimer.name,
+                        selected = selfTimer.value.name,
                         onSelect = { source.updateSelfTimer(it) }
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     SwitchSetting(
                         title = stringResource(R.string.settings_spirit_level),
-                        checked = spiritLevelEnabled,
-                        onCheckedChange = { source.updateSpiritLevelEnabled(it) }
+                        checked = spiritLevelEnabled.value,
+                        onCheckedChange = { spiritLevelEnabled.set(it) }
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     SwitchSetting(
                         title = stringResource(R.string.settings_histogram),
-                        checked = histogramEnabled,
-                        onCheckedChange = { source.updateHistogramEnabled(it) }
+                        checked = histogramEnabled.value,
+                        onCheckedChange = { histogramEnabled.set(it) }
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     SwitchSetting(
                         title = stringResource(R.string.settings_exposure_zebras),
-                        checked = zebrasEnabled,
-                        onCheckedChange = { source.updateZebrasEnabled(it) }
+                        checked = zebrasEnabled.value,
+                        onCheckedChange = { zebrasEnabled.set(it) }
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     SwitchSetting(
                         title = stringResource(R.string.settings_focus_peaking),
-                        checked = peakingEnabled,
-                        onCheckedChange = { source.updatePeakingEnabled(it) }
+                        checked = peakingEnabled.value,
+                        onCheckedChange = { peakingEnabled.set(it) }
                     )
                 }
             }
@@ -380,10 +395,10 @@ fun CameraSettingsScreen(
                 SettingsSection(title = stringResource(R.string.settings_section_photo_capture)) {
                     SliderSetting(
                         title = stringResource(R.string.settings_jpeg_quality),
-                        value = photoJpegQuality.toFloat(),
+                        value = photoJpegQuality.value.toFloat(),
                         range = PhotoCapturePlan.PHOTO_JPEG_QUALITY_MIN.toFloat()..
                                 PhotoCapturePlan.PHOTO_JPEG_QUALITY_MAX.toFloat(),
-                        onValueChange = { source.updatePhotoJpegQuality(it.toInt()) },
+                        onValueChange = { photoJpegQuality.set(it.toInt()) },
                         enabled = canEdit,
                     )
                     Spacer(modifier = Modifier.height(8.dp))
@@ -398,8 +413,8 @@ fun CameraSettingsScreen(
                         PhotoResolution.entries.forEach { resolution ->
                             FilterChip(
                                 label = photoResolutionChipLabel(resolution),
-                                selected = resolution == photoResolution,
-                                onClick = { source.updatePhotoResolution(resolution) },
+                                selected = resolution == photoResolution.value,
+                                onClick = { photoResolution.set(resolution) },
                                 enabled = canEdit,
                             )
                         }
@@ -416,8 +431,8 @@ fun CameraSettingsScreen(
                         PhotoAspectRatio.entries.forEach { aspect ->
                             FilterChip(
                                 label = photoAspectChipLabel(aspect),
-                                selected = aspect == photoAspectRatio,
-                                onClick = { source.updatePhotoAspectRatio(aspect) },
+                                selected = aspect == photoAspectRatio.value,
+                                onClick = { photoAspectRatio.set(aspect) },
                                 enabled = canEdit,
                             )
                         }
@@ -425,7 +440,7 @@ fun CameraSettingsScreen(
                     // "Full sensor" at 16:9 is the sensor's widest crop, not
                     // the whole sensor: only 4:3 keeps every row. Said here
                     // so the default pair doesn't read as more than it is.
-                    if (photoResolution == PhotoResolution.MAX && photoAspectRatio == PhotoAspectRatio.R16_9) {
+                    if (photoResolution.value == PhotoResolution.MAX && photoAspectRatio.value == PhotoAspectRatio.R16_9) {
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = stringResource(R.string.settings_photo_full_sensor_crop),
@@ -436,25 +451,25 @@ fun CameraSettingsScreen(
                     Spacer(modifier = Modifier.height(8.dp))
                     SwitchSetting(
                         title = stringResource(R.string.settings_maximize_quality),
-                        checked = photoMaximizeQuality,
-                        onCheckedChange = { source.updatePhotoMaximizeQuality(it) },
+                        checked = photoMaximizeQuality.value,
+                        onCheckedChange = { photoMaximizeQuality.set(it) },
                         enabled = canEdit,
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     SwitchSetting(
                         title = stringResource(R.string.settings_raw_jpeg),
-                        checked = rawCaptureEnabled,
-                        onCheckedChange = { source.updateRawCaptureEnabled(it) },
+                        checked = rawCaptureEnabled.value,
+                        onCheckedChange = { rawCaptureEnabled.set(it) },
                         enabled = canEdit,
                     )
-                    if (rawCaptureEnabled && !rawCaptureSupported) {
+                    if (rawCaptureEnabled.value && !rawCaptureSupported) {
                         Spacer(modifier = Modifier.height(4.dp))
                         Text(
                             text = stringResource(R.string.settings_raw_unsupported),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                    } else if (rawCaptureEnabled && mediaEncryptionEnabled) {
+                    } else if (rawCaptureEnabled.value && mediaEncryptionEnabled.value) {
                         // The encrypted destination promotes only the JPEG
                         // and drops the DNG it just captured, so a RAW
                         // request under encryption yields no RAW file —
@@ -470,7 +485,7 @@ fun CameraSettingsScreen(
                         Spacer(modifier = Modifier.height(8.dp))
                         SwitchSetting(
                             title = stringResource(R.string.settings_gps_geotag),
-                            checked = geotagEnabled,
+                            checked = geotagEnabled.value,
                             onCheckedChange = { enabled ->
                                 // Enabling without the location permission asks
                                 // first and persists only on grant; a denial
@@ -482,7 +497,7 @@ fun CameraSettingsScreen(
                                         Manifest.permission.ACCESS_COARSE_LOCATION
                                     )
                                 } else {
-                                    source.updateGeotagEnabled(enabled)
+                                    geotagEnabled.set(enabled)
                                 }
                             }
                         )
@@ -490,7 +505,7 @@ fun CameraSettingsScreen(
                         // permission never granted (or since revoked) — captures
                         // fall back to credit-only EXIF. Says so instead of
                         // degrading silently.
-                        if (geotagEnabled && !locationGranted) {
+                        if (geotagEnabled.value && !locationGranted) {
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
                                 text = stringResource(R.string.settings_gps_geotag_degraded),
@@ -529,7 +544,7 @@ fun CameraSettingsScreen(
                         title = stringResource(R.string.settings_scene_mode),
                         options = QuickSettingCatalog.sceneModeOptions,
                         selected = selectedScene,
-                        onSelect = { source.updateSceneMode(it) },
+                        onSelect = { scene -> source.edit(cameraSettingsPref) { s -> s.copy(sceneMode = CameraSettingsEditor.parseSceneMode(scene)) } },
                         enabled = capabilities.canEdit,
                     )
                 }

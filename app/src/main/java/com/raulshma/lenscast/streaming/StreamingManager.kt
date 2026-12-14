@@ -6,7 +6,6 @@ import android.util.Log
 import com.raulshma.lenscast.camera.model.CameraState
 import com.raulshma.lenscast.camera.model.OutputRotationPolicy
 import com.raulshma.lenscast.camera.model.OverlaySettings
-import com.raulshma.lenscast.AppGraph
 import com.raulshma.lenscast.capture.MotionArmingPolicy
 import com.raulshma.lenscast.capture.motion.MotionEpisodeFacts
 import com.raulshma.lenscast.capture.motion.MotionSampleView
@@ -59,7 +58,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
-class StreamingManager(
+class StreamingManager internal constructor(
     private val context: Context,
     private val thermalMonitor: ThermalMonitor,
     // The Web API stack builder, composed in the app tier (the graph's host
@@ -73,7 +72,23 @@ class StreamingManager(
     // exactly the `this` capture the builder always relied on.
     private val webApiStackFactory: (StreamingManager) -> WebApiStack,
     private val illuminance: () -> Int? = { null },
+    // The app-graph facts (settings store, camera state, charging, TLS
+    // identity, continuous recording) behind one seam — defaulted to the
+    // app-graph adapter so the composition root passes nothing and this
+    // class never names AppGraph (see StreamingGraph).
+    private val graph: StreamingGraph = AppGraphStreamingGraph(context),
 ) : StreamFacts {
+
+    // The production shape — the graph fact rides the app-graph adapter.
+    // This constructor is public (the primary is internal because the
+    // [StreamingGraph] seam type is), so every existing call site keeps the
+    // exact pre-seam signature unchanged.
+    constructor(
+        context: Context,
+        thermalMonitor: ThermalMonitor,
+        webApiStackFactory: (StreamingManager) -> WebApiStack,
+        illuminance: () -> Int? = { null },
+    ) : this(context, thermalMonitor, webApiStackFactory, illuminance, AppGraphStreamingGraph(context))
 
     private val audioStreamingManager = AudioStreamingManager(context)
 
@@ -106,9 +121,9 @@ class StreamingManager(
     // The store-backed auth settings the RTSP spec provider reads live: the
     // Settings Applier saves there and applies through [updateAuthSettings],
     // so no manager-side mirror is retained. Lazy like the injected Web API
-    // stack factory — the application object is only cast at use time.
+    // stack factory — the graph fact resolves at first use.
     private val authSettingsStore: SettingsDataStore by lazy {
-        (context.applicationContext as AppGraph).settingsDataStore
+        graph.settingsDataStore
     }
 
     // WebSocket video + PTT talkback ride the main server as same-origin
@@ -289,13 +304,13 @@ class StreamingManager(
     // The RTMP push output behind this manager's public surface: the retained
     // URL, the enabled gate, the H.264-only validation ladder, and the
     // publisher lifecycle all live in the deep module (the RtspOutput
-    // pattern); this class keeps the fan-out and the status mirror. Its sink
+    // pattern); this class keeps the fan-out, and the status/active/enabled
+    // flows are the deep module's own mirrors (delegated to below). Its sink
     // receives the hub's H.264/AAC access units exactly like RTSP/HLS/WS —
     // gated off under H.265 at the hub's fan-out.
     private val rtmpOutput: RtmpOutput = RtmpOutput(
         source = encodedHub,
-        onStatusChanged = { status -> _rtmpStatus.value = status },
-        onActiveChanged = { active -> _rtmpActive.value = active },
+        onStatusChanged = {},
         publisherFactory = { url, onStatus -> RtmpPublisher(url, encodedHub, onStatus) },
         settle = hubPushSettle,
     )
@@ -303,13 +318,12 @@ class StreamingManager(
     // The SRT push output behind this manager's public surface: the RTMP
     // output's twin — retained URL, enabled gate, the H.264-only validation
     // ladder, and the publisher lifecycle all live in the deep module; this
-    // class keeps the fan-out and the status mirror. Its sink receives the
-    // hub's H.264/AAC access units exactly like RTSP/HLS/WS/RTMP. Same
-    // settle epilogue as RTMP (both consume the encoded hub).
+    // class keeps the fan-out, and the flows delegate likewise. Its sink
+    // receives the hub's H.264/AAC access units exactly like RTSP/HLS/WS/RTMP.
+    // Same settle epilogue as RTMP (both consume the encoded hub).
     private val srtOutput: SrtOutput = SrtOutput(
         source = encodedHub,
-        onStatusChanged = { status -> _srtStatus.value = status },
-        onActiveChanged = { active -> _srtActive.value = active },
+        onStatusChanged = {},
         publisherFactory = { url, onStatus -> SrtPublisher(url, encodedHub, onStatus) },
         settle = hubPushSettle,
     )
@@ -320,15 +334,14 @@ class StreamingManager(
     // consume the encoded hub — libwebrtc encodes its own H.264 from the same
     // NV21 analysis tap the manager fans out in [pushFrame] — so its only
     // runtime couplings here are the frame feed, the fps fan-out, the status
-    // mirror, and the mic-arbitration verdict evaluated at publisher
+    // flow delegate, and the mic-arbitration verdict evaluated at publisher
     // construction (audio on only when the shared capture is free). Its
     // settle epilogue is the streaming-state mirror only — no hub refresh,
     // exactly what the WHIP scaffolding ran before the collapse.
     private val whipOverlayCompositor = EncodedOverlayCompositor(illuminanceProvider = illuminance)
     private val whipOutput: WhipOutput = WhipOutput(
         audioAllowed = micArbiter::whipAudioAllowed,
-        onStatusChanged = { status -> _whipStatus.value = status },
-        onActiveChanged = { active -> _whipActive.value = active },
+        onStatusChanged = {},
         publisherFactory = { url, token, stunServer, audioAllowed, onStatus ->
             WhipPublisher(context, url, token, stunServer, audioAllowed, onStatus, whipOverlayCompositor)
         },
@@ -391,7 +404,7 @@ class StreamingManager(
      * does, so no construction order constrains this.
      */
     override val cameraState: StateFlow<CameraState>
-        get() = (context.applicationContext as AppGraph).cameraService.cameraState
+        get() = graph.cameraState
 
     private val adaptiveBitrateController = AdaptiveBitrateController(networkQualityMonitor)
     private val qualityPolicy = StreamQualityPolicy(thermalMonitor, adaptiveBitrateController)
@@ -583,11 +596,6 @@ class StreamingManager(
     private val monitorScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var ecoIdleMonitorJob: Job? = null
 
-    /** The app-scoped PowerManager, resolved lazily like the auth settings store. */
-    private val powerDelegate: com.raulshma.lenscast.core.PowerManager by lazy {
-        (context.applicationContext as AppGraph).powerManager
-    }
-
     /**
      * The persisted eco toggle. Arms the poll loop once and re-evaluates
      * immediately, so a disable lands on the next tick at the latest.
@@ -620,7 +628,7 @@ class StreamingManager(
         synchronized(ecoIdleLock) {
             val decision = EcoIdlePolicy.evaluate(
                 enabled = ecoIdleEnabled.get(),
-                charging = powerDelegate.isChargingNow(),
+                charging = graph.isChargingNow(),
                 hasConsumers = liveConsumerCount() > 0,
                 thermalNormal = thermalMonitor.thermalState.value == ThermalState.NORMAL,
                 nowMs = nowMs,
@@ -794,54 +802,34 @@ class StreamingManager(
      */
     private val _isRtspActive = MutableStateFlow(false)
 
-    private val _isRtmpEnabled = MutableStateFlow(false)
-    val isRtmpEnabled: StateFlow<Boolean> = _isRtmpEnabled
+    // The push outputs' flow mirrors are the deep PushOutput modules' own
+    // (statusState/activeState/enabledState, exposed through the thin
+    // transports); these delegates keep the manager's public names and types
+    // on the very same StateFlow instances — the MicArbiter precedent above.
+    // The active mirrors retire with the old adapter: PushLiveOutput's
+    // activeState is the deep module's, one of the five inputs the derived
+    // [isStreaming] combines.
+    val isRtmpEnabled: StateFlow<Boolean> get() = rtmpOutput.enabledState
 
     /** The RTMP push output's lifecycle state — idle/connecting/connected/error(+message). */
-    private val _rtmpStatus = MutableStateFlow<RtmpStatus>(RtmpStatus.Idle)
-    val rtmpStatus: StateFlow<RtmpStatus> = _rtmpStatus
+    val rtmpStatus: StateFlow<RtmpStatus> get() = rtmpOutput.statusState
 
-    /**
-     * The RTMP push output's active mirror — written by the output's
-     * [PushOutput.onActiveChanged] at each [PushOutput.isActive] flip; one of
-     * the five inputs the derived [isStreaming] combines.
-     */
-    private val _rtmpActive = MutableStateFlow(false)
-
-    private val _isWhipEnabled = MutableStateFlow(false)
-    val isWhipEnabled: StateFlow<Boolean> = _isWhipEnabled
+    val isWhipEnabled: StateFlow<Boolean> get() = whipOutput.enabledState
 
     /** The WHIP push output's lifecycle state — idle/connecting/connected/error(+message). */
-    private val _whipStatus = MutableStateFlow<WhipStatus>(WhipStatus.Idle)
-    val whipStatus: StateFlow<WhipStatus> = _whipStatus
+    val whipStatus: StateFlow<WhipStatus> get() = whipOutput.statusState
 
-    /**
-     * The WHIP push output's active mirror — written by the output's
-     * [PushOutput.onActiveChanged] at each [PushOutput.isActive] flip; one of
-     * the five inputs the derived [isStreaming] combines.
-     */
-    private val _whipActive = MutableStateFlow(false)
-
-    private val _isSrtEnabled = MutableStateFlow(false)
-    val isSrtEnabled: StateFlow<Boolean> = _isSrtEnabled
+    val isSrtEnabled: StateFlow<Boolean> get() = srtOutput.enabledState
 
     /** The SRT push output's lifecycle state — idle/connecting/connected/error(+message). */
-    private val _srtStatus = MutableStateFlow<SrtStatus>(SrtStatus.Idle)
-    val srtStatus: StateFlow<SrtStatus> = _srtStatus
-
-    /**
-     * The SRT push output's active mirror — written by the output's
-     * [PushOutput.onActiveChanged] at each [PushOutput.isActive] flip; one of
-     * the five inputs the derived [isStreaming] combines.
-     */
-    private val _srtActive = MutableStateFlow(false)
+    val srtStatus: StateFlow<SrtStatus> get() = srtOutput.statusState
 
     // ── The output set: the five outputs as one inventory ──
     // Thin LiveOutput adapters over the existing lifecycle methods — the web
     // adapter over start/stopWebStreaming (server coupling inside), the RTSP
     // adapter over start/stopRtspStreaming (its hub.refresh ordering inside),
-    // and one generic push adapter collapsing the three push start/stop
-    // mappings over their deep outputs. Declared here, after every active
+    // and one [PushLiveOutput] per push output over its deep module.
+    // Declared here, after every active
     // mirror the set combines, so the eager any-live flow reads initialized
     // flows; the adapters themselves only run post-construction.
 
@@ -897,101 +885,11 @@ class StreamingManager(
         override fun connectedCount(): Int = getRtspClientCount()
     }
 
-    /**
-     * The generic push adapter — the RTMP/SRT/WHIP start/stop mappings
-     * collapsed into one: the enabled guard with its readable refusal line,
-     * the already-live no-op true, the deep module's validation-ladder
-     * verdict mapped to the manager's Boolean contract, and the stopped log.
-     * The deep [PushOutput] start still settles its transition epilogue (the
-     * hub refresh for RTMP/SRT) inside the call, exactly as the three
-     * hand-rolled wrappers relied on. The enabled mirror lands here too, on
-     * an actual flag change only, as the manager's setters wrote it.
-     */
-    private inner class PushLiveAdapter(
-        override val id: OutputId,
-        private val label: String,
-        private val isEnabledRaw: () -> Boolean,
-        private val setEnabledRaw: (Boolean) -> Boolean,
-        private val isActiveRaw: () -> Boolean,
-        private val startRaw: () -> PushOutput.StartResult,
-        private val stopRaw: () -> Unit,
-        private val phaseRaw: () -> PushPhase,
-        override val activeState: StateFlow<Boolean>,
-        private val onEnabledChanged: (Boolean) -> Unit,
-    ) : LiveOutput {
-        override fun isEnabled(): Boolean = isEnabledRaw()
-
-        override fun setEnabled(on: Boolean): Boolean {
-            val changed = setEnabledRaw(on)
-            if (changed) onEnabledChanged(on)
-            return changed
-        }
-
-        override fun isActive(): Boolean = isActiveRaw()
-
-        override fun start(): Boolean {
-            if (!isEnabledRaw()) {
-                Log.w(TAG, "Cannot start $label push: $label is disabled")
-                return false
-            }
-            if (isActiveRaw()) return true
-            return when (startRaw()) {
-                is PushOutput.StartResult.Started -> {
-                    Log.d(TAG, "$label push started")
-                    true
-                }
-                is PushOutput.StartResult.Rejected -> false
-            }
-        }
-
-        override fun stop() {
-            if (!isActiveRaw()) return
-            stopRaw()
-            Log.d(TAG, "$label push stopped")
-        }
-
-        /** The roster's push lane: the single session counts only while connected. */
-        override fun connectedCount(): Int = phaseRaw().connectedCount()
-    }
-
     private val webLiveOutput = WebLiveOutput()
     private val rtspLiveOutput = RtspLiveOutput()
-    private val rtmpLiveOutput = PushLiveAdapter(
-        id = OutputId.RTMP,
-        label = "RTMP",
-        isEnabledRaw = rtmpOutput::isEnabled,
-        setEnabledRaw = rtmpOutput::setEnabled,
-        isActiveRaw = rtmpOutput::isActive,
-        startRaw = rtmpOutput::start,
-        stopRaw = rtmpOutput::stop,
-        phaseRaw = rtmpOutput::phase,
-        activeState = _rtmpActive,
-        onEnabledChanged = { on -> _isRtmpEnabled.value = on },
-    )
-    private val whipLiveOutput = PushLiveAdapter(
-        id = OutputId.WHIP,
-        label = "WHIP",
-        isEnabledRaw = whipOutput::isEnabled,
-        setEnabledRaw = whipOutput::setEnabled,
-        isActiveRaw = whipOutput::isActive,
-        startRaw = whipOutput::start,
-        stopRaw = whipOutput::stop,
-        phaseRaw = whipOutput::phase,
-        activeState = _whipActive,
-        onEnabledChanged = { on -> _isWhipEnabled.value = on },
-    )
-    private val srtLiveOutput = PushLiveAdapter(
-        id = OutputId.SRT,
-        label = "SRT",
-        isEnabledRaw = srtOutput::isEnabled,
-        setEnabledRaw = srtOutput::setEnabled,
-        isActiveRaw = srtOutput::isActive,
-        startRaw = srtOutput::start,
-        stopRaw = srtOutput::stop,
-        phaseRaw = srtOutput::phase,
-        activeState = _srtActive,
-        onEnabledChanged = { on -> _isSrtEnabled.value = on },
-    )
+    private val rtmpLiveOutput = PushLiveOutput(OutputId.RTMP, rtmpOutput.core)
+    private val whipLiveOutput = PushLiveOutput(OutputId.WHIP, whipOutput.core)
+    private val srtLiveOutput = PushLiveOutput(OutputId.SRT, srtOutput.core)
 
     /**
      * The five-output inventory and its lifecycle fan-outs — see [OutputSet]
@@ -1068,9 +966,8 @@ class StreamingManager(
     /** Connect bundle for the native sheet + Web API: every URL a viewer can type or scan. */
     fun getConnectInfo(): ConnectInfo {
         val httpIp = NetworkUtils.getLocalIpAddress()
-        // The five output lanes' roster counts assemble once, here, from the
-        // OutputSet; the WHEP/WS/HLS adjuncts are not outputs and stay local.
-        val roster = outputSet.rosterCounts()
+        // The five output lanes' roster counts read by id from the OutputSet;
+        // the WHEP/WS/HLS adjuncts are not outputs and stay local.
         return ConnectInfo(
             httpUrl = buildVideoUrl(),
             audioUrl = micArbiter.audioStreamUrl.value.ifBlank { buildAudioUrl() },
@@ -1084,14 +981,14 @@ class StreamingManager(
                 val scheme = if (rtspTlsActive && rtspTlsFactory() != null) "rtsps" else "rtsp"
                 "$scheme://$host:${rtspOutput.port()}/${RtspUriPolicy.DEFAULT_STREAM_PATH}"
             },
-            httpClients = roster.getValue(OutputId.WEB),
-            rtspClients = roster.getValue(OutputId.RTSP),
+            httpClients = outputSet.connectedCount(OutputId.WEB),
+            rtspClients = outputSet.connectedCount(OutputId.RTSP),
             whepClients = whepClientCount(),
             wsVideoClients = wsVideoClientCount(),
             hlsClients = hlsClientCount(),
-            rtmpClients = roster.getValue(OutputId.RTMP),
-            whipClients = roster.getValue(OutputId.WHIP),
-            srtClients = roster.getValue(OutputId.SRT),
+            rtmpClients = outputSet.connectedCount(OutputId.RTMP),
+            whipClients = outputSet.connectedCount(OutputId.WHIP),
+            srtClients = outputSet.connectedCount(OutputId.SRT),
         )
     }
 
@@ -1149,24 +1046,14 @@ class StreamingManager(
     /** Application context for app-scoped collaborators resolved through the manager. */
     fun appContext(): android.content.Context = context.applicationContext
 
-    /**
-     * Continuous NVR-style loop recording: hosted here (constructed + started
-     * at manager construction — the app-lifetime composition point) because
-     * the composition root's wiring is fixed; everything the loop decides
-     * lives in [com.raulshma.lenscast.capture.model.ContinuousRecordingPolicy]
-     * and the controller only observes the store plus the RecordingController.
-     */
-    private val continuousRecordingController: com.raulshma.lenscast.capture.ContinuousRecordingController by lazy {
-        val app = context.applicationContext as AppGraph
-        com.raulshma.lenscast.capture.ContinuousRecordingController(
-            settingsDataStore = app.settingsDataStore,
-            recordingController = app.recordingController,
-        )
-    }
-
+    // Continuous NVR-style loop recording: supplied by the graph (constructed
+    // lazily there, over the store plus the RecordingController) and started
+    // at manager construction — the app-lifetime composition point — because
+    // the composition root's wiring is fixed; everything the loop decides
+    // lives in [com.raulshma.lenscast.capture.model.ContinuousRecordingPolicy].
     init {
         audioStreamingManager.setChunkListener { pcm16 -> soundDetector.feed(pcm16) }
-        continuousRecordingController.start()
+        graph.continuousRecording.start()
     }
 
     fun setMotionDetectionEnabled(on: Boolean) {
@@ -1591,21 +1478,12 @@ class StreamingManager(
      * outputs by [OutputId] never re-assembles the three by hand. False for
      * any other id: web and RTSP start through their own ladders.
      */
-    fun startPushOutput(id: OutputId): Boolean = when (id) {
-        OutputId.RTMP -> startRtmpStreaming()
-        OutputId.WHIP -> startWhipStreaming()
-        OutputId.SRT -> startSrtStreaming()
-        OutputId.WEB, OutputId.RTSP -> false
-    }
+    fun startPushOutput(id: OutputId): Boolean =
+        id in OutputId.PUSH && outputSet.start(id)
 
     /** Stops one push output by id — the same seam's rollback half; a no-op for any other id. */
     fun stopPushOutput(id: OutputId) {
-        when (id) {
-            OutputId.RTMP -> stopRtmpStreaming()
-            OutputId.WHIP -> stopWhipStreaming()
-            OutputId.SRT -> stopSrtStreaming()
-            OutputId.WEB, OutputId.RTSP -> Unit
-        }
+        if (id in OutputId.PUSH) outputSet.stop(id)
     }
 
     /**
@@ -1700,9 +1578,9 @@ class StreamingManager(
      * ([encodedHub.refresh]) inside the output's own start — the ordering the
      * pre-collapse scaffolding ran by hand.
      */
-    fun startRtmpStreaming(): Boolean = rtmpLiveOutput.start()
+    fun startRtmpStreaming(): Boolean = outputSet.start(OutputId.RTMP)
 
-    fun stopRtmpStreaming() = rtmpLiveOutput.stop()
+    fun stopRtmpStreaming() = outputSet.stop(OutputId.RTMP)
 
     /** True while the RTMP output is live with the stream-audio toggle on — the mic verdict's RTMP half. */
     fun isRtmpAudioActive(): Boolean =
@@ -1748,9 +1626,9 @@ class StreamingManager(
      * ([encodedHub.refresh]) inside the output's own start — the ordering the
      * pre-collapse scaffolding ran by hand.
      */
-    fun startSrtStreaming(): Boolean = srtLiveOutput.start()
+    fun startSrtStreaming(): Boolean = outputSet.start(OutputId.SRT)
 
-    fun stopSrtStreaming() = srtLiveOutput.stop()
+    fun stopSrtStreaming() = outputSet.stop(OutputId.SRT)
 
     /**
      * The SRT enable gate — the [OutputSet] matrix. SRT is registered outside
@@ -1794,9 +1672,9 @@ class StreamingManager(
      * own start (no hub refresh — WHIP does not consume the encoded hub),
      * the ordering the pre-collapse scaffolding ran by hand.
      */
-    fun startWhipStreaming(): Boolean = whipLiveOutput.start()
+    fun startWhipStreaming(): Boolean = outputSet.start(OutputId.WHIP)
 
-    fun stopWhipStreaming() = whipLiveOutput.stop()
+    fun stopWhipStreaming() = outputSet.stop(OutputId.WHIP)
 
     /**
      * True while the WHIP push output is live — from a passing start until
@@ -1859,18 +1737,6 @@ class StreamingManager(
 
     /** Distinct HLS viewer addresses seen inside the demand window (issue #38). */
     fun hlsClientCount(): Int = HlsManager.viewerCount()
-
-    /** 1 while the RTMP push holds a connected session, else 0 (connected-phase count). */
-    fun rtmpConnectedClientCount(): Int = rtmpPhase().connectedCount()
-
-    /** 1 while the WHIP push holds a connected session, else 0 (connected-phase count). */
-    fun whipConnectedClientCount(): Int = whipPhase().connectedCount()
-
-    /** 1 while the SRT push holds a connected session, else 0 (connected-phase count). */
-    fun srtConnectedClientCount(): Int = srtPhase().connectedCount()
-
-    /** A push lane's roster count: the single session counts only while connected. */
-    private fun PushPhase.connectedCount(): Int = if (this == PushPhase.Connected) 1 else 0
 
     /** The persisted MJPEG stale-reap toggle's runtime landing (issue #38). */
     fun setMjpegStaleReapEnabled(enabled: Boolean) {
@@ -2063,6 +1929,10 @@ class StreamingManager(
      * nothing moved — the old four-setter sequence restarted a live output
      * up to four times per settings emission and could wedge the native
      * capture mid-storm (RTSP audio wedged silent with no error logged).
+     *
+     * Load-bearing order: `rtspOutput.setAudioConfig` runs AFTER
+     * `micArbiter.update` returns — the arbiter's capture refresh settles
+     * first, and the RTSP restart decision rides the settled capture.
      */
     fun setAudioConfig(enabled: Boolean, bitrateKbps: Int, channels: Int, echoCancellation: Boolean) {
         // The dedupe stays here, wrapped by the arbiter's update: the bare
@@ -2142,6 +2012,13 @@ class StreamingManager(
         }
     }
 
+    /**
+     * Lands the web auth settings live (the gate swap shared by every
+     * server) and the RTSP auth hot-swap.
+     *
+     * Load-bearing order: [syncMdnsRegistration] runs last, after the auth
+     * settings land — the mDNS advert must never name stale auth/port facts.
+     */
     fun updateAuthSettings(settings: StreamAuthSettings) {
         // The gate is the one live holder of the web credentials and is
         // shared by every StreamingServer — there is nothing to re-apply on
@@ -2187,6 +2064,13 @@ class StreamingManager(
     /** The RTSP enable gate — the [OutputSet] matrix. */
     fun setRtspEnabled(enabled: Boolean) = outputSet.setEnabled(OutputId.RTSP, enabled)
 
+    /**
+     * Lands the RTSP listener port in the output's retained config.
+     *
+     * Load-bearing order: [syncMdnsRegistration] runs after the port lands —
+     * the mDNS advert reads the output's port, so it must never announce
+     * the old one.
+     */
     fun setRtspPort(port: Int) {
         rtspOutput.setPort(port)
         syncMdnsRegistration()
@@ -2224,6 +2108,11 @@ class StreamingManager(
      * H.264-only). The hub-fed push twins are then told the codec changed
      * and gate themselves — a live RTMP/SRT push stops under H.265 with the
      * readable reason (the deep module owns that stop and its ordering).
+     *
+     * Load-bearing order: `rtspOutput.setVideoCodec` →
+     * `encodedHub.setVideoCodec` → `TsPacketizer` → `HlsManager.reset()` →
+     * `onCodecChanged` on RTMP and SRT. An earlier codec notification reads
+     * the old codec from the hub seam and gates on the wrong value.
      */
     fun setRtspVideoCodec(codec: RtspVideoCodec) {
         rtspOutput.setVideoCodec(codec)
@@ -2336,8 +2225,7 @@ class StreamingManager(
      */
     private fun webTlsFactory(): javax.net.ssl.SSLServerSocketFactory? =
         runCatching {
-            val app = context.applicationContext as AppGraph
-            app.tlsCertManager.identity(localIpsSafe())
+            graph.tlsIdentity(localIpsSafe())
                 .also { tlsFingerprint = it.fingerprint }.serverSocketFactory
         }.onFailure { Log.w(TAG, "TLS identity unavailable; serving plain HTTP", it) }
             .getOrNull()
@@ -2412,8 +2300,7 @@ class StreamingManager(
     private fun rtspTlsFactory(): javax.net.ssl.SSLServerSocketFactory? {
         if (!rtspTlsActive) return null
         return runCatching {
-            val app = context.applicationContext as AppGraph
-            app.tlsCertManager.identity(localIpsSafe()).serverSocketFactory
+            graph.tlsIdentity(localIpsSafe()).serverSocketFactory
         }.onFailure { Log.w(TAG, "TLS identity unavailable; serving plain RTSP", it) }
             .getOrNull()
     }

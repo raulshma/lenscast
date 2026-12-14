@@ -1,5 +1,6 @@
 package com.raulshma.lenscast.settings
 
+import android.text.format.DateUtils
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -13,25 +14,26 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.Button
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MediumFlexibleTopAppBar
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -45,31 +47,65 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.compose.runtime.DisposableEffect
 import com.raulshma.lenscast.AppGraph
 import com.raulshma.lenscast.R
-import com.raulshma.lenscast.streaming.rtsp.RtspInputFormat
+import com.raulshma.lenscast.core.StreamDefaults
+import com.raulshma.lenscast.data.adaptiveBitrateEnabledPref
+import com.raulshma.lenscast.data.audioDeviceIdPref
+import com.raulshma.lenscast.data.continuousRecordingPref
+import com.raulshma.lenscast.data.continuousSegmentMinutesPref
+import com.raulshma.lenscast.data.dynamicThemingEnabledPref
+import com.raulshma.lenscast.data.ecoIdleFpsEnabledPref
+import com.raulshma.lenscast.data.encodedAdaptiveBitrateEnabledPref
+import com.raulshma.lenscast.data.fsiCameraResumePref
+import com.raulshma.lenscast.data.hlsDvrSegmentsPref
+import com.raulshma.lenscast.data.httpsEnabledPref
+import com.raulshma.lenscast.data.jpegQualityPref
+import com.raulshma.lenscast.data.keepAwakeEnabledPref
+import com.raulshma.lenscast.data.mdnsEnabledPref
+import com.raulshma.lenscast.data.mediaEncryptionEnabledPref
+import com.raulshma.lenscast.data.recordingAudioEnabledPref
+import com.raulshma.lenscast.data.resumeStreamsOnBootPref
+import com.raulshma.lenscast.data.rtmpEnabledPref
+import com.raulshma.lenscast.data.rtmpUrlPref
+import com.raulshma.lenscast.data.rtspBasicAuthCompatPref
+import com.raulshma.lenscast.data.rtspEnabledPref
+import com.raulshma.lenscast.data.rtspInputFormatPref
+import com.raulshma.lenscast.data.rtspPortPref
+import com.raulshma.lenscast.data.rtspSubStreamEnabledPref
+import com.raulshma.lenscast.data.showPreviewPref
+import com.raulshma.lenscast.data.srtEnabledPref
+import com.raulshma.lenscast.data.srtUrlPref
+import com.raulshma.lenscast.data.storageQuotaMbPref
+import com.raulshma.lenscast.data.streamAudioBitrateKbpsPref
+import com.raulshma.lenscast.data.streamAudioChannelsPref
+import com.raulshma.lenscast.data.streamAudioEchoCancellationPref
+import com.raulshma.lenscast.data.streamAudioEnabledPref
+import com.raulshma.lenscast.data.streamingPortPref
+import com.raulshma.lenscast.data.webStreamingEnabledPref
+import com.raulshma.lenscast.data.whipEnabledPref
+import com.raulshma.lenscast.data.whipStunServerPref
+import com.raulshma.lenscast.data.whipUrlPref
+import com.raulshma.lenscast.navigation.AppSettingsSection
 import com.raulshma.lenscast.streaming.rtmp.RtmpStatus
 import com.raulshma.lenscast.streaming.rtmp.RtmpUrl
+import com.raulshma.lenscast.streaming.rtsp.RtspInputFormat
 import com.raulshma.lenscast.streaming.srt.SrtStats
 import com.raulshma.lenscast.streaming.srt.SrtStatus
 import com.raulshma.lenscast.streaming.srt.SrtUrl
 import com.raulshma.lenscast.streaming.whip.WhipStatus
 import com.raulshma.lenscast.streaming.whip.WhipUrl
+import com.raulshma.lenscast.ui.components.LensCastSectionCard
 import com.raulshma.lenscast.update.UpdateViewModel
 import com.raulshma.lenscast.update.model.UpdateState
-import android.text.format.DateUtils
-import com.raulshma.lenscast.core.StreamDefaults
-import com.raulshma.lenscast.navigation.AppSettingsSection
-import com.raulshma.lenscast.ui.components.LensCastSectionCard
 
 // Slider spans built FROM the Settings Store's StreamDefaults clamps — the
 // one home — so the UI always offers the full persisted range and can never
@@ -146,43 +182,43 @@ fun AppSettingsScreen(
     }
 
     val authSettings by source.authSettings.collectAsState()
-    val capabilities by source.capabilities.collectAsState()
-    val httpsEnabled by source.httpsEnabled.collectAsState()
-    val streamingPort by source.streamingPort.collectAsState()
-    val webStreamingEnabled by source.webStreamingEnabled.collectAsState()
-    val jpegQuality by source.jpegQuality.collectAsState()
-    val showPreview by source.showPreview.collectAsState()
-    val dynamicTheming by source.dynamicThemingEnabled.collectAsState()
-    val streamAudioEnabled by source.streamAudioEnabled.collectAsState()
-    val streamAudioBitrateKbps by source.streamAudioBitrateKbps.collectAsState()
-    val streamAudioChannels by source.streamAudioChannels.collectAsState()
-    val streamAudioEchoCancellation by source.streamAudioEchoCancellation.collectAsState()
-    val recordingAudioEnabled by source.recordingAudioEnabled.collectAsState()
-    val rtspEnabled by source.rtspEnabled.collectAsState()
-    val rtspPort by source.rtspPort.collectAsState()
-    val rtspBasicAuthCompat by source.rtspBasicAuthCompat.collectAsState()
-    val rtspInputFormat by source.rtspInputFormat.collectAsState()
-    val rtmpEnabled by source.rtmpEnabled.collectAsState()
-    val rtmpUrl by source.rtmpUrl.collectAsState()
-    val whipEnabled by source.whipEnabled.collectAsState()
-    val whipUrl by source.whipUrl.collectAsState()
-    val srtEnabled by source.srtEnabled.collectAsState()
-    val srtUrl by source.srtUrl.collectAsState()
-    val whipStunServer by source.whipStunServer.collectAsState()
-    val adaptiveBitrateEnabled by source.adaptiveBitrateEnabled.collectAsState()
-    val adaptiveEncodedBitrateEnabled by source.adaptiveEncodedBitrateEnabled.collectAsState()
-    val hlsDvrSegments by source.hlsDvrSegments.collectAsState()
-    val rtspSubStreamEnabled by source.rtspSubStreamEnabled.collectAsState()
-    val mdnsEnabled by source.mdnsEnabled.collectAsState()
+    val capabilities = source.capabilities
+    val httpsEnabled = source.rememberSetting(httpsEnabledPref)
+    val streamingPort = source.rememberSetting(streamingPortPref)
+    val webStreamingEnabled = source.rememberSetting(webStreamingEnabledPref)
+    val jpegQuality = source.rememberSetting(jpegQualityPref)
+    val showPreview = source.rememberSetting(showPreviewPref)
+    val dynamicTheming = source.rememberSetting(dynamicThemingEnabledPref)
+    val streamAudioEnabled = source.rememberSetting(streamAudioEnabledPref)
+    val streamAudioBitrateKbps = source.rememberSetting(streamAudioBitrateKbpsPref)
+    val streamAudioChannels = source.rememberSetting(streamAudioChannelsPref)
+    val streamAudioEchoCancellation = source.rememberSetting(streamAudioEchoCancellationPref)
+    val recordingAudioEnabled = source.rememberSetting(recordingAudioEnabledPref)
+    val rtspEnabled = source.rememberSetting(rtspEnabledPref)
+    val rtspPort = source.rememberSetting(rtspPortPref)
+    val rtspBasicAuthCompat = source.rememberSetting(rtspBasicAuthCompatPref)
+    val rtspInputFormat = source.rememberSetting(rtspInputFormatPref)
+    val rtmpEnabled = source.rememberSetting(rtmpEnabledPref)
+    val rtmpUrl = source.rememberSetting(rtmpUrlPref)
+    val whipEnabled = source.rememberSetting(whipEnabledPref)
+    val whipUrl = source.rememberSetting(whipUrlPref)
+    val srtEnabled = source.rememberSetting(srtEnabledPref)
+    val srtUrl = source.rememberSetting(srtUrlPref)
+    val whipStunServer = source.rememberSetting(whipStunServerPref)
+    val adaptiveBitrateEnabled = source.rememberSetting(adaptiveBitrateEnabledPref)
+    val adaptiveEncodedBitrateEnabled = source.rememberSetting(encodedAdaptiveBitrateEnabledPref)
+    val hlsDvrSegments = source.rememberSetting(hlsDvrSegmentsPref)
+    val rtspSubStreamEnabled = source.rememberSetting(rtspSubStreamEnabledPref)
+    val mdnsEnabled = source.rememberSetting(mdnsEnabledPref)
     val isIgnoringBatteryOptimizations by source.isIgnoringBatteryOptimizations
-    val resumeStreamsOnBoot by source.resumeStreamsOnBoot.collectAsState()
-    val keepAwakeEnabled by source.keepAwakeEnabled.collectAsState()
-    val fsiCameraResume by source.fsiCameraResume.collectAsState()
-    val continuousRecording by source.continuousRecording.collectAsState()
-    val continuousSegmentMinutes by source.continuousSegmentMinutes.collectAsState()
-    val ecoIdleFpsEnabled by source.ecoIdleFpsEnabled.collectAsState()
-    val storageQuotaMb by source.storageQuotaMb.collectAsState()
-    val mediaEncryptionEnabled by source.mediaEncryptionEnabled.collectAsState()
+    val resumeStreamsOnBoot = source.rememberSetting(resumeStreamsOnBootPref)
+    val keepAwakeEnabled = source.rememberSetting(keepAwakeEnabledPref)
+    val fsiCameraResume = source.rememberSetting(fsiCameraResumePref)
+    val continuousRecording = source.rememberSetting(continuousRecordingPref)
+    val continuousSegmentMinutes = source.rememberSetting(continuousSegmentMinutesPref)
+    val ecoIdleFpsEnabled = source.rememberSetting(ecoIdleFpsEnabledPref)
+    val storageQuotaMb = source.rememberSetting(storageQuotaMbPref)
+    val mediaEncryptionEnabled = source.rememberSetting(mediaEncryptionEnabledPref)
 
     val updateState by updateViewModel.updateState.collectAsState()
     val autoCheckEnabled by updateViewModel.autoCheckEnabled.collectAsState()
@@ -399,14 +435,12 @@ fun AppSettingsScreen(
             item {
                 DisplaySettingsSection(
                     showPreview = showPreview,
-                    onTogglePreview = { source.updateShowPreview(it) },
                     previewDescription = if (!capabilities.livePublisherStatus) {
                         stringResource(R.string.settings_show_preview_local_note)
                     } else {
                         null
                     },
                     dynamicTheming = dynamicTheming,
-                    onToggleDynamicTheming = { source.updateDynamicThemingEnabled(it) },
                 )
             }
 
@@ -482,38 +516,38 @@ fun AppSettingsScreen(
                     val canEdit = capabilities.canEdit
                     SwitchSetting(
                         title = stringResource(R.string.settings_enable_web_streaming),
-                        checked = webStreamingEnabled,
-                        onCheckedChange = { source.updateWebStreamingEnabled(it) },
+                        checked = webStreamingEnabled.value,
+                        onCheckedChange = { webStreamingEnabled.set(it) },
                         enabled = canEdit,
                     )
                     PortTextField(
-                        port = streamingPort,
+                        port = streamingPort.value,
                         range = StreamDefaults.WEB_PORT_MIN..StreamDefaults.WEB_PORT_MAX,
-                        onPort = source::updateStreamingPort,
+                        onPort = streamingPort::set,
                         labelRes = R.string.settings_streaming_port,
                         invalidRes = R.string.settings_streaming_port_invalid,
                         enabled = canEdit,
                     )
                     SliderSetting(
                         title = stringResource(R.string.settings_jpeg_quality),
-                        value = jpegQuality.toFloat(),
+                        value = jpegQuality.value.toFloat(),
                         range = jpegQualitySliderRange,
-                        onValueChange = { source.updateJpegQuality(it.toInt()) },
+                        onValueChange = { jpegQuality.set(it.toInt()) },
                         enabled = canEdit,
                     )
                     SwitchSetting(
                         title = stringResource(R.string.settings_adaptive_bitrate),
-                        checked = adaptiveBitrateEnabled,
-                        onCheckedChange = { source.updateAdaptiveBitrateEnabled(it) },
+                        checked = adaptiveBitrateEnabled.value,
+                        onCheckedChange = { adaptiveBitrateEnabled.set(it) },
                         enabled = canEdit,
                     )
                     SwitchSetting(
                         title = stringResource(R.string.settings_adaptive_encoded_bitrate),
-                        checked = adaptiveEncodedBitrateEnabled,
-                        onCheckedChange = { source.updateAdaptiveEncodedBitrateEnabled(it) },
+                        checked = adaptiveEncodedBitrateEnabled.value,
+                        onCheckedChange = { adaptiveEncodedBitrateEnabled.set(it) },
                         enabled = canEdit,
                     )
-                    if (adaptiveEncodedBitrateEnabled) {
+                    if (adaptiveEncodedBitrateEnabled.value) {
                         Text(
                             text = stringResource(R.string.settings_adaptive_encoded_bitrate_description),
                             style = MaterialTheme.typography.bodySmall,
@@ -522,10 +556,10 @@ fun AppSettingsScreen(
                     }
                     SliderSetting(
                         title = stringResource(R.string.settings_hls_dvr),
-                        value = hlsDvrSegments.toFloat(),
+                        value = hlsDvrSegments.value.toFloat(),
                         range = StreamDefaultsRange.HLS_DVR_SEGMENTS,
                         steps = StreamDefaultsRange.HLS_DVR_STEPS,
-                        onValueChange = { source.updateHlsDvrSegments(it.toInt()) },
+                        onValueChange = { hlsDvrSegments.set(it.toInt()) },
                         enabled = canEdit,
                     )
                     Text(
@@ -535,11 +569,11 @@ fun AppSettingsScreen(
                     )
                     SwitchSetting(
                         title = stringResource(R.string.settings_eco_idle),
-                        checked = ecoIdleFpsEnabled,
-                        onCheckedChange = { source.updateEcoIdleFpsEnabled(it) },
+                        checked = ecoIdleFpsEnabled.value,
+                        onCheckedChange = { ecoIdleFpsEnabled.set(it) },
                         enabled = canEdit,
                     )
-                    if (ecoIdleFpsEnabled) {
+                    if (ecoIdleFpsEnabled.value) {
                         Text(
                             text = stringResource(R.string.settings_eco_idle_description),
                             style = MaterialTheme.typography.bodySmall,
@@ -548,8 +582,8 @@ fun AppSettingsScreen(
                     }
                     SwitchSetting(
                         title = stringResource(R.string.settings_mdns),
-                        checked = mdnsEnabled,
-                        onCheckedChange = { source.updateMdnsEnabled(it) },
+                        checked = mdnsEnabled.value,
+                        onCheckedChange = { mdnsEnabled.set(it) },
                         enabled = canEdit,
                     )
                 }
@@ -579,11 +613,11 @@ fun AppSettingsScreen(
                     val canEdit = capabilities.canEdit
                     SwitchSetting(
                         title = stringResource(R.string.settings_continuous_recording),
-                        checked = continuousRecording,
-                        onCheckedChange = { source.updateContinuousRecording(it) },
+                        checked = continuousRecording.value,
+                        onCheckedChange = { continuousRecording.set(it) },
                         enabled = canEdit,
                     )
-                    if (continuousRecording) {
+                    if (continuousRecording.value) {
                         Text(
                             text = stringResource(R.string.settings_continuous_recording_description),
                             style = MaterialTheme.typography.bodySmall,
@@ -591,10 +625,10 @@ fun AppSettingsScreen(
                         )
                         SliderSetting(
                             title = stringResource(R.string.settings_segment_length),
-                            value = continuousSegmentMinutes.toFloat(),
+                            value = continuousSegmentMinutes.value.toFloat(),
                             range = StreamDefaultsRange.CONTINUOUS_SEGMENT_MINUTES,
                             steps = StreamDefaultsRange.CONTINUOUS_SEGMENT_STEPS,
-                            onValueChange = { source.updateContinuousSegmentMinutes(it.toInt()) },
+                            onValueChange = { continuousSegmentMinutes.set(it.toInt()) },
                             enabled = canEdit,
                         )
                     }
@@ -606,10 +640,10 @@ fun AppSettingsScreen(
                     val canEdit = capabilities.canEdit
                     SliderSetting(
                         title = stringResource(R.string.settings_storage_quota),
-                        value = storageQuotaMb.toFloat(),
+                        value = storageQuotaMb.value.toFloat(),
                         range = storageQuotaSliderRange,
                         steps = StreamDefaultsRange.STORAGE_QUOTA_STEPS,
-                        onValueChange = { source.updateStorageQuotaMb(it.toInt()) },
+                        onValueChange = { storageQuotaMb.set(it.toInt()) },
                         enabled = canEdit,
                     )
                     Text(
@@ -620,8 +654,8 @@ fun AppSettingsScreen(
                     Spacer(modifier = Modifier.height(8.dp))
                     SwitchSetting(
                         title = stringResource(R.string.settings_encrypt_captures),
-                        checked = mediaEncryptionEnabled,
-                        onCheckedChange = { source.updateMediaEncryptionEnabled(it) },
+                        checked = mediaEncryptionEnabled.value,
+                        onCheckedChange = { mediaEncryptionEnabled.set(it) },
                         enabled = canEdit,
                     )
                     Text(
@@ -647,8 +681,8 @@ fun AppSettingsScreen(
                     SwitchSetting(
                         title = stringResource(R.string.settings_keep_awake),
                         description = stringResource(R.string.settings_keep_awake_description),
-                        checked = keepAwakeEnabled,
-                        onCheckedChange = { source.updateKeepAwakeEnabled(it) },
+                        checked = keepAwakeEnabled.value,
+                        onCheckedChange = { keepAwakeEnabled.set(it) },
                         enabled = capabilities.canEdit,
                     )
                     // Resume-on-boot / FSI-resume are phone-local levers with
@@ -657,16 +691,16 @@ fun AppSettingsScreen(
                         SwitchSetting(
                             title = stringResource(R.string.settings_resume_on_boot),
                             description = stringResource(R.string.settings_resume_on_boot_description),
-                            checked = resumeStreamsOnBoot,
-                            onCheckedChange = { source.updateResumeStreamsOnBoot(it) }
+                            checked = resumeStreamsOnBoot.value,
+                            onCheckedChange = { resumeStreamsOnBoot.set(it) }
                         )
                     }
                     if (capabilities.fsiResumeRow) {
                         SwitchSetting(
                             title = stringResource(R.string.settings_fsi_camera_resume),
                             description = stringResource(R.string.settings_fsi_camera_resume_description),
-                            checked = fsiCameraResume,
-                            onCheckedChange = { source.updateFsiCameraResume(it) }
+                            checked = fsiCameraResume.value,
+                            onCheckedChange = { fsiCameraResume.set(it) }
                         )
                     }
                 }
@@ -685,15 +719,15 @@ fun AppSettingsScreen(
                     val canEdit = capabilities.canEdit
                     SwitchSetting(
                         title = stringResource(R.string.settings_enable_rtsp),
-                        checked = rtspEnabled,
-                        onCheckedChange = { source.updateRtspEnabled(it) },
+                        checked = rtspEnabled.value,
+                        onCheckedChange = { rtspEnabled.set(it) },
                         enabled = canEdit,
                     )
-                    if (rtspEnabled) {
+                    if (rtspEnabled.value) {
                         PortTextField(
-                            port = rtspPort,
+                            port = rtspPort.value,
                             range = StreamDefaults.RTSP_PORT_MIN..StreamDefaults.RTSP_PORT_MAX,
-                            onPort = source::updateRtspPort,
+                            onPort = rtspPort::set,
                             labelRes = R.string.settings_rtsp_port,
                             invalidRes = R.string.settings_rtsp_port_invalid,
                             enabled = canEdit,
@@ -701,14 +735,14 @@ fun AppSettingsScreen(
                         DropdownSetting(
                             title = stringResource(R.string.settings_rtsp_input_format),
                             options = RtspInputFormat.entries.map { it.name },
-                            selected = rtspInputFormat.name,
+                            selected = rtspInputFormat.value.name,
                             onSelect = { source.updateRtspInputFormat(it) },
                             enabled = canEdit,
                         )
                         SwitchSetting(
                             title = stringResource(R.string.settings_rtsp_basic_auth),
-                            checked = rtspBasicAuthCompat,
-                            onCheckedChange = { source.updateRtspBasicAuthCompat(it) },
+                            checked = rtspBasicAuthCompat.value,
+                            onCheckedChange = { rtspBasicAuthCompat.set(it) },
                             enabled = canEdit,
                         )
                         Text(
@@ -718,11 +752,11 @@ fun AppSettingsScreen(
                         )
                         SwitchSetting(
                             title = stringResource(R.string.settings_rtsp_sub_stream),
-                            checked = rtspSubStreamEnabled,
-                            onCheckedChange = { source.updateRtspSubStreamEnabled(it) },
+                            checked = rtspSubStreamEnabled.value,
+                            onCheckedChange = { rtspSubStreamEnabled.set(it) },
                             enabled = canEdit,
                         )
-                        if (rtspSubStreamEnabled) {
+                        if (rtspSubStreamEnabled.value) {
                             Text(
                                 text = stringResource(R.string.settings_rtsp_sub_stream_description),
                                 style = MaterialTheme.typography.bodySmall,
@@ -749,21 +783,21 @@ fun AppSettingsScreen(
                     val canEdit = capabilities.canEdit
                     SwitchSetting(
                         title = stringResource(R.string.settings_enable_rtmp),
-                        checked = rtmpEnabled,
-                        onCheckedChange = { source.updateRtmpEnabled(it) },
+                        checked = rtmpEnabled.value,
+                        onCheckedChange = { rtmpEnabled.set(it) },
                         enabled = canEdit,
                     )
-                    if (rtmpEnabled) {
+                    if (rtmpEnabled.value) {
                         OutlinedTextField(
-                            value = rtmpUrl,
-                            onValueChange = { source.updateRtmpUrl(it) },
+                            value = rtmpUrl.value,
+                            onValueChange = { rtmpUrl.set(it) },
                             label = { Text(stringResource(R.string.settings_rtmp_push_url)) },
                             placeholder = { Text(stringResource(R.string.settings_rtmp_url_hint)) },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
                             enabled = canEdit,
                         )
-                        if (rtmpUrl.isNotBlank() && RtmpUrl.parse(rtmpUrl) == null) {
+                        if (rtmpUrl.value.isNotBlank() && RtmpUrl.parse(rtmpUrl.value) == null) {
                             Text(
                                 stringResource(R.string.settings_rtmp_url_invalid),
                                 color = MaterialTheme.colorScheme.error,
@@ -815,21 +849,21 @@ fun AppSettingsScreen(
                     val canEdit = capabilities.canEdit
                     SwitchSetting(
                         title = stringResource(R.string.settings_enable_whip),
-                        checked = whipEnabled,
-                        onCheckedChange = { source.updateWhipEnabled(it) },
+                        checked = whipEnabled.value,
+                        onCheckedChange = { whipEnabled.set(it) },
                         enabled = canEdit,
                     )
-                    if (whipEnabled) {
+                    if (whipEnabled.value) {
                         OutlinedTextField(
-                            value = whipUrl,
-                            onValueChange = { source.updateWhipUrl(it) },
+                            value = whipUrl.value,
+                            onValueChange = { whipUrl.set(it) },
                             label = { Text(stringResource(R.string.settings_whip_url)) },
                             placeholder = { Text(stringResource(R.string.settings_whip_url_hint)) },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
                             enabled = canEdit,
                         )
-                        if (whipUrl.isNotBlank() && WhipUrl.parse(whipUrl) == null) {
+                        if (whipUrl.value.isNotBlank() && WhipUrl.parse(whipUrl.value) == null) {
                             Text(
                                 stringResource(R.string.settings_whip_url_invalid),
                                 color = MaterialTheme.colorScheme.error,
@@ -858,8 +892,8 @@ fun AppSettingsScreen(
                             enabled = canEdit,
                         )
                         OutlinedTextField(
-                            value = whipStunServer,
-                            onValueChange = { source.updateWhipStunServer(it) },
+                            value = whipStunServer.value,
+                            onValueChange = { whipStunServer.set(it) },
                             label = { Text(stringResource(R.string.settings_whip_stun)) },
                             placeholder = { Text(stringResource(R.string.settings_whip_stun_hint)) },
                             modifier = Modifier.fillMaxWidth(),
@@ -917,21 +951,21 @@ fun AppSettingsScreen(
                     val canEdit = capabilities.canEdit
                     SwitchSetting(
                         title = stringResource(R.string.settings_enable_srt),
-                        checked = srtEnabled,
-                        onCheckedChange = { source.updateSrtEnabled(it) },
+                        checked = srtEnabled.value,
+                        onCheckedChange = { srtEnabled.set(it) },
                         enabled = canEdit,
                     )
-                    if (srtEnabled) {
+                    if (srtEnabled.value) {
                         OutlinedTextField(
-                            value = srtUrl,
-                            onValueChange = { source.updateSrtUrl(it) },
+                            value = srtUrl.value,
+                            onValueChange = { srtUrl.set(it) },
                             label = { Text(stringResource(R.string.settings_srt_url)) },
                             placeholder = { Text(stringResource(R.string.settings_srt_url_hint)) },
                             modifier = Modifier.fillMaxWidth(),
                             singleLine = true,
                             enabled = canEdit,
                         )
-                        if (srtUrl.isNotBlank() && SrtUrl.parse(srtUrl) == null) {
+                        if (srtUrl.value.isNotBlank() && SrtUrl.parse(srtUrl.value) == null) {
                             Text(
                                 stringResource(R.string.settings_srt_url_invalid),
                                 color = MaterialTheme.colorScheme.error,
@@ -976,15 +1010,15 @@ fun AppSettingsScreen(
                     val canEdit = capabilities.canEdit
                     SwitchSetting(
                         title = stringResource(R.string.settings_stream_audio),
-                        checked = streamAudioEnabled,
-                        onCheckedChange = { source.updateStreamAudioEnabled(it) },
+                        checked = streamAudioEnabled.value,
+                        onCheckedChange = { streamAudioEnabled.set(it) },
                         enabled = canEdit,
                     )
                     // Preferred microphone: blank = platform default. The
                     // OPTIONS enumerate THIS phone's mics, so the picker
                     // renders only on the local backend (the setting value
                     // itself stays device-side and rides the document).
-                    val selectedAudioDevice by source.audioDeviceId.collectAsState()
+                    val selectedAudioDevice = source.rememberSetting(audioDeviceIdPref)
                     val defaultAudioLabel = stringResource(R.string.settings_audio_default)
                     if (capabilities.microphonePicker) {
                         val app = context.applicationContext as AppGraph
@@ -992,10 +1026,10 @@ fun AppSettingsScreen(
                         DropdownSetting(
                             title = stringResource(R.string.settings_microphone),
                             options = listOf(defaultAudioLabel) + audioDevices.map { it.second },
-                            selected = audioDevices.firstOrNull { it.first.toString() == selectedAudioDevice }?.second
+                            selected = audioDevices.firstOrNull { it.first.toString() == selectedAudioDevice.value }?.second
                                 ?: defaultAudioLabel,
                             onSelect = { label ->
-                                source.updateAudioDeviceId(
+                                selectedAudioDevice.set(
                                     audioDevices.firstOrNull { it.second == label }?.first?.toString() ?: ""
                                 )
                             }
@@ -1003,15 +1037,15 @@ fun AppSettingsScreen(
                     }
                     SwitchSetting(
                         title = stringResource(R.string.settings_echo_cancellation),
-                        checked = streamAudioEchoCancellation,
-                        onCheckedChange = { source.updateStreamAudioEchoCancellation(it) },
+                        checked = streamAudioEchoCancellation.value,
+                        onCheckedChange = { streamAudioEchoCancellation.set(it) },
                         enabled = canEdit,
                     )
                     SliderSetting(
                         title = stringResource(R.string.settings_audio_bitrate),
-                        value = streamAudioBitrateKbps.toFloat(),
+                        value = streamAudioBitrateKbps.value.toFloat(),
                         range = audioBitrateSliderRange,
-                        onValueChange = { source.updateStreamAudioBitrateKbps(it.toInt()) },
+                        onValueChange = { streamAudioBitrateKbps.set(it.toInt()) },
                         enabled = canEdit,
                     )
                     val monoLabel = stringResource(R.string.settings_mono)
@@ -1019,14 +1053,14 @@ fun AppSettingsScreen(
                     DropdownSetting(
                         title = stringResource(R.string.settings_audio_channels),
                         options = listOf(monoLabel, stereoLabel),
-                        selected = if (streamAudioChannels == 2) stereoLabel else monoLabel,
-                        onSelect = { source.updateStreamAudioChannels(if (it == stereoLabel) 2 else 1) },
+                        selected = if (streamAudioChannels.value == 2) stereoLabel else monoLabel,
+                        onSelect = { streamAudioChannels.set(if (it == stereoLabel) 2 else 1) },
                         enabled = canEdit,
                     )
                     SwitchSetting(
                         title = stringResource(R.string.settings_recording_audio),
-                        checked = recordingAudioEnabled,
-                        onCheckedChange = { source.updateRecordingAudioEnabled(it) },
+                        checked = recordingAudioEnabled.value,
+                        onCheckedChange = { recordingAudioEnabled.set(it) },
                         enabled = canEdit,
                     )
                 }
@@ -1038,8 +1072,8 @@ fun AppSettingsScreen(
                 SettingsSection(title = stringResource(R.string.settings_section_security)) {
                     SwitchSetting(
                         title = stringResource(R.string.settings_https),
-                        checked = httpsEnabled,
-                        onCheckedChange = { source.updateHttpsEnabled(it) }
+                        checked = httpsEnabled.value,
+                        onCheckedChange = { httpsEnabled.set(it) }
                     )
                     SwitchSetting(
                         title = stringResource(R.string.settings_stream_auth),

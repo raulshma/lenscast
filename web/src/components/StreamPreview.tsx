@@ -29,7 +29,7 @@ import { doubleTapVerdict } from '../lib/doubleTap'
 import { canShareFiles, shareSnapshotImage, snapshotFileName } from '../lib/share'
 import { previewActionsModeStore } from '../lib/previewActionsMode'
 import { motionOverlayHeld, motionOverlayRequested, motionOverlayShown, setMotionOverlay } from '../lib/motionOverlayStore'
-import { t } from '../lib/i18n'
+import { t, type MessageKey } from '../lib/i18n'
 
 /** A rung's own media element — the box a picture overlay maps onto. Defined with the rungs in hooks/usePreviewRungs; re-exported here for the overlays that import it from this component. */
 export type { PreviewMedia } from '../hooks/usePreviewRungs'
@@ -147,7 +147,7 @@ function UrlCopyButton(props: {
   )
 }
 
-const STATS_STATE_KEYS: Record<StreamStatsOverlayMode, string> = {
+const STATS_STATE_KEYS: Record<StreamStatsOverlayMode, MessageKey> = {
   auto: 'stats.state.auto',
   on: 'stats.state.on',
   off: 'stats.state.off',

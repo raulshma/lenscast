@@ -1,4 +1,5 @@
 import type { RecordingFailure } from '../types'
+import type { MessageKey } from '../i18n/en'
 
 // Late recording failures (after POST /api/recording/start already answered
 // success, or from an async schedule/repeat) ride GET /api/recording/status as
@@ -22,7 +23,7 @@ export const RECORDING_FAILURE_DETAIL_FOREGROUND_REFUSED = 'foreground_start_ref
  * known failure shape (`foreground_start_refused` reuses the existing
  * `recording.startDenied.blocked` sentence).
  */
-export function recordingFailureDisplay(failure: RecordingFailure): { messageKey: string } {
+export function recordingFailureDisplay(failure: RecordingFailure): { messageKey: MessageKey } {
   switch (failure.reason) {
     case RECORDING_FAILURE_REASON_START_FAILED:
       return failure.detail === RECORDING_FAILURE_DETAIL_FOREGROUND_REFUSED

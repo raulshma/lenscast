@@ -72,8 +72,12 @@ describe('t + fallback + interpolation', () => {
     setLocale('zh')
     expect(t('gallery.today')).toBe('今天')
     // Every non-en catalog omits nothing in this repo, so simulate a missing
-    // key through an unknown name in both catalogs → the key itself.
-    expect(t('no.such.key')).toBe('no.such.key')
+    // key through an unknown name in both catalogs → the key itself. The
+    // typed t() cannot be passed an unknown key, so the test reaches the
+    // runtime fallback through a string-keyed view of the same function —
+    // the way an untyped caller would hit it.
+    const tUnchecked = t as (key: string, params?: Record<string, string | number>) => string
+    expect(tUnchecked('no.such.key')).toBe('no.such.key')
   })
 
   it('leaves unknown placeholders untouched', async () => {
@@ -127,9 +131,12 @@ describe('plurals', () => {
 
   it('tCount falls back to en when the locale lacks the family', async () => {
     // No real catalog lacks a family here; assert the en fallback via a bare
-    // unknown base — candidates stringified, never a crash.
+    // unknown base — candidates stringified, never a crash. As with t()
+    // above, the unknown base reaches the runtime through a string-keyed
+    // view of the same function.
     const { tCount } = await freshI18n()
-    expect(tCount('no.such.family', 2)).toBe('no.such.family_other')
+    const tCountUnchecked = tCount as (base: string, count: number, params?: Record<string, string | number>) => string
+    expect(tCountUnchecked('no.such.family', 2)).toBe('no.such.family_other')
   })
 
   it('extra params merge with count', async () => {

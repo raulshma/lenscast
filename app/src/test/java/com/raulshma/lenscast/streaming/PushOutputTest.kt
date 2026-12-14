@@ -16,6 +16,7 @@ import com.raulshma.lenscast.streaming.whip.WhipPublisherHandle
 import com.raulshma.lenscast.streaming.whip.WhipPushConfig
 import com.raulshma.lenscast.streaming.whip.WhipStatus
 import com.raulshma.lenscast.streaming.whip.WhipUrl
+import kotlinx.coroutines.flow.StateFlow
 import java.util.concurrent.CountDownLatch
 import kotlin.concurrent.thread
 import org.junit.Assert.assertEquals
@@ -143,6 +144,9 @@ class PushOutputTest {
         val isEnabled: () -> Boolean,
         val isActive: () -> Boolean,
         val status: () -> PushStatus,
+        val statusState: () -> StateFlow<PushStatus>,
+        val activeState: () -> StateFlow<Boolean>,
+        val enabledState: () -> StateFlow<Boolean>,
         val phase: () -> PushPhase,
         val start: () -> PushOutput.StartResult,
         val stop: () -> Unit,
@@ -192,6 +196,9 @@ class PushOutputTest {
             isEnabled = output::isEnabled,
             isActive = output::isActive,
             status = output::status,
+            statusState = { output.statusState },
+            activeState = { output.activeState },
+            enabledState = { output.enabledState },
             phase = output::phase,
             start = output::start,
             stop = output::stop,
@@ -240,6 +247,9 @@ class PushOutputTest {
             isEnabled = output::isEnabled,
             isActive = output::isActive,
             status = output::status,
+            statusState = { output.statusState },
+            activeState = { output.activeState },
+            enabledState = { output.enabledState },
             phase = output::phase,
             start = output::start,
             stop = output::stop,
@@ -287,6 +297,9 @@ class PushOutputTest {
             isEnabled = output::isEnabled,
             isActive = output::isActive,
             status = output::status,
+            statusState = { output.statusState },
+            activeState = { output.activeState },
+            enabledState = { output.enabledState },
             phase = output::phase,
             start = output::start,
             stop = output::stop,
@@ -728,6 +741,39 @@ class PushOutputTest {
             assertFalse(fixture.label, fixture.isActive())
             assertEquals(fixture.label, "", fixture.configuredUrl())
             assertEquals(fixture.label, 0, fixture.settles.size)
+        }
+    }
+
+    @Test
+    fun `the flow mirrors move with the bits they mirror`() {
+        for (fixture in allFixtures()) {
+            // Fresh: idle / inactive / disabled, and the flows agree with the
+            // synchronous reads they mirror.
+            assertEquals(fixture.label, fixture.idle, fixture.statusState().value)
+            assertFalse(fixture.label, fixture.activeState().value)
+            assertFalse(fixture.label, fixture.enabledState().value)
+
+            fixture.setEnabled(true)
+            assertTrue(fixture.label, fixture.enabledState().value)
+
+            fixture.setUrl(fixture.validUrl)
+            fixture.start()
+            assertTrue(fixture.label, fixture.activeState().value)
+            assertEquals(fixture.label, fixture.status(), fixture.statusState().value)
+
+            fixture.fireConnected()
+            assertEquals(fixture.label, fixture.status(), fixture.statusState().value)
+
+            fixture.fireError("boom")
+            assertEquals(fixture.label, fixture.status(), fixture.statusState().value)
+            assertTrue(fixture.label, fixture.activeState().value)
+
+            fixture.stop()
+            assertEquals(fixture.label, fixture.idle, fixture.statusState().value)
+            assertFalse(fixture.label, fixture.activeState().value)
+
+            fixture.setEnabled(false)
+            assertFalse(fixture.label, fixture.enabledState().value)
         }
     }
 

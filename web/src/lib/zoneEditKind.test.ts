@@ -4,6 +4,8 @@ import { API_DEFAULTS } from '../api/defaults'
 import type { MaskingZone, MotionZone, StreamingSettings } from '../types'
 import { setLocale, t } from './i18n'
 import { en } from '../i18n/en'
+/** String-keyed view of the catalog for the dynamic-key lookups below. */
+const enTable: Readonly<Record<string, string>> = en
 import { de } from '../i18n/de'
 import { es } from '../i18n/es'
 import { fr } from '../i18n/fr'
@@ -234,7 +236,7 @@ describe('the two kinds side by side', () => {
   it('the English messages never call a detection zone a mask, nor a mask a detection zone', () => {
     const words = (kind: ZoneEditKind<MaskingZone | MotionZone>): string =>
       Object.values(kind.messages)
-        .map((key) => en[key])
+        .map((key) => enTable[key])
         .join(' ')
     expect(words(motionZoneEditKind).toLowerCase()).not.toMatch(/mask/)
     expect(words(maskingZoneEditKind).toLowerCase()).not.toMatch(/detection zone/)

@@ -9,6 +9,7 @@ import {
   type FullscreenMode,
   type FullscreenSupport,
 } from '../lib/fullscreenPolicy'
+import type { MessageKey } from '../i18n/en'
 
 interface UseFullscreenOptions {
   /** The element to fullscreen — the shared preview container (covers every player rung). */
@@ -20,7 +21,7 @@ interface UseFullscreenOptions {
   /** Lifts the active bit to App so the gallery defers Escape while fullscreen. */
   onActiveChange?: (active: boolean) => void
   /** Flashes a degradation hint (the caller's flashLater helper). */
-  onHint?: (key: string) => void
+  onHint?: (key: MessageKey) => void
 }
 
 interface UseFullscreenReturn {

@@ -2,6 +2,7 @@ import type { MaskingZone, MotionZone, StreamingSettings, ZonePoint } from '../t
 import { API_DEFAULTS } from '../api/defaults'
 import { newId } from './ids'
 import { t } from './i18n'
+import type { MessageKey } from '../i18n/en'
 import { nextZoneColor, rectPolygonOf, sameEditableZone, sameZone, type ZoneRect } from './maskingZonePolicy'
 
 /**
@@ -28,51 +29,51 @@ export type AnyEditableZone = MaskingZone | MotionZone
 
 /** The i18n keys the shared chrome — bar, layer, inspector, refusal toast — reads for one kind. */
 export interface ZoneEditMessages {
-  title: string
-  hint: string
-  drawHint: string
-  waiting: string
-  selectHint: string
-  fineTune: string
-  keyHint: string
-  saveFailed: string
-  streamOffHint: string
+  title: MessageKey
+  hint: MessageKey
+  drawHint: MessageKey
+  waiting: MessageKey
+  selectHint: MessageKey
+  fineTune: MessageKey
+  keyHint: MessageKey
+  saveFailed: MessageKey
+  streamOffHint: MessageKey
   /** An unnamed zone's name, on the picture and in the inspector's list: "Zone {n}". */
-  zoneName: string
+  zoneName: MessageKey
   /** The inspector's list heading: "Masking Zones ({count})" / "Detection Zones". */
-  zonesTitle: string
+  zonesTitle: MessageKey
   /** The live readout beside a changing rectangle: "{w}% × {h}%". Geometry only — shared by both kinds. */
-  dims: string
+  dims: MessageKey
   /** The bar's arm-a-draw verb. */
-  addZone: string
+  addZone: MessageKey
   /** The bar's add-another-sub-region-to-the-selected-zone verb. */
-  addArea: string
+  addArea: MessageKey
   /** The bar's close-the-polygon-draw-in-progress verb. */
-  finishPolygon: string
+  finishPolygon: MessageKey
   /** The draw tool choices: the rectangle rubber band, or click-by-click polygon points. */
-  rectTool: string
-  polygonTool: string
+  rectTool: MessageKey
+  polygonTool: MessageKey
   /** The hint while a polygon sub-region is being clicked out point by point. */
-  drawPolygonHint: string
+  drawPolygonHint: MessageKey
   /** The inspector's sub-region list heading, with the area count. */
-  areasTitle: string
+  areasTitle: MessageKey
   /** One sub-region's remove verb in the inspector's area list. */
-  removeArea: string
+  removeArea: MessageKey
   /** The bar's finish verb. */
-  done: string
+  done: MessageKey
   /** The selected zone's fields, in the inspector. */
-  label: string
-  labelPlaceholder: string
-  enabled: string
-  removeZone: string
+  label: MessageKey
+  labelPlaceholder: MessageKey
+  enabled: MessageKey
+  removeZone: MessageKey
   /** The fine-tune numbers' labels, keyed as the geometry fields are. */
-  x: string
-  y: string
-  width: string
-  height: string
+  x: MessageKey
+  y: MessageKey
+  width: MessageKey
+  height: MessageKey
   /** The inspector's banner while the master switch is off, and its one action. */
-  masterOff: string
-  masterOffAction: string
+  masterOff: MessageKey
+  masterOffAction: MessageKey
 }
 
 export interface ZoneEditKind<Z extends AnyEditableZone> {

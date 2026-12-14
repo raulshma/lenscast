@@ -1,5 +1,6 @@
 package com.raulshma.lenscast.companion.console
 
+import com.raulshma.lenscast.camera.CameraSettingsEditor
 import com.raulshma.lenscast.camera.model.GridStyle
 import com.raulshma.lenscast.camera.model.PhotoAspectRatio
 import com.raulshma.lenscast.camera.model.PhotoResolution
@@ -21,6 +22,49 @@ import com.raulshma.lenscast.companion.roster.CompanionCredentialStore
 import com.raulshma.lenscast.companion.roster.DeviceRosterStore
 import com.raulshma.lenscast.core.AppJson
 import com.raulshma.lenscast.data.SettingsDataStore
+import com.raulshma.lenscast.data.cameraSettingsPref
+import com.raulshma.lenscast.data.continuousRecordingPref
+import com.raulshma.lenscast.data.continuousSegmentMinutesPref
+import com.raulshma.lenscast.data.dynamicThemingEnabledPref
+import com.raulshma.lenscast.data.ecoIdleFpsEnabledPref
+import com.raulshma.lenscast.data.fsiCameraResumePref
+import com.raulshma.lenscast.data.geotagEnabledPref
+import com.raulshma.lenscast.data.gridStylePref
+import com.raulshma.lenscast.data.histogramEnabledPref
+import com.raulshma.lenscast.data.hlsDvrSegmentsPref
+import com.raulshma.lenscast.data.httpsEnabledPref
+import com.raulshma.lenscast.data.jpegQualityPref
+import com.raulshma.lenscast.data.keepAwakeEnabledPref
+import com.raulshma.lenscast.data.mdnsEnabledPref
+import com.raulshma.lenscast.data.mlDetectionEnabledPref
+import com.raulshma.lenscast.data.mlIncludePersonPref
+import com.raulshma.lenscast.data.mlMinScorePercentPref
+import com.raulshma.lenscast.data.motionDetectionEnabledPref
+import com.raulshma.lenscast.data.motionSensitivityPref
+import com.raulshma.lenscast.data.peakingEnabledPref
+import com.raulshma.lenscast.data.photoAspectRatioPref
+import com.raulshma.lenscast.data.photoJpegQualityPref
+import com.raulshma.lenscast.data.photoMaximizeQualityPref
+import com.raulshma.lenscast.data.photoResolutionPref
+import com.raulshma.lenscast.data.pushVapidSubjectPref
+import com.raulshma.lenscast.data.rawCaptureEnabledPref
+import com.raulshma.lenscast.data.resumeStreamsOnBootPref
+import com.raulshma.lenscast.data.rtmpUrlPref
+import com.raulshma.lenscast.data.rtspEnabledPref
+import com.raulshma.lenscast.data.rtspPortPref
+import com.raulshma.lenscast.data.selfTimerPref
+import com.raulshma.lenscast.data.showPreviewPref
+import com.raulshma.lenscast.data.soundDetectionEnabledPref
+import com.raulshma.lenscast.data.soundThresholdPercentPref
+import com.raulshma.lenscast.data.spiritLevelEnabledPref
+import com.raulshma.lenscast.data.srtUrlPref
+import com.raulshma.lenscast.data.authSettingsPref
+import com.raulshma.lenscast.data.storageQuotaMbPref
+import com.raulshma.lenscast.data.streamingPortPref
+import com.raulshma.lenscast.data.tamperDetectionEnabledPref
+import com.raulshma.lenscast.data.watchdogEnabledPref
+import com.raulshma.lenscast.data.watchdogMaxRetriesPref
+import com.raulshma.lenscast.data.zebrasEnabledPref
 import com.raulshma.lenscast.settings.SettingsCapabilities
 import com.raulshma.lenscast.streaming.rtsp.RtspInputFormat
 import com.squareup.moshi.JsonAdapter
@@ -36,10 +80,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -81,11 +125,16 @@ import org.robolectric.RuntimeEnvironment
  * - the auth section rides /api/auth/config (enabled + username mapped off
  *   the redacted read);
  * - the detection-model fetch rides the ml-model route and refreshes the doc;
- * - the write-funnel table: EVERY `update*` funnel PUTs its sentinel under
- *   its own key with its same-type neighbor guarded (adjacent-swap pin),
- *   the write-only secrets ride the PUT but never publish, the auth funnels
- *   ride `/api/auth/config`, the no-carrier/empty-secret funnels dial
- *   nothing, and the viewer-local funnels flip only the local store.
+ * - the per-field sentinel tables are REPLACED by
+ *   [RemoteSettingsSourceDescriptorTest]'s loop over the streaming catalog
+ *   (one read + write round trip per entry through the lens); what stays
+ *   here pins the HTTP discipline the loop cannot see — the camera edit
+ *   funnels PUT their sentinels under their own keys, the write-only
+ *   secrets ride the PUT but never publish, the auth funnels ride
+ *   `/api/auth/config`, the no-carrier/empty-secret writes dial nothing,
+ *   and the viewer-local writes flip only the local store. Flows are
+ *   read through the descriptor core (`flow(pref)`), writes through
+ *   `set(pref, …)` / `edit(cameraSettingsPref) { … }`.
  */
 @RunWith(RobolectricTestRunner::class)
 class RemoteSettingsSourceTest {
@@ -191,16 +240,12 @@ class RemoteSettingsSourceTest {
     }
 
     /**
-     * The maximal-projection document: EVERY streaming-projected field carries
-     * a sentinel distinct from its wire/stateIn default AND from every other
-     * same-type sentinel, so an adjacent same-type projection swap (preRoll↔
-     * postRoll, quietHours start↔end, an rtmp↔srt URL, …) cannot pass by
-     * coincidence. Booleans alternate strictly in source-file order (each
-     * adjacent boolean pair differs); where a sentinel necessarily equals its
-     * `stateIn` initial (an alternating pattern cannot differ from every
-     * initial), the maximal test holds a collector on that flow and re-asserts
-     * its settled `.value` after the beat has processed the document.
-     * Ranges stay plausible minutes-of-day / percents / masks.
+     * The maximal-projection document: streaming fields carry sentinels
+     * distinct from their defaults, so a wholesale PUT that dropped or
+     * swapped siblings fails loudly. It backs the secret-redaction and
+     * camera-edit pins (its rtmpUrl/srtUrl sentinels ride UNDER the lens,
+     * whose secret reads stay blank — see the secret test). Ranges stay
+     * plausible minutes-of-day / percents / masks.
      */
     private fun maximalSettingsDocJson(): String {
         val streaming = StreamingSettings(
@@ -208,7 +253,7 @@ class RemoteSettingsSourceTest {
             webStreamingEnabled = false,
             jpegQuality = 83,
             // The doc's own showPreview must NOT leak into the viewer-local
-            // lane (the maximal test seeds the local store differently).
+            // lane (the viewer-local tests seed the local store differently).
             showPreview = false,
             streamAudioEnabled = true,
             streamAudioBitrateKbps = 64,
@@ -505,28 +550,28 @@ class RemoteSettingsSourceTest {
         val parent = Job()
         val src = source(parent)
         try {
-            assertEquals(9100, awaitFlow(9100, src.streamingPort))
-            assertEquals(88, awaitFlow(88, src.jpegQuality))
-            assertEquals(true, awaitFlow(true, src.motionDetectionEnabled))
-            assertEquals(61, awaitFlow(61, src.motionSensitivityPercent))
-            assertEquals(true, awaitFlow(true, src.mlDetectionEnabled))
-            assertEquals(72, awaitFlow(72, src.mlMinScorePercent))
-            assertEquals(false, awaitFlow(false, src.mlIncludePerson))
-            assertEquals(true, awaitFlow(true, src.tamperDetectionEnabled))
-            assertEquals(true, awaitFlow(true, src.watchdogEnabled))
-            assertEquals(9, awaitFlow(9, src.watchdogMaxRetries))
-            assertEquals(true, awaitFlow(true, src.rtspEnabled))
-            assertEquals(9554, awaitFlow(9554, src.rtspPort))
-            assertEquals(false, awaitFlow(false, src.mdnsEnabled))
-            assertEquals(true, awaitFlow(true, src.httpsEnabled))
-            assertEquals(false, awaitFlow(false, src.keepAwakeEnabled))
-            assertEquals(true, awaitFlow(true, src.soundDetectionEnabled))
-            assertEquals(44, awaitFlow(44, src.soundThresholdPercent))
-            assertEquals(8192, awaitFlow(8192, src.storageQuotaMb))
-            assertEquals(true, awaitFlow(true, src.continuousRecording))
-            assertEquals(22, awaitFlow(22, src.continuousSegmentMinutes))
-            assertEquals(60, awaitFlow(60, src.hlsDvrSegments))
-            assertEquals(true, awaitFlow(true, src.ecoIdleFpsEnabled))
+            assertEquals(9100, awaitFlow(9100, src.flow(streamingPortPref)))
+            assertEquals(88, awaitFlow(88, src.flow(jpegQualityPref)))
+            assertEquals(true, awaitFlow(true, src.flow(motionDetectionEnabledPref)))
+            assertEquals(61, awaitFlow(61, src.flow(motionSensitivityPref)))
+            assertEquals(true, awaitFlow(true, src.flow(mlDetectionEnabledPref)))
+            assertEquals(72, awaitFlow(72, src.flow(mlMinScorePercentPref)))
+            assertEquals(false, awaitFlow(false, src.flow(mlIncludePersonPref)))
+            assertEquals(true, awaitFlow(true, src.flow(tamperDetectionEnabledPref)))
+            assertEquals(true, awaitFlow(true, src.flow(watchdogEnabledPref)))
+            assertEquals(9, awaitFlow(9, src.flow(watchdogMaxRetriesPref)))
+            assertEquals(true, awaitFlow(true, src.flow(rtspEnabledPref)))
+            assertEquals(9554, awaitFlow(9554, src.flow(rtspPortPref)))
+            assertEquals(false, awaitFlow(false, src.flow(mdnsEnabledPref)))
+            assertEquals(true, awaitFlow(true, src.flow(httpsEnabledPref)))
+            assertEquals(false, awaitFlow(false, src.flow(keepAwakeEnabledPref)))
+            assertEquals(true, awaitFlow(true, src.flow(soundDetectionEnabledPref)))
+            assertEquals(44, awaitFlow(44, src.flow(soundThresholdPercentPref)))
+            assertEquals(8192, awaitFlow(8192, src.flow(storageQuotaMbPref)))
+            assertEquals(true, awaitFlow(true, src.flow(continuousRecordingPref)))
+            assertEquals(22, awaitFlow(22, src.flow(continuousSegmentMinutesPref)))
+            assertEquals(60, awaitFlow(60, src.flow(hlsDvrSegmentsPref)))
+            assertEquals(true, awaitFlow(true, src.flow(ecoIdleFpsEnabledPref)))
             // The camera section maps through the shared mapper.
             val settings = withTimeout(5_000) { src.settings.first { it.iso == 1600 } }
             assertEquals(30, settings.frameRate)
@@ -546,294 +591,14 @@ class RemoteSettingsSourceTest {
         }
     }
 
-    /**
-     * The maximal read projection: the [maximalSettingsDocJson] document
-     * lands and EVERY public flow of the source — all streaming-projected
-     * lanes, the pinned no-carrier lanes, the camera/status/auth lanes and
-     * the viewer-local lanes — reads its sentinel. The discriminating
-     * sentinels await via [awaitFlow]; the boolean sentinels that equal
-     * their `stateIn` initial are re-asserted from `.value` after a settle
-     * delay while a holder collector keeps their projection subscribed
-     * (otherwise their `first {}` would pass on the initial value before
-     * the document's projection lands, and a swapped projection would
-     * survive unseen).
-     */
-    @Test
-    fun `every public flow maps its maximal sentinel field-for-field`() = runBlocking {
-        docJson.set(maximalSettingsDocJson())
-        statusJson.set(statusFixtureJson(rawCaptureSupported = false))
-        val parent = Job()
-        val src = source(parent)
-        // The beat polls only while a document reader is subscribed.
-        val beatKeeper = launch { src.settings.collect() }
-        // Holders for the flows whose sentinel equals their stateIn initial:
-        // subscription keeps their upstream projection live past the beat.
-        val holders = listOf(
-            launch { src.photoMaximizeQuality.collect() },
-            launch { src.adaptiveEncodedBitrateEnabled.collect() },
-            launch { src.rtspBasicAuthCompat.collect() },
-            launch { src.rtmpEnabled.collect() },
-            launch { src.srtEnabled.collect() },
-            launch { src.streamAudioEnabled.collect() },
-            launch { src.recordingAudioEnabled.collect() },
-            launch { src.motionDetectionEnabled.collect() },
-            launch { src.motionArmScheduleEnabled.collect() },
-            launch { src.soundAdaptiveNoiseFloor.collect() },
-            launch { src.soundClassificationEnabled.collect() },
-            launch { src.mlDetectionEnabled.collect() },
-            launch { src.mlIncludePerson.collect() },
-            launch { src.mlIncludeVehicles.collect() },
-            launch { src.tamperDetectionEnabled.collect() },
-            launch { src.detectionNotificationsEnabled.collect() },
-            launch { src.alertQuietHoursEnabled.collect() },
-            launch { src.unifiedPushEnabled.collect() },
-            launch { src.continuousRecording.collect() },
-            launch { src.mjpegStaleReapEnabled.collect() },
-        )
-        try {
-            assertTrue(src.canEdit)
-            assertEquals(SettingsCapabilities.remote(canEdit = true), src.capabilities.value)
-            assertFalse(src.isIgnoringBatteryOptimizations.value)
-
-            // Photo capture (wire-carried; geotag is pinned no-carrier).
-            assertEquals(81, awaitFlow(81, src.photoJpegQuality))
-            assertEquals(false, awaitFlow(false, src.photoMaximizeQuality))
-            assertEquals(true, awaitFlow(true, src.rawCaptureEnabled))
-            assertEquals(PhotoAspectRatio.R4_3, awaitFlow(PhotoAspectRatio.R4_3, src.photoAspectRatio))
-            assertEquals(PhotoResolution.MATCH_STREAM, awaitFlow(PhotoResolution.MATCH_STREAM, src.photoResolution))
-            assertFalse(src.geotagEnabled.value)
-            assertFalse(src.fsiCameraResume.value)
-            assertFalse(src.resumeStreamsOnBoot.value)
-
-            // Transport & outputs.
-            assertEquals(8911, awaitFlow(8911, src.streamingPort))
-            assertEquals(false, awaitFlow(false, src.webStreamingEnabled))
-            assertEquals(83, awaitFlow(83, src.jpegQuality))
-            assertEquals(true, awaitFlow(true, src.adaptiveBitrateEnabled))
-            assertEquals(false, awaitFlow(false, src.adaptiveEncodedBitrateEnabled))
-            assertEquals(7, awaitFlow(7, src.hlsDvrSegments))
-            assertEquals(true, awaitFlow(true, src.ecoIdleFpsEnabled))
-            assertEquals(false, awaitFlow(false, src.mdnsEnabled))
-            assertEquals(true, awaitFlow(true, src.rtspEnabled))
-            assertEquals(9654, awaitFlow(9654, src.rtspPort))
-            assertEquals(false, awaitFlow(false, src.rtspBasicAuthCompat))
-            assertEquals(RtspInputFormat.NV12, awaitFlow(RtspInputFormat.NV12, src.rtspInputFormat))
-            assertEquals(true, awaitFlow(true, src.rtspSubStreamEnabled))
-            assertEquals(false, awaitFlow(false, src.rtmpEnabled))
-            assertEquals(
-                "rtmps://rtmp-sentinel.example/live/key-rtmp",
-                awaitFlow("rtmps://rtmp-sentinel.example/live/key-rtmp", src.rtmpUrl),
-            )
-            assertEquals(true, awaitFlow(true, src.whipEnabled))
-            assertEquals(
-                "https://whip-sentinel.example/whip/session",
-                awaitFlow("https://whip-sentinel.example/whip/session", src.whipUrl),
-            )
-            assertEquals(
-                "stun:stun-sentinel.example:3478",
-                awaitFlow("stun:stun-sentinel.example:3478", src.whipStunServer),
-            )
-            assertEquals(false, awaitFlow(false, src.srtEnabled))
-            assertEquals(
-                "srt://srt-sentinel.example:9000?streamid=publish:sentinel",
-                awaitFlow("srt://srt-sentinel.example:9000?streamid=publish:sentinel", src.srtUrl),
-            )
-
-            // Audio.
-            assertEquals(true, awaitFlow(true, src.streamAudioEnabled))
-            assertEquals(64, awaitFlow(64, src.streamAudioBitrateKbps))
-            assertEquals(2, awaitFlow(2, src.streamAudioChannels))
-            assertEquals(false, awaitFlow(false, src.streamAudioEchoCancellation))
-            assertEquals(true, awaitFlow(true, src.recordingAudioEnabled))
-            assertEquals(
-                "mic-sentinel-device-7",
-                awaitFlow("mic-sentinel-device-7", src.audioDeviceId),
-            )
-
-            // Detection & alerts.
-            assertEquals(false, awaitFlow(false, src.motionDetectionEnabled))
-            assertEquals(63, awaitFlow(63, src.motionSensitivityPercent))
-            assertEquals(true, awaitFlow(true, src.motionRecordingEnabled))
-            assertEquals(17, awaitFlow(17, src.motionPostRollSeconds))
-            assertEquals(3, awaitFlow(3, src.motionPreRollSeconds))
-            assertEquals(false, awaitFlow(false, src.motionArmScheduleEnabled))
-            assertEquals(480, awaitFlow(480, src.motionArmStartMinute))
-            assertEquals(1080, awaitFlow(1080, src.motionArmEndMinute))
-            assertEquals(62, awaitFlow(62, src.motionArmDaysMask))
-            assertEquals(31, awaitFlow(31, src.motionCooldownSeconds))
-            assertEquals(true, awaitFlow(true, src.soundDetectionEnabled))
-            assertEquals(47, awaitFlow(47, src.soundThresholdPercent))
-            assertEquals(false, awaitFlow(false, src.soundAdaptiveNoiseFloor))
-            assertEquals(true, awaitFlow(true, src.soundRecordingEnabled))
-            assertEquals(19, awaitFlow(19, src.soundCooldownSeconds))
-            assertEquals(false, awaitFlow(false, src.soundClassificationEnabled))
-            assertEquals(77, awaitFlow(77, src.soundClassificationConfidencePercent))
-            assertEquals(
-                setOf("SpeechSentinel", "DogSentinel"),
-                awaitFlow(setOf("SpeechSentinel", "DogSentinel"), src.soundClassificationAllowedClasses),
-            )
-            assertEquals(true, awaitFlow(true, src.soundTriggerEnabled))
-            assertEquals(
-                setOf("AlarmSentinel", "GlassSentinel"),
-                awaitFlow(setOf("AlarmSentinel", "GlassSentinel"), src.soundTriggerClasses),
-            )
-            assertEquals(false, awaitFlow(false, src.mlDetectionEnabled))
-            assertEquals(71, awaitFlow(71, src.mlMinScorePercent))
-            assertEquals(true, awaitFlow(true, src.mlIncludePerson))
-            assertEquals(false, awaitFlow(false, src.mlIncludePets))
-            assertEquals(true, awaitFlow(true, src.mlIncludeVehicles))
-            assertEquals(false, awaitFlow(false, src.tamperDetectionEnabled))
-            assertEquals(true, awaitFlow(true, src.detectionNotificationsEnabled))
-            assertEquals(false, awaitFlow(false, src.alertQuietHoursEnabled))
-            assertEquals(120, awaitFlow(120, src.alertQuietHoursStartMinute))
-            assertEquals(1320, awaitFlow(1320, src.alertQuietHoursEndMinute))
-            assertEquals(true, awaitFlow(true, src.pushEnabled))
-            assertEquals(false, awaitFlow(false, src.unifiedPushEnabled))
-            assertEquals("", src.pushVapidSubject.value)
-            assertEquals(
-                DownloadedModelStore.State.Downloading(0.37f),
-                awaitFlow(DownloadedModelStore.State.Downloading(0.37f), src.detectionModelState),
-            )
-            assertNull(src.audioModelState.value)
-            assertEquals(
-                MotionCounters(
-                    sinceMs = 1788825600000L,
-                    episodes = 14L,
-                    gatePassed = 6L,
-                    gateSuppressed = 5L,
-                    gateNoVerdict = 1L,
-                    sessions = 4L,
-                    rebaselines = 2L,
-                ),
-                withTimeout(5_000) { src.motionCounters.first { it != null } },
-            )
-
-            // Storage, recording, reliability, integrations.
-            assertEquals(4097, awaitFlow(4097, src.storageQuotaMb))
-            assertEquals(true, awaitFlow(true, src.mediaEncryptionEnabled))
-            assertEquals(false, awaitFlow(false, src.continuousRecording))
-            assertEquals(23, awaitFlow(23, src.continuousSegmentMinutes))
-            assertEquals(true, awaitFlow(true, src.watchdogEnabled))
-            assertEquals(false, awaitFlow(false, src.mjpegStaleReapEnabled))
-            assertEquals(9, awaitFlow(9, src.watchdogMaxRetries))
-            assertEquals(14, awaitFlow(14, src.watchdogCheckIntervalSeconds))
-            assertEquals(true, awaitFlow(true, src.backupEnabled))
-            assertEquals(false, awaitFlow(false, src.backupWifiOnly))
-            assertEquals(
-                "https://dav-sentinel.example/backups",
-                awaitFlow("https://dav-sentinel.example/backups", src.backupWebdavUrl),
-            )
-            assertEquals(
-                "dav-user-sentinel",
-                awaitFlow("dav-user-sentinel", src.backupWebdavUsername),
-            )
-            assertEquals(true, awaitFlow(true, src.httpsEnabled))
-            assertEquals(false, awaitFlow(false, src.keepAwakeEnabled))
-
-            // The camera section maps through the shared mapper.
-            val cameraSettings = withTimeout(5_000) { src.settings.first { it.iso == 1600 } }
-            assertEquals(30, cameraSettings.frameRate)
-            assertEquals(Resolution.UHD_4K, cameraSettings.resolution)
-
-            // The status lane mapped the live ranges + the RAW verdict.
-            assertEquals(100..1600, awaitFlow(100..1600, src.availableIsoRange))
-            assertEquals(-6..6, awaitFlow(-6..6, src.availableExposureRange))
-            val zoomRange = withTimeout(5_000) {
-                src.availableZoomRange.first { it.start == 1f && it.endInclusive == 6f }
-            }
-            assertEquals(1f, zoomRange.start)
-            assertEquals(6f, zoomRange.endInclusive)
-            assertEquals(false, awaitFlow(false, src.isRawCaptureSupported))
-
-            // The redacted auth read mapped field-for-field.
-            val auth = withTimeout(5_000) { src.authSettings.first { it.username == "admin" } }
-            assertTrue(auth.enabled)
-            assertEquals("admin", auth.username)
-            assertEquals("", auth.passwordHash)
-            assertEquals("", auth.rtspDigestHa1)
-            assertEquals("viewer", auth.viewerUsername)
-            assertNull(auth.viewerPasswordHash)
-
-            // Settle: every holder-backed projection has now necessarily
-            // processed the landed document (several 50ms beats), so the
-            // sentinel==initial booleans can be re-asserted from `.value`
-            // without racing their `stateIn` initial.
-            delay(300)
-            assertEquals(false, src.photoMaximizeQuality.value)
-            assertEquals(false, src.adaptiveEncodedBitrateEnabled.value)
-            assertEquals(false, src.rtspBasicAuthCompat.value)
-            assertEquals(false, src.rtmpEnabled.value)
-            assertEquals(false, src.srtEnabled.value)
-            assertEquals(true, src.streamAudioEnabled.value)
-            assertEquals(true, src.recordingAudioEnabled.value)
-            assertEquals(false, src.motionDetectionEnabled.value)
-            assertEquals(false, src.motionArmScheduleEnabled.value)
-            assertEquals(false, src.soundAdaptiveNoiseFloor.value)
-            assertEquals(false, src.soundClassificationEnabled.value)
-            assertEquals(false, src.mlDetectionEnabled.value)
-            assertEquals(true, src.mlIncludePerson.value)
-            assertEquals(true, src.mlIncludeVehicles.value)
-            assertEquals(false, src.tamperDetectionEnabled.value)
-            assertEquals(true, src.detectionNotificationsEnabled.value)
-            assertEquals(false, src.alertQuietHoursEnabled.value)
-            assertEquals(false, src.unifiedPushEnabled.value)
-            assertEquals(false, src.continuousRecording.value)
-            assertEquals(false, src.mjpegStaleReapEnabled.value)
-
-            // Viewer-local lanes ride THIS phone's store (never the doc —
-            // the doc above carries showPreview=false while the store seeds
-            // true), and their update fns flip them there. The seeded
-            // pattern alternates across adjacent booleans; the flip phase
-            // is discriminating for every lane.
-            settingsStore.saveShowPreview(true)
-            settingsStore.saveDynamicThemingEnabled(false)
-            settingsStore.saveGridStyle(GridStyle.GRID_4X4)
-            settingsStore.saveSelfTimer(SelfTimerMode.S10)
-            settingsStore.saveSpiritLevelEnabled(true)
-            settingsStore.saveHistogramEnabled(false)
-            settingsStore.saveZebrasEnabled(true)
-            settingsStore.savePeakingEnabled(false)
-            assertEquals(true, awaitFlow(true, src.showPreview))
-            assertEquals(false, awaitFlow(false, src.dynamicThemingEnabled))
-            assertEquals(GridStyle.GRID_4X4, awaitFlow(GridStyle.GRID_4X4, src.gridStyle))
-            assertEquals(SelfTimerMode.S10, awaitFlow(SelfTimerMode.S10, src.selfTimer))
-            assertEquals(true, awaitFlow(true, src.spiritLevelEnabled))
-            assertEquals(false, awaitFlow(false, src.histogramEnabled))
-            assertEquals(true, awaitFlow(true, src.zebrasEnabled))
-            assertEquals(false, awaitFlow(false, src.peakingEnabled))
-
-            src.updateShowPreview(false)
-            src.updateDynamicThemingEnabled(true)
-            src.updateGridStyle("GOLDEN_RATIO")
-            src.updateSelfTimer("S3")
-            src.updateSpiritLevelEnabled(false)
-            src.updateHistogramEnabled(true)
-            src.updateZebrasEnabled(false)
-            src.updatePeakingEnabled(true)
-            assertEquals(false, awaitFlow(false, src.showPreview))
-            assertEquals(true, awaitFlow(true, src.dynamicThemingEnabled))
-            assertEquals(GridStyle.GOLDEN_RATIO, awaitFlow(GridStyle.GOLDEN_RATIO, src.gridStyle))
-            assertEquals(SelfTimerMode.S3, awaitFlow(SelfTimerMode.S3, src.selfTimer))
-            assertEquals(false, awaitFlow(false, src.spiritLevelEnabled))
-            assertEquals(true, awaitFlow(true, src.histogramEnabled))
-            assertEquals(false, awaitFlow(false, src.zebrasEnabled))
-            assertEquals(true, awaitFlow(true, src.peakingEnabled))
-            Unit
-        } finally {
-            holders.forEach { it.cancel() }
-            beatKeeper.cancel()
-            parent.cancel()
-        }
-    }
-
     @Test
     fun `a streaming write GET-merge-PUTs the whole section and adopts the merged answer`() =
         runBlocking {
             val parent = Job()
             val src = source(parent)
             try {
-                withTimeout(5_000) { src.jpegQuality.first { it == 88 } }
-                src.updateMotionDetectionEnabled(false)
+                withTimeout(5_000) { src.flow(jpegQualityPref).first { it == 88 } }
+                src.set(motionDetectionEnabledPref, false)
                 val put = awaitBody("settings PUT") { it.contains("\"port\":9100") }
                 // The edited field rode the fresh document's siblings — a
                 // wholesale section, not a hand-built partial.
@@ -841,7 +606,7 @@ class RemoteSettingsSourceTest {
                 assertTrue(put.contains("\"motionDetectionEnabled\":false"))
                 assertTrue(put.contains("\"mlMinScorePercent\":72"))
                 // The merged doc became confirmed state without waiting a beat.
-                assertFalse(withTimeout(5_000) { src.motionDetectionEnabled.first { !it } })
+                assertFalse(withTimeout(5_000) { src.flow(motionDetectionEnabledPref).first { !it } })
                 // The device kept the write: a subsequent GET reads it back —
                 // persistence, not just this write's own adoption.
                 assertFalse(readBackClient().getSettings().streaming.motionDetectionEnabled)
@@ -932,10 +697,10 @@ class RemoteSettingsSourceTest {
         val src = source(parent, canEdit = false)
         try {
             // Reads still land — the screen renders the device's truth.
-            withTimeout(5_000) { src.jpegQuality.first { it == 88 } }
+            withTimeout(5_000) { src.flow(jpegQualityPref).first { it == 88 } }
             assertFalse(src.canEdit)
-            src.updateMotionDetectionEnabled(false)
-            src.updateJpegQuality(10)
+            src.set(motionDetectionEnabledPref, false)
+            src.set(jpegQualityPref, 10)
             src.updateQuickSetting(QuickSettingType.ISO, "3200")
             src.resetToDefaults()
             src.downloadDetectionModel()
@@ -956,17 +721,17 @@ class RemoteSettingsSourceTest {
             // The viewer-local flows read THIS phone's store (never the doc).
             settingsStore.saveDynamicThemingEnabled(false)
             settingsStore.savePeakingEnabled(true)
-            assertFalse(withTimeout(5_000) { src.dynamicThemingEnabled.first { !it } })
-            assertTrue(withTimeout(5_000) { src.peakingEnabled.first { it } })
+            assertFalse(withTimeout(5_000) { src.flow(dynamicThemingEnabledPref).first { !it } })
+            assertTrue(withTimeout(5_000) { src.flow(peakingEnabledPref).first { it } })
             assertTrue(requests.isEmpty())
             // Their writes flip the local store and dial nothing.
             requests.clear()
-            src.updateDynamicThemingEnabled(true)
-            src.updatePeakingEnabled(false)
-            src.updateShowPreview(false)
+            src.set(dynamicThemingEnabledPref, true)
+            src.set(peakingEnabledPref, false)
+            src.set(showPreviewPref, false)
             src.updateGridStyle("GRID_3X3")
-            withTimeout(5_000) { src.dynamicThemingEnabled.first { it } }
-            withTimeout(5_000) { src.peakingEnabled.first { !it } }
+            withTimeout(5_000) { src.flow(dynamicThemingEnabledPref).first { it } }
+            withTimeout(5_000) { src.flow(peakingEnabledPref).first { !it } }
             delay(150)
             assertTrue(
                 "viewer-local writes must never dial; saw: $requests",
@@ -989,7 +754,7 @@ class RemoteSettingsSourceTest {
         // assertion cannot hang the write (or the server shutdown).
         val release403 = CountDownLatch(1)
         try {
-            withTimeout(5_000) { src.jpegQuality.first { it == 88 } }
+            withTimeout(5_000) { src.flow(jpegQualityPref).first { it == 88 } }
             // Serve motion OFF first, so the final assertion cannot pass
             // merely because the document already carried it enabled.
             docJson.set(
@@ -998,7 +763,7 @@ class RemoteSettingsSourceTest {
                     "\"motionDetectionEnabled\":false",
                 ),
             )
-            withTimeout(5_000) { src.motionDetectionEnabled.first { !it } }
+            withTimeout(5_000) { src.flow(motionDetectionEnabledPref).first { !it } }
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
                     requests.add("${request.method} ${request.path.orEmpty()}")
@@ -1018,7 +783,7 @@ class RemoteSettingsSourceTest {
                     }
                 }
             }
-            src.updateMotionDetectionEnabled(true)
+            src.set(motionDetectionEnabledPref, true)
             // The attempted write really left, carrying the edit (and its 403
             // answer is what the gate is withholding below).
             awaitBody("settings PUT with the edit") {
@@ -1026,13 +791,13 @@ class RemoteSettingsSourceTest {
             }
             // The optimistic echo renders while the write is in flight —
             // gated, so this observation cannot race the 403's arrival.
-            assertTrue(withTimeout(5_000) { src.motionDetectionEnabled.first { it } })
+            assertTrue(withTimeout(5_000) { src.flow(motionDetectionEnabledPref).first { it } })
             release403.countDown()
             // Only the failure handling — the catch dropping the failed edit
             // from the optimistic overlay and re-reading the device — can
             // publish motion=false again: while the edit is pending, the
             // overlay renders true no matter how many polls land.
-            assertFalse(withTimeout(5_000) { src.motionDetectionEnabled.first { !it } })
+            assertFalse(withTimeout(5_000) { src.flow(motionDetectionEnabledPref).first { !it } })
         } finally {
             release403.countDown()
             parent.cancel()
@@ -1044,7 +809,7 @@ class RemoteSettingsSourceTest {
         val parent = Job()
         val src = source(parent)
         try {
-            withTimeout(5_000) { src.jpegQuality.first { it == 88 } }
+            withTimeout(5_000) { src.flow(jpegQualityPref).first { it == 88 } }
             src.downloadDetectionModel()
             awaitRequest("ml-model POST") { it.startsWith("POST /api/settings/ml-model/download") }
             // The response-only model state maps off the doc's fields —
@@ -1074,7 +839,7 @@ class RemoteSettingsSourceTest {
         try {
             // The document beat alone never asks for the stats: only the
             // object-detection row's subscription starts that poll.
-            withTimeout(5_000) { src.jpegQuality.first { it == 88 } }
+            withTimeout(5_000) { src.flow(jpegQualityPref).first { it == 88 } }
             delay(200)
             assertTrue(
                 "the document beat must not poll the stats route; saw: $requests",
@@ -1133,14 +898,14 @@ class RemoteSettingsSourceTest {
         val src = source(parent, api = null)
         try {
             delay(150) // the beat has nowhere to dial
-            assertEquals(8080, src.streamingPort.first())
-            assertEquals(70, src.jpegQuality.first())
+            assertEquals(8080, src.flow(streamingPortPref).first())
+            assertEquals(70, src.flow(jpegQualityPref).first())
             assertNull(src.authSettings.first().takeIf { it.enabled })
-            src.updateMotionDetectionEnabled(true)
-            src.updateJpegQuality(10)
+            src.set(motionDetectionEnabledPref, true)
+            src.set(jpegQualityPref, 10)
             src.resetToDefaults()
-            src.updateDynamicThemingEnabled(true) // viewer-local: still works
-            withTimeout(5_000) { src.dynamicThemingEnabled.first { it } }
+            src.set(dynamicThemingEnabledPref, true) // viewer-local: still works
+            withTimeout(5_000) { src.flow(dynamicThemingEnabledPref).first { it } }
             delay(150)
             assertTrue(requests.isEmpty())
         } finally {
@@ -1189,7 +954,7 @@ class RemoteSettingsSourceTest {
             // JSON null — the server merges a section at the sent-key level,
             // so an omitted key would keep the stored distance — while the
             // untouched camera siblings travel whole.
-            src.updateFocusDistance(null)
+            src.edit(cameraSettingsPref) { it.copy(focusDistance = null) }
             val put = awaitBody("focus-distance clear PUT") { it.contains("\"focusDistance\":null") }
             assertTrue(put.contains("\"iso\":1600"))
             assertTrue(put.contains("\"frameRate\":30"))
@@ -1210,8 +975,8 @@ class RemoteSettingsSourceTest {
         // a document reader is subscribed — a settings screen always has one.
         val beatKeeper = launch { src.settings.collect() }
         try {
-            assertEquals(PhotoResolution.MAX, src.photoResolution.value)
-            assertEquals(PhotoAspectRatio.R16_9, src.photoAspectRatio.value)
+            assertEquals(PhotoResolution.MAX, src.flow(photoResolutionPref).value)
+            assertEquals(PhotoAspectRatio.R16_9, src.flow(photoAspectRatioPref).value)
             // No answer yet makes no unsupported claim…
             assertTrue(src.isRawCaptureSupported.value)
 
@@ -1223,21 +988,21 @@ class RemoteSettingsSourceTest {
             statusJson.set(statusFixtureJson(rawCaptureSupported = null))
             awaitFlow(expected = true, flow = src.isRawCaptureSupported)
 
-            src.updatePhotoResolution(PhotoResolution.MATCH_STREAM)
-            src.updatePhotoAspectRatio(PhotoAspectRatio.R4_3)
-            src.updatePhotoJpegQuality(96)
-            src.updatePhotoMaximizeQuality(true)
-            src.updateRawCaptureEnabled(true)
+            src.set(photoResolutionPref, PhotoResolution.MATCH_STREAM)
+            src.set(photoAspectRatioPref, PhotoAspectRatio.R4_3)
+            src.set(photoJpegQualityPref, 96)
+            src.set(photoMaximizeQualityPref, true)
+            src.set(rawCaptureEnabledPref, true)
 
             awaitBody("photo capture PUTs") { it.contains("\"rawCaptureEnabled\":true") }
             // One wait covers the readback: the five knobs ride one document.
             withTimeout(5_000) {
                 combine(
-                    src.photoResolution,
-                    src.photoAspectRatio,
-                    src.photoJpegQuality,
-                    src.photoMaximizeQuality,
-                    src.rawCaptureEnabled,
+                    src.flow(photoResolutionPref),
+                    src.flow(photoAspectRatioPref),
+                    src.flow(photoJpegQualityPref),
+                    src.flow(photoMaximizeQualityPref),
+                    src.flow(rawCaptureEnabledPref),
                 ) { resolution, aspect, quality, maximize, raw ->
                     listOf(resolution, aspect, quality, maximize, raw)
                 }.first {
@@ -1257,7 +1022,47 @@ class RemoteSettingsSourceTest {
         }
     }
 
-    // ── The write-funnel table: every update* fn in RemoteSettingsSource ──
+    @Test
+    fun `an edit on a streaming pref folds its transform through the lens`() = runBlocking {
+        val parent = Job()
+        val src = source(parent)
+        try {
+            withTimeout(5_000) { src.flow(jpegQualityPref).first { it == 88 } }
+            // The transform runs on the FRESH document's value (port 9100),
+            // its result patches the fresh tree, and the whole section PUTs.
+            src.edit(streamingPortPref) { it + 1 }
+            val put = awaitBody("streaming edit PUT") { it.contains("\"port\":9101") }
+            assertTrue(put.contains("\"jpegQuality\":88"))
+            assertEquals(9101, awaitFlow(9101, src.flow(streamingPortPref)))
+            // The device kept it: a subsequent GET reads it back.
+            assertEquals(9101, readBackClient().getSettings().streaming.port)
+            Unit
+        } finally {
+            parent.cancel()
+        }
+    }
+
+    @Test
+    fun `a whole-document auth set rides the auth-config merge`() = runBlocking {
+        val parent = Job()
+        val src = source(parent)
+        try {
+            val current = withTimeout(5_000) { src.authSettings.first { it.enabled } }
+            src.set(authSettingsPref, current.copy(enabled = false))
+            val put = awaitBody("auth document PUT") { it.contains("\"enabled\":false") }
+            // The viewer pair rides preserved (the config merge's contract)
+            // and no password field rides a document write.
+            assertTrue(put.contains("\"viewerEnabled\":true"))
+            assertTrue(put.contains("\"viewerUsername\":\"viewer\""))
+            assertFalse(put.contains("\"password\""))
+            assertFalse(withTimeout(5_000) { src.authSettings.first { !it.enabled } }.enabled)
+            Unit
+        } finally {
+            parent.cancel()
+        }
+    }
+
+    // ── The camera edit table: every camera funnel in RemoteSettingsSource ──
 
     /**
      * One write-funnel row: [call] drives the update with a sentinel,
@@ -1279,156 +1084,6 @@ class RemoteSettingsSourceTest {
     )
 
     /**
-     * Every `putStreaming` funnel (79): each update PUTs its sentinel under
-     * its own key, leaves the guard neighbor at its current document value,
-     * and the flow adopts the sentinel. The four write-only secrets
-     * (rtmpUrl/srtUrl/whipToken/backupWebdavPassword) assert the PUT + guard
-     * here and carry empty flow checks — their publication redaction is
-     * pinned deterministically in the secret test below (a flow must NEVER
-     * show their sentinels, so "adopts the sentinel" is the wrong check).
-     * Holder collectors keep the boolean/enum projections whose sentinel
-     * equals their `stateIn` initial live and settled at the maximal value
-     * before their row runs (the maximal read test's discipline), so an
-     * `awaitFlow(sentinel)` cannot pass on the initial value unseen.
-     */
-    @Test
-    fun `every streaming write funnel PUTs its sentinel under its own key and leaves its neighbor`() =
-        runBlocking {
-            docJson.set(maximalSettingsDocJson())
-            val parent = Job()
-            val src = source(parent)
-            val beatKeeper = launch { src.settings.collect() }
-            val holders = listOf(
-                launch { src.webStreamingEnabled.collect() },
-                launch { src.adaptiveBitrateEnabled.collect() },
-                launch { src.rtspSubStreamEnabled.collect() },
-                launch { src.ecoIdleFpsEnabled.collect() },
-                launch { src.mdnsEnabled.collect() },
-                launch { src.rtspEnabled.collect() },
-                launch { src.whipEnabled.collect() },
-                launch { src.streamAudioEchoCancellation.collect() },
-                launch { src.motionRecordingEnabled.collect() },
-                launch { src.soundDetectionEnabled.collect() },
-                launch { src.soundRecordingEnabled.collect() },
-                launch { src.soundTriggerEnabled.collect() },
-                launch { src.mlIncludePets.collect() },
-                launch { src.pushEnabled.collect() },
-                launch { src.mediaEncryptionEnabled.collect() },
-                launch { src.watchdogEnabled.collect() },
-                launch { src.backupEnabled.collect() },
-                launch { src.backupWifiOnly.collect() },
-                launch { src.httpsEnabled.collect() },
-                launch { src.keepAwakeEnabled.collect() },
-                launch { src.rawCaptureEnabled.collect() },
-                launch { src.photoAspectRatio.collect() },
-                launch { src.photoResolution.collect() },
-            )
-            try {
-                // The maximal document has settled on every held projection.
-                assertEquals(83, awaitFlow(83, src.jpegQuality))
-                delay(300)
-
-                val rows = listOf(
-                    WriteRow("updateStreamingPort", "\"port\":8977", "\"jpegQuality\":83", { it.updateStreamingPort(8977) }) { s -> assertEquals(8977, awaitFlow(8977, s.streamingPort)) },
-                    WriteRow("updateWebStreamingEnabled", "\"webStreamingEnabled\":true", "\"mdnsEnabled\":false", { it.updateWebStreamingEnabled(true) }) { s -> assertEquals(true, awaitFlow(true, s.webStreamingEnabled)) },
-                    WriteRow("updateJpegQuality", "\"jpegQuality\":91", "\"port\":8977", { it.updateJpegQuality(91) }) { s -> assertEquals(91, awaitFlow(91, s.jpegQuality)) },
-                    WriteRow("updateAdaptiveBitrateEnabled", "\"adaptiveBitrateEnabled\":false", "\"adaptiveEncodedBitrateEnabled\":false", { it.updateAdaptiveBitrateEnabled(false) }) { s -> assertEquals(false, awaitFlow(false, s.adaptiveBitrateEnabled)) },
-                    WriteRow("updateAdaptiveEncodedBitrateEnabled", "\"adaptiveEncodedBitrateEnabled\":true", "\"adaptiveBitrateEnabled\":false", { it.updateAdaptiveEncodedBitrateEnabled(true) }) { s -> assertEquals(true, awaitFlow(true, s.adaptiveEncodedBitrateEnabled)) },
-                    WriteRow("updateRtspSubStreamEnabled", "\"rtspSubStreamEnabled\":false", "\"adaptiveEncodedBitrateEnabled\":true", { it.updateRtspSubStreamEnabled(false) }) { s -> assertEquals(false, awaitFlow(false, s.rtspSubStreamEnabled)) },
-                    WriteRow("updateHlsDvrSegments", "\"hlsDvrSegments\":11", "\"continuousSegmentMinutes\":23", { it.updateHlsDvrSegments(11) }) { s -> assertEquals(11, awaitFlow(11, s.hlsDvrSegments)) },
-                    WriteRow("updateEcoIdleFpsEnabled", "\"ecoIdleFpsEnabled\":false", "\"mdnsEnabled\":false", { it.updateEcoIdleFpsEnabled(false) }) { s -> assertEquals(false, awaitFlow(false, s.ecoIdleFpsEnabled)) },
-                    WriteRow("updateMdnsEnabled", "\"mdnsEnabled\":true", "\"webStreamingEnabled\":true", { it.updateMdnsEnabled(true) }) { s -> assertEquals(true, awaitFlow(true, s.mdnsEnabled)) },
-                    WriteRow("updateRtspEnabled", "\"rtspEnabled\":false", "\"rtspBasicAuthCompat\":false", { it.updateRtspEnabled(false) }) { s -> assertEquals(false, awaitFlow(false, s.rtspEnabled)) },
-                    WriteRow("updateRtspPort", "\"rtspPort\":8678", "\"port\":8977", { it.updateRtspPort(8678) }) { s -> assertEquals(8678, awaitFlow(8678, s.rtspPort)) },
-                    WriteRow("updateRtspBasicAuthCompat", "\"rtspBasicAuthCompat\":true", "\"rtspEnabled\":false", { it.updateRtspBasicAuthCompat(true) }) { s -> assertEquals(true, awaitFlow(true, s.rtspBasicAuthCompat)) },
-                    WriteRow("updateRtspInputFormat", "\"rtspInputFormat\":\"I420\"", "\"rtmpUrl\":\"rtmps://rtmp-sentinel.example/live/key-rtmp\"", { it.updateRtspInputFormat("I420") }) { s -> assertEquals(RtspInputFormat.I420, awaitFlow(RtspInputFormat.I420, s.rtspInputFormat)) },
-                    WriteRow("updateRtmpEnabled", "\"rtmpEnabled\":true", "\"srtEnabled\":false", { it.updateRtmpEnabled(true) }) { s -> assertEquals(true, awaitFlow(true, s.rtmpEnabled)) },
-                    // Write-only secret: PUT + guard here; publication pin in the secret test.
-                    WriteRow("updateRtmpUrl", "\"rtmpUrl\":\"rtmps://write-sentinel.example/live/w\"", "\"srtUrl\":\"srt://srt-sentinel.example:9000?streamid=publish:sentinel\"", { it.updateRtmpUrl("rtmps://write-sentinel.example/live/w") }) {},
-                    WriteRow("updateWhipEnabled", "\"whipEnabled\":false", "\"rtmpEnabled\":true", { it.updateWhipEnabled(false) }) { s -> assertEquals(false, awaitFlow(false, s.whipEnabled)) },
-                    WriteRow("updateWhipUrl", "\"whipUrl\":\"https://whip-write.example/session2\"", "\"whipStunServer\":\"stun:stun-sentinel.example:3478\"", { it.updateWhipUrl("https://whip-write.example/session2") }) { s -> assertEquals("https://whip-write.example/session2", awaitFlow("https://whip-write.example/session2", s.whipUrl)) },
-                    WriteRow("updateWhipToken", "\"whipToken\":\"whip-token-write-sentinel\"", "\"whipUrl\":\"https://whip-write.example/session2\"", { it.updateWhipToken("whip-token-write-sentinel") }) {},
-                    WriteRow("updateWhipStunServer", "\"whipStunServer\":\"stun:stun-write.example:3479\"", "\"whipToken\":\"whip-token-write-sentinel\"", { it.updateWhipStunServer("stun:stun-write.example:3479") }) { s -> assertEquals("stun:stun-write.example:3479", awaitFlow("stun:stun-write.example:3479", s.whipStunServer)) },
-                    WriteRow("updateSrtEnabled", "\"srtEnabled\":true", "\"whipEnabled\":false", { it.updateSrtEnabled(true) }) { s -> assertEquals(true, awaitFlow(true, s.srtEnabled)) },
-                    WriteRow("updateSrtUrl", "\"srtUrl\":\"srt://srt-write.example:9001?streamid=publish:w\"", "\"rtmpUrl\":\"rtmps://write-sentinel.example/live/w\"", { it.updateSrtUrl("srt://srt-write.example:9001?streamid=publish:w") }) {},
-                    WriteRow("updateStreamAudioEnabled", "\"streamAudioEnabled\":false", "\"recordingAudioEnabled\":true", { it.updateStreamAudioEnabled(false) }) { s -> assertEquals(false, awaitFlow(false, s.streamAudioEnabled)) },
-                    WriteRow("updateStreamAudioBitrateKbps", "\"streamAudioBitrateKbps\":96", "\"streamAudioChannels\":2", { it.updateStreamAudioBitrateKbps(96) }) { s -> assertEquals(96, awaitFlow(96, s.streamAudioBitrateKbps)) },
-                    WriteRow("updateStreamAudioChannels", "\"streamAudioChannels\":4", "\"streamAudioBitrateKbps\":96", { it.updateStreamAudioChannels(4) }) { s -> assertEquals(4, awaitFlow(4, s.streamAudioChannels)) },
-                    WriteRow("updateStreamAudioEchoCancellation", "\"streamAudioEchoCancellation\":true", "\"streamAudioEnabled\":false", { it.updateStreamAudioEchoCancellation(true) }) { s -> assertEquals(true, awaitFlow(true, s.streamAudioEchoCancellation)) },
-                    WriteRow("updateRecordingAudioEnabled", "\"recordingAudioEnabled\":false", "\"streamAudioEchoCancellation\":true", { it.updateRecordingAudioEnabled(false) }) { s -> assertEquals(false, awaitFlow(false, s.recordingAudioEnabled)) },
-                    WriteRow("updateAudioDeviceId", "\"audioDeviceId\":\"mic-write-device-9\"", "\"whipStunServer\":\"stun:stun-write.example:3479\"", { it.updateAudioDeviceId("mic-write-device-9") }) { s -> assertEquals("mic-write-device-9", awaitFlow("mic-write-device-9", s.audioDeviceId)) },
-                    WriteRow("updateMotionDetectionEnabled", "\"motionDetectionEnabled\":true", "\"motionRecordingEnabled\":true", { it.updateMotionDetectionEnabled(true) }) { s -> assertEquals(true, awaitFlow(true, s.motionDetectionEnabled)) },
-                    WriteRow("updateMotionSensitivity", "\"motionSensitivityPercent\":37", "\"soundThresholdPercent\":47", { it.updateMotionSensitivity(37) }) { s -> assertEquals(37, awaitFlow(37, s.motionSensitivityPercent)) },
-                    WriteRow("updateMotionRecordingEnabled", "\"motionRecordingEnabled\":false", "\"motionDetectionEnabled\":true", { it.updateMotionRecordingEnabled(false) }) { s -> assertEquals(false, awaitFlow(false, s.motionRecordingEnabled)) },
-                    WriteRow("updateMotionPostRollSeconds", "\"motionPostRollSeconds\":29", "\"motionPreRollSeconds\":3", { it.updateMotionPostRollSeconds(29) }) { s -> assertEquals(29, awaitFlow(29, s.motionPostRollSeconds)) },
-                    WriteRow("updateMotionPreRollSeconds", "\"motionPreRollSeconds\":8", "\"motionPostRollSeconds\":29", { it.updateMotionPreRollSeconds(8) }) { s -> assertEquals(8, awaitFlow(8, s.motionPreRollSeconds)) },
-                    WriteRow("updateMotionArmScheduleEnabled", "\"motionArmScheduleEnabled\":true", "\"soundDetectionEnabled\":true", { it.updateMotionArmScheduleEnabled(true) }) { s -> assertEquals(true, awaitFlow(true, s.motionArmScheduleEnabled)) },
-                    WriteRow("updateMotionArmStartMinute", "\"motionArmStartMinute\":541", "\"motionArmEndMinute\":1080", { it.updateMotionArmStartMinute(541) }) { s -> assertEquals(541, awaitFlow(541, s.motionArmStartMinute)) },
-                    WriteRow("updateMotionArmEndMinute", "\"motionArmEndMinute\":1199", "\"motionArmStartMinute\":541", { it.updateMotionArmEndMinute(1199) }) { s -> assertEquals(1199, awaitFlow(1199, s.motionArmEndMinute)) },
-                    WriteRow("updateMotionArmDaysMask", "\"motionArmDaysMask\":85", "\"alertQuietHoursStartMinute\":120", { it.updateMotionArmDaysMask(85) }) { s -> assertEquals(85, awaitFlow(85, s.motionArmDaysMask)) },
-                    WriteRow("updateMotionCooldownSeconds", "\"motionCooldownSeconds\":43", "\"soundCooldownSeconds\":19", { it.updateMotionCooldownSeconds(43) }) { s -> assertEquals(43, awaitFlow(43, s.motionCooldownSeconds)) },
-                    WriteRow("updateSoundDetectionEnabled", "\"soundDetectionEnabled\":false", "\"soundAdaptiveNoiseFloor\":false", { it.updateSoundDetectionEnabled(false) }) { s -> assertEquals(false, awaitFlow(false, s.soundDetectionEnabled)) },
-                    WriteRow("updateSoundThresholdPercent", "\"soundThresholdPercent\":58", "\"motionSensitivityPercent\":37", { it.updateSoundThresholdPercent(58) }) { s -> assertEquals(58, awaitFlow(58, s.soundThresholdPercent)) },
-                    WriteRow("updateSoundAdaptiveNoiseFloor", "\"soundAdaptiveNoiseFloor\":true", "\"soundDetectionEnabled\":false", { it.updateSoundAdaptiveNoiseFloor(true) }) { s -> assertEquals(true, awaitFlow(true, s.soundAdaptiveNoiseFloor)) },
-                    WriteRow("updateSoundRecordingEnabled", "\"soundRecordingEnabled\":false", "\"soundAdaptiveNoiseFloor\":true", { it.updateSoundRecordingEnabled(false) }) { s -> assertEquals(false, awaitFlow(false, s.soundRecordingEnabled)) },
-                    WriteRow("updateSoundCooldownSeconds", "\"soundCooldownSeconds\":26", "\"motionCooldownSeconds\":43", { it.updateSoundCooldownSeconds(26) }) { s -> assertEquals(26, awaitFlow(26, s.soundCooldownSeconds)) },
-                    WriteRow("updateSoundClassificationEnabled", "\"soundClassificationEnabled\":true", "\"soundTriggerEnabled\":true", { it.updateSoundClassificationEnabled(true) }) { s -> assertEquals(true, awaitFlow(true, s.soundClassificationEnabled)) },
-                    WriteRow("updateSoundClassificationConfidencePercent", "\"soundClassificationConfidencePercent\":66", "\"mlMinScorePercent\":71", { it.updateSoundClassificationConfidencePercent(66) }) { s -> assertEquals(66, awaitFlow(66, s.soundClassificationConfidencePercent)) },
-                    WriteRow("updateSoundClassificationAllowedClasses", "\"soundClassificationAllowedClasses\":[\"CatWriteSentinel\",\"BirdWriteSentinel\"]", "\"soundTriggerClasses\":[\"AlarmSentinel\",\"GlassSentinel\"]", { it.updateSoundClassificationAllowedClasses(linkedSetOf("CatWriteSentinel", "BirdWriteSentinel")) }) { s -> assertEquals(setOf("CatWriteSentinel", "BirdWriteSentinel"), awaitFlow(setOf("CatWriteSentinel", "BirdWriteSentinel"), s.soundClassificationAllowedClasses)) },
-                    WriteRow("updateSoundTriggerEnabled", "\"soundTriggerEnabled\":false", "\"soundClassificationEnabled\":true", { it.updateSoundTriggerEnabled(false) }) { s -> assertEquals(false, awaitFlow(false, s.soundTriggerEnabled)) },
-                    WriteRow("updateSoundTriggerClasses", "\"soundTriggerClasses\":[\"SirenWriteSentinel\",\"GlassWriteSentinel\"]", "\"soundClassificationAllowedClasses\":[\"CatWriteSentinel\",\"BirdWriteSentinel\"]", { it.updateSoundTriggerClasses(linkedSetOf("SirenWriteSentinel", "GlassWriteSentinel")) }) { s -> assertEquals(setOf("SirenWriteSentinel", "GlassWriteSentinel"), awaitFlow(setOf("SirenWriteSentinel", "GlassWriteSentinel"), s.soundTriggerClasses)) },
-                    WriteRow("updateMlDetectionEnabled", "\"mlDetectionEnabled\":true", "\"tamperDetectionEnabled\":false", { it.updateMlDetectionEnabled(true) }) { s -> assertEquals(true, awaitFlow(true, s.mlDetectionEnabled)) },
-                    WriteRow("updateMlMinScorePercent", "\"mlMinScorePercent\":54", "\"motionSensitivityPercent\":37", { it.updateMlMinScorePercent(54) }) { s -> assertEquals(54, awaitFlow(54, s.mlMinScorePercent)) },
-                    WriteRow("updateMlIncludePerson", "\"mlIncludePerson\":false", "\"mlIncludePets\":false", { it.updateMlIncludePerson(false) }) { s -> assertEquals(false, awaitFlow(false, s.mlIncludePerson)) },
-                    WriteRow("updateMlIncludePets", "\"mlIncludePets\":true", "\"mlIncludePerson\":false", { it.updateMlIncludePets(true) }) { s -> assertEquals(true, awaitFlow(true, s.mlIncludePets)) },
-                    WriteRow("updateMlIncludeVehicles", "\"mlIncludeVehicles\":false", "\"mlIncludePets\":true", { it.updateMlIncludeVehicles(false) }) { s -> assertEquals(false, awaitFlow(false, s.mlIncludeVehicles)) },
-                    WriteRow("updateTamperDetectionEnabled", "\"tamperDetectionEnabled\":true", "\"detectionNotificationsEnabled\":true", { it.updateTamperDetectionEnabled(true) }) { s -> assertEquals(true, awaitFlow(true, s.tamperDetectionEnabled)) },
-                    WriteRow("updateDetectionNotificationsEnabled", "\"detectionNotificationsEnabled\":false", "\"tamperDetectionEnabled\":true", { it.updateDetectionNotificationsEnabled(false) }) { s -> assertEquals(false, awaitFlow(false, s.detectionNotificationsEnabled)) },
-                    WriteRow("updateAlertQuietHoursEnabled", "\"alertQuietHoursEnabled\":true", "\"pushEnabled\":true", { it.updateAlertQuietHoursEnabled(true) }) { s -> assertEquals(true, awaitFlow(true, s.alertQuietHoursEnabled)) },
-                    WriteRow("updateAlertQuietHoursStartMinute", "\"alertQuietHoursStartMinute\":222", "\"alertQuietHoursEndMinute\":1320", { it.updateAlertQuietHoursStartMinute(222) }) { s -> assertEquals(222, awaitFlow(222, s.alertQuietHoursStartMinute)) },
-                    WriteRow("updateAlertQuietHoursEndMinute", "\"alertQuietHoursEndMinute\":333", "\"alertQuietHoursStartMinute\":222", { it.updateAlertQuietHoursEndMinute(333) }) { s -> assertEquals(333, awaitFlow(333, s.alertQuietHoursEndMinute)) },
-                    WriteRow("updatePushEnabled", "\"pushEnabled\":false", "\"unifiedPushEnabled\":false", { it.updatePushEnabled(false) }) { s -> assertEquals(false, awaitFlow(false, s.pushEnabled)) },
-                    WriteRow("updateUnifiedPushEnabled", "\"unifiedPushEnabled\":true", "\"pushEnabled\":false", { it.updateUnifiedPushEnabled(true) }) { s -> assertEquals(true, awaitFlow(true, s.unifiedPushEnabled)) },
-                    WriteRow("updateStorageQuotaMb", "\"storageQuotaMb\":6001", "\"watchdogMaxRetries\":9", { it.updateStorageQuotaMb(6001) }) { s -> assertEquals(6001, awaitFlow(6001, s.storageQuotaMb)) },
-                    WriteRow("updateMediaEncryptionEnabled", "\"mediaEncryptionEnabled\":false", "\"backupEnabled\":true", { it.updateMediaEncryptionEnabled(false) }) { s -> assertEquals(false, awaitFlow(false, s.mediaEncryptionEnabled)) },
-                    WriteRow("updateContinuousRecording", "\"continuousRecording\":true", "\"mediaEncryptionEnabled\":false", { it.updateContinuousRecording(true) }) { s -> assertEquals(true, awaitFlow(true, s.continuousRecording)) },
-                    WriteRow("updateContinuousSegmentMinutes", "\"continuousSegmentMinutes\":31", "\"hlsDvrSegments\":11", { it.updateContinuousSegmentMinutes(31) }) { s -> assertEquals(31, awaitFlow(31, s.continuousSegmentMinutes)) },
-                    WriteRow("updateWatchdogEnabled", "\"watchdogEnabled\":false", "\"mjpegStaleReapEnabled\":false", { it.updateWatchdogEnabled(false) }) { s -> assertEquals(false, awaitFlow(false, s.watchdogEnabled)) },
-                    WriteRow("updateMjpegStaleReapEnabled", "\"mjpegStaleReapEnabled\":true", "\"watchdogEnabled\":false", { it.updateMjpegStaleReapEnabled(true) }) { s -> assertEquals(true, awaitFlow(true, s.mjpegStaleReapEnabled)) },
-                    WriteRow("updateWatchdogMaxRetries", "\"watchdogMaxRetries\":13", "\"watchdogCheckIntervalSeconds\":14", { it.updateWatchdogMaxRetries(13) }) { s -> assertEquals(13, awaitFlow(13, s.watchdogMaxRetries)) },
-                    WriteRow("updateWatchdogCheckIntervalSeconds", "\"watchdogCheckIntervalSeconds\":21", "\"watchdogMaxRetries\":13", { it.updateWatchdogCheckIntervalSeconds(21) }) { s -> assertEquals(21, awaitFlow(21, s.watchdogCheckIntervalSeconds)) },
-                    WriteRow("updateBackupEnabled", "\"backupEnabled\":false", "\"backupWifiOnly\":false", { it.updateBackupEnabled(false) }) { s -> assertEquals(false, awaitFlow(false, s.backupEnabled)) },
-                    WriteRow("updateBackupWifiOnly", "\"backupWifiOnly\":true", "\"backupEnabled\":false", { it.updateBackupWifiOnly(true) }) { s -> assertEquals(true, awaitFlow(true, s.backupWifiOnly)) },
-                    WriteRow("updateBackupWebdavUrl", "\"backupWebdavUrl\":\"https://dav-write.example/vault\"", "\"backupWebdavUsername\":\"dav-user-sentinel\"", { it.updateBackupWebdavUrl("https://dav-write.example/vault") }) { s -> assertEquals("https://dav-write.example/vault", awaitFlow("https://dav-write.example/vault", s.backupWebdavUrl)) },
-                    WriteRow("updateBackupWebdavUsername", "\"backupWebdavUsername\":\"dav-write-user\"", "\"backupWebdavUrl\":\"https://dav-write.example/vault\"", { it.updateBackupWebdavUsername("dav-write-user") }) { s -> assertEquals("dav-write-user", awaitFlow("dav-write-user", s.backupWebdavUsername)) },
-                    WriteRow("updateBackupWebdavPassword", "\"backupWebdavPassword\":\"dav-password-write-sentinel\"", "\"backupWebdavUsername\":\"dav-write-user\"", { it.updateBackupWebdavPassword("dav-password-write-sentinel") }) {},
-                    WriteRow("updateHttpsEnabled", "\"httpsEnabled\":false", "\"keepAwakeEnabled\":false", { it.updateHttpsEnabled(false) }) { s -> assertEquals(false, awaitFlow(false, s.httpsEnabled)) },
-                    WriteRow("updateKeepAwakeEnabled", "\"keepAwakeEnabled\":true", "\"httpsEnabled\":false", { it.updateKeepAwakeEnabled(true) }) { s -> assertEquals(true, awaitFlow(true, s.keepAwakeEnabled)) },
-                    WriteRow("updatePhotoJpegQuality", "\"photoJpegQuality\":94", "\"jpegQuality\":91", { it.updatePhotoJpegQuality(94) }) { s -> assertEquals(94, awaitFlow(94, s.photoJpegQuality)) },
-                    WriteRow("updatePhotoMaximizeQuality", "\"photoMaximizeQuality\":true", "\"rawCaptureEnabled\":true", { it.updatePhotoMaximizeQuality(true) }) { s -> assertEquals(true, awaitFlow(true, s.photoMaximizeQuality)) },
-                    WriteRow("updateRawCaptureEnabled", "\"rawCaptureEnabled\":false", "\"photoMaximizeQuality\":true", { it.updateRawCaptureEnabled(false) }) { s -> assertEquals(false, awaitFlow(false, s.rawCaptureEnabled)) },
-                    WriteRow("updatePhotoAspectRatio", "\"photoAspectRatio\":\"R16_9\"", "\"photoResolution\":\"MATCH_STREAM\"", { it.updatePhotoAspectRatio(PhotoAspectRatio.R16_9) }) { s -> assertEquals(PhotoAspectRatio.R16_9, awaitFlow(PhotoAspectRatio.R16_9, s.photoAspectRatio)) },
-                    WriteRow("updatePhotoResolution", "\"photoResolution\":\"MAX\"", "\"photoAspectRatio\":\"R16_9\"", { it.updatePhotoResolution(PhotoResolution.MAX) }) { s -> assertEquals(PhotoResolution.MAX, awaitFlow(PhotoResolution.MAX, s.photoResolution)) },
-                )
-
-                for (row in rows) {
-                    row.call(src)
-                    val put = awaitBody("${row.name} PUT") { it.contains(row.keyFragment) }
-                    assertTrue(
-                        "${row.name}: guard ${row.guardFragment} missing in PUT: $put",
-                        put.contains(row.guardFragment),
-                    )
-                    row.flowCheck(src)
-                }
-                Unit
-            } finally {
-                holders.forEach { it.cancel() }
-                beatKeeper.cancel()
-                parent.cancel()
-            }
-        }
-
-    /**
      * Every camera funnel (`putCamera`): focus distance, color temperature,
      * scene mode and one quick-setting axis PUT the camera section whole
      * with the sentinel under its wire key and a camera sibling untouched;
@@ -1436,7 +1091,7 @@ class RemoteSettingsSourceTest {
      * mapper's exclusion contract, already pinned singly above).
      */
     @Test
-    fun `every camera write funnel PUTs its sentinel under its own wire key`() = runBlocking {
+    fun `every camera edit PUTs its sentinel under its own wire key`() = runBlocking {
         docJson.set(maximalSettingsDocJson())
         val parent = Job()
         val src = source(parent)
@@ -1444,9 +1099,9 @@ class RemoteSettingsSourceTest {
         try {
             withTimeout(5_000) { src.settings.first { it.iso == 1600 } }
             val rows = listOf(
-                WriteRow("updateFocusDistance", "\"focusDistance\":7.5", "\"iso\":1600", { it.updateFocusDistance(7.5f) }) { s -> assertEquals(7.5f, withTimeout(5_000) { s.settings.first { it.focusDistance == 7.5f } }.focusDistance) },
-                WriteRow("updateColorTemperature", "\"colorTemperature\":4500", "\"iso\":1600", { it.updateColorTemperature(4500) }) { s -> assertEquals(4500, withTimeout(5_000) { s.settings.first { it.colorTemperature == 4500 } }.colorTemperature) },
-                WriteRow("updateSceneMode", "\"sceneMode\":\"NIGHT\"", "\"iso\":1600", { it.updateSceneMode("NIGHT") }) { s -> assertEquals("NIGHT", withTimeout(5_000) { s.settings.first { it.sceneMode == "NIGHT" } }.sceneMode) },
+                WriteRow("edit(focusDistance)", "\"focusDistance\":7.5", "\"iso\":1600", { it.edit(cameraSettingsPref) { s -> s.copy(focusDistance = 7.5f) } }) { s -> assertEquals(7.5f, withTimeout(5_000) { s.settings.first { it.focusDistance == 7.5f } }.focusDistance) },
+                WriteRow("edit(colorTemperature)", "\"colorTemperature\":4500", "\"iso\":1600", { it.edit(cameraSettingsPref) { s -> s.copy(colorTemperature = 4500) } }) { s -> assertEquals(4500, withTimeout(5_000) { s.settings.first { it.colorTemperature == 4500 } }.colorTemperature) },
+                WriteRow("edit(sceneMode)", "\"sceneMode\":\"NIGHT\"", "\"iso\":1600", { it.edit(cameraSettingsPref) { s -> s.copy(sceneMode = CameraSettingsEditor.parseSceneMode("NIGHT")) } }) { s -> assertEquals("NIGHT", withTimeout(5_000) { s.settings.first { it.sceneMode == "NIGHT" } }.sceneMode) },
                 WriteRow("updateQuickSetting(ISO)", "\"iso\":3200", "\"resolution\":\"UHD_4K\"", { it.updateQuickSetting(QuickSettingType.ISO, "3200") }) { s -> assertEquals(3200, withTimeout(5_000) { s.settings.first { it.iso == 3200 } }.iso) },
             )
             for (row in rows) {
@@ -1486,17 +1141,17 @@ class RemoteSettingsSourceTest {
      * GET's values) — beat GETs are parked after the PUT so no later poll
      * can mask a dropped redaction copy by overwriting the flow. The served
      * document never persists PUTs here, mirroring a device whose GET
-     * answers write-only secrets blank (here: the maximal doc's sentinels
-     * ride as the confirmed values). whipToken / backupWebdavPassword have
-     * no public flow, so their rows pin the PUT carrying the secret (and no
-     * neighboring flow ever showing it); the rtmpUrl/srtUrl pins cover the
-     * redaction copy block those fields share.
+     * answers write-only secrets blank — and the descriptor lens reads
+     * `SecretOverwrite` fields blank regardless, so the confirmed value
+     * every phase pins is the empty string even though the maximal doc's
+     * companion section carries sentinel URLs underneath. whipToken /
+     * backupWebdavPassword have no public flow, so their rows pin the PUT
+     * carrying the secret (and no neighboring flow ever showing it); the
+     * rtmpUrl/srtUrl pins cover the redaction copy block those fields share.
      */
     @Test
     fun `write-only secrets ride the PUT but never publish into any flow`() = runBlocking {
         docJson.set(maximalSettingsDocJson())
-        val maximalRtmp = "rtmps://rtmp-sentinel.example/live/key-rtmp"
-        val maximalSrt = "srt://srt-sentinel.example:9000?streamid=publish:sentinel"
         val rtmpSentinel = "rtmps://write-secret.example/live/never-publish"
         val srtSentinel = "srt://write-secret.example:9001?streamid=publish:never"
         val parkPut = AtomicBoolean(false)
@@ -1530,13 +1185,16 @@ class RemoteSettingsSourceTest {
         val src = source(parent)
         val beatKeeper = launch { src.settings.collect() }
         val holders = listOf(
-            launch { src.rtmpUrl.collect() },
-            launch { src.srtUrl.collect() },
+            launch { src.flow(rtmpUrlPref).collect() },
+            launch { src.flow(srtUrlPref).collect() },
         )
         try {
-            assertEquals(maximalRtmp, awaitFlow(maximalRtmp, src.rtmpUrl))
-            assertEquals(maximalSrt, awaitFlow(maximalSrt, src.srtUrl))
+            // The holders keep the projections live past the beat; after the
+            // document lands the secret reads stay blank (the lens never
+            // publishes a write-only credential, confirmed value or not).
             delay(200)
+            assertEquals("", src.flow(rtmpUrlPref).value)
+            assertEquals("", src.flow(srtUrlPref).value)
 
             suspend fun secretUrlPhase(
                 label: String,
@@ -1577,11 +1235,11 @@ class RemoteSettingsSourceTest {
                 delay(250)
             }
 
-            secretUrlPhase("rtmpUrl", "rtmpUrl", rtmpSentinel, maximalRtmp, src.rtmpUrl) {
-                it.updateRtmpUrl(rtmpSentinel)
+            secretUrlPhase("rtmpUrl", "rtmpUrl", rtmpSentinel, "", src.flow(rtmpUrlPref)) {
+                it.set(rtmpUrlPref, rtmpSentinel)
             }
-            secretUrlPhase("srtUrl", "srtUrl", srtSentinel, maximalSrt, src.srtUrl) {
-                it.updateSrtUrl(srtSentinel)
+            secretUrlPhase("srtUrl", "srtUrl", srtSentinel, "", src.flow(srtUrlPref)) {
+                it.set(srtUrlPref, srtSentinel)
             }
 
             // whipToken / backupWebdavPassword: no public flow exposes them —
@@ -1591,17 +1249,17 @@ class RemoteSettingsSourceTest {
             val whipPut = awaitBody("whipToken PUT") { it.contains("\"whipToken\":\"whip-token-never-publish\"") }
             assertTrue(whipPut.contains("\"whipUrl\":\"https://whip-sentinel.example/whip/session\""))
             delay(300)
-            assertEquals(maximalRtmp, src.rtmpUrl.value)
-            assertEquals(maximalSrt, src.srtUrl.value)
+            assertEquals("", src.flow(rtmpUrlPref).value)
+            assertEquals("", src.flow(srtUrlPref).value)
 
             src.updateBackupWebdavPassword("dav-password-never-publish")
             val davPut = awaitBody("dav password PUT") { it.contains("\"backupWebdavPassword\":\"dav-password-never-publish\"") }
             assertTrue(davPut.contains("\"backupWebdavUsername\":\"dav-user-sentinel\""))
             delay(300)
-            assertEquals(maximalRtmp, src.rtmpUrl.value)
-            assertEquals(maximalSrt, src.srtUrl.value)
-            assertFalse(src.rtmpUrl.value.contains("never-publish"))
-            assertFalse(src.srtUrl.value.contains("never-publish"))
+            assertEquals("", src.flow(rtmpUrlPref).value)
+            assertEquals("", src.flow(srtUrlPref).value)
+            assertFalse(src.flow(rtmpUrlPref).value.contains("never-publish"))
+            assertFalse(src.flow(srtUrlPref).value.contains("never-publish"))
             Unit
         } finally {
             parkPut.set(false)
@@ -1715,12 +1373,12 @@ class RemoteSettingsSourceTest {
         val parent = Job()
         val src = source(parent)
         try {
-            withTimeout(5_000) { src.jpegQuality.first { it == 88 } }
+            withTimeout(5_000) { src.flow(jpegQualityPref).first { it == 88 } }
             val writesBefore = requests.count { it.startsWith("PUT") || it.startsWith("POST") }
-            src.updatePushVapidSubject("vapid-subject-sentinel")
-            src.updateResumeStreamsOnBoot(true)
-            src.updateFsiCameraResume(true)
-            src.updateGeotagEnabled(true)
+            src.set(pushVapidSubjectPref, "vapid-subject-sentinel")
+            src.set(resumeStreamsOnBootPref, true)
+            src.set(fsiCameraResumePref, true)
+            src.set(geotagEnabledPref, true)
             src.updateWhipToken("")
             src.updateBackupWebdavPassword("")
             delay(300)
@@ -1728,10 +1386,10 @@ class RemoteSettingsSourceTest {
                 writesBefore,
                 requests.count { it.startsWith("PUT") || it.startsWith("POST") },
             )
-            assertEquals("", src.pushVapidSubject.value)
-            assertFalse(src.resumeStreamsOnBoot.value)
-            assertFalse(src.fsiCameraResume.value)
-            assertFalse(src.geotagEnabled.value)
+            assertEquals(pushVapidSubjectPref.default, src.flow(pushVapidSubjectPref).value)
+            assertFalse(src.flow(resumeStreamsOnBootPref).value)
+            assertFalse(src.flow(fsiCameraResumePref).value)
+            assertFalse(src.flow(geotagEnabledPref).value)
             Unit
         } finally {
             parent.cancel()
@@ -1756,33 +1414,33 @@ class RemoteSettingsSourceTest {
             settingsStore.saveHistogramEnabled(false)
             settingsStore.saveZebrasEnabled(true)
             settingsStore.savePeakingEnabled(false)
-            assertEquals(true, awaitFlow(true, src.showPreview))
-            assertEquals(false, awaitFlow(false, src.dynamicThemingEnabled))
-            assertEquals(GridStyle.GRID_4X4, awaitFlow(GridStyle.GRID_4X4, src.gridStyle))
-            assertEquals(SelfTimerMode.S10, awaitFlow(SelfTimerMode.S10, src.selfTimer))
-            assertEquals(true, awaitFlow(true, src.spiritLevelEnabled))
-            assertEquals(false, awaitFlow(false, src.histogramEnabled))
-            assertEquals(true, awaitFlow(true, src.zebrasEnabled))
-            assertEquals(false, awaitFlow(false, src.peakingEnabled))
+            assertEquals(true, awaitFlow(true, src.flow(showPreviewPref)))
+            assertEquals(false, awaitFlow(false, src.flow(dynamicThemingEnabledPref)))
+            assertEquals(GridStyle.GRID_4X4, awaitFlow(GridStyle.GRID_4X4, src.flow(gridStylePref)))
+            assertEquals(SelfTimerMode.S10, awaitFlow(SelfTimerMode.S10, src.flow(selfTimerPref)))
+            assertEquals(true, awaitFlow(true, src.flow(spiritLevelEnabledPref)))
+            assertEquals(false, awaitFlow(false, src.flow(histogramEnabledPref)))
+            assertEquals(true, awaitFlow(true, src.flow(zebrasEnabledPref)))
+            assertEquals(false, awaitFlow(false, src.flow(peakingEnabledPref)))
 
             requests.clear()
             bodies.clear()
-            src.updateShowPreview(false)
-            assertEquals(false, awaitFlow(false, src.showPreview))
-            src.updateDynamicThemingEnabled(true)
-            assertEquals(true, awaitFlow(true, src.dynamicThemingEnabled))
+            src.set(showPreviewPref, false)
+            assertEquals(false, awaitFlow(false, src.flow(showPreviewPref)))
+            src.set(dynamicThemingEnabledPref, true)
+            assertEquals(true, awaitFlow(true, src.flow(dynamicThemingEnabledPref)))
             src.updateGridStyle("GOLDEN_RATIO")
-            assertEquals(GridStyle.GOLDEN_RATIO, awaitFlow(GridStyle.GOLDEN_RATIO, src.gridStyle))
+            assertEquals(GridStyle.GOLDEN_RATIO, awaitFlow(GridStyle.GOLDEN_RATIO, src.flow(gridStylePref)))
             src.updateSelfTimer("S3")
-            assertEquals(SelfTimerMode.S3, awaitFlow(SelfTimerMode.S3, src.selfTimer))
-            src.updateSpiritLevelEnabled(false)
-            assertEquals(false, awaitFlow(false, src.spiritLevelEnabled))
-            src.updateHistogramEnabled(true)
-            assertEquals(true, awaitFlow(true, src.histogramEnabled))
-            src.updateZebrasEnabled(false)
-            assertEquals(false, awaitFlow(false, src.zebrasEnabled))
-            src.updatePeakingEnabled(true)
-            assertEquals(true, awaitFlow(true, src.peakingEnabled))
+            assertEquals(SelfTimerMode.S3, awaitFlow(SelfTimerMode.S3, src.flow(selfTimerPref)))
+            src.set(spiritLevelEnabledPref, false)
+            assertEquals(false, awaitFlow(false, src.flow(spiritLevelEnabledPref)))
+            src.set(histogramEnabledPref, true)
+            assertEquals(true, awaitFlow(true, src.flow(histogramEnabledPref)))
+            src.set(zebrasEnabledPref, false)
+            assertEquals(false, awaitFlow(false, src.flow(zebrasEnabledPref)))
+            src.set(peakingEnabledPref, true)
+            assertEquals(true, awaitFlow(true, src.flow(peakingEnabledPref)))
             delay(200)
             assertTrue(
                 "viewer-local writes must never dial a write; saw: $requests",

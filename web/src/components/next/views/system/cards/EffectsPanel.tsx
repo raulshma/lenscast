@@ -39,7 +39,7 @@ export default function EffectsPanel(props: Props) {
         <Select
           disabled={readOnly()}
           value={s()?.camera?.sceneMode ?? API_DEFAULTS.cameraSceneMode}
-          options={SCENE_MODE_OPTIONS.map((opt) => ({ value: opt.value, label: t(SCENE_KEYS[opt.value] ?? '') || opt.label }))}
+          options={SCENE_MODE_OPTIONS.map((opt) => ({ value: opt.value, label: SCENE_KEYS[opt.value] ? t(SCENE_KEYS[opt.value]) : opt.label }))}
           onChange={(v) => update({ sceneMode: v === '' ? null : v })}
           ariaLabel={t('effects.scene')}
         />

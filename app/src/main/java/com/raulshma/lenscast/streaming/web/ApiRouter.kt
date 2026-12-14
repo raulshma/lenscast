@@ -6,41 +6,51 @@ import android.util.Log
  * The Web API seam: one suspend dispatch from the transport (StreamingServer)
  * to the per-domain handlers. Handlers suspend; the server's worker thread
  * awaits — no handler ever blocks a thread pool on Main-dispatched work.
+ *
+ * [ROUTE_TABLE] is the one declaration of the wire's routes: every
+ * (method, path) pair the router answers, the handle that answers it, and the
+ * OpenAPI facts of that operation. [dispatch] walks the table and nothing
+ * else, and [OpenApiSpec] builds its `paths` from the table and nothing else
+ * — so a route that is not a row is neither answered nor documented, and a
+ * row is both.
  */
 class ApiRouter(
-    private val settings: SettingsWebHandler,
+    // The handlers are `internal`, not `private`: the route table's handle
+    // lambdas live in the companion object and reach them through the router
+    // receiver.
+    internal val settings: SettingsWebHandler,
     /** GET/PUT /api/automation — the time-of-day automation state (session-auth-only writes, like settings). */
-    private val automation: AutomationWebHandler,
+    internal val automation: AutomationWebHandler,
     /** GET/PUT/DELETE /api/ui/layout — the persisted inspector layout (session-auth-only writes). */
-    private val uiLayout: WebUiLayoutWebHandler,
-    private val status: StatusWebHandler,
-    private val stream: StreamWebHandler,
-    private val capture: CaptureWebHandler,
-    private val lens: LensWebHandler,
-    private val interval: IntervalCaptureWebHandler,
-    private val recording: RecordingWebHandler,
+    internal val uiLayout: WebUiLayoutWebHandler,
+    internal val status: StatusWebHandler,
+    internal val stream: StreamWebHandler,
+    internal val capture: CaptureWebHandler,
+    internal val lens: LensWebHandler,
+    internal val interval: IntervalCaptureWebHandler,
+    internal val recording: RecordingWebHandler,
     /** GET /api/recordings/sessions — the NVR day timeline. */
-    private val recordingSessions: RecordingSessionsWebHandler,
-    private val gallery: GalleryWebHandler,
-    private val deterrence: DeterrenceWebHandler,
-    private val detectionEvents: DetectionEventsWebHandler,
+    internal val recordingSessions: RecordingSessionsWebHandler,
+    internal val gallery: GalleryWebHandler,
+    internal val deterrence: DeterrenceWebHandler,
+    internal val detectionEvents: DetectionEventsWebHandler,
     /** The motion diagnostics reads (/api/detection/motion/live, /api/detection/suppressed). */
-    private val motionDiagnostics: MotionDiagnosticsWebHandler,
-    private val auth: AuthWebHandler,
-    private val audit: AuditWebHandler,
-    private val detectionTest: DetectionTestWebHandler,
+    internal val motionDiagnostics: MotionDiagnosticsWebHandler,
+    internal val auth: AuthWebHandler,
+    internal val audit: AuditWebHandler,
+    internal val detectionTest: DetectionTestWebHandler,
     /** The motion-capture pair (POST /api/detection/capture, /capture/stop). */
-    private val motionCapture: MotionCaptureWebHandler,
+    internal val motionCapture: MotionCaptureWebHandler,
     /** The read-only /api/system diagnostics snapshot. */
-    private val system: SystemWebHandler,
+    internal val system: SystemWebHandler,
     /** The /api/push Web Push subscription routes (session-only). */
-    private val push: PushWebHandler,
+    internal val push: PushWebHandler,
     /** The /api/push/unifiedpush receiver routes (POSTs token-writable). */
-    private val unifiedPush: UnifiedPushWebHandler,
+    internal val unifiedPush: UnifiedPushWebHandler,
     /** The Automation Test's arm/restore pair (POST /api/automation/test, /restore). */
-    private val automationTest: AutomationTestWebHandler,
+    internal val automationTest: AutomationTestWebHandler,
     /** The audit trail for mutating dispatches. */
-    private val auditLog: AuditLog,
+    internal val auditLog: AuditLog,
 ) {
 
     suspend fun dispatch(request: ApiRequest): ApiResponse {
@@ -59,135 +69,21 @@ class ApiRouter(
         return response
     }
 
-    private suspend fun route(r: ApiRequest): ApiResponse? = when (r.method) {
-        ApiMethod.GET -> routeGet(r)
-        ApiMethod.PUT, ApiMethod.POST -> routeWrite(r)
-        ApiMethod.DELETE -> routeDelete(r)
-    }
-
-    private suspend fun routeGet(r: ApiRequest): ApiResponse? = when (r.path) {
-        "/api/settings" -> ApiResponse.ok(settings.get())
-        "/api/settings/export" -> ApiResponse.ok(settings.export())
-        "/api/automation" -> ApiResponse.ok(automation.get())
-        "/api/ui/layout" -> ApiResponse.ok(uiLayout.get())
-        "/api/status" -> ApiResponse.ok(status.get())
-        "/api/camera/lenses" -> ApiResponse.ok(lens.getLenses())
-        "/api/stream/clients" -> ApiResponse.ok(stream.listClients())
-        "/api/capture/interval/status" -> ApiResponse.ok(interval.status())
-        "/api/recording/status" -> ApiResponse.ok(recording.status())
-        "/api/recordings/sessions" -> ApiResponse.ok(recordingSessions.sessions(r.query["day"]))
-        "/api/gallery" -> ApiResponse.ok(
-            gallery.getGallery(
-                type = r.query["type"],
-                page = r.query["page"]?.toIntOrNull() ?: 0,
-                pageSize = r.query["pageSize"]?.toIntOrNull() ?: 0,
-                query = r.query["q"],
-            )
-        )
-        "/api/detection/events" -> ApiResponse.ok(
-            detectionEvents.list(r.query["limit"]?.toIntOrNull(), r.query["type"], r.query["day"])
-        )
-        "/api/detection/events/export" -> detectionEvents.export(r.query["format"], r.query["type"])
-        "/api/detection/stats" -> ApiResponse.ok(detectionEvents.stats())
-        "/api/detection/motion/live" -> ApiResponse.ok(motionDiagnostics.live())
-        "/api/detection/suppressed" -> ApiResponse.ok(motionDiagnostics.suppressed())
-        "/api/system" -> ApiResponse.ok(system.get())
-        "/api/audit" -> ApiResponse.ok(audit.list(r.query["limit"]?.toIntOrNull()))
-        "/api/openapi.json" -> ApiResponse(200, "application/json", OpenApiSpec.json())
-        // The config read is role-aware: viewer sessions get the redacted view
-        // (the filter already 403s them; this is defense in depth at the DTO).
-        "/api/auth/config" -> ApiResponse.ok(auth.get(r.sessionRole))
-        "/api/auth/sessions" -> ApiResponse.ok(auth.listSessions())
-        "/api/push/vapid-public" -> ApiResponse.ok(push.vapidPublicKey())
-        "/api/push/subscriptions" -> ApiResponse.ok(push.list())
-        "/api/push/unifiedpush" -> ApiResponse.ok(unifiedPush.list())
-        // The one GET matched by prefix: a suppressed episode's snapshot. The
-        // id is the segment between the prefix and the `/snapshot` suffix;
-        // anything else under the prefix is not a route.
-        else -> r.path.takeIf { it.startsWith(SUPPRESSED_SNAPSHOT_PREFIX) && it.endsWith(SUPPRESSED_SNAPSHOT_SUFFIX) }?.let {
-            ApiResponse.ok(
-                motionDiagnostics.suppressedSnapshot(
-                    it.removePrefix(SUPPRESSED_SNAPSHOT_PREFIX).removeSuffix(SUPPRESSED_SNAPSHOT_SUFFIX),
-                ),
-            )
-        }
-    }
-
-    private suspend fun routeWrite(r: ApiRequest): ApiResponse? = when (r.path) {
-        "/api/settings" -> ApiResponse.ok(settings.put(r.body))
-        "/api/settings/import" -> ApiResponse.ok(settings.import(r.body))
-        "/api/automation" -> ApiResponse.ok(automation.put(r.body))
-        // Unlike the PUT/POST aliases above, layout writes are PUT-only.
-        // POST keeps the router's existing method-mismatch verdict: 404.
-        "/api/ui/layout" -> if (r.method == ApiMethod.PUT) ApiResponse.ok(uiLayout.put(r.body)) else null
-        "/api/automation/test" -> ApiResponse.ok(automationTest.arm(r.body))
-        "/api/automation/test/restore" -> ApiResponse.ok(automationTest.restore())
-        "/api/settings/ml-model/download" -> ApiResponse.ok(settings.downloadModel())
-        "/api/settings/audio-model/download" -> ApiResponse.ok(settings.downloadAudioModel())
-        "/api/stream/start", "/api/stream/resume" -> ApiResponse.ok(stream.startAll())
-        "/api/stream/stop" -> ApiResponse.ok(stream.stopAll())
-        "/api/stream/web/start" -> ApiResponse.ok(stream.startWeb())
-        "/api/stream/web/stop" -> ApiResponse.ok(stream.stopWeb())
-        "/api/stream/rtsp/start" -> ApiResponse.ok(stream.startRtsp())
-        "/api/stream/rtsp/stop" -> ApiResponse.ok(stream.stopRtsp())
-        "/api/stream/rtmp/start" -> ApiResponse.ok(stream.startRtmp())
-        "/api/stream/rtmp/stop" -> ApiResponse.ok(stream.stopRtmp())
-        "/api/stream/whip/start" -> ApiResponse.ok(stream.startWhip())
-        "/api/stream/whip/stop" -> ApiResponse.ok(stream.stopWhip())
-        "/api/stream/srt/start" -> ApiResponse.ok(stream.startSrt())
-        "/api/stream/srt/stop" -> ApiResponse.ok(stream.stopSrt())
-        "/api/capture" -> ApiResponse.ok(capture.capturePhoto())
-        "/api/camera/lens" -> ApiResponse.ok(lens.selectLens(r.body))
-        "/api/camera/focus" -> ApiResponse.ok(lens.tapFocus(r.body))
-        "/api/camera/zoom" -> ApiResponse.ok(lens.setZoom(r.body))
-        "/api/camera/torch" -> ApiResponse.ok(lens.setTorch(r.body))
-        "/api/capture/interval/start" -> ApiResponse.ok(interval.start(r.body))
-        "/api/capture/interval/stop" -> ApiResponse.ok(interval.stop())
-        "/api/recording/start" -> ApiResponse.ok(recording.start(r.body))
-        "/api/recording/stop" -> ApiResponse.ok(recording.stop())
-        "/api/recording/cancel-schedule" -> ApiResponse.ok(recording.cancelSchedule())
-        "/api/deterrence/siren" -> ApiResponse.ok(deterrence.setSiren(r.body))
-        "/api/detection/test" -> ApiResponse.ok(detectionTest.test())
-        "/api/detection/capture" -> ApiResponse.ok(
-            motionCapture.start(
-                seconds = r.query["seconds"]?.toIntOrNull(),
-                rawPlanes = r.query["rawPlanes"]?.toBooleanStrictOrNull(),
-            ),
-        )
-        "/api/detection/capture/stop" -> ApiResponse.ok(motionCapture.stop())
-        // The restart route's `mode` query (blueprint P1 item 9): "soft" runs
-        // the in-process soft-restart ladder; absent or "process" keeps the
-        // deep (quit + relaunch) restart. Same route, documented param.
-        "/api/system/restart" -> ApiResponse.ok(system.restart(r.query["mode"]))
-        "/api/system/reset-camera" -> ApiResponse.ok(system.resetCamera())
-        "/api/auth/config" -> ApiResponse.ok(auth.put(r.body))
-        "/api/media/batch-delete" -> ApiResponse.ok(gallery.batchDelete(r.body))
-        "/api/push/subscriptions" -> ApiResponse.ok(push.subscribe(r.body))
-        "/api/push/unifiedpush" -> ApiResponse.ok(unifiedPush.register(r.body))
-        "/api/push/unifiedpush/remove" -> ApiResponse.ok(unifiedPush.remove(r.body))
-        else -> null
-    }
-
-    private suspend fun routeDelete(r: ApiRequest): ApiResponse? = when {
-        r.path == "/api/ui/layout" ->
-            ApiResponse.ok(uiLayout.reset())
-        r.path == "/api/detection/events" ->
-            ApiResponse.ok(detectionEvents.clear())
-        r.path == "/api/detection/stats" ->
-            ApiResponse.ok(detectionEvents.resetStats())
-        r.path == "/api/detection/suppressed" ->
-            ApiResponse.ok(motionDiagnostics.clearSuppressed())
-        r.path == "/api/audit" -> ApiResponse.ok(audit.clear())
-        r.path == "/api/push/subscriptions" ->
-            ApiResponse.ok(push.unsubscribe(r.query["endpoint"]))
-        r.path.startsWith("/api/stream/clients/") ->
-            ApiResponse.ok(stream.kickClient(r.path.removePrefix("/api/stream/clients/")))
-        r.path.startsWith("/api/auth/sessions/") ->
-            ApiResponse.ok(auth.revokeSession(r.path.removePrefix("/api/auth/sessions/")))
-        r.path.startsWith("/api/media/") ->
-            ApiResponse.ok(gallery.deleteMedia(r.path.removePrefix("/api/media/")))
-        else -> null
-    }
+    /**
+     * The table walk: the first row that answers the request's method and
+     * matches its path, in table order. A row matches by exact path, or by
+     * prefix when its path ends with `/` (the id-suffix routes); no exact row
+     * can fall under a prefix row, so table order never trades exact for
+     * prefix. A handle that answers null — its own finer path test failed —
+     * lets the walk go on. There is no 405 branch: a method mismatch against
+     * an otherwise-known path is simply no row.
+     */
+    private suspend fun route(r: ApiRequest): ApiResponse? =
+        ROUTE_TABLE.asSequence()
+            .filter { it.answers(r.method) }
+            .firstNotNullOfOrNull { row ->
+                if (r.path == row.path || (row.isPrefix && r.path.startsWith(row.path))) row.handle(this, r) else null
+            }
 
     /**
      * The audit half of a mutating dispatch: every POST/PUT/DELETE this router
@@ -219,107 +115,825 @@ class ApiRouter(
         /** One entry's snapshot route: the shape the router answers, and the one the record's entries name. */
         fun suppressedSnapshotRoute(id: String): String = "$SUPPRESSED_SNAPSHOT_PREFIX$id$SUPPRESSED_SNAPSHOT_SUFFIX"
 
-        /**
-         * One registered route as data: [method] and the literal [path] the
-         * dispatch `when` answers, plus the [specPath] template the OpenAPI
-         * document names it by (they differ only for the id-suffix DELETE
-         * routes, which the router matches by prefix and the spec by
-         * `{param}` template).
-         */
-        data class Route(val method: ApiMethod, val path: String, val specPath: String = path)
+        /** The `YYYY-MM-DD` query-filter schema the day parameters share. */
+        private val DATE_PATTERN: Map<String, Any?> = mapOf("type" to "string", "pattern" to "^\\d{4}-\\d{2}-\\d{2}$")
 
-        /**
-         * The routing table as data, next to the dispatch `when`s that
-         * implement it. This is the drift guard's hub: [OpenApiSpec] builds
-         * its paths from it, and the parity test cross-checks it against the
-         * router source, the live dispatch (a stub-router probe — a declared
-         * route that 404s fails the test), and the spec document, in both
-         * directions. A new route is one `when` branch plus one entry here;
-         * forgetting either side fails a JVM test.
-         */
+        /** The export's answer: a CSV document by default, a bare JSON array for `format=json`. */
+        private val EXPORT_RESPONSES: Map<String, Any?> = mapOf(
+            "200" to mapOf(
+                "description" to "`text/csv` (default) or a JSON array for `format=json`",
+                "content" to mapOf(
+                    "text/csv" to mapOf(
+                        "schema" to mapOf("type" to "string", "description" to "RFC 4180 CSV with a header row"),
+                    ),
+                    "application/json" to mapOf(
+                        "schema" to mapOf(
+                            "type" to "array",
+                            "items" to mapOf("\$ref" to "#/components/schemas/DetectionEventDto"),
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        /** The document route's answer: the OpenAPI document itself, as a JSON string. */
+        private val DOCUMENT_RESPONSES: Map<String, Any?> = mapOf(
+            "200" to mapOf(
+                "description" to "The OpenAPI 3.1 document itself",
+                "content" to mapOf("application/json" to mapOf("schema" to mapOf("type" to "string"))),
+            ),
+        )
+
+        /** The routing table, grouped by section. See [Route] for what one row declares. */
         val ROUTE_TABLE: List<Route> = listOf(
-            // GET reads
-            Route(ApiMethod.GET, "/api/settings"),
-            Route(ApiMethod.GET, "/api/settings/export"),
-            Route(ApiMethod.GET, "/api/automation"),
-            Route(ApiMethod.GET, "/api/ui/layout"),
-            Route(ApiMethod.GET, "/api/status"),
-            Route(ApiMethod.GET, "/api/camera/lenses"),
-            Route(ApiMethod.GET, "/api/stream/clients"),
-            Route(ApiMethod.GET, "/api/capture/interval/status"),
-            Route(ApiMethod.GET, "/api/recording/status"),
-            Route(ApiMethod.GET, "/api/recordings/sessions"),
-            Route(ApiMethod.GET, "/api/gallery"),
-            Route(ApiMethod.GET, "/api/detection/events"),
-            Route(ApiMethod.GET, "/api/detection/events/export"),
-            Route(ApiMethod.GET, "/api/detection/stats"),
-            Route(ApiMethod.GET, "/api/detection/motion/live"),
-            Route(ApiMethod.GET, "/api/detection/suppressed"),
-            Route(ApiMethod.GET, SUPPRESSED_SNAPSHOT_PREFIX, "/api/detection/suppressed/{id}/snapshot"),
-            Route(ApiMethod.GET, "/api/system"),
-            Route(ApiMethod.GET, "/api/audit"),
-            Route(ApiMethod.GET, "/api/openapi.json"),
-            Route(ApiMethod.GET, "/api/auth/config"),
-            Route(ApiMethod.GET, "/api/auth/sessions"),
-            Route(ApiMethod.GET, "/api/push/vapid-public"),
-            Route(ApiMethod.GET, "/api/push/subscriptions"),
-            Route(ApiMethod.GET, "/api/push/unifiedpush"),
-            // Writes (most PUT routes share the POST dispatch; UI layout is PUT-only)
-            Route(ApiMethod.PUT, "/api/settings"),
-            Route(ApiMethod.POST, "/api/settings"),
-            Route(ApiMethod.PUT, "/api/automation"),
-            Route(ApiMethod.POST, "/api/automation"),
-            Route(ApiMethod.PUT, "/api/ui/layout"),
-            Route(ApiMethod.POST, "/api/automation/test"),
-            Route(ApiMethod.POST, "/api/automation/test/restore"),
-            Route(ApiMethod.POST, "/api/settings/import"),
-            Route(ApiMethod.POST, "/api/settings/ml-model/download"),
-            Route(ApiMethod.POST, "/api/settings/audio-model/download"),
-            Route(ApiMethod.POST, "/api/stream/start"),
-            Route(ApiMethod.POST, "/api/stream/resume"),
-            Route(ApiMethod.POST, "/api/stream/stop"),
-            Route(ApiMethod.POST, "/api/stream/web/start"),
-            Route(ApiMethod.POST, "/api/stream/web/stop"),
-            Route(ApiMethod.POST, "/api/stream/rtsp/start"),
-            Route(ApiMethod.POST, "/api/stream/rtsp/stop"),
-            Route(ApiMethod.POST, "/api/stream/rtmp/start"),
-            Route(ApiMethod.POST, "/api/stream/rtmp/stop"),
-            Route(ApiMethod.POST, "/api/stream/whip/start"),
-            Route(ApiMethod.POST, "/api/stream/whip/stop"),
-            Route(ApiMethod.POST, "/api/stream/srt/start"),
-            Route(ApiMethod.POST, "/api/stream/srt/stop"),
-            Route(ApiMethod.POST, "/api/capture"),
-            Route(ApiMethod.POST, "/api/camera/lens"),
-            Route(ApiMethod.POST, "/api/camera/focus"),
-            Route(ApiMethod.POST, "/api/camera/zoom"),
-            Route(ApiMethod.POST, "/api/camera/torch"),
-            Route(ApiMethod.POST, "/api/capture/interval/start"),
-            Route(ApiMethod.POST, "/api/capture/interval/stop"),
-            Route(ApiMethod.POST, "/api/recording/start"),
-            Route(ApiMethod.POST, "/api/recording/stop"),
-            Route(ApiMethod.POST, "/api/recording/cancel-schedule"),
-            Route(ApiMethod.POST, "/api/deterrence/siren"),
-            Route(ApiMethod.POST, "/api/detection/test"),
-            Route(ApiMethod.POST, "/api/detection/capture"),
-            Route(ApiMethod.POST, "/api/detection/capture/stop"),
-            Route(ApiMethod.POST, "/api/system/restart"),
-            Route(ApiMethod.POST, "/api/system/reset-camera"),
-            Route(ApiMethod.PUT, "/api/auth/config"),
-            Route(ApiMethod.POST, "/api/auth/config"),
-            Route(ApiMethod.POST, "/api/media/batch-delete"),
-            Route(ApiMethod.POST, "/api/push/subscriptions"),
-            Route(ApiMethod.POST, "/api/push/unifiedpush"),
-            Route(ApiMethod.POST, "/api/push/unifiedpush/remove"),
-            // Deletes
-            Route(ApiMethod.DELETE, "/api/ui/layout"),
-            Route(ApiMethod.DELETE, "/api/detection/events"),
-            Route(ApiMethod.DELETE, "/api/detection/stats"),
-            Route(ApiMethod.DELETE, "/api/detection/suppressed"),
-            Route(ApiMethod.DELETE, "/api/audit"),
-            Route(ApiMethod.DELETE, "/api/push/subscriptions"),
-            Route(ApiMethod.DELETE, "/api/stream/clients/", "/api/stream/clients/{clientId}"),
-            Route(ApiMethod.DELETE, "/api/auth/sessions/", "/api/auth/sessions/{sessionId}"),
-            Route(ApiMethod.DELETE, "/api/media/", "/api/media/{mediaId}"),
+            // ── settings ──
+            Route(
+                method = ApiMethod.GET, path = "/api/settings",
+                summary = "Read the full settings document",
+                tags = listOf("settings"),
+                result = "SettingsResponseDto",
+                handle = { ApiResponse.ok(settings.get()) },
+            ),
+            Route(
+                method = ApiMethod.PUT, path = "/api/settings",
+                summary = "Save settings (fields present in a section apply; omitted fields keep their "
+                          + "stored values)",
+                tags = listOf("settings"),
+                body = "SettingsUpdateRequestDto",
+                result = "SuccessResponse",
+                handle = { r -> ApiResponse.ok(settings.put(r.body)) },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/settings",
+                summary = "Save settings (alias of PUT)",
+                tags = listOf("settings"),
+                body = "SettingsUpdateRequestDto",
+                result = "SuccessResponse",
+                handle = { r -> ApiResponse.ok(settings.put(r.body)) },
+            ),
+            Route(
+                method = ApiMethod.GET, path = "/api/settings/export",
+                summary = "Download the versioned settings export envelope",
+                tags = listOf("settings"),
+                result = "SettingsExportDto",
+                handle = { ApiResponse.ok(settings.export()) },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/settings/import",
+                summary = "Import a settings export envelope (or a bare settings document)",
+                tags = listOf("settings"),
+                body = "SettingsExportDto",
+                result = "SuccessResponse",
+                handle = { r -> ApiResponse.ok(settings.import(r.body)) },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/settings/ml-model/download",
+                summary = "Request the on-demand object-detection model download (idempotent)",
+                tags = listOf("settings"),
+                result = "SuccessResponse",
+                handle = { ApiResponse.ok(settings.downloadModel()) },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/settings/audio-model/download",
+                summary = "Request the on-demand sound-classification (YAMNet) model download "
+                          + "(idempotent)",
+                tags = listOf("settings"),
+                result = "SuccessResponse",
+                handle = { ApiResponse.ok(settings.downloadAudioModel()) },
+            ),
+
+            // ── automation ──
+            Route(
+                method = ApiMethod.GET, path = "/api/automation",
+                summary = "The automation state: the master toggle, the configured rules, and the "
+                          + "read-only catalogs (actions, triggers, conditions)",
+                tags = listOf("automation"),
+                result = "AutomationStateDto",
+                handle = { ApiResponse.ok(automation.get()) },
+            ),
+            Route(
+                method = ApiMethod.PUT, path = "/api/automation",
+                summary = "Save the master toggle and the rule list (catalog is read-only; rules "
+                          + "sanitize through the schedule policy)",
+                tags = listOf("automation"),
+                body = "AutomationUpdateRequestDto",
+                result = "AutomationStateDto",
+                handle = { r -> ApiResponse.ok(automation.put(r.body)) },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/automation",
+                summary = "Save the automation state (alias of PUT)",
+                tags = listOf("automation"),
+                body = "AutomationUpdateRequestDto",
+                result = "AutomationStateDto",
+                handle = { r -> ApiResponse.ok(automation.put(r.body)) },
+            ),
+
+            // ── ui ──
+            Route(
+                method = ApiMethod.GET, path = "/api/ui/layout",
+                summary = "Read the persisted inspector column, ordered sections, and custom presets",
+                tags = listOf("ui"),
+                result = "WebUiLayoutDto",
+                handle = { ApiResponse.ok(uiLayout.get()) },
+            ),
+            Route(
+                method = ApiMethod.PUT, path = "/api/ui/layout",
+                summary = "Save the sanitized inspector layout (administrator session only)",
+                tags = listOf("ui"),
+                body = "WebUiLayoutDto",
+                result = "WebUiLayoutDto",
+                handle = { r -> ApiResponse.ok(uiLayout.put(r.body)) },
+            ),
+            Route(
+                method = ApiMethod.DELETE, path = "/api/ui/layout",
+                summary = "Restore and return the default inspector layout (administrator session only)",
+                tags = listOf("ui"),
+                result = "WebUiLayoutDto",
+                handle = { ApiResponse.ok(uiLayout.reset()) },
+            ),
+
+            // ── status ──
+            Route(
+                method = ApiMethod.GET, path = "/api/status",
+                summary = "The live device snapshot (streaming, thermal, battery, camera, watchdog, "
+                          + "network)",
+                tags = listOf("status"),
+                result = "StatusResponseDto",
+                handle = { ApiResponse.ok(status.get()) },
+            ),
+
+            // ── system ──
+            Route(
+                method = ApiMethod.GET, path = "/api/system",
+                summary = "The read-only triage snapshot (build, device, uptimes, battery and storage "
+                          + "facts)",
+                tags = listOf("system"),
+                result = "SystemInfoResponseDto",
+                handle = { ApiResponse.ok(system.get()) },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/system/restart",
+                summary = "Restart the app: pre-check the exact-alarm grant (typed refusal without "
+                          + "quitting when ungranted), schedule the relaunch, run the quit teardown, "
+                          + "answer OK. `?mode=soft` launches the in-process soft-restart ladder instead "
+                          + "(server stop → camera rebind → re-arm of the persisted-enabled outputs, no "
+                          + "process death — the camera-preserving tier); absent or `process` keeps the "
+                          + "deep restart. The soft answer acknowledges the request (`mode:\"soft\"`) "
+                          + "before the ladder runs — its stop step tears down the listener socket the "
+                          + "request rode on, so the ladder is awaited off the request thread; the "
+                          + "acknowledgment is the device's last word — a ladder failure surfaces "
+                          + "through the dashboard's poll fallback, not this answer",
+                tags = listOf("system"),
+                parameters = listOf(
+                    RouteParameter(
+                        "mode",
+                        "`soft` = the in-process soft-restart ladder (no process death); absent or " +
+                            "`process` = the deep quit-and-relaunch restart",
+                    ),
+                ),
+                result = "SystemRestartResponse",
+                handle = { r -> ApiResponse.ok(system.restart(r.query["mode"])) },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/system/reset-camera",
+                summary = "Reset the camera subsystem: one bounded rebind through the "
+                          + "CameraErrorPolicy budget (the same lever the error observer spends) — the "
+                          + "server NEVER stops. The verdict field tells the dashboard whether the lever "
+                          + "fired (REBIND), the taxonomy says reboot the phone (REBOOT_REQUIRED), the "
+                          + "camera is gone (WAIT_CAMERA_ADDED), or the budget is spent (CAMERAX_HANDLES)",
+                tags = listOf("system"),
+                result = "CameraResetResponse",
+                handle = { ApiResponse.ok(system.resetCamera()) },
+            ),
+
+            // ── camera ──
+            Route(
+                method = ApiMethod.GET, path = "/api/camera/lenses",
+                summary = "List the device's lenses and the selected one",
+                tags = listOf("camera"),
+                result = "LensesResponseDto",
+                handle = { ApiResponse.ok(lens.getLenses()) },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/camera/lens",
+                summary = "Select a lens by index",
+                tags = listOf("camera"),
+                body = "LensSelectRequest",
+                result = "SuccessResponse",
+                handle = { r -> ApiResponse.ok(lens.selectLens(r.body)) },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/camera/focus",
+                summary = "Tap to focus at normalized coordinates",
+                tags = listOf("camera"),
+                body = "TapFocusRequest",
+                result = "SuccessResponse",
+                handle = { r -> ApiResponse.ok(lens.tapFocus(r.body)) },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/camera/zoom",
+                summary = "Set the zoom ratio",
+                tags = listOf("camera"),
+                body = "ZoomRequest",
+                result = "SuccessResponse",
+                handle = { r -> ApiResponse.ok(lens.setZoom(r.body)) },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/camera/torch",
+                summary = "Set the torch state (explicit body required)",
+                tags = listOf("camera"),
+                body = "TorchRequest",
+                result = "SuccessResponse",
+                handle = { r -> ApiResponse.ok(lens.setTorch(r.body)) },
+            ),
+
+            // ── stream ──
+            Route(
+                method = ApiMethod.GET, path = "/api/stream/clients",
+                summary = "List connected clients on every lane (MJPEG ids, RTSP sessions, "
+                          + "WHEP/H264/HLS counts, push connected-phase)",
+                tags = listOf("stream"),
+                result = "StreamClientsResponseDto",
+                handle = { ApiResponse.ok(stream.listClients()) },
+            ),
+            Route(
+                method = ApiMethod.DELETE, path = "/api/stream/clients/", specPath = "/api/stream/clients/{clientId}",
+                summary = "Kick one connected client by id",
+                tags = listOf("stream"),
+                parameters = listOf(RouteParameter("clientId", "The client id (`mjpeg_*` or an RTSP session id)")),
+                result = "StreamActionResponse",
+                handle = { r -> ApiResponse.ok(stream.kickClient(r.path.removePrefix("/api/stream/clients/"))) },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/stream/start",
+                summary = "Start the enabled outputs (web + RTSP)",
+                tags = listOf("stream"),
+                result = "StreamActionResponse",
+                handle = { ApiResponse.ok(stream.startAll()) },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/stream/resume",
+                summary = "Resume the enabled outputs (alias of /api/stream/start)",
+                tags = listOf("stream"),
+                result = "StreamActionResponse",
+                handle = { ApiResponse.ok(stream.startAll()) },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/stream/stop",
+                summary = "Stop the live outputs and the session",
+                tags = listOf("stream"),
+                result = "StreamActionResponse",
+                handle = { ApiResponse.ok(stream.stopAll()) },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/stream/web/start",
+                summary = "Start the web (MJPEG/HLS) output",
+                tags = listOf("stream"),
+                result = "StreamActionResponse",
+                handle = { ApiResponse.ok(stream.startWeb()) },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/stream/web/stop",
+                summary = "Stop the web output",
+                tags = listOf("stream"),
+                result = "StreamActionResponse",
+                handle = { ApiResponse.ok(stream.stopWeb()) },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/stream/rtsp/start",
+                summary = "Start the RTSP output",
+                tags = listOf("stream"),
+                result = "StreamActionResponse",
+                handle = { ApiResponse.ok(stream.startRtsp()) },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/stream/rtsp/stop",
+                summary = "Stop the RTSP output",
+                tags = listOf("stream"),
+                result = "StreamActionResponse",
+                handle = { ApiResponse.ok(stream.stopRtsp()) },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/stream/rtmp/start",
+                summary = "Start the RTMP push output",
+                tags = listOf("stream"),
+                result = "StreamActionResponse",
+                handle = { ApiResponse.ok(stream.startRtmp()) },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/stream/rtmp/stop",
+                summary = "Stop the RTMP push output",
+                tags = listOf("stream"),
+                result = "StreamActionResponse",
+                handle = { ApiResponse.ok(stream.stopRtmp()) },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/stream/whip/start",
+                summary = "Start the WHIP push output",
+                tags = listOf("stream"),
+                result = "StreamActionResponse",
+                handle = { ApiResponse.ok(stream.startWhip()) },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/stream/whip/stop",
+                summary = "Stop the WHIP push output",
+                tags = listOf("stream"),
+                result = "StreamActionResponse",
+                handle = { ApiResponse.ok(stream.stopWhip()) },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/stream/srt/start",
+                summary = "Start the SRT push output",
+                tags = listOf("stream"),
+                result = "StreamActionResponse",
+                handle = { ApiResponse.ok(stream.startSrt()) },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/stream/srt/stop",
+                summary = "Stop the SRT push output",
+                tags = listOf("stream"),
+                result = "StreamActionResponse",
+                handle = { ApiResponse.ok(stream.stopSrt()) },
+            ),
+
+            // ── capture ──
+            Route(
+                method = ApiMethod.POST, path = "/api/capture",
+                summary = "Capture one photo to the gallery",
+                tags = listOf("capture"),
+                result = "CaptureResponse",
+                handle = { ApiResponse.ok(capture.capturePhoto()) },
+            ),
+            Route(
+                method = ApiMethod.GET, path = "/api/capture/interval/status",
+                summary = "The interval-capture series' status",
+                tags = listOf("capture"),
+                result = "IntervalCaptureStatusDto",
+                handle = { ApiResponse.ok(interval.status()) },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/capture/interval/start",
+                summary = "Start an interval-capture series",
+                tags = listOf("capture"),
+                body = "IntervalCaptureConfig",
+                result = "SuccessResponse",
+                handle = { r -> ApiResponse.ok(interval.start(r.body)) },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/capture/interval/stop",
+                summary = "Stop the running interval-capture series",
+                tags = listOf("capture"),
+                result = "SuccessResponse",
+                handle = { ApiResponse.ok(interval.stop()) },
+            ),
+
+            // ── recording ──
+            Route(
+                method = ApiMethod.GET, path = "/api/recording/status",
+                summary = "The recording state (live, elapsed, scheduled)",
+                tags = listOf("recording"),
+                result = "RecordingStatusDto",
+                handle = { ApiResponse.ok(recording.status()) },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/recording/start",
+                summary = "Start (or schedule) a recording. A start over a live, draining, or "
+                          + "already-starting recording is refused — the device would have dropped it — "
+                          + "with `success:false` and a typed `reason` instead of a success that "
+                          + "described no recording",
+                tags = listOf("recording"),
+                body = "RecordingConfig",
+                result = "RecordingStartResponse",
+                handle = { r -> ApiResponse.ok(recording.start(r.body)) },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/recording/stop",
+                summary = "Stop the live recording",
+                tags = listOf("recording"),
+                result = "SuccessResponse",
+                handle = { ApiResponse.ok(recording.stop()) },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/recording/cancel-schedule",
+                summary = "Cancel a pending scheduled start without touching a live recording",
+                tags = listOf("recording"),
+                result = "SuccessResponse",
+                handle = { ApiResponse.ok(recording.cancelSchedule()) },
+            ),
+            Route(
+                method = ApiMethod.GET, path = "/api/recordings/sessions",
+                summary = "The NVR day timeline: the requested local day's recordings as sessions",
+                tags = listOf("recording"),
+                parameters = listOf(
+                    RouteParameter("day", "Local calendar day, `YYYY-MM-DD`; absent means today", DATE_PATTERN),
+                ),
+                result = "RecordingSessionsResponseDto",
+                handle = { r -> ApiResponse.ok(recordingSessions.sessions(r.query["day"])) },
+            ),
+
+            // ── gallery ──
+            Route(
+                method = ApiMethod.GET, path = "/api/gallery",
+                summary = "The paginated media gallery",
+                tags = listOf("gallery"),
+                parameters = listOf(
+                    RouteParameter("type", "`PHOTO` or `VIDEO`"),
+                    RouteParameter("page", "Zero-based page", mapOf("type" to "integer")),
+                    RouteParameter("pageSize", "Items per page", mapOf("type" to "integer")),
+                    RouteParameter("q", "File-name substring filter"),
+                ),
+                result = "GalleryResponseDto",
+                handle = { r ->
+                    ApiResponse.ok(
+                        gallery.getGallery(
+                            type = r.query["type"],
+                            page = r.query["page"]?.toIntOrNull() ?: 0,
+                            pageSize = r.query["pageSize"]?.toIntOrNull() ?: 0,
+                            query = r.query["q"],
+                        ),
+                    )
+                },
+            ),
+            Route(
+                method = ApiMethod.DELETE, path = "/api/media/", specPath = "/api/media/{mediaId}",
+                summary = "Delete one media item (and its store row)",
+                tags = listOf("gallery"),
+                parameters = listOf(RouteParameter("mediaId", "The media id (the gallery item id)")),
+                result = "SuccessResponse",
+                handle = { r -> ApiResponse.ok(gallery.deleteMedia(r.path.removePrefix("/api/media/"))) },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/media/batch-delete",
+                summary = "Delete many media items",
+                tags = listOf("gallery"),
+                body = "BatchDeleteRequest",
+                result = "BatchDeleteResponse",
+                handle = { r -> ApiResponse.ok(gallery.batchDelete(r.body)) },
+            ),
+
+            // ── detection ──
+            Route(
+                method = ApiMethod.GET, path = "/api/detection/events",
+                summary = "The persisted detection-event feed (newest first)",
+                tags = listOf("detection"),
+                parameters = listOf(
+                    RouteParameter("limit", "Page size (clamped 1..200, default 50)", mapOf("type" to "integer")),
+                    RouteParameter("type", "`motion` | `sound` | `tamper`"),
+                    RouteParameter("day", "Local calendar day filter, `YYYY-MM-DD`", DATE_PATTERN),
+                ),
+                result = "DetectionEventsResponseDto",
+                handle = { r ->
+                    ApiResponse.ok(
+                        detectionEvents.list(r.query["limit"]?.toIntOrNull(), r.query["type"], r.query["day"]),
+                    )
+                },
+            ),
+            Route(
+                method = ApiMethod.DELETE, path = "/api/detection/events",
+                summary = "Clear the whole event log",
+                tags = listOf("detection"),
+                result = "SuccessResponse",
+                handle = { ApiResponse.ok(detectionEvents.clear()) },
+            ),
+            Route(
+                method = ApiMethod.GET, path = "/api/detection/events/export",
+                summary = "Download the event log as CSV (default) or a bare JSON array; snapshots "
+                          + "omitted",
+                tags = listOf("detection"),
+                parameters = listOf(
+                    RouteParameter("format", "`csv` (default) or `json`"),
+                    RouteParameter("type", "`motion` | `sound` | `tamper`"),
+                ),
+                responses = EXPORT_RESPONSES,
+                handle = { r -> detectionEvents.export(r.query["format"], r.query["type"]) },
+            ),
+            Route(
+                method = ApiMethod.GET, path = "/api/detection/stats",
+                summary = "The lifetime detection statistics (windows, per-day series, top "
+                          + "zones/labels — kept by their own store, past the event log's cap) and the "
+                          + "motion pipeline's own counters",
+                tags = listOf("detection"),
+                result = "DetectionStatsResponseDto",
+                handle = { ApiResponse.ok(detectionEvents.stats()) },
+            ),
+            Route(
+                method = ApiMethod.DELETE, path = "/api/detection/stats",
+                summary = "Reset the detection statistics to zero; the event log keeps its events",
+                tags = listOf("detection"),
+                result = "SuccessResponse",
+                handle = { ApiResponse.ok(detectionEvents.resetStats()) },
+            ),
+            Route(
+                method = ApiMethod.GET, path = "/api/detection/motion/live",
+                summary = "What the motion detector and the ML gate see right now: the changed cells, "
+                          + "the level against the minimum area, the threshold, and the gate's boxes. "
+                          + "Cheap, and meant to be polled (about 5 Hz) only while someone is watching "
+                          + "the live view",
+                tags = listOf("detection"),
+                result = "MotionLiveDto",
+                handle = { ApiResponse.ok(motionDiagnostics.live()) },
+            ),
+            Route(
+                method = ApiMethod.GET, path = "/api/detection/suppressed",
+                summary = "The rolling record of episodes the ML gate suppressed — what the gate saw, "
+                          + "and a snapshot each; newest first, at most 50. Never part of the event log, "
+                          + "and not exported",
+                tags = listOf("detection"),
+                result = "SuppressedEpisodesResponseDto",
+                handle = { ApiResponse.ok(motionDiagnostics.suppressed()) },
+            ),
+            Route(
+                method = ApiMethod.DELETE, path = "/api/detection/suppressed",
+                summary = "Clear the suppressed-episode record, snapshots included",
+                tags = listOf("detection"),
+                result = "SuccessResponse",
+                handle = { ApiResponse.ok(motionDiagnostics.clearSuppressed()) },
+            ),
+            Route(
+                method = ApiMethod.GET,
+                path = SUPPRESSED_SNAPSHOT_PREFIX,
+                specPath = "/api/detection/suppressed/{id}/snapshot",
+                summary = "One suppressed episode's snapshot (an empty object when it has none)",
+                tags = listOf("detection"),
+                parameters = listOf(RouteParameter("id", "The entry's id on the suppressed record")),
+                result = "SuppressedSnapshotResponseDto",
+                // The id is the segment between the prefix and the `/snapshot`
+                // suffix; anything else under the prefix is not a route (null
+                // keeps the walk going).
+                handle = { r ->
+                    r.path.takeIf { it.endsWith(SUPPRESSED_SNAPSHOT_SUFFIX) }?.let {
+                        ApiResponse.ok(
+                            motionDiagnostics.suppressedSnapshot(
+                                it.removePrefix(SUPPRESSED_SNAPSHOT_PREFIX).removeSuffix(SUPPRESSED_SNAPSHOT_SUFFIX),
+                            ),
+                        )
+                    }
+                },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/detection/test",
+                summary = "Fire one synthetic test alert through the alert sinks (never logged)",
+                tags = listOf("detection"),
+                result = "DetectionTestResponseDto",
+                handle = { ApiResponse.ok(detectionTest.test()) },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/detection/capture",
+                summary = "Start recording what the motion detector sees — every sampled grid, plus "
+                          + "the raw Y plane when asked — to the cache, for an off-phone replay. "
+                          + "Replaces a running capture and answers at once; /capture/stop answers how "
+                          + "it landed.",
+                tags = listOf("detection"),
+                parameters = listOf(
+                    RouteParameter("seconds", "The capture's length limit, 1–30 (default 10)"),
+                    RouteParameter(
+                        "rawPlanes",
+                        "Record the raw Y plane under every grid (default true) — about 9 MB per second " +
+                            "at 720p, against 0.15 MB for the grids alone",
+                        mapOf("type" to "boolean"),
+                    ),
+                ),
+                result = "MotionCaptureResponseDto",
+                handle = { r ->
+                    ApiResponse.ok(
+                        motionCapture.start(
+                            seconds = r.query["seconds"]?.toIntOrNull(),
+                            rawPlanes = r.query["rawPlanes"]?.toBooleanStrictOrNull(),
+                        ),
+                    )
+                },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/detection/capture/stop",
+                summary = "End the running motion capture — or report the last one, when none is — "
+                          + "and answer how it landed",
+                tags = listOf("detection"),
+                result = "MotionCaptureResponseDto",
+                handle = { ApiResponse.ok(motionCapture.stop()) },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/automation/test",
+                summary = "Arm the Automation Test: fire one rule's actions immediately (restore "
+                          + "pending, never journaled)",
+                tags = listOf("automation"),
+                body = "AutomationTestArmRequestDto",
+                result = "AutomationTestResponseDto",
+                handle = { r -> ApiResponse.ok(automationTest.arm(r.body)) },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/automation/test/restore",
+                summary = "Restore the armed Automation Test's pre-test state",
+                tags = listOf("automation"),
+                result = "AutomationTestResponseDto",
+                handle = { ApiResponse.ok(automationTest.restore()) },
+            ),
+
+            // ── deterrence ──
+            Route(
+                method = ApiMethod.POST, path = "/api/deterrence/siren",
+                summary = "Turn the siren on or off",
+                tags = listOf("deterrence"),
+                body = "SirenRequest",
+                result = "SuccessResponse",
+                handle = { r -> ApiResponse.ok(deterrence.setSiren(r.body)) },
+            ),
+
+            // ── auth ──
+            Route(
+                method = ApiMethod.GET, path = "/api/auth/config",
+                summary = "The auth configuration (admin sessions only; secrets blank)",
+                tags = listOf("auth"),
+                result = "AuthConfigDto",
+                handle = { r -> ApiResponse.ok(auth.get(r.sessionRole)) },
+            ),
+            Route(
+                method = ApiMethod.PUT, path = "/api/auth/config",
+                summary = "Save the auth configuration",
+                tags = listOf("auth"),
+                body = "AuthConfigDto",
+                result = "SuccessResponse",
+                handle = { r -> ApiResponse.ok(auth.put(r.body)) },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/auth/config",
+                summary = "Save the auth configuration (alias of PUT)",
+                tags = listOf("auth"),
+                body = "AuthConfigDto",
+                result = "SuccessResponse",
+                handle = { r -> ApiResponse.ok(auth.put(r.body)) },
+            ),
+            Route(
+                method = ApiMethod.GET, path = "/api/auth/sessions",
+                summary = "The live sessions (admin sessions only)",
+                tags = listOf("auth"),
+                result = "SessionListResponse",
+                handle = { ApiResponse.ok(auth.listSessions()) },
+            ),
+            Route(
+                method = ApiMethod.DELETE, path = "/api/auth/sessions/", specPath = "/api/auth/sessions/{sessionId}",
+                summary = "Revoke one session",
+                tags = listOf("auth"),
+                parameters = listOf(RouteParameter("sessionId", "The session token id")),
+                result = "SuccessResponse",
+                handle = { r -> ApiResponse.ok(auth.revokeSession(r.path.removePrefix("/api/auth/sessions/"))) },
+            ),
+
+            // ── audit ──
+            Route(
+                method = ApiMethod.GET, path = "/api/audit",
+                summary = "The audit trail (newest first; admin sessions only)",
+                tags = listOf("audit"),
+                parameters = listOf(RouteParameter("limit", "Page size", mapOf("type" to "integer"))),
+                result = "AuditLogResponseDto",
+                handle = { r -> ApiResponse.ok(audit.list(r.query["limit"]?.toIntOrNull())) },
+            ),
+            Route(
+                method = ApiMethod.DELETE, path = "/api/audit",
+                summary = "Clear the audit trail",
+                tags = listOf("audit"),
+                result = "SuccessResponse",
+                handle = { ApiResponse.ok(audit.clear()) },
+            ),
+
+            // ── push ──
+            Route(
+                method = ApiMethod.GET, path = "/api/push/vapid-public",
+                summary = "The VAPID public key for `pushManager.subscribe` (public by design)",
+                tags = listOf("push"),
+                result = "VapidPublicKeyDto",
+                handle = { ApiResponse.ok(push.vapidPublicKey()) },
+            ),
+            Route(
+                method = ApiMethod.GET, path = "/api/push/subscriptions",
+                summary = "The stored browser subscriptions (session-cookie-only; key material redacted)",
+                tags = listOf("push"),
+                result = "PushSubscriptionsResponseDto",
+                handle = { ApiResponse.ok(push.list()) },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/push/subscriptions",
+                summary = "Subscribe this browser's push endpoint (session-cookie-only; never "
+                          + "token-writable)",
+                tags = listOf("push"),
+                body = "PushSubscribeRequest",
+                result = "SuccessResponse",
+                handle = { r -> ApiResponse.ok(push.subscribe(r.body)) },
+            ),
+            Route(
+                method = ApiMethod.DELETE, path = "/api/push/subscriptions",
+                summary = "Unsubscribe an endpoint (session-cookie-only)",
+                tags = listOf("push"),
+                parameters = listOf(RouteParameter("endpoint", "The endpoint URL to remove")),
+                result = "SuccessResponse",
+                handle = { r -> ApiResponse.ok(push.unsubscribe(r.query["endpoint"])) },
+            ),
+            Route(
+                method = ApiMethod.GET, path = "/api/push/unifiedpush",
+                summary = "Registered UnifiedPush targets plus the VAPID key for "
+                          + "`UnifiedPush.register(vapid=…)`",
+                tags = listOf("push"),
+                result = "UnifiedPushTargetsResponseDto",
+                handle = { ApiResponse.ok(unifiedPush.list()) },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/push/unifiedpush",
+                summary = "Register or rotate a UnifiedPush receiver endpoint (token-writable; "
+                          + "endpoint is the key)",
+                tags = listOf("push"),
+                body = "UnifiedPushRegisterRequest",
+                result = "UnifiedPushRegisterResponseDto",
+                handle = { r -> ApiResponse.ok(unifiedPush.register(r.body)) },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/push/unifiedpush/remove",
+                summary = "Remove one UnifiedPush endpoint (token-writable and idempotent)",
+                tags = listOf("push"),
+                body = "UnifiedPushRemoveRequest",
+                result = "UnifiedPushRemoveResponseDto",
+                handle = { r -> ApiResponse.ok(unifiedPush.remove(r.body)) },
+            ),
+
+            // ── spec ──
+            Route(
+                method = ApiMethod.GET, path = "/api/openapi.json",
+                summary = "This document",
+                tags = listOf("spec"),
+                responses = DOCUMENT_RESPONSES,
+                handle = { ApiResponse(200, "application/json", OpenApiSpec.json()) },
+            ),
         )
     }
+}
+
+/**
+ * One route's parameter as the OpenAPI document describes it. A path
+ * parameter is one whose `{name}` placeholder stands in the owning
+ * route's [Route.specPath]; every other parameter is a query one.
+ * The schema defaults to a free-form string.
+ */
+data class RouteParameter(
+    val name: String,
+    val description: String,
+    val schema: Map<String, Any?> = mapOf("type" to "string"),
+)
+
+/**
+ * One route as data: what [ApiRouter.dispatch] answers and what the OpenAPI
+ * document says about it, in the same row.
+ *
+ *  - [method] + [path] are what the walk matches. A [path] that ends
+ *    with `/` is a prefix row: it matches every request path under
+ *    it, and its handle digs the id out itself.
+ *  - [specPath] is the path template the document names the operation
+ *    by — the same as [path] except for the prefix rows, whose id
+ *    segment it spells as a `{param}` placeholder.
+ *  - [summary] and [tags] are the operation's; [result] names the
+ *    schema of its 200 JSON answer, [body] the schema of its JSON
+ *    request body, [parameters] its query/path parameters. A route
+ *    whose answer is not one JSON document ([responses]) spells its
+ *    own response map instead of a [result].
+ *  - [handle] is the dispatch itself. It receives the router, so the
+ *    rows read like the `when` branches they replaced, and answers
+ *    null only to decline a path the row's own test rejects.
+ *
+ * Authentication is never written on a row: the document derives each
+ * operation's `security` from [TokenWritePolicy] over [method] and
+ * [path], the same verdict [com.raulshma.lenscast.streaming.WebAuthGate]
+ * enforces on a bearer token.
+ *
+ * To add a route: add one row. It is dispatched, documented and
+ * probed (a row that 404s fails the `WireDocumentTest` probe) from that alone.
+ */
+data class Route(
+    val method: ApiMethod,
+    val path: String,
+    val specPath: String = path,
+    val summary: String,
+    val tags: List<String>,
+    val result: String? = null,
+    val body: String? = null,
+    val parameters: List<RouteParameter> = emptyList(),
+    val responses: Map<String, Any?>? = null,
+    val handle: suspend ApiRouter.(ApiRequest) -> ApiResponse? = { null },
+) {
+    init {
+        require(result != null || responses != null) {
+            "Route $method $specPath documents neither a result schema nor its own responses"
+        }
+    }
+
+    /** A prefix row: its path is the literal everything under it starts with. */
+    val isPrefix: Boolean get() = path.endsWith("/")
+
+    /**
+     * Whether the walk offers this row a request of [method]. A PUT
+     * request is also offered the POST rows: the write paths never
+     * distinguished the two verbs (a write path answered both, with
+     * `/api/ui/layout` the one PUT-only exception — it declares no
+     * POST row), and the document lists each write path under its
+     * canonical verb only.
+     */
+    fun answers(method: ApiMethod): Boolean =
+        method == this.method || (method == ApiMethod.PUT && this.method == ApiMethod.POST)
 }

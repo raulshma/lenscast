@@ -2,7 +2,10 @@ package com.raulshma.lenscast.settings
 
 import android.app.Activity
 import android.util.Log
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.remember
 import androidx.lifecycle.ViewModel
 import com.raulshma.lenscast.camera.CameraService
 import com.raulshma.lenscast.camera.CameraSettingsEditor
@@ -13,14 +16,108 @@ import com.raulshma.lenscast.camera.model.PhotoResolution
 import com.raulshma.lenscast.camera.model.QuickSettingCatalog
 import com.raulshma.lenscast.camera.model.QuickSettingType
 import com.raulshma.lenscast.camera.model.SelfTimerMode
+import com.raulshma.lenscast.capture.ml.DownloadedModelStore
+import com.raulshma.lenscast.capture.motion.MotionCounters
 import com.raulshma.lenscast.core.PowerManager
 import com.raulshma.lenscast.core.SecretUpdate
 import com.raulshma.lenscast.core.StreamAuthCrypto
 import com.raulshma.lenscast.core.parseEnum
-import com.raulshma.lenscast.capture.ml.DownloadedModelStore
-import com.raulshma.lenscast.capture.motion.MotionCounters
+import com.raulshma.lenscast.data.SettingPref
 import com.raulshma.lenscast.data.SettingsDataStore
 import com.raulshma.lenscast.data.StreamAuthSettings
+import com.raulshma.lenscast.data.adaptiveBitrateEnabledPref
+import com.raulshma.lenscast.data.alertQuietHoursEnabledPref
+import com.raulshma.lenscast.data.alertQuietHoursEndMinutePref
+import com.raulshma.lenscast.data.alertQuietHoursStartMinutePref
+import com.raulshma.lenscast.data.audioDeviceIdPref
+import com.raulshma.lenscast.data.authSettingsPref
+import com.raulshma.lenscast.data.backupEnabledPref
+import com.raulshma.lenscast.data.backupWebdavPasswordPref
+import com.raulshma.lenscast.data.backupWebdavUrlPref
+import com.raulshma.lenscast.data.backupWebdavUsernamePref
+import com.raulshma.lenscast.data.backupWifiOnlyPref
+import com.raulshma.lenscast.data.cameraSettingsPref
+import com.raulshma.lenscast.data.continuousRecordingPref
+import com.raulshma.lenscast.data.continuousSegmentMinutesPref
+import com.raulshma.lenscast.data.detectionNotificationsEnabledPref
+import com.raulshma.lenscast.data.dynamicThemingEnabledPref
+import com.raulshma.lenscast.data.ecoIdleFpsEnabledPref
+import com.raulshma.lenscast.data.encodedAdaptiveBitrateEnabledPref
+import com.raulshma.lenscast.data.fsiCameraResumePref
+import com.raulshma.lenscast.data.geotagEnabledPref
+import com.raulshma.lenscast.data.gridStylePref
+import com.raulshma.lenscast.data.histogramEnabledPref
+import com.raulshma.lenscast.data.hlsDvrSegmentsPref
+import com.raulshma.lenscast.data.httpsEnabledPref
+import com.raulshma.lenscast.data.jpegQualityPref
+import com.raulshma.lenscast.data.keepAwakeEnabledPref
+import com.raulshma.lenscast.data.mdnsEnabledPref
+import com.raulshma.lenscast.data.mediaEncryptionEnabledPref
+import com.raulshma.lenscast.data.mjpegStaleReapEnabledPref
+import com.raulshma.lenscast.data.mlDetectionEnabledPref
+import com.raulshma.lenscast.data.mlIncludePersonPref
+import com.raulshma.lenscast.data.mlIncludePetsPref
+import com.raulshma.lenscast.data.mlIncludeVehiclesPref
+import com.raulshma.lenscast.data.mlMinScorePercentPref
+import com.raulshma.lenscast.data.motionArmDaysMaskPref
+import com.raulshma.lenscast.data.motionArmEndMinutePref
+import com.raulshma.lenscast.data.motionArmScheduleEnabledPref
+import com.raulshma.lenscast.data.motionArmStartMinutePref
+import com.raulshma.lenscast.data.motionCooldownSecondsPref
+import com.raulshma.lenscast.data.motionDetectionEnabledPref
+import com.raulshma.lenscast.data.motionPostRollSecondsPref
+import com.raulshma.lenscast.data.motionPreRollSecondsPref
+import com.raulshma.lenscast.data.motionRecordingEnabledPref
+import com.raulshma.lenscast.data.motionSensitivityPref
+import com.raulshma.lenscast.data.peakingEnabledPref
+import com.raulshma.lenscast.data.photoAspectRatioPref
+import com.raulshma.lenscast.data.photoJpegQualityPref
+import com.raulshma.lenscast.data.photoMaximizeQualityPref
+import com.raulshma.lenscast.data.photoResolutionPref
+import com.raulshma.lenscast.data.pushEnabledPref
+import com.raulshma.lenscast.data.pushVapidSubjectPref
+import com.raulshma.lenscast.data.rawCaptureEnabledPref
+import com.raulshma.lenscast.data.recordingAudioEnabledPref
+import com.raulshma.lenscast.data.resumeStreamsOnBootPref
+import com.raulshma.lenscast.data.rtmpEnabledPref
+import com.raulshma.lenscast.data.rtmpUrlPref
+import com.raulshma.lenscast.data.rtspBasicAuthCompatPref
+import com.raulshma.lenscast.data.rtspEnabledPref
+import com.raulshma.lenscast.data.rtspInputFormatPref
+import com.raulshma.lenscast.data.rtspPortPref
+import com.raulshma.lenscast.data.rtspSubStreamEnabledPref
+import com.raulshma.lenscast.data.selfTimerPref
+import com.raulshma.lenscast.data.showPreviewPref
+import com.raulshma.lenscast.data.soundAdaptiveNoiseFloorPref
+import com.raulshma.lenscast.data.soundClassificationAllowedClassesPref
+import com.raulshma.lenscast.data.soundClassificationConfidencePercentPref
+import com.raulshma.lenscast.data.soundClassificationEnabledPref
+import com.raulshma.lenscast.data.soundCooldownSecondsPref
+import com.raulshma.lenscast.data.soundDetectionEnabledPref
+import com.raulshma.lenscast.data.soundRecordingEnabledPref
+import com.raulshma.lenscast.data.soundThresholdPercentPref
+import com.raulshma.lenscast.data.soundTriggerClassesPref
+import com.raulshma.lenscast.data.soundTriggerEnabledPref
+import com.raulshma.lenscast.data.spiritLevelEnabledPref
+import com.raulshma.lenscast.data.srtEnabledPref
+import com.raulshma.lenscast.data.srtUrlPref
+import com.raulshma.lenscast.data.storageQuotaMbPref
+import com.raulshma.lenscast.data.streamAudioBitrateKbpsPref
+import com.raulshma.lenscast.data.streamAudioChannelsPref
+import com.raulshma.lenscast.data.streamAudioEchoCancellationPref
+import com.raulshma.lenscast.data.streamAudioEnabledPref
+import com.raulshma.lenscast.data.streamingPortPref
+import com.raulshma.lenscast.data.tamperDetectionEnabledPref
+import com.raulshma.lenscast.data.unifiedPushEnabledPref
+import com.raulshma.lenscast.data.watchdogCheckIntervalSecondsPref
+import com.raulshma.lenscast.data.watchdogEnabledPref
+import com.raulshma.lenscast.data.watchdogMaxRetriesPref
+import com.raulshma.lenscast.data.webStreamingEnabledPref
+import com.raulshma.lenscast.data.whipEnabledPref
+import com.raulshma.lenscast.data.whipStunServerPref
+import com.raulshma.lenscast.data.whipTokenPref
+import com.raulshma.lenscast.data.whipUrlPref
+import com.raulshma.lenscast.data.zebrasEnabledPref
 import com.raulshma.lenscast.streaming.WebAuthGate
 import com.raulshma.lenscast.streaming.rtsp.RtspInputFormat
 import kotlinx.coroutines.CancellationException
@@ -36,400 +133,147 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /**
- * The settings screens' one seam — the exact surface both
- * [CameraSettingsScreen] and [AppSettingsScreen] consume,
- * as typed flows + write ops. One interface, two backends (the
- * [com.raulshma.lenscast.camera.CameraConsole] /
- * [com.raulshma.lenscast.automation.AutomationSource] pattern):
+ * The settings screens' one seam, as a descriptor core plus the named
+ * members that carry real depth. One interface, two backends (the
+ * [CameraConsole] / [AutomationSource] pattern): the local DataStore
+ * backend ([LocalSettingsSource]) and the paired device's HTTP backend
+ * ([com.raulshma.lenscast.companion.console.RemoteSettingsSource]).
  *
- * - the **local** backend — [LocalSettingsSource], today's graph singletons
- *   ([SettingsDataStore] passthrough + the phone's camera/power/model
- *   collaborators); behavior identical to the pre-source ViewModel; or
- * - the **remote** backend —
- *   [com.raulshma.lenscast.companion.console.RemoteSettingsSource], the
- *   paired device's `GET/PUT /api/settings` document (camera + streaming
- *   sections) plus `GET/PUT /api/auth/config` for the credential section.
+ * **The core** — [flow]/[set]/[edit] over a [SettingPref] descriptor plus
+ * [withSettingsWrite] — is the whole per-setting surface: a new persisted
+ * setting needs its descriptor line (and, remotely, its lane — see
+ * [SettingsLanes]), never a new read/write member pair. Screens bind one
+ * control with one [rememberSetting] call.
  *
- * **The partition** — which lane owns which member — is the load-bearing
- * design fact here, because some settings are THIS phone's app preferences
- * and everything else is device-enforced state:
+ * **Kept by name** are the live facts no single pref carries (the camera
+ * control ranges, the RAW verdict, the model-download states, the motion
+ * counters, the battery-optimization state), the two whole-document
+ * reads ([settings] is the camera document; [authSettings] the credential
+ * document), and the writes whose semantics a bare descriptor write
+ * cannot express: [updateQuickSetting] (the catalog write table),
+ * [resetToDefaults], the three auth updates (their ordered chains/routes),
+ * the two secret-guarded updates (an empty value keeps the stored
+ * secret), the two model downloads, the two battery operations, and the
+ * three string-typed enum writes (their dropdowns speak names).
  *
- * | Lane          | Members | Remote binding |
- * |---------------|---------|----------------|
- * | device-side   | `settings` (the wire camera section), every streaming/output/detection/integration/storage/reliability member, `authSettings`, the model-state reads and their downloads | the `GET /api/settings` document (writes: whole-section GET-merge-PUT; auth: the `/api/auth/config` merge); gated by [SettingsCapabilities.canEdit] |
- * | viewer-local  | `showPreview`, `dynamicThemingEnabled`, `gridStyle`, `selfTimer`, `spiritLevelEnabled`, `histogramEnabled`, `zebrasEnabled`, `peakingEnabled` | STAYS on this phone's [SettingsDataStore] even in remote mode — they render THIS app's viewfinder/theming, not the device's capture config (the [com.raulshma.lenscast.companion.console.DeviceConsoleViewModel] wave-3 precedent), and their writes ignore [SettingsCapabilities.canEdit] (a viewer still themes their own app) |
- * | phone-only    | the battery-optimization trio, the camera-service live ranges, `geotagEnabled` | meaningful only against this phone; the remote backend pins safe values and the [SettingsCapabilities] flags hide the rows that cannot render remotely |
- *
- * A viewer-role pairing pins [SettingsCapabilities.canEdit] false; every
- * device-side write is a no-op at the source (the P4/P5 hide-write decision —
- * the screens render the read-only banner and the controls never move).
- *
- * The interface is ViewModel-lifecycle-agnostic by design (only `StateFlow`
- * reads and plain `fun` operations) so a non-ViewModel class can implement
- * it; lifetime ownership stays with the implementing class.
+ * A viewer-role pairing pins [canEdit] false; every device-side write is
+ * a no-op at the remote source (the screens render the read-only banner).
+ * Viewer-local lanes ignore the verdict (a viewer still themes their own
+ * app) — see [SettingsLanes] for the partition.
  */
 interface SettingsSource {
 
-    /** This backend's [SettingsCapabilities] verdict table (read once per composition). */
-    val capabilities: StateFlow<SettingsCapabilities>
+    /** This backend's [SettingsCapabilities] verdict table (constant per backend instance). */
+    val capabilities: SettingsCapabilities
 
-    /**
-     * The device-side config-write verdict (the roster role's): device-side
-     * writes no-op when false. Viewer-local writes ignore it. Mirrored in
-     * [SettingsCapabilities.canEdit] for the screens' gates.
-     */
+    /** The device-side config-write verdict (the roster role's): device-side writes no-op when false. */
     val canEdit: Boolean
 
-    // ── Device-side: the camera section ──
+    // ── The descriptor core ──
 
-    /** The bound camera's persisted settings (the wire camera section remotely). */
-    val settings: StateFlow<CameraSettings>
+    /** The one shared flow for [pref] (the store's instance locally; memoized remotely). */
+    fun <T> flow(pref: SettingPref<T>): StateFlow<T>
 
-    /** The camera's live control ranges — the settings sliders' spans. */
+    /** One setting's whole-value write through its descriptor (the camera pref rides the camera chain). */
+    fun <T> set(pref: SettingPref<T>, value: T)
+
+    /** One setting's transform write (the camera pref rides the local chain / the remote camera PUT). */
+    fun <T> edit(pref: SettingPref<T>, transform: (T) -> T)
+
+    /**
+     * Runs [block] inside this backend's settings-write serialization: the
+     * remote backend's write mutex (the console's whole-section GET-merge-PUT
+     * rides the SAME mutex as the source's writers — never re-enter from
+     * inside). The local backend needs no gate (DataStore serializes edits),
+     * so the block runs directly.
+     */
+    suspend fun <R> withSettingsWrite(block: suspend () -> R): R
+
+    // ── Kept live facts (no single pref carries them) ──
+
     val availableZoomRange: StateFlow<ClosedFloatingPointRange<Float>>
     val availableIsoRange: StateFlow<ClosedRange<Int>>
     val availableExposureRange: StateFlow<ClosedRange<Int>>
-
-    /**
-     * The bound camera's live RAW verdict (the RAW row's capability note),
-     * carried locally by CameraService and remotely by `/api/status`.
-     */
     val isRawCaptureSupported: StateFlow<Boolean>
-
-    // ── Photo capture knobs (device-side via StreamingSettings; geotag stays phone-only) ──
-
-    val photoJpegQuality: StateFlow<Int>
-    val photoMaximizeQuality: StateFlow<Boolean>
-    val rawCaptureEnabled: StateFlow<Boolean>
-    val photoAspectRatio: StateFlow<PhotoAspectRatio>
-    val photoResolution: StateFlow<PhotoResolution>
-    val geotagEnabled: StateFlow<Boolean>
-
-    // ── Phone-local resume levers (no wire carrier) ──
-
-    /** The FSI camera-resume lever: phone-local, capability-hidden remotely. */
-    val fsiCameraResume: StateFlow<Boolean>
-
-    // ── Device-side: stream outputs & transport ──
-
-    val streamingPort: StateFlow<Int>
-    val webStreamingEnabled: StateFlow<Boolean>
-    val jpegQuality: StateFlow<Int>
-    val adaptiveBitrateEnabled: StateFlow<Boolean>
-    val adaptiveEncodedBitrateEnabled: StateFlow<Boolean>
-    val hlsDvrSegments: StateFlow<Int>
-    val ecoIdleFpsEnabled: StateFlow<Boolean>
-    val mdnsEnabled: StateFlow<Boolean>
-    val rtspEnabled: StateFlow<Boolean>
-    val rtspPort: StateFlow<Int>
-    val rtspBasicAuthCompat: StateFlow<Boolean>
-    val rtspInputFormat: StateFlow<RtspInputFormat>
-    val rtspSubStreamEnabled: StateFlow<Boolean>
-    val rtmpEnabled: StateFlow<Boolean>
-
-    /**
-     * The RTMP push URL. Remotely the wire answer is BLANK (the embedded
-     * stream key is write-only — the `Secret` wire type), so the field
-     * renders empty on a paired device; typing a fresh value overwrites.
-     */
-    val rtmpUrl: StateFlow<String>
-    val whipEnabled: StateFlow<Boolean>
-    val whipUrl: StateFlow<String>
-    val whipStunServer: StateFlow<String>
-    val srtEnabled: StateFlow<Boolean>
-
-    /** The SRT push URL — the RTMP URL's secret semantics remotely (blank GET). */
-    val srtUrl: StateFlow<String>
-
-    // ── Device-side: audio ──
-
-    val streamAudioEnabled: StateFlow<Boolean>
-    val streamAudioBitrateKbps: StateFlow<Int>
-    val streamAudioChannels: StateFlow<Int>
-    val streamAudioEchoCancellation: StateFlow<Boolean>
-    val recordingAudioEnabled: StateFlow<Boolean>
-    val audioDeviceId: StateFlow<String>
-
-    // ── Device-side: detection & alerts ──
-
-    val motionDetectionEnabled: StateFlow<Boolean>
-    val motionSensitivityPercent: StateFlow<Int>
-    val motionRecordingEnabled: StateFlow<Boolean>
-    val motionPostRollSeconds: StateFlow<Int>
-    val motionPreRollSeconds: StateFlow<Int>
-    val motionArmScheduleEnabled: StateFlow<Boolean>
-    val motionArmStartMinute: StateFlow<Int>
-    val motionArmEndMinute: StateFlow<Int>
-    val motionArmDaysMask: StateFlow<Int>
-    val motionCooldownSeconds: StateFlow<Int>
-    val soundDetectionEnabled: StateFlow<Boolean>
-    val soundThresholdPercent: StateFlow<Int>
-    val soundAdaptiveNoiseFloor: StateFlow<Boolean>
-    val soundRecordingEnabled: StateFlow<Boolean>
-    val soundCooldownSeconds: StateFlow<Int>
-    val soundClassificationEnabled: StateFlow<Boolean>
-    val soundClassificationConfidencePercent: StateFlow<Int>
-    val soundClassificationAllowedClasses: StateFlow<Set<String>>
-    val soundTriggerEnabled: StateFlow<Boolean>
-    val soundTriggerClasses: StateFlow<Set<String>>
-    val mlDetectionEnabled: StateFlow<Boolean>
-    val mlMinScorePercent: StateFlow<Int>
-    val mlIncludePerson: StateFlow<Boolean>
-    val mlIncludePets: StateFlow<Boolean>
-    val mlIncludeVehicles: StateFlow<Boolean>
-    val tamperDetectionEnabled: StateFlow<Boolean>
-    val detectionNotificationsEnabled: StateFlow<Boolean>
-    val alertQuietHoursEnabled: StateFlow<Boolean>
-    val alertQuietHoursStartMinute: StateFlow<Int>
-    val alertQuietHoursEndMinute: StateFlow<Int>
-    val pushEnabled: StateFlow<Boolean>
-    val unifiedPushEnabled: StateFlow<Boolean>
-    val pushVapidSubject: StateFlow<String>
-
-    /**
-     * The detection model's download lifecycle. Remotely mapped from the
-     * document's response-only `mlModelState`/`mlModelProgress`/`mlModelError`
-     * fields (the wire's read of the DEVICE's model file — the local path in
-     * a remote [DownloadedModelStore.State.Ready] is never meaningful).
-     */
     val detectionModelState: StateFlow<DownloadedModelStore.State>
-
-    /**
-     * The YAMNet audio model's download lifecycle, or null when the backend
-     * has no carrier for it (remote: the settings wire carries only the
-     * detection model's state) — the null-means-no-carrier degrade, the
-     * [com.raulshma.lenscast.automation.AutomationSource.torchStrengthMaxLevel]
-     * precedent. Null hides the model row; the download write still exists.
-     */
     val audioModelState: StateFlow<DownloadedModelStore.State?>
-
-    /**
-     * The motion pipeline's counters, for the read the object-detection row
-     * gives of the gate
-     * ([com.raulshma.lenscast.capture.motion.MotionSuggestionPolicy]). Null
-     * while there is no answer to give: until the first read lands, and on a
-     * remote device whose build predates the counters. Null keeps the row off.
-     */
     val motionCounters: StateFlow<MotionCounters?>
-
-    // ── Device-side: storage, recording, reliability, integrations ──
-
-    val storageQuotaMb: StateFlow<Int>
-    val mediaEncryptionEnabled: StateFlow<Boolean>
-    val continuousRecording: StateFlow<Boolean>
-    val continuousSegmentMinutes: StateFlow<Int>
-    val watchdogEnabled: StateFlow<Boolean>
-    val mjpegStaleReapEnabled: StateFlow<Boolean>
-    val watchdogMaxRetries: StateFlow<Int>
-    val watchdogCheckIntervalSeconds: StateFlow<Int>
-    val backupEnabled: StateFlow<Boolean>
-    val backupWifiOnly: StateFlow<Boolean>
-    val backupWebdavUrl: StateFlow<String>
-    val backupWebdavUsername: StateFlow<String>
-    val httpsEnabled: StateFlow<Boolean>
-    val keepAwakeEnabled: StateFlow<Boolean>
-    val resumeStreamsOnBoot: StateFlow<Boolean>
-
-    /**
-     * The device's web-auth credential state. Remotely this rides
-     * `GET/PUT /api/auth/config` (not the settings document — the credential
-     * surface is its own admin-only route), server-redacted: the password
-     * hash never crosses back, so a remote [StreamAuthSettings] carries an
-     * empty hash and the password write goes through as a rotation.
-     */
-    val authSettings: StateFlow<StreamAuthSettings>
-
-    // ── Viewer-local lanes (this phone's app prefs; stay local when remote) ──
-
-    /** The dashboard's preview-in-window toggle (this app's viewfinder PiP). */
-    val showPreview: StateFlow<Boolean>
-
-    /** This app's Material You theming toggle. */
-    val dynamicThemingEnabled: StateFlow<Boolean>
-
-    // The camera screen's viewfinder aids — render/persist on THIS phone.
-    val gridStyle: StateFlow<GridStyle>
-    val selfTimer: StateFlow<SelfTimerMode>
-    val spiritLevelEnabled: StateFlow<Boolean>
-    val histogramEnabled: StateFlow<Boolean>
-    val zebrasEnabled: StateFlow<Boolean>
-    val peakingEnabled: StateFlow<Boolean>
-
-    // ── Phone-only facts ──
-
-    /**
-     * Whether THIS phone's OS exempts the app from battery optimization.
-     * Compose state (not a Flow) — the pre-source ViewModel's shape, kept;
-     * refreshed on resume via [refreshBatteryOptimizationStatus]. The remote
-     * backend pins false and the row is capability-hidden.
-     */
     val isIgnoringBatteryOptimizations: State<Boolean>
 
-    // ── Writes: camera section ──
+    /** The bound camera's persisted settings (the wire camera section remotely). */
+    val settings: StateFlow<CameraSettings> get() = flow(cameraSettingsPref)
 
-    /**
-     * The camera-settings screen's single camera-settings write entry, the
-     * Quick Setting Catalog's write table (the raw editor callback value is
-     * converted onto the typed editor value per the descriptor's shape).
-     * Caller-gated by [SettingsCapabilities.canEdit].
-     */
-    fun updateQuickSetting(type: QuickSettingType, value: Any)
+    /** The device's web-auth credential state (redacted remotely; see the auth updates). */
+    val authSettings: StateFlow<StreamAuthSettings> get() = flow(authSettingsPref)
 
-    /** The manual-focus slider; the catalog's FOCUS row covers only the mode. */
-    fun updateFocusDistance(distance: Float?)
-
-    /** The manual white-balance Kelvin slider; the WHITE_BALANCE row covers only the mode. */
-    fun updateColorTemperature(temp: Int?)
-
-    /** The scene-mode dropdown; "OFF" clears the override (no catalog row). */
-    fun updateSceneMode(mode: String)
-
-    /** The top-bar Reset: camera settings back to their defaults. Caller-gated by canEdit. */
     fun resetToDefaults()
-
-    // ── Writes: stream outputs & transport (device-side) ──
-
-    fun updateStreamingPort(port: Int)
-    fun updateWebStreamingEnabled(enabled: Boolean)
-    fun updateJpegQuality(quality: Int)
-    fun updateAdaptiveBitrateEnabled(enabled: Boolean)
-    fun updateAdaptiveEncodedBitrateEnabled(enabled: Boolean)
-    fun updateRtspSubStreamEnabled(enabled: Boolean)
-    fun updateHlsDvrSegments(segments: Int)
-    fun updateEcoIdleFpsEnabled(enabled: Boolean)
-    fun updateMdnsEnabled(enabled: Boolean)
-    fun updateRtspEnabled(enabled: Boolean)
-    fun updateRtspPort(port: Int)
-    fun updateRtspBasicAuthCompat(enabled: Boolean)
-    fun updateRtspInputFormat(name: String)
-    fun updateRtmpEnabled(enabled: Boolean)
-    fun updateRtmpUrl(url: String)
-    fun updateWhipEnabled(enabled: Boolean)
-    fun updateWhipUrl(url: String)
-
-    /** Write-only on both backends; an empty token keeps the stored one (no-op). */
-    fun updateWhipToken(token: String)
-    fun updateWhipStunServer(server: String)
-    fun updateSrtEnabled(enabled: Boolean)
-    fun updateSrtUrl(url: String)
-
-    // ── Writes: audio (device-side) ──
-
-    fun updateStreamAudioEnabled(enabled: Boolean)
-    fun updateStreamAudioBitrateKbps(bitrateKbps: Int)
-    fun updateStreamAudioChannels(channels: Int)
-    fun updateStreamAudioEchoCancellation(enabled: Boolean)
-    fun updateRecordingAudioEnabled(enabled: Boolean)
-    fun updateAudioDeviceId(id: String)
-
-    // ── Writes: detection & alerts (device-side) ──
-
-    fun updateMotionDetectionEnabled(enabled: Boolean)
-    fun updateMotionSensitivity(percent: Int)
-    fun updateMotionRecordingEnabled(enabled: Boolean)
-    fun updateMotionPostRollSeconds(seconds: Int)
-    fun updateMotionPreRollSeconds(seconds: Int)
-    fun updateMotionArmScheduleEnabled(enabled: Boolean)
-    fun updateMotionArmStartMinute(minute: Int)
-    fun updateMotionArmEndMinute(minute: Int)
-    fun updateMotionArmDaysMask(mask: Int)
-    fun updateMotionCooldownSeconds(seconds: Int)
-    fun updateSoundDetectionEnabled(enabled: Boolean)
-    fun updateSoundThresholdPercent(percent: Int)
-    fun updateSoundAdaptiveNoiseFloor(enabled: Boolean)
-    fun updateSoundRecordingEnabled(enabled: Boolean)
-    fun updateSoundCooldownSeconds(seconds: Int)
-    fun updateSoundClassificationEnabled(enabled: Boolean)
-    fun updateSoundClassificationConfidencePercent(percent: Int)
-    fun updateSoundClassificationAllowedClasses(classes: Set<String>)
-    fun updateSoundTriggerEnabled(enabled: Boolean)
-    fun updateSoundTriggerClasses(classes: Set<String>)
-    fun updateMlDetectionEnabled(enabled: Boolean)
-    fun updateMlMinScorePercent(percent: Int)
-    fun updateMlIncludePerson(enabled: Boolean)
-    fun updateMlIncludePets(enabled: Boolean)
-    fun updateMlIncludeVehicles(enabled: Boolean)
-    fun updateTamperDetectionEnabled(enabled: Boolean)
-    fun updateDetectionNotificationsEnabled(enabled: Boolean)
-    fun updateAlertQuietHoursEnabled(enabled: Boolean)
-    fun updateAlertQuietHoursStartMinute(minute: Int)
-    fun updateAlertQuietHoursEndMinute(minute: Int)
-    fun updatePushEnabled(enabled: Boolean)
-    fun updateUnifiedPushEnabled(enabled: Boolean)
-    fun updatePushVapidSubject(subject: String)
-
-    /**
-     * The detection model's fetch (the wire's `/api/settings/ml-model/download`
-     * route remotely; the model store's idempotent request locally).
-     */
-    fun downloadDetectionModel()
-
-    /**
-     * The YAMNet model's fetch (`/api/settings/audio-model/download`
-     * remotely; the audio model store locally). Remote progress has no wire
-     * carrier — [audioModelState] stays null there.
-     */
-    fun downloadAudioModel()
-
-    // ── Writes: storage, recording, reliability, integrations (device-side) ──
-
-    fun updateStorageQuotaMb(quotaMb: Int)
-    fun updateMediaEncryptionEnabled(enabled: Boolean)
-    fun updateContinuousRecording(enabled: Boolean)
-    fun updateContinuousSegmentMinutes(minutes: Int)
-    fun updateWatchdogEnabled(enabled: Boolean)
-    fun updateMjpegStaleReapEnabled(enabled: Boolean)
-    fun updateWatchdogMaxRetries(retries: Int)
-    fun updateWatchdogCheckIntervalSeconds(seconds: Int)
-    fun updateBackupEnabled(enabled: Boolean)
-    fun updateBackupWifiOnly(wifiOnly: Boolean)
-    fun updateBackupWebdavUrl(url: String)
-    fun updateBackupWebdavUsername(username: String)
-
-    /** Write-only on both backends; an empty password keeps the stored one (no-op). */
-    fun updateBackupWebdavPassword(password: String)
-    fun updateHttpsEnabled(enabled: Boolean)
-    fun updateKeepAwakeEnabled(enabled: Boolean)
-    fun updateResumeStreamsOnBoot(enabled: Boolean)
-
-    /** No wire carrier — the remote backend no-ops and the row is capability-hidden. */
-    fun updateFsiCameraResume(enabled: Boolean)
-
-    // ── Writes: photo capture knobs (device-side via StreamingSettings; geotag stays phone-only) ──
-
-    fun updatePhotoJpegQuality(quality: Int)
-    fun updatePhotoMaximizeQuality(enabled: Boolean)
-    fun updateRawCaptureEnabled(enabled: Boolean)
-    fun updatePhotoAspectRatio(aspect: PhotoAspectRatio)
-    fun updatePhotoResolution(resolution: PhotoResolution)
-    fun updateGeotagEnabled(enabled: Boolean)
-
-    // ── Writes: the device's web-auth credentials (rides /api/auth/config) ──
-
     fun updateAuthEnabled(enabled: Boolean)
     fun updateAuthUsername(username: String)
-
-    /** A rotation: the plaintext goes through once and is never echoed back. */
     fun updateAuthPassword(password: String)
-
-    // ── Writes: viewer-local lanes (this phone's prefs; never role-gated) ──
-
-    fun updateShowPreview(show: Boolean)
-    fun updateDynamicThemingEnabled(enabled: Boolean)
-    fun updateGridStyle(name: String)
-    fun updateSelfTimer(name: String)
-    fun updateSpiritLevelEnabled(enabled: Boolean)
-    fun updateHistogramEnabled(enabled: Boolean)
-    fun updateZebrasEnabled(enabled: Boolean)
-    fun updatePeakingEnabled(enabled: Boolean)
-
-    // ── Writes: phone-only ──
-
-    /** Re-reads [isIgnoringBatteryOptimizations] (the ON_RESUME refresh). */
+    fun downloadDetectionModel()
+    fun downloadAudioModel()
     fun refreshBatteryOptimizationStatus()
-
-    /** Fires THIS phone's battery-optimization system dialog (no-op remotely). */
     fun requestIgnoreBatteryOptimization(activity: Activity)
+
+    fun updateQuickSetting(type: QuickSettingType, value: Any) {
+        val editorValue = QuickSettingCatalog.editorValueFor(type, value) ?: return
+        edit(cameraSettingsPref) { current ->
+            QuickSettingCatalog.descriptorFor(type).write(current, editorValue)
+        }
+    }
+
+    fun updateRtspInputFormat(name: String) =
+        set(rtspInputFormatPref, parseEnum(name, RtspInputFormat.AUTO))
+
+    fun updateGridStyle(name: String) = set(gridStylePref, parseEnum(name, GridStyle.OFF))
+
+    fun updateSelfTimer(name: String) = set(selfTimerPref, parseEnum(name, SelfTimerMode.OFF))
+
+    fun updateWhipToken(token: String) {
+        if (SecretUpdate.overwrites(token)) set(whipTokenPref, token)
+    }
+
+    fun updateBackupWebdavPassword(password: String) {
+        if (SecretUpdate.overwrites(password)) set(backupWebdavPasswordPref, password)
+    }
+
+}
+
+/**
+ * One screen control's bound setting: the [State] a `rememberSetting`
+ * collects from [SettingsSource.flow], plus its descriptor write. Screens
+ * read [value] and write [set] — one `rememberSetting(xPref)` line per
+ * control replaces the old read-member/update-member pair. The
+ * [getValue]/[setValue] operators also let a handle back a delegated
+ * property (`val x by source.rememberSetting(xPref)`).
+ */
+class SettingHandle<T>(
+    private val state: State<T>,
+    private val onSet: (T) -> Unit,
+) {
+    /** The setting's current value (the flow's placeholder until the backend answers). */
+    val value: T get() = state.value
+
+    /** Writes through the descriptor core ([SettingsSource.set]). */
+    fun set(newValue: T) = onSet(newValue)
+
+    operator fun getValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>): T = state.value
+
+    operator fun setValue(thisRef: Any?, property: kotlin.reflect.KProperty<*>, newValue: T) =
+        onSet(newValue)
+}
+
+/**
+ * Binds one persisted setting in a screen: collects [SettingsSource.flow]
+ * for [pref] as Compose state and returns its handle (state + write). One
+ * line per control — the day-one screen workflow. The handle is remembered
+ * per descriptor; the write routes through [SettingsSource.set], so the
+ * camera/auth chains and the remote lane discipline ride along unchanged.
+ */
+@Composable
+fun <T> SettingsSource.rememberSetting(pref: SettingPref<T>): SettingHandle<T> {
+    val state = flow(pref).collectAsState()
+    return remember(pref) { SettingHandle(state) { value -> set(pref, value) } }
 }
 
 /**
@@ -576,100 +420,59 @@ class LocalSettingsSource(
     private val scope: CoroutineScope,
 ) : SettingsSource {
 
-    override val capabilities = MutableStateFlow(SettingsCapabilities.local())
+    override val capabilities: SettingsCapabilities = SettingsCapabilities.local()
 
     override val canEdit: Boolean = true
 
-    // Reads come straight from the Settings Store's shared StateFlows — no
-    // per-source stateIn, no retyped defaults (the ViewModel's old rule).
+    // ── The descriptor core ──
 
-    override val settings: StateFlow<CameraSettings> = settingsDataStore.settings
+    override fun <T> flow(pref: SettingPref<T>): StateFlow<T> = settingsDataStore.shared(pref)
+
+    @Suppress("UNCHECKED_CAST")
+    override fun <T> set(pref: SettingPref<T>, value: T) {
+        when (pref) {
+            cameraSettingsPref -> enqueueCameraEdit { value as CameraSettings }
+            authSettingsPref -> enqueueAuthEdit(
+                PendingAuthEdit(
+                    apply = { value as StreamAuthSettings },
+                    revokeWhen = { before, after -> authRevoked(before, after) },
+                ),
+            )
+            else -> save { settingsDataStore.set(pref, value) }
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    override fun <T> edit(pref: SettingPref<T>, transform: (T) -> T) {
+        when (pref) {
+            cameraSettingsPref -> enqueueCameraEdit { transform(it as T) as CameraSettings }
+            authSettingsPref -> enqueueAuthEdit(
+                PendingAuthEdit(
+                    apply = { state -> transform(state as T) as StreamAuthSettings },
+                    revokeWhen = { before, after -> authRevoked(before, after) },
+                ),
+            )
+            else -> save { settingsDataStore.update(pref, transform) }
+        }
+    }
+
+    /** No cross-process gate locally: DataStore serializes its own edits. */
+    override suspend fun <R> withSettingsWrite(block: suspend () -> R): R = block()
+
+    /** The whole-document auth verdict: any named transition's revocation, combined. */
+    private fun authRevoked(before: StreamAuthSettings, after: StreamAuthSettings): Boolean =
+        (before.enabled && !after.enabled) ||
+            before.username != after.username ||
+            before.passwordHash != after.passwordHash
+
+    // The kept live facts: read straight through their owners — no pref
+    // carries them, and no per-source stateIn/retyped default wraps them
+    // (the ViewModel's old rule, kept).
+
     override val availableZoomRange = cameraService.availableZoomRange
     override val availableIsoRange = cameraService.availableIsoRange
     override val availableExposureRange = cameraService.availableExposureRange
     override val isRawCaptureSupported = cameraService.isRawCaptureSupported
-
-    // Photo capture knobs: local store passthrough.
-    override val photoJpegQuality: StateFlow<Int> = settingsDataStore.photoJpegQuality
-    override val photoMaximizeQuality: StateFlow<Boolean> = settingsDataStore.photoMaximizeQuality
-    override val rawCaptureEnabled: StateFlow<Boolean> = settingsDataStore.rawCaptureEnabled
-    override val photoAspectRatio: StateFlow<PhotoAspectRatio> = settingsDataStore.photoAspectRatio
-    override val photoResolution: StateFlow<PhotoResolution> = settingsDataStore.photoResolution
-    override val geotagEnabled: StateFlow<Boolean> = settingsDataStore.geotagEnabled
-
-    override val fsiCameraResume: StateFlow<Boolean> = settingsDataStore.fsiCameraResume
-
-    override val streamingPort: StateFlow<Int> = settingsDataStore.streamingPort
-    override val webStreamingEnabled: StateFlow<Boolean> = settingsDataStore.webStreamingEnabled
-    override val jpegQuality: StateFlow<Int> = settingsDataStore.jpegQuality
-    override val adaptiveBitrateEnabled: StateFlow<Boolean> = settingsDataStore.adaptiveBitrateEnabled
-    override val adaptiveEncodedBitrateEnabled: StateFlow<Boolean> =
-        settingsDataStore.encodedAdaptiveBitrateEnabled
-    override val hlsDvrSegments: StateFlow<Int> = settingsDataStore.hlsDvrSegments
-    override val ecoIdleFpsEnabled: StateFlow<Boolean> = settingsDataStore.ecoIdleFpsEnabled
-    override val mdnsEnabled: StateFlow<Boolean> = settingsDataStore.mdnsEnabled
-    override val rtspEnabled: StateFlow<Boolean> = settingsDataStore.rtspEnabled
-    override val rtspPort: StateFlow<Int> = settingsDataStore.rtspPort
-    override val rtspBasicAuthCompat: StateFlow<Boolean> = settingsDataStore.rtspBasicAuthCompat
-    override val rtspInputFormat: StateFlow<RtspInputFormat> = settingsDataStore.rtspInputFormat
-    override val rtspSubStreamEnabled: StateFlow<Boolean> = settingsDataStore.rtspSubStreamEnabled
-    override val rtmpEnabled: StateFlow<Boolean> = settingsDataStore.rtmpEnabled
-    override val rtmpUrl: StateFlow<String> = settingsDataStore.rtmpUrl
-    override val whipEnabled: StateFlow<Boolean> = settingsDataStore.whipEnabled
-    override val whipUrl: StateFlow<String> = settingsDataStore.whipUrl
-    override val whipStunServer: StateFlow<String> = settingsDataStore.whipStunServer
-    override val srtEnabled: StateFlow<Boolean> = settingsDataStore.srtEnabled
-    override val srtUrl: StateFlow<String> = settingsDataStore.srtUrl
-
-    override val streamAudioEnabled: StateFlow<Boolean> = settingsDataStore.streamAudioEnabled
-    override val streamAudioBitrateKbps: StateFlow<Int> = settingsDataStore.streamAudioBitrateKbps
-    override val streamAudioChannels: StateFlow<Int> = settingsDataStore.streamAudioChannels
-    override val streamAudioEchoCancellation: StateFlow<Boolean> =
-        settingsDataStore.streamAudioEchoCancellation
-    override val recordingAudioEnabled: StateFlow<Boolean> = settingsDataStore.recordingAudioEnabled
-    override val audioDeviceId: StateFlow<String> = settingsDataStore.audioDeviceId
-
-    override val motionDetectionEnabled: StateFlow<Boolean> = settingsDataStore.motionDetectionEnabled
-    override val motionSensitivityPercent: StateFlow<Int> = settingsDataStore.motionSensitivity
-    override val motionRecordingEnabled: StateFlow<Boolean> = settingsDataStore.motionRecordingEnabled
-    override val motionPostRollSeconds: StateFlow<Int> = settingsDataStore.motionPostRollSeconds
-    override val motionPreRollSeconds: StateFlow<Int> = settingsDataStore.motionPreRollSeconds
-    override val motionArmScheduleEnabled: StateFlow<Boolean> =
-        settingsDataStore.motionArmScheduleEnabled
-    override val motionArmStartMinute: StateFlow<Int> = settingsDataStore.motionArmStartMinute
-    override val motionArmEndMinute: StateFlow<Int> = settingsDataStore.motionArmEndMinute
-    override val motionArmDaysMask: StateFlow<Int> = settingsDataStore.motionArmDaysMask
-    override val motionCooldownSeconds: StateFlow<Int> = settingsDataStore.motionCooldownSeconds
-    override val soundDetectionEnabled: StateFlow<Boolean> = settingsDataStore.soundDetectionEnabled
-    override val soundThresholdPercent: StateFlow<Int> = settingsDataStore.soundThresholdPercent
-    override val soundAdaptiveNoiseFloor: StateFlow<Boolean> =
-        settingsDataStore.soundAdaptiveNoiseFloor
-    override val soundRecordingEnabled: StateFlow<Boolean> = settingsDataStore.soundRecordingEnabled
-    override val soundCooldownSeconds: StateFlow<Int> = settingsDataStore.soundCooldownSeconds
-    override val soundClassificationEnabled: StateFlow<Boolean> =
-        settingsDataStore.soundClassificationEnabled
-    override val soundClassificationConfidencePercent: StateFlow<Int> =
-        settingsDataStore.soundClassificationConfidencePercent
-    override val soundClassificationAllowedClasses: StateFlow<Set<String>> =
-        settingsDataStore.soundClassificationAllowedClasses
-    override val soundTriggerEnabled: StateFlow<Boolean> = settingsDataStore.soundTriggerEnabled
-    override val soundTriggerClasses: StateFlow<Set<String>> = settingsDataStore.soundTriggerClasses
-    override val mlDetectionEnabled: StateFlow<Boolean> = settingsDataStore.mlDetectionEnabled
-    override val mlMinScorePercent: StateFlow<Int> = settingsDataStore.mlMinScorePercent
-    override val mlIncludePerson: StateFlow<Boolean> = settingsDataStore.mlIncludePerson
-    override val mlIncludePets: StateFlow<Boolean> = settingsDataStore.mlIncludePets
-    override val mlIncludeVehicles: StateFlow<Boolean> = settingsDataStore.mlIncludeVehicles
-    override val tamperDetectionEnabled: StateFlow<Boolean> = settingsDataStore.tamperDetectionEnabled
-    override val detectionNotificationsEnabled: StateFlow<Boolean> =
-        settingsDataStore.detectionNotificationsEnabled
-    override val alertQuietHoursEnabled: StateFlow<Boolean> =
-        settingsDataStore.alertQuietHoursEnabled
-    override val alertQuietHoursStartMinute: StateFlow<Int> =
-        settingsDataStore.alertQuietHoursStartMinute
-    override val alertQuietHoursEndMinute: StateFlow<Int> = settingsDataStore.alertQuietHoursEndMinute
-    override val pushEnabled: StateFlow<Boolean> = settingsDataStore.pushEnabled
-    override val unifiedPushEnabled: StateFlow<Boolean> = settingsDataStore.unifiedPushEnabled
-    override val pushVapidSubject: StateFlow<String> = settingsDataStore.pushVapidSubject
 
     override val detectionModelState: StateFlow<DownloadedModelStore.State> = detectionModelStore.state
     override val audioModelState: StateFlow<DownloadedModelStore.State?> = audioModelStore.state
@@ -685,34 +488,6 @@ class LocalSettingsSource(
                 delay(motionCountersPollMs)
             }
         }.stateIn(scope, SharingStarted.WhileSubscribed(5_000), null)
-
-    override val storageQuotaMb: StateFlow<Int> = settingsDataStore.storageQuotaMb
-    override val mediaEncryptionEnabled: StateFlow<Boolean> = settingsDataStore.mediaEncryptionEnabled
-    override val continuousRecording: StateFlow<Boolean> = settingsDataStore.continuousRecording
-    override val continuousSegmentMinutes: StateFlow<Int> = settingsDataStore.continuousSegmentMinutes
-    override val watchdogEnabled: StateFlow<Boolean> = settingsDataStore.watchdogEnabled
-    override val mjpegStaleReapEnabled: StateFlow<Boolean> = settingsDataStore.mjpegStaleReapEnabled
-    override val watchdogMaxRetries: StateFlow<Int> = settingsDataStore.watchdogMaxRetries
-    override val watchdogCheckIntervalSeconds: StateFlow<Int> =
-        settingsDataStore.watchdogCheckIntervalSeconds
-    override val backupEnabled: StateFlow<Boolean> = settingsDataStore.backupEnabled
-    override val backupWifiOnly: StateFlow<Boolean> = settingsDataStore.backupWifiOnly
-    override val backupWebdavUrl: StateFlow<String> = settingsDataStore.backupWebdavUrl
-    override val backupWebdavUsername: StateFlow<String> = settingsDataStore.backupWebdavUsername
-    override val httpsEnabled: StateFlow<Boolean> = settingsDataStore.httpsEnabled
-    override val keepAwakeEnabled: StateFlow<Boolean> = settingsDataStore.keepAwakeEnabled
-    override val resumeStreamsOnBoot: StateFlow<Boolean> = settingsDataStore.resumeStreamsOnBoot
-    override val authSettings: StateFlow<StreamAuthSettings> = settingsDataStore.authSettings
-
-    // Viewer-local lanes: the store, verbatim.
-    override val showPreview: StateFlow<Boolean> = settingsDataStore.showPreview
-    override val dynamicThemingEnabled: StateFlow<Boolean> = settingsDataStore.dynamicThemingEnabled
-    override val gridStyle: StateFlow<GridStyle> = settingsDataStore.gridStyle
-    override val selfTimer: StateFlow<SelfTimerMode> = settingsDataStore.selfTimer
-    override val spiritLevelEnabled: StateFlow<Boolean> = settingsDataStore.spiritLevelEnabled
-    override val histogramEnabled: StateFlow<Boolean> = settingsDataStore.histogramEnabled
-    override val zebrasEnabled: StateFlow<Boolean> = settingsDataStore.zebrasEnabled
-    override val peakingEnabled: StateFlow<Boolean> = settingsDataStore.peakingEnabled
 
     // The battery-optimization mirror state, verbatim from the old ViewModel.
     private val _isIgnoringBatteryOptimizations =
@@ -741,215 +516,11 @@ class LocalSettingsSource(
         powerManager?.requestIgnoreBatteryOptimization(activity)
     }
 
-    override fun updateQuickSetting(type: QuickSettingType, value: Any) {
-        val editorValue = QuickSettingCatalog.editorValueFor(type, value) ?: return
-        update { current -> QuickSettingCatalog.descriptorFor(type).write(current, editorValue) }
-    }
-
-    override fun updateFocusDistance(distance: Float?) {
-        update { it.copy(focusDistance = distance) }
-    }
-
-    override fun updateColorTemperature(temp: Int?) {
-        update { it.copy(colorTemperature = temp) }
-    }
-
-    override fun updateSceneMode(mode: String) {
-        update { it.copy(sceneMode = CameraSettingsEditor.parseSceneMode(mode)) }
-    }
-
     // Reset rides the incremental edits' ordered write path: a bare save
     // could land inside an edit's read-modify-write window and be folded
     // away by its stale merge base (and vice versa — an edit queued after
     // the Reset would survive as a write onto the defaults).
-    override fun resetToDefaults() = update { _ -> CameraSettings() }
-
-    override fun updatePhotoJpegQuality(quality: Int) =
-        save { settingsDataStore.savePhotoJpegQuality(quality) }
-
-    override fun updatePhotoMaximizeQuality(enabled: Boolean) =
-        save { settingsDataStore.savePhotoMaximizeQuality(enabled) }
-
-    override fun updateRawCaptureEnabled(enabled: Boolean) =
-        save { settingsDataStore.saveRawCaptureEnabled(enabled) }
-
-    override fun updatePhotoAspectRatio(aspect: PhotoAspectRatio) =
-        save { settingsDataStore.savePhotoAspectRatio(aspect) }
-
-    override fun updatePhotoResolution(resolution: PhotoResolution) =
-        save { settingsDataStore.savePhotoResolution(resolution) }
-
-    override fun updateGeotagEnabled(enabled: Boolean) =
-        save { settingsDataStore.saveGeotagEnabled(enabled) }
-
-    override fun updateStreamingPort(port: Int) = save { settingsDataStore.saveStreamingPort(port) }
-
-    override fun updateWebStreamingEnabled(enabled: Boolean) =
-        save { settingsDataStore.saveWebStreamingEnabled(enabled) }
-
-    override fun updateJpegQuality(quality: Int) = save { settingsDataStore.saveJpegQuality(quality) }
-
-    override fun updateAdaptiveBitrateEnabled(enabled: Boolean) =
-        save { settingsDataStore.saveAdaptiveBitrateEnabled(enabled) }
-
-    override fun updateAdaptiveEncodedBitrateEnabled(enabled: Boolean) =
-        save { settingsDataStore.saveEncodedAdaptiveBitrateEnabled(enabled) }
-
-    override fun updateRtspSubStreamEnabled(enabled: Boolean) =
-        save { settingsDataStore.saveRtspSubStreamEnabled(enabled) }
-
-    override fun updateHlsDvrSegments(segments: Int) =
-        save { settingsDataStore.saveHlsDvrSegments(segments) }
-
-    override fun updateEcoIdleFpsEnabled(enabled: Boolean) =
-        save { settingsDataStore.saveEcoIdleFpsEnabled(enabled) }
-
-    override fun updateMdnsEnabled(enabled: Boolean) = save { settingsDataStore.saveMdnsEnabled(enabled) }
-
-    override fun updateRtspEnabled(enabled: Boolean) = save { settingsDataStore.saveRtspEnabled(enabled) }
-
-    override fun updateRtspPort(port: Int) = save { settingsDataStore.saveRtspPort(port) }
-
-    override fun updateRtspBasicAuthCompat(enabled: Boolean) =
-        save { settingsDataStore.saveRtspBasicAuthCompat(enabled) }
-
-    override fun updateRtspInputFormat(name: String) = save {
-        settingsDataStore.saveRtspInputFormat(parseEnum(name, RtspInputFormat.AUTO))
-    }
-
-    override fun updateRtmpEnabled(enabled: Boolean) = save { settingsDataStore.saveRtmpEnabled(enabled) }
-
-    override fun updateRtmpUrl(url: String) = save { settingsDataStore.saveRtmpUrl(url) }
-
-    override fun updateWhipEnabled(enabled: Boolean) = save { settingsDataStore.saveWhipEnabled(enabled) }
-
-    override fun updateWhipUrl(url: String) = save { settingsDataStore.saveWhipUrl(url) }
-
-    override fun updateWhipToken(token: String) {
-        if (SecretUpdate.overwrites(token)) save { settingsDataStore.saveWhipToken(token) }
-    }
-
-    override fun updateWhipStunServer(server: String) =
-        save { settingsDataStore.saveWhipStunServer(server) }
-
-    override fun updateSrtEnabled(enabled: Boolean) = save { settingsDataStore.saveSrtEnabled(enabled) }
-
-    override fun updateSrtUrl(url: String) = save { settingsDataStore.saveSrtUrl(url) }
-
-    override fun updateStreamAudioEnabled(enabled: Boolean) =
-        save { settingsDataStore.saveStreamAudioEnabled(enabled) }
-
-    override fun updateStreamAudioBitrateKbps(bitrateKbps: Int) =
-        save { settingsDataStore.saveStreamAudioBitrateKbps(bitrateKbps) }
-
-    override fun updateStreamAudioChannels(channels: Int) =
-        save { settingsDataStore.saveStreamAudioChannels(channels) }
-
-    override fun updateStreamAudioEchoCancellation(enabled: Boolean) =
-        save { settingsDataStore.saveStreamAudioEchoCancellation(enabled) }
-
-    override fun updateRecordingAudioEnabled(enabled: Boolean) =
-        save { settingsDataStore.saveRecordingAudioEnabled(enabled) }
-
-    override fun updateAudioDeviceId(id: String) = save { settingsDataStore.saveAudioDeviceId(id) }
-
-    override fun updateMotionDetectionEnabled(enabled: Boolean) =
-        save { settingsDataStore.saveMotionDetectionEnabled(enabled) }
-
-    override fun updateMotionSensitivity(percent: Int) =
-        save { settingsDataStore.saveMotionSensitivity(percent) }
-
-    override fun updateMotionRecordingEnabled(enabled: Boolean) =
-        save { settingsDataStore.saveMotionRecordingEnabled(enabled) }
-
-    override fun updateMotionPostRollSeconds(seconds: Int) =
-        save { settingsDataStore.saveMotionPostRollSeconds(seconds) }
-
-    override fun updateMotionPreRollSeconds(seconds: Int) =
-        save { settingsDataStore.saveMotionPreRollSeconds(seconds) }
-
-    override fun updateMotionArmScheduleEnabled(enabled: Boolean) =
-        save { settingsDataStore.saveMotionArmScheduleEnabled(enabled) }
-
-    override fun updateMotionArmStartMinute(minute: Int) =
-        save { settingsDataStore.saveMotionArmStartMinute(minute) }
-
-    override fun updateMotionArmEndMinute(minute: Int) =
-        save { settingsDataStore.saveMotionArmEndMinute(minute) }
-
-    override fun updateMotionArmDaysMask(mask: Int) =
-        save { settingsDataStore.saveMotionArmDaysMask(mask) }
-
-    override fun updateMotionCooldownSeconds(seconds: Int) =
-        save { settingsDataStore.saveMotionCooldownSeconds(seconds) }
-
-    override fun updateSoundDetectionEnabled(enabled: Boolean) =
-        save { settingsDataStore.saveSoundDetectionEnabled(enabled) }
-
-    override fun updateSoundThresholdPercent(percent: Int) =
-        save { settingsDataStore.saveSoundThresholdPercent(percent) }
-
-    override fun updateSoundAdaptiveNoiseFloor(enabled: Boolean) =
-        save { settingsDataStore.saveSoundAdaptiveNoiseFloor(enabled) }
-
-    override fun updateSoundRecordingEnabled(enabled: Boolean) =
-        save { settingsDataStore.saveSoundRecordingEnabled(enabled) }
-
-    override fun updateSoundCooldownSeconds(seconds: Int) =
-        save { settingsDataStore.saveSoundCooldownSeconds(seconds) }
-
-    override fun updateSoundClassificationEnabled(enabled: Boolean) =
-        save { settingsDataStore.saveSoundClassificationEnabled(enabled) }
-
-    override fun updateSoundClassificationConfidencePercent(percent: Int) =
-        save { settingsDataStore.saveSoundClassificationConfidencePercent(percent) }
-
-    override fun updateSoundClassificationAllowedClasses(classes: Set<String>) =
-        save { settingsDataStore.saveSoundClassificationAllowedClasses(classes) }
-
-    override fun updateSoundTriggerEnabled(enabled: Boolean) =
-        save { settingsDataStore.saveSoundTriggerEnabled(enabled) }
-
-    override fun updateSoundTriggerClasses(classes: Set<String>) =
-        save { settingsDataStore.saveSoundTriggerClasses(classes) }
-
-    override fun updateMlDetectionEnabled(enabled: Boolean) =
-        save { settingsDataStore.saveMlDetectionEnabled(enabled) }
-
-    override fun updateMlMinScorePercent(percent: Int) =
-        save { settingsDataStore.saveMlMinScorePercent(percent) }
-
-    override fun updateMlIncludePerson(enabled: Boolean) =
-        save { settingsDataStore.saveMlIncludePerson(enabled) }
-
-    override fun updateMlIncludePets(enabled: Boolean) =
-        save { settingsDataStore.saveMlIncludePets(enabled) }
-
-    override fun updateMlIncludeVehicles(enabled: Boolean) =
-        save { settingsDataStore.saveMlIncludeVehicles(enabled) }
-
-    override fun updateTamperDetectionEnabled(enabled: Boolean) =
-        save { settingsDataStore.saveTamperDetectionEnabled(enabled) }
-
-    override fun updateDetectionNotificationsEnabled(enabled: Boolean) =
-        save { settingsDataStore.saveDetectionNotificationsEnabled(enabled) }
-
-    override fun updateAlertQuietHoursEnabled(enabled: Boolean) =
-        save { settingsDataStore.saveAlertQuietHoursEnabled(enabled) }
-
-    override fun updateAlertQuietHoursStartMinute(minute: Int) =
-        save { settingsDataStore.saveAlertQuietHoursStartMinute(minute) }
-
-    override fun updateAlertQuietHoursEndMinute(minute: Int) =
-        save { settingsDataStore.saveAlertQuietHoursEndMinute(minute) }
-
-    override fun updatePushEnabled(enabled: Boolean) = save { settingsDataStore.savePushEnabled(enabled) }
-
-    override fun updateUnifiedPushEnabled(enabled: Boolean) =
-        save { settingsDataStore.saveUnifiedPushEnabled(enabled) }
-
-    override fun updatePushVapidSubject(subject: String) =
-        save { settingsDataStore.savePushVapidSubject(subject) }
+    override fun resetToDefaults() = enqueueCameraEdit { CameraSettings() }
 
     override fun downloadDetectionModel() {
         detectionModelStore.requestDownload()
@@ -958,57 +529,6 @@ class LocalSettingsSource(
     override fun downloadAudioModel() {
         audioModelStore.requestDownload()
     }
-
-    override fun updateStorageQuotaMb(quotaMb: Int) =
-        save { settingsDataStore.saveStorageQuotaMb(quotaMb) }
-
-    override fun updateMediaEncryptionEnabled(enabled: Boolean) =
-        save { settingsDataStore.saveMediaEncryptionEnabled(enabled) }
-
-    override fun updateContinuousRecording(enabled: Boolean) =
-        save { settingsDataStore.saveContinuousRecording(enabled) }
-
-    override fun updateContinuousSegmentMinutes(minutes: Int) =
-        save { settingsDataStore.saveContinuousSegmentMinutes(minutes) }
-
-    override fun updateWatchdogEnabled(enabled: Boolean) =
-        save { settingsDataStore.saveWatchdogEnabled(enabled) }
-
-    override fun updateMjpegStaleReapEnabled(enabled: Boolean) =
-        save { settingsDataStore.saveMjpegStaleReapEnabled(enabled) }
-
-    override fun updateWatchdogMaxRetries(retries: Int) =
-        save { settingsDataStore.saveWatchdogMaxRetries(retries) }
-
-    override fun updateWatchdogCheckIntervalSeconds(seconds: Int) =
-        save { settingsDataStore.saveWatchdogCheckIntervalSeconds(seconds) }
-
-    override fun updateBackupEnabled(enabled: Boolean) =
-        save { settingsDataStore.saveBackupEnabled(enabled) }
-
-    override fun updateBackupWifiOnly(wifiOnly: Boolean) =
-        save { settingsDataStore.saveBackupWifiOnly(wifiOnly) }
-
-    override fun updateBackupWebdavUrl(url: String) =
-        save { settingsDataStore.saveBackupWebdavUrl(url) }
-
-    override fun updateBackupWebdavUsername(username: String) =
-        save { settingsDataStore.saveBackupWebdavUsername(username) }
-
-    override fun updateBackupWebdavPassword(password: String) {
-        if (SecretUpdate.overwrites(password)) save { settingsDataStore.saveBackupWebdavPassword(password) }
-    }
-
-    override fun updateHttpsEnabled(enabled: Boolean) = save { settingsDataStore.saveHttpsEnabled(enabled) }
-
-    override fun updateKeepAwakeEnabled(enabled: Boolean) =
-        save { settingsDataStore.saveKeepAwakeEnabled(enabled) }
-
-    override fun updateResumeStreamsOnBoot(enabled: Boolean) =
-        save { settingsDataStore.saveResumeStreamsOnBoot(enabled) }
-
-    override fun updateFsiCameraResume(enabled: Boolean) =
-        save { settingsDataStore.saveFsiCameraResume(enabled) }
 
     override fun updateAuthEnabled(enabled: Boolean) {
         enqueueAuthEdit(
@@ -1073,33 +593,6 @@ class LocalSettingsSource(
         )
     }
 
-    // ── Viewer-local writes (the store, verbatim) ──
-
-    override fun updateShowPreview(show: Boolean) = save { settingsDataStore.saveShowPreview(show) }
-
-    override fun updateDynamicThemingEnabled(enabled: Boolean) =
-        save { settingsDataStore.saveDynamicThemingEnabled(enabled) }
-
-    override fun updateGridStyle(name: String) = save {
-        settingsDataStore.saveGridStyle(parseEnum(name, GridStyle.OFF))
-    }
-
-    override fun updateSelfTimer(name: String) = save {
-        settingsDataStore.saveSelfTimer(parseEnum(name, SelfTimerMode.OFF))
-    }
-
-    override fun updateSpiritLevelEnabled(enabled: Boolean) =
-        save { settingsDataStore.saveSpiritLevelEnabled(enabled) }
-
-    override fun updateHistogramEnabled(enabled: Boolean) =
-        save { settingsDataStore.saveHistogramEnabled(enabled) }
-
-    override fun updateZebrasEnabled(enabled: Boolean) =
-        save { settingsDataStore.saveZebrasEnabled(enabled) }
-
-    override fun updatePeakingEnabled(enabled: Boolean) =
-        save { settingsDataStore.savePeakingEnabled(enabled) }
-
     /** The one persist seam: every plain store write launches through here. */
     private fun save(block: suspend () -> Unit) {
         scope.launch { block() }
@@ -1124,7 +617,7 @@ class LocalSettingsSource(
      * the disk with a stale fold — draining the chain under the mutex pins
      * the last-submitted edit as the last write.
      */
-    private fun update(transform: (CameraSettings) -> CameraSettings) {
+    private fun enqueueCameraEdit(transform: (CameraSettings) -> CameraSettings) {
         synchronized(cameraEditMonitor) { pendingCameraEdits += transform }
         save { drainCameraEdits() }
     }

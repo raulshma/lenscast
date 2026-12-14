@@ -1,12 +1,12 @@
 /**
- * 简体中文目录 — 以 en 的 MessageKey 联合类型为约束的 Partial；查询缺失时
- * 回退到英文。术语与 Android 应用保持一致（values-zh/strings.xml）：
+ * 简体中文目录 — 按 en 的 MessageKey 联合类型完整声明（Record<MessageKey, string>）；
+ * 缺失任何键都是类型错误。术语与 Android 应用保持一致（values-zh/strings.xml）：
  * 录像、移动侦测、声音侦测、防破坏、直播、相册。中文无复数屈折，
  * 复数键族仅提供 _other。
  */
 import { en, type MessageKey } from './en'
 
-export const zh: Partial<Record<MessageKey, string>> = {
+export const zh: Record<MessageKey, string> = {
   // ── Navbar ──
   'nav.theme.dark': '切换到深色主题',
   'nav.theme.light': '切换到浅色主题',
@@ -331,6 +331,8 @@ export const zh: Partial<Record<MessageKey, string>> = {
   'zoomframe.title': '变焦与画面',
   'zoomframe.zoom': '变焦',
   'zoomframe.frameRate': '帧率',
+  'zoomframe.rotation': '输出旋转',
+  'zoomframe.orientationLocked': '锁定方向',
 
   // ── Effects card ──
   'effects.title': '效果',
@@ -504,6 +506,15 @@ export const zh: Partial<Record<MessageKey, string>> = {
   'watchdog.state.recovering': '恢复中…',
   'watchdog.state.failed': '失败',
   'watchdog.state.cooldown': '冷却中',
+  'watchdog.fsiResume': '相机恢复提示',
+  'watchdog.mjpegReap': '断开闲置的 MJPEG 观看者',
+  'watchdog.mjpegReap.desc': '如果长时间没有新画面到达，服务器会结束那些停滞的 MJPEG 观看者直播，而不是永久占用其席位。关闭此选项后，观看者可以在相机长时间停滞期间保持连接。',
+  'watchdog.fsiResume.desc': '当崩溃或重启导致服务器在没有相机的情况下继续运行时，短暂点亮屏幕一次，以恢复相机并继续您留下的推流。需手动开启：它会点亮显示屏。',
+  'watchdog.crashGuard': '崩溃重启保护',
+  'watchdog.heartbeat': '报警心跳',
+  'watchdog.heartbeat.armed': '已布防',
+  'watchdog.heartbeat.disarmed': '已撤防',
+  'watchdog.heartbeat.misses': '次未响应',
 
   // ── Web streaming card ──
   'webstream.title': '网页直播',
@@ -866,6 +877,23 @@ export const zh: Partial<Record<MessageKey, string>> = {
   'system.restartButton': '重启',
   'system.restartConfirm': '重启 LensCast 应用？重启后各路推流会按已保存的设置自动恢复。',
   'system.restarting': '正在重启——面板将自动重新连接到新会话。',
+  'system.restartDenied.exactAlarm': '重启被拒绝：设备未授予“闹钟和提醒”，应用因此无法自行重启。请在“设置 → 应用 → LensCast”中授予该权限后重试。',
+  'system.restartDenied.generic': '重启被设备拒绝；未重启任何内容。',
+  'system.softRestartButton': '软重启',
+  'system.softRestartConfirm': '执行软重启？推流管线会就地重新布防，不退出应用——这是保留相机访问的选项。',
+  'system.restartConfirmOptions': '软重启会就地重新布防推流并保持应用运行。完全重启会退出应用并重新启动——推流将从已保存的设置重新布防。',
+  'system.restartDenied.softFailed': '软重启在设备上失败',
+  'system.camera': '相机',
+  'system.resetCamera': '重置相机',
+  'system.resetCameraDone': '相机重新绑定已发送——相机已就地重新布防。',
+  'system.resetCameraDenied.rebind': '相机重新绑定未生效（例如设备已锁定）。请解锁设备或重试。',
+  'system.resetCameraDenied.budget': '相机重新绑定预算已耗尽且未恢复。若相机仍无法使用，请重启设备。',
+  'system.resetCameraDenied.reboot': '相机致命错误——请重启设备。',
+  'system.resetCameraDenied.removed': '相机硬件已被移除（已拔出）。请重新连接；LensCast 会在相机返回时重新绑定。',
+  'system.resetCameraDenied.generic': '重置相机被设备拒绝；未重置任何内容。',
+  'system.reliability.exactAlarms': '请在设备设置中为 LensCast 授予“闹钟和提醒”——没有它，应用在面板重启后无法自行重启。',
+  'system.reliability.restricted': '设备在后台限制 LensCast——后台工作被阻止，应用可能会被停止。请在“设置 → 电池”中将其设为“不限制”。',
+  'system.reliability.optimized': '电池优化已开启。如需 7×24 小时无人值守使用，请在“设置 → 电池”中将 LensCast 设为“不限制”。',
   'system.volumeFree': '卷剩余空间',
 
   // ── MQTT card ──
@@ -942,6 +970,8 @@ export const zh: Partial<Record<MessageKey, string>> = {
   'clients.slotsInUse': 'MJPEG 观看位已使用 {used} / {max}',
   'clients.listFailed': '获取客户端列表失败',
   'clients.kickFailed': '断开客户端失败',
+  'clients.previewStreams': '预览推流',
+  'clients.streamProtocols': '推流协议',
 
   // ── Access & sessions card ──
   'auth.title': '访问与会话',
@@ -980,6 +1010,8 @@ export const zh: Partial<Record<MessageKey, string>> = {
   'auth.noExpiry': '永不过期',
   'auth.sessionsExpire': '会话过期',
   'auth.sessionsExpireHint': '登录状态保留 24 小时；若为该账户关闭“会话过期”，则一直保留，直到在此处被撤销、密码更改或浏览器清除它。此设置对新的登录生效。',
+  'auth.trustForwardedClientIp': '信任转发的客户端 IP',
+  'auth.trustForwardedClientIpHint': '仅当 LensCast 前面有一个反向代理（NAS/容器代理、nginx 等）通过 X-Forwarded-For 或 X-Real-IP 转发客户端真实地址时，才应开启此选项——这样会话、审计日志和已连接客户端会显示每台设备的地址，而不是代理的地址。当浏览器可以直接访问 LensCast 时，请保持关闭：任何人都可以伪造这些标头，LensCast 记录的地址（以及据此限制登录尝试的地址）将不再可信。',
   'auth.fromIp': '来自 {ip}',
   'auth.revoke': '撤销',
   'auth.tokenFailed': '令牌更新失败',

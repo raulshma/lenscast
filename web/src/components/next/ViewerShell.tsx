@@ -2,7 +2,7 @@ import { For, Show, createEffect, onCleanup } from 'solid-js'
 import type { NextState } from './NextState'
 import { VIEWER_ROUTE_NAMES, hashRouter, isViewerRoute, toViewerRoute, type RouteName, type ViewerRouteName } from '../../lib/router'
 import { registerStageSlot } from '../../lib/pipStore'
-import { t } from '../../lib/i18n'
+import { t, type MessageKey } from '../../lib/i18n'
 import { IconLive, IconMedia, IconShield, IconLogout, IconWarning } from '../icons'
 import { Badge, Toaster, toastFailures } from './ui'
 import { MediaViewerOverlay } from '../MediaViewer'
@@ -11,7 +11,7 @@ import MediaView from './views/MediaView'
 import StreamPipHost from './StreamPipHost'
 
 /** What each viewer tab is called and drawn as; which routes exist is lib/router's (VIEWER_ROUTE_NAMES). */
-const TAB_SKIN: Record<ViewerRouteName, { label: string; Icon: typeof IconLive }> = {
+const TAB_SKIN: Record<ViewerRouteName, { label: MessageKey; Icon: typeof IconLive }> = {
   live: { label: 'view.live', Icon: IconLive },
   media: { label: 'view.media', Icon: IconMedia },
   detection: { label: 'view.detection', Icon: IconShield },

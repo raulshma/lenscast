@@ -1,5 +1,6 @@
 import { createSignal, type Accessor, type Setter } from 'solid-js'
 import { scheduledStartMs } from '../lib/recordingSettle'
+import type { MessageKey } from '../i18n/en'
 import type { RecordingConfig } from '../types'
 
 /**
@@ -33,13 +34,13 @@ export interface RecordingScheduleStart {
   scheduleTimeStr: Accessor<string>
   setScheduleTimeStr: Setter<string>
   /** `recording.schedule` while the draft is non-empty, else `recording.start`. */
-  recordingStartLabelKey: Accessor<string>
+  recordingStartLabelKey: Accessor<MessageKey>
   handleStartAction: () => void
 }
 
 export function createRecordingScheduleStart(deps: RecordingScheduleStartDeps): RecordingScheduleStart {
   const [scheduleTimeStr, setScheduleTimeStr] = createSignal('')
-  const recordingStartLabelKey = (): string =>
+  const recordingStartLabelKey = (): MessageKey =>
     scheduleTimeStr() ? 'recording.schedule' : 'recording.start'
 
   const handleStartAction = () => {

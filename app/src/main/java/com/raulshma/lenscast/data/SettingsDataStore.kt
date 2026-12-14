@@ -56,11 +56,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Plain value type for stream-auth settings. All crypto decisions live in
@@ -882,7 +885,8 @@ internal val rtspTlsEnabledPref = boolPref(Keys.RTSP_TLS, defaultTrue = false)
 // installs keep working. The descriptor default covers never-written keys;
 // [migrateRtspBasicAuthCompatDefault] covers installs whose stored value is
 // the old default materialized by a settings save.
-internal val rtspBasicAuthCompatPref = boolPref(Keys.RTSP_BASIC_AUTH_COMPAT, defaultTrue = true)
+internal val rtspBasicAuthCompatPref =
+    boolPref(Keys.RTSP_BASIC_AUTH_COMPAT, defaultTrue = StreamDefaults.RTSP_BASIC_AUTH_COMPAT_DEFAULT)
 
 /**
  * The one-time Basic-compat default flip (issue #37), as a pure map edit:
@@ -1080,12 +1084,14 @@ internal val mediaEncryptionEnabledPref = boolPref(Keys.MEDIA_ENCRYPTION_ENABLED
 // the dashboard reports active while no frame reaches any client, forever.
 // The watchdog's escalating tiers are the only in-process cure, and its HARD
 // tier's re-initialization is what un-poisons CameraX's "Cams:0" empty list.
-internal val watchdogEnabledPref = boolPref(Keys.WATCHDOG_ENABLED, defaultTrue = true)
+internal val watchdogEnabledPref =
+    boolPref(Keys.WATCHDOG_ENABLED, defaultTrue = StreamDefaults.WATCHDOG_ENABLED_DEFAULT)
 
 // On by default (issue #38): a viewer stream parked on a dead frame source
 // is reaped server-side instead of holding its slot forever. Off restores
 // the wait-forever behavior for viewers riding out a long camera stall.
-internal val mjpegStaleReapEnabledPref = boolPref(Keys.MJPEG_STALE_REAP_ENABLED, defaultTrue = true)
+internal val mjpegStaleReapEnabledPref =
+    boolPref(Keys.MJPEG_STALE_REAP_ENABLED, defaultTrue = StreamDefaults.MJPEG_STALE_REAP_ENABLED_DEFAULT)
 
 internal val watchdogMaxRetriesPref = intPref(
     Keys.WATCHDOG_MAX_RETRIES,
@@ -1612,9 +1618,40 @@ internal fun serializeAutomationRules(rules: List<AutomationRule>): String {
     }
 }
 
+/**
+ * One snapshot of the settings document as DataStore held it in a single
+ * read. Every placeholder-free read ([SettingsDataStore.live],
+ * [SettingsDataStore.read]) hands its block a whole document instead of a
+ * per-pref flow: the block indexes the settings it needs, and they all come
+ * from the same pass, so a rule can never see two settings from two
+ * different saves.
+ */
+class SettingsDocument internal constructor(private val prefs: Preferences) {
+
+    /** The snapshot's value for [pref], decoded through the descriptor's own [SettingPref.decode]. */
+    internal operator fun <T> get(pref: SettingPref<T>): T = pref.decode(prefs)
+}
+
+/**
+ * The settings store. Its disk read is THE hydration signal: DataStore's
+ * first read of the file is the only thing that says these values are real,
+ * and nothing before it counts.
+ *
+ * - [live] and [read] suspend on that read and then answer from the file and
+ *   its cache only — they can never show a descriptor default that was never
+ *   persisted. Every settings-reading rule and every startup-critical read
+ *   goes through them, or through a `...FromDisk()` twin built on them.
+ * - The shared [StateFlow]s, one per descriptor (memoized by [shared]),
+ *   replay the descriptor default until the read lands and then follow the
+ *   file. They are for UI that renders whatever is current; a `.value` read
+ *   on one is never a hydration signal.
+ */
 class SettingsDataStore(
     private val context: Context,
     private val shareInScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+    // Production keeps the process-wide delegate; a test hands in a private
+    // DataStore over its own file, so tests never share the singleton.
+    private val dataStore: DataStore<Preferences> = context.dataStore,
 ) {
 
     init {
@@ -1623,38 +1660,50 @@ class SettingsDataStore(
         // issue-#37 Basic-compat default flip (see
         // migrateRtspBasicAuthCompatDefault).
         shareInScope.launch {
-            context.dataStore.edit {
+            dataStore.edit {
                 migrateRtspTlsPrefs(it)
                 migrateRtspBasicAuthCompatDefault(it)
             }
         }
     }
 
-    // Every setting is shared exactly once, derived from its descriptor.
-    // Consumers (the settings screens' source, Web API handlers, SettingsApplier) read
-    // these StateFlows directly instead of re-wrapping the flows with
-    // hand-retyped initial values.
-    private fun <T> SettingPref<T>.shared(): StateFlow<T> = context.dataStore.data.map(decode)
-        .stateIn(shareInScope, SharingStarted.Eagerly, default)
+    // One shared StateFlow per descriptor — see [shared]. Declared before the
+    // first flow below, because the properties initialize in order.
+    private val sharedFlows: ConcurrentHashMap<SettingPref<*>, StateFlow<*>> = ConcurrentHashMap()
+
+    /**
+     * The one shared [StateFlow] for a descriptor: asking twice for the same
+     * descriptor returns the same flow. It is `stateIn`'d eagerly over
+     * [shareInScope] starting at the descriptor default, so until DataStore's
+     * first read lands (and for as long as that scope's collector is delayed)
+     * `.value` is that default — a placeholder, never a hydration signal.
+     * Consumers that render (the settings screens' source, Web API handlers)
+     * read these StateFlows directly instead of re-wrapping the flows with
+     * hand-retyped initial values; consumers that act take [live].
+     */
+    internal fun <T> shared(pref: SettingPref<T>): StateFlow<T> {
+        @Suppress("UNCHECKED_CAST")
+        return sharedFlows.getOrPut(pref) {
+            dataStore.data.map(pref.decode)
+                .stateIn(shareInScope, SharingStarted.Eagerly, pref.default)
+        } as StateFlow<T>
+    }
 
     /**
      * The disk-truth read: one setting's current value, decoded straight
      * from the DataStore file through its descriptor's own [SettingPref.decode]
      * (one [readFresh] pass), suspending until DataStore's first read lands —
-     * never lags the share-in. The shared StateFlows above start at the
+     * never lags the share-in. The shared StateFlows below start at the
      * descriptor default, so an immediate `.value` read from a fresh process
      * (the boot receiver) can race the disk — startup-critical reads go
      * through here.
      *
-     * This is the ONE disk-read seam beside the flows: every `...FromDisk()` /
-     * `...Now()` twin below is a one-line delegate to it, so a setting can
-     * never grow a second, drifting read convention.
+     * Every `...FromDisk()` / `...Now()` twin below is a one-line delegate to
+     * it, so a setting can never grow a second, drifting read convention.
      */
-    internal suspend fun <T> disk(pref: SettingPref<T>): T = readFresh(pref.decode)
+    internal suspend fun <T> disk(pref: SettingPref<T>): T = read { it[pref] }
 
-    private suspend fun <T> SettingPref<T>.save(value: T) {
-        context.dataStore.edit { prefs -> encode(prefs, value) }
-    }
+    private suspend fun <T> SettingPref<T>.save(value: T) = set(this, value)
 
     /**
      * Atomically adds one to an int preference — read-modify-write inside ONE
@@ -1663,11 +1712,9 @@ class SettingsDataStore(
      * share-in's possibly-stale value and lose one of two overlapping
      * increments; the ask counters (setup verdict ladder) must not.
      */
-    private suspend fun increment(pref: SettingPref<Int>) {
-        context.dataStore.edit { prefs -> pref.encode(prefs, pref.decode(prefs) + 1) }
-    }
+    private suspend fun increment(pref: SettingPref<Int>) = update(pref) { it + 1 }
 
-    val settings: StateFlow<CameraSettings> = cameraSettingsPref.shared()
+    val settings: StateFlow<CameraSettings> = shared(cameraSettingsPref)
 
     /**
      * The current disk value of the camera settings, suspending until
@@ -1692,11 +1739,8 @@ class SettingsDataStore(
      * a concurrent write that lands just before it survives, where the old
      * whole-snapshot persister would have overwritten it.
      */
-    suspend fun updateCameraSettings(transform: (CameraSettings) -> CameraSettings) {
-        context.dataStore.edit { prefs ->
-            cameraSettingsPref.encode(prefs, transform(cameraSettingsPref.decode(prefs)))
-        }
-    }
+    suspend fun updateCameraSettings(transform: (CameraSettings) -> CameraSettings) =
+        update(cameraSettingsPref, transform)
 
     /**
      * One untorn pass over the DataStore file, handed to the caller for
@@ -1705,9 +1749,55 @@ class SettingsDataStore(
      * never from the shared flows' lagging collector beat — the same race
      * [settingsFromDisk] exists for, one file pass instead of per-pref
      * hops, so the decoded document can never straddle a concurrent save.
+     * [read] and [live] are the typed front doors to it; the raw pass stays
+     * for readers that need the `Preferences` keys themselves.
      */
     internal suspend fun <R> readFresh(block: (Preferences) -> R): R =
-        context.dataStore.data.map(block).first()
+        dataStore.data.map(block).first()
+
+    /**
+     * One untorn pass over the settings document, handed to the caller as a
+     * [SettingsDocument] to index: every setting the block reads comes from
+     * the same snapshot, so a concurrent save is wholly before it or wholly
+     * after it. Suspends on the same disk read as [live] — never answers
+     * from a placeholder. The read-your-write seam for whole documents on the
+     * rule side: a resume or a push landing right after a save folds onto
+     * what the file holds, in one pass instead of one per setting.
+     */
+    suspend fun <R> read(block: (SettingsDocument) -> R): R =
+        readFresh { block(SettingsDocument(it)) }
+
+    /**
+     * A placeholder-free [Flow] of one projection of the settings document.
+     * Its first value is what the file holds: DataStore's own `data` flow
+     * suspends until the first disk read lands, then emits the cached
+     * document and follows the cache — so the block never runs on a
+     * descriptor default that was not persisted, and the flow does not
+     * depend on [shareInScope] having run. The projection is de-duplicated:
+     * a save that leaves it unchanged does not wake the collector. Every
+     * settings-reading rule collects this — the first act lands on disk
+     * truth, later acts on real changes.
+     */
+    fun <R> live(block: (SettingsDocument) -> R): Flow<R> =
+        dataStore.data.map { block(SettingsDocument(it)) }.distinctUntilChanged()
+
+    /**
+     * One setting's write: ONE `edit` through the descriptor, so the same
+     * clamp/normalize the per-setting savers apply applies here.
+     */
+    internal suspend fun <T> set(pref: SettingPref<T>, value: T) {
+        dataStore.edit { prefs -> pref.encode(prefs, value) }
+    }
+
+    /**
+     * Read-modify-write inside ONE `edit` pass: [transform] runs on the value
+     * decoded from the same transaction that encodes its result, so two
+     * overlapping updates both land — a shared flow's `.value` as the base
+     * could be stale or still a placeholder, and one update would be lost.
+     */
+    internal suspend fun <T> update(pref: SettingPref<T>, transform: (T) -> T) {
+        dataStore.edit { prefs -> pref.encode(prefs, transform(pref.decode(prefs))) }
+    }
 
     /**
      * One atomic section save: every entry encodes into the SAME
@@ -1720,233 +1810,233 @@ class SettingsDataStore(
      * or the new document, never a half-applied section.
      */
     internal suspend fun saveEntries(entries: List<SettingEntry<*>>) {
-        context.dataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             for (entry in entries) entry.encode(prefs)
         }
     }
 
-    val streamingPort: StateFlow<Int> = streamingPortPref.shared()
+    val streamingPort: StateFlow<Int> = shared(streamingPortPref)
 
-    val jpegQuality: StateFlow<Int> = jpegQualityPref.shared()
+    val jpegQuality: StateFlow<Int> = shared(jpegQualityPref)
 
-    val showPreview: StateFlow<Boolean> = showPreviewPref.shared()
+    val showPreview: StateFlow<Boolean> = shared(showPreviewPref)
 
-    val dynamicThemingEnabled: StateFlow<Boolean> = dynamicThemingEnabledPref.shared()
+    val dynamicThemingEnabled: StateFlow<Boolean> = shared(dynamicThemingEnabledPref)
 
     // ── Camera pro-mode settings ──
 
-    val gridStyle: StateFlow<GridStyle> = gridStylePref.shared()
+    val gridStyle: StateFlow<GridStyle> = shared(gridStylePref)
 
-    val selfTimer: StateFlow<SelfTimerMode> = selfTimerPref.shared()
+    val selfTimer: StateFlow<SelfTimerMode> = shared(selfTimerPref)
 
-    val spiritLevelEnabled: StateFlow<Boolean> = spiritLevelEnabledPref.shared()
+    val spiritLevelEnabled: StateFlow<Boolean> = shared(spiritLevelEnabledPref)
 
-    val histogramEnabled: StateFlow<Boolean> = histogramEnabledPref.shared()
+    val histogramEnabled: StateFlow<Boolean> = shared(histogramEnabledPref)
 
-    val zebrasEnabled: StateFlow<Boolean> = zebrasEnabledPref.shared()
+    val zebrasEnabled: StateFlow<Boolean> = shared(zebrasEnabledPref)
 
-    val peakingEnabled: StateFlow<Boolean> = peakingEnabledPref.shared()
+    val peakingEnabled: StateFlow<Boolean> = shared(peakingEnabledPref)
 
-    val photoJpegQuality: StateFlow<Int> = photoJpegQualityPref.shared()
+    val photoJpegQuality: StateFlow<Int> = shared(photoJpegQualityPref)
 
-    val photoMaximizeQuality: StateFlow<Boolean> = photoMaximizeQualityPref.shared()
+    val photoMaximizeQuality: StateFlow<Boolean> = shared(photoMaximizeQualityPref)
 
-    val rawCaptureEnabled: StateFlow<Boolean> = rawCaptureEnabledPref.shared()
+    val rawCaptureEnabled: StateFlow<Boolean> = shared(rawCaptureEnabledPref)
 
-    val geotagEnabled: StateFlow<Boolean> = geotagEnabledPref.shared()
+    val geotagEnabled: StateFlow<Boolean> = shared(geotagEnabledPref)
 
-    val flashMode: StateFlow<FlashMode> = flashModePref.shared()
+    val flashMode: StateFlow<FlashMode> = shared(flashModePref)
 
-    val photoAspectRatio: StateFlow<PhotoAspectRatio> = photoAspectRatioPref.shared()
+    val photoAspectRatio: StateFlow<PhotoAspectRatio> = shared(photoAspectRatioPref)
 
-    val photoResolution: StateFlow<PhotoResolution> = photoResolutionPref.shared()
+    val photoResolution: StateFlow<PhotoResolution> = shared(photoResolutionPref)
 
-    val autoTimelapseEnabled: StateFlow<Boolean> = autoTimelapseEnabledPref.shared()
+    val autoTimelapseEnabled: StateFlow<Boolean> = shared(autoTimelapseEnabledPref)
 
-    val streamAudioEnabled: StateFlow<Boolean> = streamAudioEnabledPref.shared()
+    val streamAudioEnabled: StateFlow<Boolean> = shared(streamAudioEnabledPref)
 
-    val streamAudioBitrateKbps: StateFlow<Int> = streamAudioBitrateKbpsPref.shared()
+    val streamAudioBitrateKbps: StateFlow<Int> = shared(streamAudioBitrateKbpsPref)
 
-    val streamAudioChannels: StateFlow<Int> = streamAudioChannelsPref.shared()
+    val streamAudioChannels: StateFlow<Int> = shared(streamAudioChannelsPref)
 
-    val streamAudioEchoCancellation: StateFlow<Boolean> = streamAudioEchoCancellationPref.shared()
+    val streamAudioEchoCancellation: StateFlow<Boolean> = shared(streamAudioEchoCancellationPref)
 
-    val recordingAudioEnabled: StateFlow<Boolean> = recordingAudioEnabledPref.shared()
+    val recordingAudioEnabled: StateFlow<Boolean> = shared(recordingAudioEnabledPref)
 
     /** The disk-read twin of [recordingAudioEnabled] — see [settingsFromDisk]. */
     suspend fun recordingAudioEnabledFromDisk(): Boolean = disk(recordingAudioEnabledPref)
 
-    val webStreamingEnabled: StateFlow<Boolean> = webStreamingEnabledPref.shared()
+    val webStreamingEnabled: StateFlow<Boolean> = shared(webStreamingEnabledPref)
 
-    val webUiLayout: StateFlow<WebUiLayoutDto> = webUiLayoutPref.shared()
+    val webUiLayout: StateFlow<WebUiLayoutDto> = shared(webUiLayoutPref)
 
     /** The layout's disk truth, never the shared flow's default-first placeholder. */
     suspend fun webUiLayoutFromDisk(): WebUiLayoutDto = disk(webUiLayoutPref)
 
-    val authSettings: StateFlow<StreamAuthSettings> = authSettingsPref.shared()
+    val authSettings: StateFlow<StreamAuthSettings> = shared(authSettingsPref)
 
-    val rtspEnabled: StateFlow<Boolean> = rtspEnabledPref.shared()
+    val rtspEnabled: StateFlow<Boolean> = shared(rtspEnabledPref)
 
-    val rtspPort: StateFlow<Int> = rtspPortPref.shared()
+    val rtspPort: StateFlow<Int> = shared(rtspPortPref)
 
-    val rtspInputFormat: StateFlow<RtspInputFormat> = rtspInputFormatPref.shared()
+    val rtspInputFormat: StateFlow<RtspInputFormat> = shared(rtspInputFormatPref)
 
-    val rtspResolution: StateFlow<RtspResolution> = rtspResolutionPref.shared()
+    val rtspResolution: StateFlow<RtspResolution> = shared(rtspResolutionPref)
 
-    val rtspVideoCodec: StateFlow<RtspVideoCodec> = rtspVideoCodecPref.shared()
+    val rtspVideoCodec: StateFlow<RtspVideoCodec> = shared(rtspVideoCodecPref)
 
-    val rtmpEnabled: StateFlow<Boolean> = rtmpEnabledPref.shared()
+    val rtmpEnabled: StateFlow<Boolean> = shared(rtmpEnabledPref)
 
-    val rtmpUrl: StateFlow<String> = rtmpUrlPref.shared()
+    val rtmpUrl: StateFlow<String> = shared(rtmpUrlPref)
 
-    val whipEnabled: StateFlow<Boolean> = whipEnabledPref.shared()
+    val whipEnabled: StateFlow<Boolean> = shared(whipEnabledPref)
 
-    val whipUrl: StateFlow<String> = whipUrlPref.shared()
+    val whipUrl: StateFlow<String> = shared(whipUrlPref)
 
-    val whipToken: StateFlow<String> = whipTokenPref.shared()
+    val whipToken: StateFlow<String> = shared(whipTokenPref)
 
-    val whipStunServer: StateFlow<String> = whipStunServerPref.shared()
+    val whipStunServer: StateFlow<String> = shared(whipStunServerPref)
 
-    val srtEnabled: StateFlow<Boolean> = srtEnabledPref.shared()
+    val srtEnabled: StateFlow<Boolean> = shared(srtEnabledPref)
 
-    val srtUrl: StateFlow<String> = srtUrlPref.shared()
+    val srtUrl: StateFlow<String> = shared(srtUrlPref)
 
-    val adaptiveBitrateEnabled: StateFlow<Boolean> = adaptiveBitrateEnabledPref.shared()
+    val adaptiveBitrateEnabled: StateFlow<Boolean> = shared(adaptiveBitrateEnabledPref)
 
-    val encodedAdaptiveBitrateEnabled: StateFlow<Boolean> = encodedAdaptiveBitrateEnabledPref.shared()
+    val encodedAdaptiveBitrateEnabled: StateFlow<Boolean> = shared(encodedAdaptiveBitrateEnabledPref)
 
-    val rtspSubStreamEnabled: StateFlow<Boolean> = rtspSubStreamEnabledPref.shared()
+    val rtspSubStreamEnabled: StateFlow<Boolean> = shared(rtspSubStreamEnabledPref)
 
-    val hlsDvrSegments: StateFlow<Int> = hlsDvrSegmentsPref.shared()
+    val hlsDvrSegments: StateFlow<Int> = shared(hlsDvrSegmentsPref)
 
-    val mdnsEnabled: StateFlow<Boolean> = mdnsEnabledPref.shared()
+    val mdnsEnabled: StateFlow<Boolean> = shared(mdnsEnabledPref)
 
-    val motionDetectionEnabled: StateFlow<Boolean> = motionDetectionEnabledPref.shared()
+    val motionDetectionEnabled: StateFlow<Boolean> = shared(motionDetectionEnabledPref)
 
     /** The disk-read twin of [motionDetectionEnabled] — see [settingsFromDisk]. */
     suspend fun motionDetectionEnabledFromDisk(): Boolean = disk(motionDetectionEnabledPref)
 
-    val motionSensitivity: StateFlow<Int> = motionSensitivityPref.shared()
+    val motionSensitivity: StateFlow<Int> = shared(motionSensitivityPref)
 
-    val motionZones: StateFlow<List<MotionZone>> = motionZonesPref.shared()
+    val motionZones: StateFlow<List<MotionZone>> = shared(motionZonesPref)
 
-    val motionRecordingEnabled: StateFlow<Boolean> = motionRecordingEnabledPref.shared()
+    val motionRecordingEnabled: StateFlow<Boolean> = shared(motionRecordingEnabledPref)
 
-    val mlDetectionEnabled: StateFlow<Boolean> = mlDetectionEnabledPref.shared()
+    val mlDetectionEnabled: StateFlow<Boolean> = shared(mlDetectionEnabledPref)
 
-    val mlMinScorePercent: StateFlow<Int> = mlMinScorePercentPref.shared()
+    val mlMinScorePercent: StateFlow<Int> = shared(mlMinScorePercentPref)
 
-    val continuousRecording: StateFlow<Boolean> = continuousRecordingPref.shared()
+    val continuousRecording: StateFlow<Boolean> = shared(continuousRecordingPref)
 
-    val continuousSegmentMinutes: StateFlow<Int> = continuousSegmentMinutesPref.shared()
+    val continuousSegmentMinutes: StateFlow<Int> = shared(continuousSegmentMinutesPref)
 
-    val onvifEnabled: StateFlow<Boolean> = onvifEnabledPref.shared()
+    val onvifEnabled: StateFlow<Boolean> = shared(onvifEnabledPref)
 
-    val ecoIdleFpsEnabled: StateFlow<Boolean> = ecoIdleFpsEnabledPref.shared()
+    val ecoIdleFpsEnabled: StateFlow<Boolean> = shared(ecoIdleFpsEnabledPref)
 
-    val motionPostRollSeconds: StateFlow<Int> = motionPostRollSecondsPref.shared()
+    val motionPostRollSeconds: StateFlow<Int> = shared(motionPostRollSecondsPref)
 
-    val motionPreRollSeconds: StateFlow<Int> = motionPreRollSecondsPref.shared()
+    val motionPreRollSeconds: StateFlow<Int> = shared(motionPreRollSecondsPref)
 
-    val motionArmScheduleEnabled: StateFlow<Boolean> = motionArmScheduleEnabledPref.shared()
+    val motionArmScheduleEnabled: StateFlow<Boolean> = shared(motionArmScheduleEnabledPref)
 
-    val motionArmStartMinute: StateFlow<Int> = motionArmStartMinutePref.shared()
+    val motionArmStartMinute: StateFlow<Int> = shared(motionArmStartMinutePref)
 
-    val motionArmEndMinute: StateFlow<Int> = motionArmEndMinutePref.shared()
+    val motionArmEndMinute: StateFlow<Int> = shared(motionArmEndMinutePref)
 
-    val motionArmDaysMask: StateFlow<Int> = motionArmDaysMaskPref.shared()
+    val motionArmDaysMask: StateFlow<Int> = shared(motionArmDaysMaskPref)
 
-    val soundDetectionEnabled: StateFlow<Boolean> = soundDetectionEnabledPref.shared()
+    val soundDetectionEnabled: StateFlow<Boolean> = shared(soundDetectionEnabledPref)
 
     /** The disk-read twin of [soundDetectionEnabled] — see [settingsFromDisk]. */
     suspend fun soundDetectionEnabledFromDisk(): Boolean = disk(soundDetectionEnabledPref)
 
-    val soundThresholdPercent: StateFlow<Int> = soundThresholdPercentPref.shared()
+    val soundThresholdPercent: StateFlow<Int> = shared(soundThresholdPercentPref)
 
-    val soundAdaptiveNoiseFloor: StateFlow<Boolean> = soundAdaptiveNoiseFloorPref.shared()
+    val soundAdaptiveNoiseFloor: StateFlow<Boolean> = shared(soundAdaptiveNoiseFloorPref)
 
-    val alertQuietHoursEnabled: StateFlow<Boolean> = alertQuietHoursEnabledPref.shared()
+    val alertQuietHoursEnabled: StateFlow<Boolean> = shared(alertQuietHoursEnabledPref)
 
-    val alertQuietHoursStartMinute: StateFlow<Int> = alertQuietHoursStartMinutePref.shared()
+    val alertQuietHoursStartMinute: StateFlow<Int> = shared(alertQuietHoursStartMinutePref)
 
-    val alertQuietHoursEndMinute: StateFlow<Int> = alertQuietHoursEndMinutePref.shared()
+    val alertQuietHoursEndMinute: StateFlow<Int> = shared(alertQuietHoursEndMinutePref)
 
-    val soundRecordingEnabled: StateFlow<Boolean> = soundRecordingEnabledPref.shared()
+    val soundRecordingEnabled: StateFlow<Boolean> = shared(soundRecordingEnabledPref)
 
-    val motionCooldownSeconds: StateFlow<Int> = motionCooldownSecondsPref.shared()
+    val motionCooldownSeconds: StateFlow<Int> = shared(motionCooldownSecondsPref)
 
-    val soundCooldownSeconds: StateFlow<Int> = soundCooldownSecondsPref.shared()
+    val soundCooldownSeconds: StateFlow<Int> = shared(soundCooldownSecondsPref)
 
-    val mlIncludePerson: StateFlow<Boolean> = mlIncludePersonPref.shared()
+    val mlIncludePerson: StateFlow<Boolean> = shared(mlIncludePersonPref)
 
-    val mlIncludePets: StateFlow<Boolean> = mlIncludePetsPref.shared()
+    val mlIncludePets: StateFlow<Boolean> = shared(mlIncludePetsPref)
 
-    val mlIncludeVehicles: StateFlow<Boolean> = mlIncludeVehiclesPref.shared()
+    val mlIncludeVehicles: StateFlow<Boolean> = shared(mlIncludeVehiclesPref)
 
-    val soundClassificationEnabled: StateFlow<Boolean> = soundClassificationEnabledPref.shared()
+    val soundClassificationEnabled: StateFlow<Boolean> = shared(soundClassificationEnabledPref)
 
-    val soundClassificationConfidencePercent: StateFlow<Int> = soundClassificationConfidencePercentPref.shared()
+    val soundClassificationConfidencePercent: StateFlow<Int> = shared(soundClassificationConfidencePercentPref)
 
-    val soundClassificationAllowedClasses: StateFlow<Set<String>> = soundClassificationAllowedClassesPref.shared()
+    val soundClassificationAllowedClasses: StateFlow<Set<String>> = shared(soundClassificationAllowedClassesPref)
 
-    val soundTriggerEnabled: StateFlow<Boolean> = soundTriggerEnabledPref.shared()
+    val soundTriggerEnabled: StateFlow<Boolean> = shared(soundTriggerEnabledPref)
 
-    val soundTriggerClasses: StateFlow<Set<String>> = soundTriggerClassesPref.shared()
+    val soundTriggerClasses: StateFlow<Set<String>> = shared(soundTriggerClassesPref)
 
-    val webhookEnabled: StateFlow<Boolean> = webhookEnabledPref.shared()
+    val webhookEnabled: StateFlow<Boolean> = shared(webhookEnabledPref)
 
-    val webhookUrl: StateFlow<String> = webhookUrlPref.shared()
+    val webhookUrl: StateFlow<String> = shared(webhookUrlPref)
 
-    val webhookHeaders: StateFlow<String> = webhookHeadersPref.shared()
+    val webhookHeaders: StateFlow<String> = shared(webhookHeadersPref)
 
-    val autoSiren: StateFlow<Boolean> = autoSirenPref.shared()
+    val autoSiren: StateFlow<Boolean> = shared(autoSirenPref)
 
-    val autoTorch: StateFlow<Boolean> = autoTorchPref.shared()
+    val autoTorch: StateFlow<Boolean> = shared(autoTorchPref)
 
-    val sirenDurationSeconds: StateFlow<Int> = sirenDurationSecondsPref.shared()
+    val sirenDurationSeconds: StateFlow<Int> = shared(sirenDurationSecondsPref)
 
-    val autoDeterrenceCooldownSeconds: StateFlow<Int> = autoDeterrenceCooldownSecondsPref.shared()
+    val autoDeterrenceCooldownSeconds: StateFlow<Int> = shared(autoDeterrenceCooldownSecondsPref)
 
-    val automationEnabled: StateFlow<Boolean> = automationEnabledPref.shared()
+    val automationEnabled: StateFlow<Boolean> = shared(automationEnabledPref)
 
-    val automationRules: StateFlow<List<AutomationRule>> = automationRulesPref.shared()
+    val automationRules: StateFlow<List<AutomationRule>> = shared(automationRulesPref)
 
-    val backupEnabled: StateFlow<Boolean> = backupEnabledPref.shared()
+    val backupEnabled: StateFlow<Boolean> = shared(backupEnabledPref)
 
-    val backupWifiOnly: StateFlow<Boolean> = backupWifiOnlyPref.shared()
+    val backupWifiOnly: StateFlow<Boolean> = shared(backupWifiOnlyPref)
 
-    val backupTarget: StateFlow<String> = backupTargetPref.shared()
+    val backupTarget: StateFlow<String> = shared(backupTargetPref)
 
-    val backupWebdavUrl: StateFlow<String> = backupWebdavUrlPref.shared()
+    val backupWebdavUrl: StateFlow<String> = shared(backupWebdavUrlPref)
 
-    val backupWebdavUsername: StateFlow<String> = backupWebdavUsernamePref.shared()
+    val backupWebdavUsername: StateFlow<String> = shared(backupWebdavUsernamePref)
 
-    val backupWebdavPassword: StateFlow<String> = backupWebdavPasswordPref.shared()
+    val backupWebdavPassword: StateFlow<String> = shared(backupWebdavPasswordPref)
 
-    val telegramBotToken: StateFlow<String> = telegramBotTokenPref.shared()
+    val telegramBotToken: StateFlow<String> = shared(telegramBotTokenPref)
 
-    val telegramChatId: StateFlow<String> = telegramChatIdPref.shared()
+    val telegramChatId: StateFlow<String> = shared(telegramChatIdPref)
 
-    val apiTokenEnabled: StateFlow<Boolean> = apiTokenEnabledPref.shared()
+    val apiTokenEnabled: StateFlow<Boolean> = shared(apiTokenEnabledPref)
 
-    val apiTokenHash: StateFlow<String> = apiTokenHashPref.shared()
+    val apiTokenHash: StateFlow<String> = shared(apiTokenHashPref)
 
-    val httpsEnabled: StateFlow<Boolean> = httpsEnabledPref.shared()
+    val httpsEnabled: StateFlow<Boolean> = shared(httpsEnabledPref)
 
-    val rtspTlsEnabled: StateFlow<Boolean> = rtspTlsEnabledPref.shared()
+    val rtspTlsEnabled: StateFlow<Boolean> = shared(rtspTlsEnabledPref)
 
-    val rtspBasicAuthCompat: StateFlow<Boolean> = rtspBasicAuthCompatPref.shared()
+    val rtspBasicAuthCompat: StateFlow<Boolean> = shared(rtspBasicAuthCompatPref)
 
-    val audioDeviceId: StateFlow<String> = audioDeviceIdPref.shared()
+    val audioDeviceId: StateFlow<String> = shared(audioDeviceIdPref)
 
-    val resumeStreamsOnBoot: StateFlow<Boolean> = resumeStreamsOnBootPref.shared()
+    val resumeStreamsOnBoot: StateFlow<Boolean> = shared(resumeStreamsOnBootPref)
 
-    val fsiCameraResume: StateFlow<Boolean> = fsiCameraResumePref.shared()
+    val fsiCameraResume: StateFlow<Boolean> = shared(fsiCameraResumePref)
 
     /** Startup-critical: suspends on the disk value, immune to the flow's default-first race. */
     suspend fun resumeStreamsOnBootNow(): Boolean = disk(resumeStreamsOnBootPref)
 
-    val onboardingCompleted: StateFlow<Boolean> = onboardingCompletedPref.shared()
+    val onboardingCompleted: StateFlow<Boolean> = shared(onboardingCompletedPref)
 
     /**
      * Startup-critical: the Onboarding Gate's first-run decision suspends on
@@ -1956,15 +2046,15 @@ class SettingsDataStore(
      */
     suspend fun onboardingCompletedFromDisk(): Boolean = disk(onboardingCompletedPref)
 
-    val setupCardDismissed: StateFlow<Boolean> = setupCardDismissedPref.shared()
+    val setupCardDismissed: StateFlow<Boolean> = shared(setupCardDismissedPref)
 
-    val cameraPermissionAsked: StateFlow<Int> = cameraPermissionAskedPref.shared()
+    val cameraPermissionAsked: StateFlow<Int> = shared(cameraPermissionAskedPref)
 
-    val microphonePermissionAsked: StateFlow<Int> = microphonePermissionAskedPref.shared()
+    val microphonePermissionAsked: StateFlow<Int> = shared(microphonePermissionAskedPref)
 
-    val notificationPermissionAsked: StateFlow<Int> = notificationPermissionAskedPref.shared()
+    val notificationPermissionAsked: StateFlow<Int> = shared(notificationPermissionAskedPref)
 
-    val localNetworkPermissionAsked: StateFlow<Int> = localNetworkPermissionAskedPref.shared()
+    val localNetworkPermissionAsked: StateFlow<Int> = shared(localNetworkPermissionAskedPref)
 
     /**
      * The ask counters' disk-truth twins (the verdict ladder's reset guard
@@ -2015,81 +2105,62 @@ class SettingsDataStore(
     /** The RTSP enable's disk value — the relaunch re-arm's other persisted gate. */
     suspend fun rtspEnabledFromDisk(): Boolean = disk(rtspEnabledPref)
 
-    /**
-     * The push outputs' disk values — enable and target for each of RTMP,
-     * WHIP and SRT — for the resume re-arm's push landing
-     * ([com.raulshma.lenscast.settings.SettingsApplier.applyPushSettingsNow]).
-     * A push output cannot start ahead of either, and in a fresh process the
-     * applier's collectors may not have landed them yet.
-     */
-    suspend fun rtmpEnabledFromDisk(): Boolean = disk(rtmpEnabledPref)
-    suspend fun rtmpUrlFromDisk(): String = disk(rtmpUrlPref)
-    suspend fun whipEnabledFromDisk(): Boolean = disk(whipEnabledPref)
-    suspend fun whipUrlFromDisk(): String = disk(whipUrlPref)
-    suspend fun whipTokenFromDisk(): String = disk(whipTokenPref)
-    suspend fun whipStunServerFromDisk(): String = disk(whipStunServerPref)
-    suspend fun srtEnabledFromDisk(): Boolean = disk(srtEnabledPref)
-    suspend fun srtUrlFromDisk(): String = disk(srtUrlPref)
+    val keepAwakeEnabled: StateFlow<Boolean> = shared(keepAwakeEnabledPref)
 
-    val keepAwakeEnabled: StateFlow<Boolean> = keepAwakeEnabledPref.shared()
+    val detectionNotificationsEnabled: StateFlow<Boolean> = shared(detectionNotificationsEnabledPref)
 
-    /** Startup-critical: suspends on the disk value, immune to the flow's default-first race. */
-    suspend fun keepAwakeEnabledFromDisk(): Boolean = disk(keepAwakeEnabledPref)
+    val tamperDetectionEnabled: StateFlow<Boolean> = shared(tamperDetectionEnabledPref)
 
-    val detectionNotificationsEnabled: StateFlow<Boolean> = detectionNotificationsEnabledPref.shared()
+    val mqttEnabled: StateFlow<Boolean> = shared(mqttEnabledPref)
 
-    val tamperDetectionEnabled: StateFlow<Boolean> = tamperDetectionEnabledPref.shared()
+    val mqttBrokerHost: StateFlow<String> = shared(mqttBrokerHostPref)
 
-    val mqttEnabled: StateFlow<Boolean> = mqttEnabledPref.shared()
+    val mqttBrokerPort: StateFlow<Int> = shared(mqttBrokerPortPref)
 
-    val mqttBrokerHost: StateFlow<String> = mqttBrokerHostPref.shared()
+    val mqttUsername: StateFlow<String> = shared(mqttUsernamePref)
 
-    val mqttBrokerPort: StateFlow<Int> = mqttBrokerPortPref.shared()
+    val mqttPassword: StateFlow<String> = shared(mqttPasswordPref)
 
-    val mqttUsername: StateFlow<String> = mqttUsernamePref.shared()
+    val mqttTls: StateFlow<Boolean> = shared(mqttTlsPref)
 
-    val mqttPassword: StateFlow<String> = mqttPasswordPref.shared()
+    val mqttDiscoveryPrefix: StateFlow<String> = shared(mqttDiscoveryPrefixPref)
 
-    val mqttTls: StateFlow<Boolean> = mqttTlsPref.shared()
+    val mqttTelemetryEnabled: StateFlow<Boolean> = shared(mqttTelemetryEnabledPref)
 
-    val mqttDiscoveryPrefix: StateFlow<String> = mqttDiscoveryPrefixPref.shared()
+    val pushEnabled: StateFlow<Boolean> = shared(pushEnabledPref)
 
-    val mqttTelemetryEnabled: StateFlow<Boolean> = mqttTelemetryEnabledPref.shared()
+    val unifiedPushEnabled: StateFlow<Boolean> = shared(unifiedPushEnabledPref)
 
-    val pushEnabled: StateFlow<Boolean> = pushEnabledPref.shared()
+    val pushVapidSubject: StateFlow<String> = shared(pushVapidSubjectPref)
 
-    val unifiedPushEnabled: StateFlow<Boolean> = unifiedPushEnabledPref.shared()
+    val captureRetentionDays: StateFlow<Int> = shared(captureRetentionDaysPref)
 
-    val pushVapidSubject: StateFlow<String> = pushVapidSubjectPref.shared()
+    val eventRetentionDays: StateFlow<Int> = shared(eventRetentionDaysPref)
 
-    val captureRetentionDays: StateFlow<Int> = captureRetentionDaysPref.shared()
+    val statsRetentionDays: StateFlow<Int> = shared(statsRetentionDaysPref)
 
-    val eventRetentionDays: StateFlow<Int> = eventRetentionDaysPref.shared()
+    val storageQuotaMb: StateFlow<Int> = shared(storageQuotaMbPref)
 
-    val statsRetentionDays: StateFlow<Int> = statsRetentionDaysPref.shared()
-
-    val storageQuotaMb: StateFlow<Int> = storageQuotaMbPref.shared()
-
-    val mediaEncryptionEnabled: StateFlow<Boolean> = mediaEncryptionEnabledPref.shared()
+    val mediaEncryptionEnabled: StateFlow<Boolean> = shared(mediaEncryptionEnabledPref)
 
 
-    val watchdogEnabled: StateFlow<Boolean> = watchdogEnabledPref.shared()
+    val watchdogEnabled: StateFlow<Boolean> = shared(watchdogEnabledPref)
 
-    val mjpegStaleReapEnabled: StateFlow<Boolean> = mjpegStaleReapEnabledPref.shared()
+    val mjpegStaleReapEnabled: StateFlow<Boolean> = shared(mjpegStaleReapEnabledPref)
 
-    val watchdogMaxRetries: StateFlow<Int> = watchdogMaxRetriesPref.shared()
+    val watchdogMaxRetries: StateFlow<Int> = shared(watchdogMaxRetriesPref)
 
-    val watchdogCheckIntervalSeconds: StateFlow<Int> = watchdogCheckIntervalSecondsPref.shared()
+    val watchdogCheckIntervalSeconds: StateFlow<Int> = shared(watchdogCheckIntervalSecondsPref)
 
-    val overlaySettings: StateFlow<OverlaySettings> = overlaySettingsPref.shared()
+    val overlaySettings: StateFlow<OverlaySettings> = shared(overlaySettingsPref)
 
-    val updateAutoCheckEnabled: StateFlow<Boolean> = updateAutoCheckEnabledPref.shared()
+    val updateAutoCheckEnabled: StateFlow<Boolean> = shared(updateAutoCheckEnabledPref)
 
-    val updateIncludeBeta: StateFlow<Boolean> = updateIncludeBetaPref.shared()
+    val updateIncludeBeta: StateFlow<Boolean> = shared(updateIncludeBetaPref)
 
-    val updateLastCheckTime: StateFlow<Long> = updateLastCheckTimePref.shared()
+    val updateLastCheckTime: StateFlow<Long> = shared(updateLastCheckTimePref)
 
-    val updateDismissedVersion: StateFlow<String> = updateDismissedVersionPref.shared()
+    val updateDismissedVersion: StateFlow<String> = shared(updateDismissedVersionPref)
 
     suspend fun saveSettings(settings: CameraSettings) = cameraSettingsPref.save(settings)
 
@@ -2156,11 +2227,8 @@ class SettingsDataStore(
      * read-modify-write. There is deliberately no whole-record saver beside
      * it: a bare record save would re-open the lost-update race this closes.
      */
-    suspend fun editAuthSettings(transform: (StreamAuthSettings) -> StreamAuthSettings) {
-        context.dataStore.edit { prefs ->
-            authSettingsPref.encode(prefs, transform(authSettingsPref.decode(prefs)))
-        }
-    }
+    suspend fun editAuthSettings(transform: (StreamAuthSettings) -> StreamAuthSettings) =
+        update(authSettingsPref, transform)
 
     suspend fun saveRtspEnabled(enabled: Boolean) = rtspEnabledPref.save(enabled)
 
@@ -2335,8 +2403,6 @@ class SettingsDataStore(
     suspend fun saveMediaEncryptionEnabled(enabled: Boolean) = mediaEncryptionEnabledPref.save(enabled)
 
     suspend fun saveOverlaySettings(settings: OverlaySettings) = overlaySettingsPref.save(settings)
-
-    suspend fun overlaySettingsFromDisk(): OverlaySettings = disk(overlaySettingsPref)
 
     suspend fun saveUpdateAutoCheckEnabled(enabled: Boolean) = updateAutoCheckEnabledPref.save(enabled)
 
