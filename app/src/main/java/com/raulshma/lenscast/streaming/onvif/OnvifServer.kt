@@ -31,6 +31,13 @@ import java.util.UUID
 class OnvifServer(
     /** The device's LAN address, re-read per request (the mDNS/RTSP source). */
     private val ipAddress: () -> String?,
+    /**
+     * The RTSP listener's advertised address when it differs from
+     * [ipAddress] — the two listeners bind independently (issue #44), so a
+     * loopback web bind with an all-interfaces RTSP still advertises a
+     * reachable stream URI. Null keeps the single-address behavior.
+     */
+    private val rtspIpAddress: (() -> String?)? = null,
     private val rtspPort: () -> Int,
     private val webPort: () -> Int,
     private val audioEnabled: () -> Boolean,
@@ -132,7 +139,7 @@ class OnvifServer(
         "${webScheme()}://${host()}:${webPort()}$DEVICE_SERVICE_PATH"
 
     private fun rtspUri(): String =
-        "${rtspScheme()}://${host()}:${rtspPort()}/${RtspUriPolicy.DEFAULT_STREAM_PATH}"
+        "${rtspScheme()}://${host(forRtsp = true)}:${rtspPort()}/${RtspUriPolicy.DEFAULT_STREAM_PATH}"
 
     private fun snapshotUri(): String =
         "${webScheme()}://${host()}:${webPort()}/snapshot"
@@ -144,8 +151,10 @@ class OnvifServer(
     private fun rtspScheme(): String = if (rtspTlsEnabled()) "rtsps" else "rtsp"
 
     /** Bracketed IPv6, plain IPv4 — the same URL-host rule NetworkUtils owns. */
-    private fun host(): String =
-        NetworkUtils.formatHostForUrl(ipAddress() ?: NO_ADDRESS)
+    private fun host(forRtsp: Boolean = false): String {
+        val raw = (if (forRtsp) rtspIpAddress?.invoke() else null) ?: ipAddress()
+        return NetworkUtils.formatHostForUrl(raw ?: NO_ADDRESS)
+    }
 
     companion object {
         private const val TAG = "OnvifServer"

@@ -20,10 +20,10 @@ port serves HTTP and WebSocket alike.
 | HLS playlist | 8080 | `http://PHONE_IP:8080/hls/playlist.m3u8` | `https://PHONE_IP:8080/hls/playlist.m3u8` |
 | WebRTC viewer (WHEP SDP endpoint) | 8080 | `POST http://PHONE_IP:8080/whep` | `https://PHONE_IP:8080/whep` |
 | WebSocket video / talkback | 8080 | `ws://PHONE_IP:8080/ws/video`, `/ws/talkback` | `wss://PHONE_IP:8080/ws/video`, `/ws/talkback` |
-| RTSP (H.264/H.265 + AAC) | 8554 | `rtsp://PHONE_IP:8554/stream` | `rtsps://PHONE_IP:8554/stream` (TLS follows HTTPS mode) |
+| RTSP (H.264/H.265 + AAC) | 8554 | `rtsp://PHONE_IP:8554/stream` | `rtsps://PHONE_IP:8554/stream` (RTSP has its own TLS toggle) |
 | RTSP sub-stream (low-res detect role) | 8554 | `rtsp://PHONE_IP:8554/sub` | `rtsps://PHONE_IP:8554/sub` |
 
-Two toggles change how these URLs behave:
+Two toggles and one bind choice change how these URLs behave:
 
 - **HTTPS** (`httpsEnabled`, off by default): the web server — its
   WebSocket routes included — and the RTSP listener all switch to TLS with a
@@ -37,6 +37,12 @@ Two toggles change how these URLs behave:
   the toggle: the server announces the new scheme over the status stream just
   before restarting, and the page reloads onto it (accept the self-signed
   warning once per browser when first moving to HTTPS).
+- **Bind address** (issue #44, "all interfaces" by default): each listener
+  — web and RTSP independently — can bind one address instead of every
+  interface: **Localhost only** (`127.0.0.1`) for a proxy on the phone
+  itself, or a **custom IP** such as the phone's Tailscale address, so the
+  LAN cannot reach the server at all. See
+  [Binding to a specific address](#binding-to-a-specific-address) below.
 - **Stream auth** (off by default): when enabled, `/api/*`, `/stream`,
   `/audio`, `/snapshot`, `/hls/*`, and `/ws/*` require a session obtained by
   logging in
@@ -66,6 +72,45 @@ Two toggles change how these URLs behave:
 
 On the LAN, the stream is also discoverable via mDNS/NSD.
 
+## Binding to a specific address
+
+By default both listeners accept connections on every network interface —
+the LAN included. The bind settings (web: **HTTPS card → Bind Address** in
+the dashboard, or App settings → Streaming in the app; RTSP: its card's
+**RTSP Bind Address**) narrow each listener independently:
+
+| Choice | Binds | Typical use |
+|---|---|---|
+| All interfaces (default) | every interface, IPv4 and IPv6 | direct LAN access, as before |
+| Localhost only | `127.0.0.1` | a reverse proxy running on the phone itself (or `adb forward`) |
+| Custom IP | the one address you enter — IPv4 or IPv6 | the phone's Tailscale address (`100.x.y.z`), so only the tailnet can connect |
+
+"All interfaces" binds the dual-stack wildcard (`::`), so IPv4 and IPv6
+clients both reach the server. A custom literal must be an address
+currently assigned to this device — hostnames are not accepted. The web
+and RTSP binds are independent: bind the dashboard to your Tailscale
+address while leaving RTSP on all interfaces for a LAN NVR, for example.
+
+Two consequences worth knowing before you narrow a bind:
+
+- **Fail-closed.** If the chosen address is not assigned to any interface
+  when the server starts — Tailscale not yet connected after a reboot, a
+  DHCP address that changed — the listener **does not start**, rather than
+  quietly widening to all interfaces. The app's settings screen shows the
+  failure beside the bind row; fix the setting (or bring the interface
+  up) on the phone itself. A custom *LAN* address therefore rots when
+  DHCP moves the phone to a new lease; a Tailscale address is stable.
+- **Discovery follows the bind.** mDNS adverts and ONVIF WS-Discovery
+  only run for a listener bound to all interfaces — a narrowed listener
+  is deliberately not announced on the LAN. ONVIF's HTTP device service
+  still answers on the bound address itself.
+
+Narrowing the RTSP bind to loopback or a tailnet address works the same
+way; RTSP clients then connect to that address instead of the LAN IP.
+The watch-out is symmetrical: a dashboard narrowed to an address that is
+not up takes the dashboard itself down with it — that is the point — so
+make the change from the phone's own settings screen when in doubt.
+
 ## 1. Tailscale (recommended)
 
 A tailnet gives you WireGuard connectivity with zero router changes, and the
@@ -77,6 +122,12 @@ phone serving the stream needs no Tailscale-specific setup.
    with `tailscale ip` on the phone.
 3. Open the dashboard at `https://100.x.y.z:8080/` (or plain `http://` if you
    run without the HTTPS toggle).
+4. Optionally close the LAN door entirely: set the web (and, if you do not
+   need it on the LAN, RTSP) **bind address** to the phone's tailnet IP —
+   see [Binding to a specific address](#binding-to-a-specific-address).
+   The server then refuses LAN connections outright; note it also will not
+   start until Tailscale is up, so tailnet viewers reconnect once the
+   tunnel returns.
 
 Certificate verification still works as designed: the self-signed certificate
 shows its SHA-256 fingerprint on the Connect sheet — compare it once, then
@@ -143,6 +194,12 @@ across the open internet).
 The one requirement is **WebSocket upgrade passthrough** — without it the
 dashboard silently loses the WebCodecs video rung and push-to-talk (it falls
 back to M-JPEG/HLS and the one-shot uplink). nginx, for example:
+
+If the proxy runs **on the phone itself**, set the web **bind address** to
+**Localhost only** so nothing except the proxy can reach LensCast — see
+[Binding to a specific address](#binding-to-a-specific-address). If the
+proxy runs elsewhere, the phone must still be reachable to it (LAN or a
+tunnel), so bind to all interfaces or the tunnel address instead.
 
 ```nginx
 location / {

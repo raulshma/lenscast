@@ -32,6 +32,16 @@ object StreamDefaults {
     const val WATCHDOG_ENABLED_DEFAULT = true
     const val MJPEG_STALE_REAP_ENABLED_DEFAULT = true
 
+    // Bind-address settings (issue #44): the persisted grammar is "all"
+    // (every interface — the dual-stack wildcard the concrete host lives
+    // in ServerBindPolicy), "loopback", or a custom IP literal. These are
+    // the preset spellings both listeners' descriptors and wire DTO
+    // defaults name, so a default is declared once here.
+    const val BIND_ALL = "all"
+    const val BIND_LOOPBACK = "loopback"
+    const val WEB_BIND_DEFAULT = BIND_ALL
+    const val RTSP_BIND_DEFAULT = BIND_ALL
+
     // Validation bounds. The store coerces persisted values into these;
     // StreamingManager, NetworkQualityMonitor and the Web API DTO mapping
     // coerce runtime values with the same pairs.

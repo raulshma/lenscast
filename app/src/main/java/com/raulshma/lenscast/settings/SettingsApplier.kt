@@ -59,6 +59,7 @@ import com.raulshma.lenscast.data.resumeStreamsOnBootPref
 import com.raulshma.lenscast.data.rtmpEnabledPref
 import com.raulshma.lenscast.data.rtmpUrlPref
 import com.raulshma.lenscast.data.rtspBasicAuthCompatPref
+import com.raulshma.lenscast.data.rtspBindAddressPref
 import com.raulshma.lenscast.data.rtspEnabledPref
 import com.raulshma.lenscast.data.rtspInputFormatPref
 import com.raulshma.lenscast.data.rtspPortPref
@@ -77,6 +78,7 @@ import com.raulshma.lenscast.data.streamAudioChannelsPref
 import com.raulshma.lenscast.data.streamAudioEchoCancellationPref
 import com.raulshma.lenscast.data.streamAudioEnabledPref
 import com.raulshma.lenscast.data.streamingPortPref
+import com.raulshma.lenscast.data.webBindAddressPref
 import com.raulshma.lenscast.data.watchdogCheckIntervalSecondsPref
 import com.raulshma.lenscast.data.watchdogEnabledPref
 import com.raulshma.lenscast.data.watchdogMaxRetriesPref
@@ -87,6 +89,7 @@ import com.raulshma.lenscast.data.whipTokenPref
 import com.raulshma.lenscast.data.whipUrlPref
 import com.raulshma.lenscast.streaming.BootReceiverGate
 import com.raulshma.lenscast.streaming.OutputId
+import com.raulshma.lenscast.streaming.ServerBindPolicy
 import com.raulshma.lenscast.streaming.StreamingManager
 import com.raulshma.lenscast.streaming.onvif.OnvifServer
 import com.raulshma.lenscast.streaming.rtsp.RtspInputFormat
@@ -265,18 +268,25 @@ class SettingsApplier(
             }
         }
 
-        // Port + TLS mode + startup: one ordered sequence per emission. Both
-        // settings drive the same stop → recreate → start transport cycle, so
-        // two concurrent applies could interleave a plain-HTTP start with
-        // the TLS replacement and leave the socket bound to an instance the
-        // manager no longer tracks (the EADDRINUSE desync). TLS lands first so
-        // the recreated server is already secure when the port apply runs.
-        // The rule's first emission is the persisted pair, so the server is
+        // Port + bind + TLS mode + startup: one ordered sequence per
+        // emission. All three settings drive the same stop → recreate →
+        // start transport cycle, so concurrent applies could interleave a
+        // plain-HTTP start with the TLS replacement and leave the socket
+        // bound to an instance the manager no longer tracks (the
+        // EADDRINUSE desync). TLS lands first so the recreated server is
+        // already secure when the port apply runs; the bind lands with the
+        // port (both are restart-address facts the manager may defer while
+        // streaming, issue #44).
+        // The rule's first emission is the persisted triple, so the server is
         // never started on the default port only to be restarted on the real
         // one when a slow disk read lands.
         scope.launch {
             settingsDataStore.live {
-                ServerSettings(port = it[streamingPortPref], https = it[httpsEnabledPref])
+                ServerSettings(
+                    port = it[streamingPortPref],
+                    bindAddress = it[webBindAddressPref],
+                    https = it[httpsEnabledPref],
+                )
             }.collectLatest { server ->
                 // One transport restart per settled value, not one per frame:
                 // collectLatest cancels this settle on the next emission, so a
@@ -284,6 +294,7 @@ class SettingsApplier(
                 if (serverApplyDebounceMs > 0) delay(serverApplyDebounceMs)
                 streamingManager.setTlsEnabled(server.https)
                 streamingManager.setPort(server.port)
+                streamingManager.setBindAddress(server.bindAddress)
                 streamingManager.ensureServerRunning()
             }
         }
@@ -350,6 +361,7 @@ class SettingsApplier(
                 RtspSettings(
                     enabled = it[rtspEnabledPref],
                     port = it[rtspPortPref],
+                    bindAddress = it[rtspBindAddressPref],
                     format = it[rtspInputFormatPref],
                     resolution = it[rtspResolutionPref],
                     codec = it[rtspVideoCodecPref],
@@ -357,6 +369,7 @@ class SettingsApplier(
             }.collectLatest { rtsp ->
                 streamingManager.setRtspEnabled(rtsp.enabled)
                 streamingManager.setRtspPort(rtsp.port)
+                streamingManager.setRtspBindAddress(rtsp.bindAddress)
                 streamingManager.setRtspInputFormat(rtsp.format)
                 streamingManager.setRtspResolution(rtsp.resolution)
                 streamingManager.setRtspVideoCodec(rtsp.codec)
@@ -704,9 +717,21 @@ class SettingsApplier(
         // Everything else the endpoint advertises (URIs, ports, resolution,
         // audio) is read live per request through the server's providers, so
         // unlike MQTT no config change needs to re-run this rule.
+        // Issue #44 adds the web bind to the gate: WS-Discovery is a LAN
+        // multicast surface, so when the web listener is bound away from
+        // every interface (loopback/custom) the responder stays down — it
+        // would advertise a device-service URL no LAN client can reach and
+        // announce the device on a network the user just opted out of. The
+        // HTTP device service itself keeps answering on the bound address.
         scope.launch {
-            settingsDataStore.live { it[onvifEnabledPref] }.collectLatest { enabled ->
-                if (enabled) {
+            settingsDataStore.live {
+                OnvifGate(enabled = it[onvifEnabledPref], webBindAddress = it[webBindAddressPref])
+            }.collectLatest { gate ->
+                val discoveryAllowed = gate.enabled && ServerBindPolicy.isAllSetting(gate.webBindAddress)
+                if (gate.enabled && !discoveryAllowed) {
+                    Log.d(TAG, "ONVIF WS-Discovery suppressed: web server bound to '${gate.webBindAddress}'")
+                }
+                if (discoveryAllowed) {
                     onvifServer.start()
                 } else {
                     onvifServer.stop()
@@ -875,7 +900,9 @@ class SettingsApplier(
 
     private data class RotationSetting(val degrees: Int, val locked: Boolean)
 
-    private data class ServerSettings(val port: Int, val https: Boolean)
+    private data class ServerSettings(val port: Int, val bindAddress: String, val https: Boolean)
+
+    private data class OnvifGate(val enabled: Boolean, val webBindAddress: String)
 
     private data class QualityOverlaySettings(
         val quality: Int,
@@ -885,6 +912,7 @@ class SettingsApplier(
     private data class RtspSettings(
         val enabled: Boolean,
         val port: Int,
+        val bindAddress: String,
         val format: RtspInputFormat,
         val resolution: RtspResolution,
         val codec: RtspVideoCodec,

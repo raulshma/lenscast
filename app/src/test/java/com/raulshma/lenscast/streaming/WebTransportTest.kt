@@ -26,9 +26,9 @@ import javax.net.ssl.SSLServerSocketFactory
  * manager-side ([StreamingManager.setPort]'s `isLiveStreaming()` guard — it
  * reads the manager's output flags, not the transport's) and is therefore
  * not reproducible here; what this suite pins is what the module itself
- * does for a port application: a changed port replaces a serving listener,
- * an unchanged (port, TLS) pair is a no-op that never even invokes the TLS
- * resolver.
+ * does for a port/bind application: a changed port or bind replaces a
+ * serving listener, an unchanged (port, bind, TLS) triple is a no-op that
+ * never even invokes the TLS resolver.
  */
 class WebTransportTest {
 
@@ -100,9 +100,9 @@ class WebTransportTest {
             },
             startWhepSessions = { events += "whep.start" },
             stopWhepSessions = { events += "whep.stop" },
-            serverFactory = { port, sslFactory ->
+            serverFactory = { port, bindHost, sslFactory ->
                 counter++
-                specs += "$port/${if (sslFactory != null) "tls" else "plain"}"
+                specs += "$port/$bindHost/${if (sslFactory != null) "tls" else "plain"}"
                 FakeWebServer("s$counter", events, startOutcomes)
             },
         )
@@ -162,7 +162,7 @@ class WebTransportTest {
         )
         assertEquals(9090, f.transport.port())
         assertTrue(f.transport.isRunning())
-        assertEquals("9090/plain", f.specs.last())
+        assertEquals("9090/::/plain", f.specs.last())
         assertTrue("the port-only apply must stay silent", f.events.none { it.contains("notify") })
     }
 
@@ -282,7 +282,7 @@ class WebTransportTest {
         assertEquals(ReplaceOutcome.STARTED, f.transport.update(tlsRequested = true) { f.resolvingTls() })
         assertEquals("https", f.transport.scheme())
         assertTrue(f.transport.tlsEnabled())
-        assertEquals("8080/tls", f.specs.last())
+        assertEquals("8080/::/tls", f.specs.last())
         val notifyHttps = f.events.indexOf("s1.notify(https)")
         val stopS1 = f.events.indexOf("s1.stop")
         val startS2 = f.events.indexOf("s2.start")
@@ -295,7 +295,7 @@ class WebTransportTest {
         assertEquals(ReplaceOutcome.STARTED, f.transport.update(tlsRequested = false) { f.resolvingTls() })
         assertEquals("http", f.transport.scheme())
         assertFalse(f.transport.tlsEnabled())
-        assertEquals("8080/plain", f.specs.last())
+        assertEquals("8080/::/plain", f.specs.last())
         val notifyHttp = f.events.indexOf("s2.notify(http)")
         val stopS2 = f.events.indexOf("s2.stop")
         assertTrue(notifyHttp in 0 until stopS2)
@@ -319,7 +319,7 @@ class WebTransportTest {
 
         assertEquals("the retained TLS flag cleared with the identity", false, f.transport.tlsEnabled())
         assertEquals("http", f.transport.scheme())
-        assertEquals("the listener really is plain", "8080/plain", f.specs.last())
+        assertEquals("the listener really is plain", "8080/::/plain", f.specs.last())
         assertTrue(
             "a fallback leaves the scheme unchanged, so no reload is announced",
             f.events.none { it.contains("notify") },
@@ -344,12 +344,86 @@ class WebTransportTest {
             1,
             f.resolverCalls - resolverCallsBefore,
         )
-        assertEquals("9090/tls", f.specs.last())
+        assertEquals("9090/::/tls", f.specs.last())
         assertTrue(
             "scheme unchanged → silent",
             f.events.none { it.contains("notify") },
         )
         assertEquals("https", f.transport.scheme())
+    }
+
+    // ── bind host (issue #44) ──
+
+    @Test
+    fun `bind-only change replaces the listener on the new host and stays silent`() {
+        val f = Fixture()
+        assertTrue(f.transport.ensureRunning())
+        f.events.clear()
+
+        val outcome = f.transport.update(bindHost = "100.64.0.5") { null }
+
+        assertEquals(ReplaceOutcome.STARTED, outcome)
+        assertEquals("100.64.0.5", f.transport.bindHost())
+        assertEquals("8080/100.64.0.5/plain", f.specs.last())
+        assertTrue(f.transport.isRunning())
+        // A bind change is not a scheme change: no reload announcement.
+        assertTrue("the bind-only apply must stay silent", f.events.none { it.contains("notify") })
+    }
+
+    @Test
+    fun `unchanged bind is a no-op alongside unchanged port and tls`() {
+        val f = Fixture()
+        assertTrue(f.transport.ensureRunning())
+        assertEquals(
+            ReplaceOutcome.STARTED,
+            f.transport.update(bindHost = "127.0.0.1") { null },
+        )
+        f.events.clear()
+
+        val outcome = f.transport.update(bindHost = "127.0.0.1") { f.resolvingTls() }
+
+        assertEquals(ReplaceOutcome.UNCHANGED, outcome)
+        assertEquals(emptyList<String>(), f.events)
+        assertEquals(0, f.resolverCalls)
+    }
+
+    @Test
+    fun `bind landed while stopped is retained for the next start`() {
+        val f = Fixture()
+
+        val outcome = f.transport.update(bindHost = "127.0.0.1") { null }
+
+        assertEquals(ReplaceOutcome.NOT_RUNNING, outcome)
+        assertFalse(f.transport.isRunning())
+        assertEquals("127.0.0.1", f.transport.bindHost())
+        assertEquals("8080/127.0.0.1/plain", f.specs.last())
+
+        assertTrue(f.transport.ensureRunning())
+        assertTrue(f.transport.isRunning())
+    }
+
+    @Test
+    fun `a bind the socket refuses fails closed through the failed-start path`() {
+        // The transport cannot know an address is unassigned (that verdict
+        // is the policy's, manager-side); what it owes is the same
+        // START_FAILED discipline as a refused port: candidate released,
+        // mirror down, nothing serving on the old bind either.
+        val outcomes = ArrayDeque<Boolean>()
+        outcomes += true // the initial ensureRunning lands
+        outcomes += false // the unassigned-address bind is refused
+        val f = Fixture(outcomes)
+        assertTrue(f.transport.ensureRunning())
+        f.events.clear()
+
+        val outcome = f.transport.update(bindHost = "203.0.113.9") { null }
+
+        assertEquals(ReplaceOutcome.START_FAILED, outcome)
+        assertEquals("203.0.113.9", f.transport.bindHost())
+        assertFalse(f.transport.isRunning())
+        assertEquals(
+            listOf("s1.stop", "mirror(down)", "whep.stop", "s2.start", "s2.stop", "mirror(down)"),
+            f.events,
+        )
     }
 
     // ── WHEP egress + lifecycle stops ──

@@ -269,6 +269,10 @@ class StreamingManager internal constructor(
         onStateChanged = { running, url ->
             _isRtspRunning.value = running
             _rtspUrl.value = url
+            if (running) _rtspServerError.value = null
+        },
+        onStartFailed = { host, port ->
+            _rtspServerError.value = "RTSP server failed to start on $host:$port"
         },
         // The active mirror feeding the derived isStreaming flow — isActive
         // is what isLiveStreaming() probes, and a failed bind keeps the two
@@ -278,9 +282,10 @@ class StreamingManager internal constructor(
         // longer coupled to the web HTTPS toggle) — the listener and every
         // advertised URL follow.
         secure = { rtspTlsActive },
-        serverFactory = { port ->
+        serverFactory = { port, bindHost ->
             RtspServer(
                 port = port,
+                bindHost = bindHost,
                 encodedSource = encodedHub,
                 // TLS on/off follows the independent RTSP-TLS setting: the
                 // same self-signed identity, the same 8554 port, clients use
@@ -496,13 +501,14 @@ class StreamingManager internal constructor(
             if (!running) unregisterMdnsService()
         },
         onReady = {
+            _webServerError.value = null
             _streamUrl.value = buildVideoUrl()
             syncMdnsRegistration()
             Log.d(TAG, "Streaming server ready at ${_streamUrl.value}")
         },
         startWhepSessions = { whepServer.start() },
         stopWhepSessions = { whepServer.stop() },
-        serverFactory = { port, sslFactory -> createServer(port, sslFactory) },
+        serverFactory = { port, bindHost, sslFactory -> createServer(port, bindHost, sslFactory) },
     )
 
     private val webStreamingActive = AtomicBoolean(false)
@@ -737,6 +743,23 @@ class StreamingManager internal constructor(
     private val _isServerRunning = MutableStateFlow(false)
     override val isServerRunning: StateFlow<Boolean> = _isServerRunning
 
+    /**
+     * Why the web listener is not serving — a bind/start failure's plain
+     * detail (the bound host/port, or the bind setting that no interface
+     * holds), null while the transport serves. The in-app settings surface
+     * shows it beside the bind row: when the listener is down the
+     * dashboard cannot report its own outage, so the phone's own UI is the
+     * recovery surface (issue #44's "clear error" requirement). Cleared by
+     * every successful start; written by the replace cycle's START_FAILED
+     * outcomes and the bind policy's unavailable/invalid verdicts.
+     */
+    private val _webServerError = MutableStateFlow<String?>(null)
+    val webServerError: StateFlow<String?> = _webServerError
+
+    /** The RTSP listener twin of [webServerError] (its dashboard stays reachable, so the web UI shows it in the RTSP card too). */
+    private val _rtspServerError = MutableStateFlow<String?>(null)
+    val rtspServerError: StateFlow<String?> = _rtspServerError
+
     // The audio flows are the mic arbiter's; these delegates keep the public
     // surface (and every internal read below) on the same StateFlow instances.
     val audioStreamUrl: StateFlow<String> = micArbiter.audioStreamUrl
@@ -965,16 +988,14 @@ class StreamingManager internal constructor(
 
     /** Connect bundle for the native sheet + Web API: every URL a viewer can type or scan. */
     fun getConnectInfo(): ConnectInfo {
-        val httpIp = NetworkUtils.getLocalIpAddress()
         // The five output lanes' roster counts read by id from the OutputSet;
         // the WHEP/WS/HLS adjuncts are not outputs and stay local.
         return ConnectInfo(
             httpUrl = buildVideoUrl(),
             audioUrl = micArbiter.audioStreamUrl.value.ifBlank { buildAudioUrl() },
-            hlsUrl = NetworkUtils.getHlsPlaylistUrl(webTransport.port(), ssl = webTransport.tlsEnabled())
-                ?: "${webTransport.scheme()}://localhost:${webTransport.port()}/hls/playlist.m3u8",
+            hlsUrl = "${webTransport.scheme()}://${NetworkUtils.formatHostForUrl(webAdvertisedHost())}:${webTransport.port()}/hls/playlist.m3u8",
             rtspUrl = rtspOutput.url().ifBlank {
-                val host = NetworkUtils.formatHostForUrl(httpIp ?: "localhost")
+                val host = NetworkUtils.formatHostForUrl(rtspOutput.advertisedHost())
                 // The web identity and the RTSP identity share TlsCertManager,
                 // but a factory failure at RTSP start keeps the listener plain:
                 // advertise rtsps only when that factory can actually be built.
@@ -1276,23 +1297,101 @@ class StreamingManager internal constructor(
         _streamUrl.value = buildVideoUrl()
         micArbiter.refreshAudioStreamUrl()
         if (outcome == ReplaceOutcome.START_FAILED) {
+            noteWebServerStartFailed(webTransport.bindHost(), port)
             Log.e(TAG, "Failed to restart streaming server on new port $port")
         }
         Log.d(TAG, "Streaming port set to $port")
     }
 
     /**
+     * The persisted web bind address (issue #44), resolved through
+     * [ServerBindPolicy] against the addresses interfaces currently hold.
+     * Like [setPort] it is refused while any output is live-streaming and
+     * defers into [deferredBindAddress], landing through [applyBindAddress]
+     * the moment the last output goes dark — a bind change rebuilds the
+     * listener exactly like a port change, SSE dashboards included. Unlike
+     * a port, an unavailable custom address is knowable *before* the swap:
+     * the resolution verdict is recorded in [webServerError] either way,
+     * but the swap still runs (the disk truth lands in the transport's
+     * retained config and the bind fails closed, mirroring the port's
+     * START_FAILED semantics) — an address that comes up later (Tailscale
+     * connecting after boot) then serves on the next start with no
+     * settings round-trip, instead of the runtime silently diverging
+     * from the persisted setting.
+     */
+    fun setBindAddress(address: String) {
+        if (isLiveStreaming()) {
+            deferredBindAddress = address
+            Log.w(TAG, "Cannot change bind address while streaming — deferred until streams stop")
+            return
+        }
+        deferredBindAddress = null
+        applyBindAddress(address)
+    }
+
+    /** A [setBindAddress] refusal parked until the stop paths get a clean window. */
+    @Volatile private var deferredBindAddress: String? = null
+
+    /** The bind apply [setBindAddress] refuses while streaming — resolution plus the transport swap. */
+    private fun applyBindAddress(address: String) {
+        val resolution = resolveBindSetting(address)
+        when (resolution) {
+            is ServerBindPolicy.Resolution.Ready -> _webServerError.value = null
+            is ServerBindPolicy.Resolution.Unavailable -> {
+                _webServerError.value =
+                    "Bind address ${resolution.requested} is not assigned to any interface on this device"
+                Log.e(TAG, "Web bind address ${resolution.requested} is not assigned to any interface; server will fail to start")
+            }
+            is ServerBindPolicy.Resolution.Invalid -> {
+                _webServerError.value = "Bind address '${resolution.raw}' is not a valid IP address"
+                Log.e(TAG, "Web bind address '${resolution.raw}' is not a valid IP address; server will fail to start")
+            }
+        }
+        val outcome = webTransport.update(bindHost = resolution.bindHost, resolveTls = ::webTlsFactory)
+        if (outcome == ReplaceOutcome.UNCHANGED) return
+        _streamUrl.value = buildVideoUrl()
+        micArbiter.refreshAudioStreamUrl()
+        syncMdnsRegistration()
+        if (outcome == ReplaceOutcome.START_FAILED) {
+            noteWebServerStartFailed(resolution.bindHost, webTransport.port())
+            Log.e(TAG, "Failed to restart streaming server on bind ${resolution.bindHost}")
+        }
+        Log.d(TAG, "Web bind address set to ${resolution.bindHost} (setting '$address'); restart=${outcome.restartLabel()}")
+    }
+
+    /**
+     * The one bind-resolution read: the setting against every address an up
+     * interface holds (loopback included — the policy's assignment set).
+     */
+    private fun resolveBindSetting(setting: String): ServerBindPolicy.Resolution =
+        ServerBindPolicy.resolve(setting, assignedBindAddresses())
+
+    private fun assignedBindAddresses(): Set<String> =
+        runCatching { NetworkUtils.getAllLocalIpAddressesIncludingLoopback() }
+            .getOrDefault(emptyList())
+            .toSet()
+
+    /** Records a web transport start failure on the settings-visible error surface. */
+    private fun noteWebServerStartFailed(host: String, port: Int) {
+        _webServerError.value = "Web server failed to start on $host:$port"
+    }
+
+    /**
      * Fired by the aggregate-live observation on every running→stopped
      * transition: when the last live output is gone, a port deferred by a
-     * mid-stream [setPort] lands here. The fire-time [isLiveStreaming]
+     * mid-stream [setPort] lands here, and a bind deferred by a mid-stream
+     * [setBindAddress] right behind it. The fire-time [isLiveStreaming]
      * re-check skips a landing that raced a restart. Latest request wins —
      * the deferral always holds what the disk already saved.
      */
     private fun maybeApplyDeferredPort() {
         if (isLiveStreaming()) return
-        val port = deferredPort ?: return
+        val port = deferredPort
         deferredPort = null
-        applyPort(port)
+        if (port != null) applyPort(port)
+        val bind = deferredBindAddress
+        deferredBindAddress = null
+        if (bind != null) applyBindAddress(bind)
     }
 
     fun setAdaptiveBitrateEnabled(enabled: Boolean) {
@@ -1410,16 +1509,31 @@ class StreamingManager internal constructor(
      */
     fun ensureServerRunning(): Boolean {
         val running = webTransport.ensureRunning()
-        if (running && _streamUrl.value.isBlank()) {
-            _streamUrl.value = buildVideoUrl()
+        if (running) {
+            // A no-op true on an already-serving transport reaches no
+            // onReady, so the error surface clears here too.
+            _webServerError.value = null
+            if (_streamUrl.value.isBlank()) {
+                _streamUrl.value = buildVideoUrl()
+            }
+        } else {
+            noteWebServerStartFailed(webTransport.bindHost(), webTransport.port())
         }
         return running
     }
 
-    /** Every LAN address, best effort — the TLS identity covers all of them, falling back to the single local one. */
-    private fun localIpsSafe(): List<String> =
-        runCatching { NetworkUtils.getAllLocalIpAddresses() }
+    /**
+     * Every LAN address, best effort — the TLS identity covers all of them,
+     * falling back to the single local one. Loopback always rides along
+     * (issue #44): under a loopback bind the serving address is
+     * 127.0.0.1/::1, and a certificate without those SANs mismatches even
+     * the on-device proxy hop.
+     */
+    private fun localIpsSafe(): List<String> {
+        val locals = runCatching { NetworkUtils.getAllLocalIpAddresses() }
             .getOrDefault(listOfNotNull(NetworkUtils.getLocalIpAddress()))
+        return (listOf("127.0.0.1", "::1") + locals).distinct()
+    }
 
     /**
      * Starts every enabled output through the [OutputSet] ladder — web first
@@ -2076,6 +2190,32 @@ class StreamingManager internal constructor(
         syncMdnsRegistration()
     }
 
+    /**
+     * Lands the RTSP listener's bind setting (issue #44) in the output's
+     * retained config — resolved through [ServerBindPolicy] exactly like
+     * the web bind, with the same fail-closed start: an unavailable custom
+     * address records [rtspServerError] and the restart attempt fails
+     * rather than widening to every interface. The mDNS sync runs after
+     * the landing (the RTSP advert follows this bind), like [setRtspPort].
+     */
+    fun setRtspBindAddress(address: String) {
+        val resolution = resolveBindSetting(address)
+        when (resolution) {
+            is ServerBindPolicy.Resolution.Ready -> Unit
+            is ServerBindPolicy.Resolution.Unavailable -> {
+                _rtspServerError.value =
+                    "Bind address ${resolution.requested} is not assigned to any interface on this device"
+                Log.e(TAG, "RTSP bind address ${resolution.requested} is not assigned to any interface; server will fail to start")
+            }
+            is ServerBindPolicy.Resolution.Invalid -> {
+                _rtspServerError.value = "Bind address '${resolution.raw}' is not a valid IP address"
+                Log.e(TAG, "RTSP bind address '${resolution.raw}' is not a valid IP address; server will fail to start")
+            }
+        }
+        rtspOutput.setBindHost(resolution.bindHost)
+        syncMdnsRegistration()
+    }
+
     fun setRtspInputFormat(format: RtspInputFormat) {
         rtspOutput.setInputFormat(format)
         encodedHub.setInputFormat(format)
@@ -2169,21 +2309,37 @@ class StreamingManager internal constructor(
     }
 
     private fun syncMdnsRegistration() {
-        if (mdnsEnabled.get() && _isServerRunning.value) {
-            registerMdnsService(webTransport.port())
-        } else {
+        if (!mdnsEnabled.get() || !_isServerRunning.value) {
             unregisterMdnsService()
+            return
         }
+        // mDNS is a LAN discovery surface: a listener bound away from every
+        // interface (loopback, a custom address) is not LAN-reachable, and
+        // advertising its port would send LAN clients to a dead endpoint —
+        // and leak the device's presence there besides. Each advert follows
+        // its own listener's bind (issue #44).
+        val webAll = webTransport.bindHost() == ServerBindPolicy.ALL_HOST
+        val rtspAll = rtspOutput.bindHost() == ServerBindPolicy.ALL_HOST
+        if (!webAll && !rtspAll) {
+            unregisterMdnsService()
+            return
+        }
+        registerMdnsService(webTransport.port(), registerHttp = webAll, registerRtsp = rtspAll)
     }
 
-    private fun registerMdnsService(port: Int) {
+    private fun registerMdnsService(port: Int, registerHttp: Boolean, registerRtsp: Boolean) {
         serviceDiscoveryManager.registerService(
             port = port,
-            rtsp = ServiceDiscoveryManager.RtspAdvert(
-                port = rtspOutput.port(),
-                path = RtspUriPolicy.DEFAULT_STREAM_PATH,
-                authRequired = webAuthGate.isEnabled,
-            ),
+            registerHttp = registerHttp,
+            rtsp = if (registerRtsp) {
+                ServiceDiscoveryManager.RtspAdvert(
+                    port = rtspOutput.port(),
+                    path = RtspUriPolicy.DEFAULT_STREAM_PATH,
+                    authRequired = webAuthGate.isEnabled,
+                )
+            } else {
+                null
+            },
         )
     }
 
@@ -2197,7 +2353,11 @@ class StreamingManager internal constructor(
      * the app's TlsCertManager and stays manager-side; everything else the
      * construction needs is this manager's own collaborators.
      */
-    private fun createServer(port: Int, sslFactory: javax.net.ssl.SSLServerSocketFactory?): WebServerHandle {
+    private fun createServer(
+        port: Int,
+        bindHost: String,
+        sslFactory: javax.net.ssl.SSLServerSocketFactory?,
+    ): WebServerHandle {
         // Auth needs no re-application here: the filter reads the shared,
         // manager-owned gate live, and the RTSP spec comes from a provider.
         return StreamingServer(
@@ -2206,6 +2366,7 @@ class StreamingManager internal constructor(
             hlsRingEnabled = { HlsManager.isEnabled() },
             trustForwardedClientIp = { trustForwardedClientIp.get() },
             tlsServerSocketFactory = sslFactory,
+            bindHost = bindHost,
             whepServer = whepServer,
         ).also {
             it.setWebStreamingEnabled(webStreamingEnabled.get())
@@ -2253,6 +2414,7 @@ class StreamingManager internal constructor(
         val outcome = webTransport.update(tlsRequested = enabled, resolveTls = ::webTlsFactory)
         if (outcome != ReplaceOutcome.UNCHANGED) {
             if (outcome == ReplaceOutcome.START_FAILED) {
+                noteWebServerStartFailed(webTransport.bindHost(), webTransport.port())
                 Log.e(
                     TAG,
                     "Failed to restart streaming server for TLS ${if (webTransport.tlsEnabled()) "on" else "off"}",
@@ -2366,24 +2528,46 @@ class StreamingManager internal constructor(
     // derivation, so a TLS fallback-to-plain (which clears the module's
     // retained flag) can never leave an https URL behind.
 
-    private fun buildVideoUrl(): String {
-        return NetworkUtils.getStreamingUrl(webTransport.port(), ssl = webTransport.tlsEnabled())
-            ?: "${webTransport.scheme()}://localhost:${webTransport.port()}/stream"
+    /**
+     * The host advertised URLs carry for the web listener (issue #44): the
+     * bound address itself under a narrow bind (loopback/custom), the
+     * usual first-LAN-address pick under "all" — so a Tailscale-bound
+     * server hands out its tailnet URL, never a LAN address no client
+     * should use any more.
+     */
+    private fun webAdvertisedHost(): String {
+        val host = webTransport.bindHost()
+        return if (host == ServerBindPolicy.ALL_HOST) {
+            NetworkUtils.getLocalIpAddress() ?: "localhost"
+        } else {
+            host
+        }
     }
 
-    private fun buildAudioUrl(): String {
-        return NetworkUtils.getAudioUrl(webTransport.port(), ssl = webTransport.tlsEnabled())
-            ?: "${webTransport.scheme()}://localhost:${webTransport.port()}/audio"
-    }
+    private fun buildVideoUrl(): String =
+        "${webTransport.scheme()}://${NetworkUtils.formatHostForUrl(webAdvertisedHost())}:${webTransport.port()}/stream"
+
+    private fun buildAudioUrl(): String =
+        "${webTransport.scheme()}://${NetworkUtils.formatHostForUrl(webAdvertisedHost())}:${webTransport.port()}/audio"
 
     /**
-     * The loopback `/api/system` URL the watchdog's liveness probe GETs
-     * (blueprint P0 item 5): loopback, never the advertised LAN host, and
-     * derived from the transport's retained scheme/port so a port or TLS
-     * change moves the probe with the listener it is probing.
+     * The `/api/system` URL the watchdog's liveness probe GETs (blueprint
+     * P0 item 5): derived from the transport's retained scheme/port/bind
+     * so a port, TLS, or bind change moves the probe with the listener it
+     * probes. Under "all" (and an IPv4-loopback bind) the probe stays on
+     * loopback; under a custom bind it asks the bound address itself — a
+     * probe to 127.0.0.1 against a Tailscale-only listener would report a
+     * healthy server dead forever.
      */
-    fun loopbackSystemUrl(): String =
-        "${webTransport.scheme()}://127.0.0.1:${webTransport.port()}/api/system"
+    fun serverProbeUrl(): String {
+        val host = webTransport.bindHost()
+        val probeHost = if (host == ServerBindPolicy.ALL_HOST || host == ServerBindPolicy.LOOPBACK_HOST) {
+            "127.0.0.1"
+        } else {
+            NetworkUtils.formatHostForUrl(host)
+        }
+        return "${webTransport.scheme()}://$probeHost:${webTransport.port()}/api/system"
+    }
 
     /**
      * Invoked by [RtspOutput] when a stop releases the audio stream it

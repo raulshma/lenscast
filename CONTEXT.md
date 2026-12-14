@@ -1478,7 +1478,10 @@ multicast lock, answering Probes with a rate-limited ProbeMatch). The XML
 builders are pure and JVM-tested; configuration arrives as live provider
 lambdas, so a port or resolution change needs no restart. The
 `onvifEnabled` toggle runs the responder lifecycle through the Settings
-Applier; the HTTP side is stateless.
+Applier; the HTTP side is stateless. The responder additionally gates on
+the web bind being `"all"` (issue #44): LAN multicast discovery under a
+loopback/custom bind would advertise a device-service URL no LAN client
+can reach, so the applier's ONVIF rule reads the bind beside the toggle.
 
 ### SSE Detection Event Stream
 **`streaming/SseDetectionEventStream.kt`** — the GET
@@ -1753,11 +1756,13 @@ stats, URLs, RTSP clients) stay typed reads on the manager.
 listener (MJPEG, Web API, WS sidecar, WHEP, HLS) and its replace cycle,
 pulled out of Streaming Manager as the last transport without an output
 module (the Rtsp Output/Push Transport Outputs pattern). It retains the
-(port, TLS) config — settings land here even while stopped, so the next
+(port, bind, TLS) config — settings land here even while stopped, so the next
 start picks them all up — and owns the stop → swap → start-if-was-running
 cycle, the scheme derivation, and the server state mirror; the manager keeps
 its public surface (setters, ensureServerRunning, the URL builders) and its
-fan-out. The replace cycle's bug-prevention choreography is the module's
+fan-out. The bind host is retained concrete (resolved manager-side by the
+Server Bind Policy): a bind change is a full replace like a port change,
+never a silent widening. The replace cycle's bug-prevention choreography is the module's
 contract: everything runs under one lock (an unsynchronized create-then-start
 race once failed an HTTPS toggle with EADDRINUSE); the replacement is
 resolved — including the TLS fallback-to-plain verdict — before the old
@@ -1772,6 +1777,35 @@ The server itself sits behind the **Web Server Handle**
 (`streaming/WebServerHandle.kt`) — the narrow start/stop/port interface the
 real `StreamingServer` adapter implements; the JVM suite drives the replace
 cycle through a fake handle, two adapters justifying the seam.
+
+### Server Bind Policy
+**`streaming/ServerBindPolicy.kt`** — the pure bind-address grammar both
+listeners share (issue #44): a persisted setting is `"all"`, `"loopback"`, or
+a custom IP literal (hostnames and IPv6 zone ids rejected; every wildcard
+spelling folds to `"all"`). `canonicalSetting` is the write side (store
+descriptor encode + wire catalog normalize — an unparseable write folds to
+`"all"`, the persist-a-valid-value guard), while `resolve` is the runtime
+side: presets resolve without an assignment check (`"all"` → the dual-stack
+`::` of `RtspAddressing.BIND_HOST`, `"loopback"` → `127.0.0.1`; `::1` stays
+reachable as a custom literal), an assigned literal resolves Ready, and
+anything else is Unavailable/Invalid — attempted as itself so the start
+fails closed with a clear error, never a widening to every interface.
+Canonicalization is platform-independent (bytes from `IpAddressPolicy`, our
+own IPv6 compression — `InetAddress` spells expanded on desktop, compressed
+on Android). The manager resolves both settings against every up
+interface's addresses (loopback included, via
+`NetworkUtils.getAllLocalIpAddressesIncludingLoopback`) and hands concrete
+hosts to the Web Transport (retained triple, deferred while streaming like
+the port) and the RTSP Output (retained beside the port, restart-on-change
+like the port). Everything that advertises follows the bind: stream/audio/
+HLS/RTSP URLs carry the bound host, the watchdog probe asks the bound
+address (`StreamingManager.serverProbeUrl`), mDNS adverts publish only for
+all-interfaces listeners, ONVIF WS-Discovery runs only under web `all`, and
+the TLS identity always carries loopback SANs. Start failures land on the
+manager's `webServerError`/`rtspServerError` flows — the phone's own
+settings screen is the recovery surface when the dashboard is the thing
+that is down. Pinned by `ServerBindPolicyTest`, the transport/output suites,
+and real-socket cases in `StreamingServerEmbeddedTest`.
 
 ### Web Push
 **`core/push/`** — the phone-as-publisher half of Web Push, all
@@ -3592,7 +3626,9 @@ HotSwap-only changes go to `server.apply(config)` — with explicit triggers
 for the audio-track ladder (audio config restarts whenever the track is
 wanted) and for audio-wanted flips. The per-setting setters are one-line
 delegates over `update`, plus the coalesced `setAudioConfig(wanted, bitrate)`
-single-restart entry the manager's audio snapshot routes through;
+single-restart entry the manager's audio snapshot routes through; the bind
+host is retained beside the port (`setBindHost`, restart-if-live like
+`setPort`, resolved manager-side by the Server Bind Policy — issue #44);
 `StreamingManager` keeps its public surface (the
 Settings Applier's audio write is one coalesced call) and delegates — the manager retains fan-out and
 web/mDNS concerns the way `FramePipeline` absorbed the web frame path. TLS
@@ -5030,8 +5066,10 @@ failure class the `isServerRunning` flag cannot see — a wedged accept loop
 or API executor keeps the flag true while nothing answers. The watchdog
 takes it as a plain lambda seam (`loopbackProbe`), so JVM tests inject a
 fake and no real HTTP rides the policy tests; the production instance gets
-its URL per probe from `StreamingManager.loopbackSystemUrl()`, so a port
-or TLS change moves the probe with the listener it probes. A `false`
+its URL per probe from `StreamingManager.serverProbeUrl()`, so a port,
+TLS, or bind change moves the probe with the listener it probes — under a
+custom bind the probe asks that address itself, since loopback would
+report a healthy narrow-bound server dead forever (issue #44). A `false`
 verdict becomes `WatchdogPolicy.StallReason.SERVER_UNANSWERING` and rides
 the existing recovery ladder — in server-only mode that escalates through
 the session-less MEDIUM (server restart) since the camera rebind has no

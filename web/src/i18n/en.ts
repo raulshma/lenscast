@@ -560,6 +560,14 @@ export const en = {
   'https.title': 'HTTPS (TLS)',
   'https.serve': 'Serve Dashboard over HTTPS',
   'https.desc': "Self-signed certificate. Accept the browser warning once, then verify the fingerprint shown on the phone's Connect sheet. Enables encrypted streams and microphone talkback.",
+  'https.bind': 'Bind Address',
+  'bind.all': 'All interfaces',
+  'bind.loopback': 'Localhost only',
+  'bind.custom': 'Custom',
+  'bind.customAddress': 'Custom IP Address',
+  'bind.hint': 'An IP address assigned to this device, for example its Tailscale address.',
+  'bind.invalid': 'Enter a valid IP address (for example 192.168.1.5 or 100.64.0.5).',
+  'bind.warning': 'Only the bound address can reach this server; other interfaces will refuse connections. Changing it may disconnect this dashboard — reopen settings on the phone if it does.',
 
   // ── Keep awake card ──
   'keepawake.title': 'Keep Awake',
@@ -570,6 +578,7 @@ export const en = {
   'rtsp.title': 'RTSP Stream',
   'rtsp.enable': 'Enable RTSP Streaming',
   'rtsp.port': 'RTSP Port',
+  'rtsp.bind': 'RTSP Bind Address',
   'rtsp.inputFormat': 'Encoder Input Format',
   'rtsp.restartHint': 'Applies with an RTSP restart',
   'rtsp.codec': 'Video Codec',

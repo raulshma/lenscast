@@ -411,6 +411,9 @@
     <string name="option_sunset">Sonnenuntergang</string>
     <string name="option_fireworks">Feuerwerk</string>
     <string name="option_steady_photo">Stabiles Foto</string>
+    <string name="option_bind_all">Alle Schnittstellen</string>
+    <string name="option_bind_loopback">Nur Localhost</string>
+    <string name="option_bind_custom">Benutzerdefiniert</string>
 
     <!-- ── App settings screen ── -->
     <string name="settings_app_title">App-Einstellungen</string>
@@ -438,6 +441,12 @@
     <string name="settings_enable_web_streaming">Web-Streaming aktivieren</string>
     <string name="settings_streaming_port">Streaming-Port</string>
     <string name="settings_streaming_port_invalid">Geben Sie einen Port zwischen %1$d und %2$d ein</string>
+    <string name="settings_bind_address">Bindeadresse</string>
+    <string name="settings_bind_custom_address">Benutzerdefinierte IP-Adresse</string>
+    <string name="settings_bind_custom_hint">Eine IP-Adresse, die diesem Gerät zugewiesen ist, zum Beispiel seine Tailscale-Adresse.</string>
+    <string name="settings_bind_address_invalid">Geben Sie eine gültige IP-Adresse ein (zum Beispiel 192.168.1.5 oder 100.64.0.5).</string>
+    <string name="settings_bind_warning">Nur die Bindeadresse kann diesen Server erreichen; andere Schnittstellen verweigern Verbindungen.</string>
+    <string name="settings_bind_warning_remote">Das Speichern einer Bindeadresse auf dem gekoppelten Gerät kann die Verbindung dieser App zu ihm trennen. Tun Sie dies nur, wenn Sie die Einstellungen des Geräts selbst wieder öffnen können.</string>
     <string name="settings_adaptive_bitrate">Adaptive Bitrate</string>
     <string name="settings_adaptive_encoded_bitrate">Adaptive Encoder-Bitrate</string>
     <string name="settings_adaptive_encoded_bitrate_description">Senkt die Encoder-Bitrate bei langsamen Netzwerken oder Hitze und erhöht sie wieder, sobald Bandbreite frei wird — gemessen an den RTSP-, WebSocket- und HLS-Sendepfaden</string>
@@ -471,6 +480,7 @@
     <string name="settings_enable_rtsp">RTSP-Streaming aktivieren</string>
     <string name="settings_rtsp_port">RTSP-Port</string>
     <string name="settings_rtsp_port_invalid">Geben Sie einen Port zwischen %1$d und %2$d ein</string>
+    <string name="settings_rtsp_bind_address">RTSP-Bindeadresse</string>
     <string name="settings_rtsp_input_format">RTSP-Encoder-Eingangsformat</string>
     <string name="settings_rtsp_basic_auth">RTSP-Basic-Auth-Kompatibilität</string>
     <string name="settings_rtsp_basic_auth_description">Basic-Auth statt Digest bekanntgeben (Standard, für maximale Player-Kompatibilität). Digest wird weiterhin akzeptiert; ausschalten, um stattdessen Digest bekanntzugeben.</string>

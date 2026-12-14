@@ -1,5 +1,6 @@
 package com.raulshma.lenscast.streaming
 
+import com.raulshma.lenscast.core.StreamDefaults
 import com.raulshma.lenscast.streaming.rtsp.EncodedNalUnit
 import com.raulshma.lenscast.streaming.rtsp.RtspAuthSpec
 import com.raulshma.lenscast.streaming.rtsp.RtspConfig
@@ -91,6 +92,8 @@ class RtspOutputTest {
     ) {
         val servers = mutableListOf<FakeServer>()
         val factoryPorts = mutableListOf<Int>()
+        val factoryBindHosts = mutableListOf<String>()
+        val startFailures = mutableListOf<Pair<String, Int>>()
         val releaseCalls = mutableListOf<Unit>()
         val states = mutableListOf<Pair<Boolean, String>>()
         val hubBitrateCalls = mutableListOf<Int>()
@@ -106,8 +109,10 @@ class RtspOutputTest {
             releaseAudio = { releaseCalls += Unit },
             onVideoBitrateChanged = { hubBitrateCalls += it },
             onStateChanged = { running, url -> states += running to url },
-            serverFactory = { port ->
+            onStartFailed = { host, port -> startFailures += host to port },
+            serverFactory = { port, bindHost ->
                 factoryPorts += port
+                factoryBindHosts += bindHost
                 FakeServer().also { servers += it }
             },
         )
@@ -219,7 +224,7 @@ class RtspOutputTest {
             authSpec = { null },
             releaseAudio = {},
             onStateChanged = { _, _ -> },
-            serverFactory = { FakeServer().also { it.startReturns = false } },
+            serverFactory = { _, _ -> FakeServer().also { it.startReturns = false } },
         )
         failingOutput.start()
 
@@ -241,7 +246,7 @@ class RtspOutputTest {
             releaseAudio = {},
             onStateChanged = { _, _ -> },
             onActiveChanged = { activeFlips += it },
-            serverFactory = { FakeServer().also { it.startReturns = false } },
+            serverFactory = { _, _ -> FakeServer().also { it.startReturns = false } },
         )
         failingOutput.setEnabled(true)
 
@@ -265,7 +270,7 @@ class RtspOutputTest {
             authSpec = { null },
             releaseAudio = {},
             onStateChanged = { _, _ -> },
-            serverFactory = {
+            serverFactory = { _, _ ->
                 FakeServer().also { server ->
                     server.startReturns = servers.isNotEmpty() // first bind refused, later ones land
                     servers += server
@@ -633,6 +638,72 @@ class RtspOutputTest {
         h.output.setPort(h.factoryPorts.single())
 
         assertEquals(before, h.servers.size)
+    }
+
+    // ── bind host (issue #44) ──
+
+    @Test
+    fun `bind host defaults to all interfaces`() {
+        val h = Harness()
+        h.startEnabled()
+
+        assertEquals(ServerBindPolicy.ALL_HOST, h.factoryBindHosts.single())
+        assertEquals(ServerBindPolicy.ALL_HOST, h.output.bindHost())
+    }
+
+    @Test
+    fun `bind host change restarts a running enabled output on the new host`() {
+        val h = Harness()
+        h.startEnabled()
+
+        h.output.setBindHost("127.0.0.1")
+
+        assertEquals(2, h.servers.size)
+        assertEquals("127.0.0.1", h.factoryBindHosts[1])
+        assertEquals("127.0.0.1", h.output.bindHost())
+        assertTrue(h.output.url().startsWith("rtsp://127.0.0.1:"))
+    }
+
+    @Test
+    fun `bind host change on a stopped output just lands for the next start`() {
+        val h = Harness()
+        h.output.setEnabled(true)
+
+        h.output.setBindHost("100.64.0.5")
+
+        assertEquals(0, h.servers.size)
+        h.output.start()
+        assertEquals("100.64.0.5", h.factoryBindHosts.single())
+    }
+
+    @Test
+    fun `same bind host is a no-op`() {
+        val h = Harness()
+        h.startEnabled()
+        val before = h.servers.size
+
+        h.output.setBindHost(h.output.bindHost())
+
+        assertEquals(before, h.servers.size)
+    }
+
+    @Test
+    fun `a failed bind start reports the attempted host and port`() {
+        val failures = mutableListOf<Pair<String, Int>>()
+        val failingOutput = RtspOutput(
+            audio = FakeAudio(),
+            audioConfig = { AudioStreamingManager.Config() },
+            authSpec = { null },
+            releaseAudio = {},
+            onStateChanged = { _, _ -> },
+            onStartFailed = { host, port -> failures += host to port },
+            serverFactory = { _, _ -> FakeServer().also { it.startReturns = false } },
+        )
+        failingOutput.setEnabled(true)
+        failingOutput.setBindHost("203.0.113.9")
+
+        assertFalse(failingOutput.start())
+        assertEquals(listOf("203.0.113.9" to StreamDefaults.RTSP_PORT), failures)
     }
 
     // ── lifecycle, state, and release ──

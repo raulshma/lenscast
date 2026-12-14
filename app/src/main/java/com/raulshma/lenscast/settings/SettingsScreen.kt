@@ -616,6 +616,11 @@ fun SliderSetting(
 internal fun dropdownOptionLabel(option: String): String = when (option) {
     // Shared mode verdicts
     "Auto", "AUTO" -> stringResource(R.string.option_auto)
+    // BindAddressSetting modes (issue #44) — the wire values are the
+    // ServerBindPolicy preset spellings plus the "custom" UI mode word.
+    "all" -> stringResource(R.string.option_bind_all)
+    "loopback" -> stringResource(R.string.option_bind_loopback)
+    "custom" -> stringResource(R.string.option_bind_custom)
     "OFF" -> stringResource(R.string.option_off)
     "ON" -> stringResource(R.string.option_on)
     // FocusMode

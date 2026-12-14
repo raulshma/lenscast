@@ -552,6 +552,14 @@ export const de: Record<MessageKey, string> = {
   'https.title': 'HTTPS (TLS)',
   'https.serve': 'Dashboard über HTTPS ausliefern',
   'https.desc': 'Selbstsigniertes Zertifikat. Die Browser-Warnung einmal akzeptieren und den Fingerabdruck vom Verbindungsbildschirm des Telefons prüfen. Aktiviert verschlüsselte Streams und Mikrofon-Gegensprechen.',
+  'https.bind': 'Bindeadresse',
+  'bind.all': 'Alle Schnittstellen',
+  'bind.loopback': 'Nur Localhost',
+  'bind.custom': 'Benutzerdefiniert',
+  'bind.customAddress': 'Benutzerdefinierte IP-Adresse',
+  'bind.hint': 'Eine IP-Adresse, die diesem Gerät zugewiesen ist, zum Beispiel seine Tailscale-Adresse.',
+  'bind.invalid': 'Geben Sie eine gültige IP-Adresse ein (zum Beispiel 192.168.1.5 oder 100.64.0.5).',
+  'bind.warning': 'Nur die Bindeadresse kann diesen Server erreichen; andere Schnittstellen verweigern Verbindungen. Eine Änderung kann dieses Dashboard trennen — öffnen Sie in diesem Fall die Einstellungen auf dem Telefon erneut.',
 
   // ── Keep awake card ──
   'keepawake.title': 'Wach halten',
@@ -569,6 +577,7 @@ export const de: Record<MessageKey, string> = {
   'rtsp.subStream': 'Sub-Stream in niedriger Auflösung (/sub)',
   'rtsp.subStreamDesc': 'Stellt einen zweiten H.264-Stream in niedriger Auflösung für NVR-Detect-Rollen bereit.',
   'rtsp.port': 'RTSP-Port',
+  'rtsp.bind': 'RTSP-Bindeadresse',
   'rtsp.inputFormat': 'Encoder-Eingabeformat',
   'rtsp.restartHint': 'Wird mit einem RTSP-Neustart wirksam',
   'rtsp.codec': 'Video-Codec',

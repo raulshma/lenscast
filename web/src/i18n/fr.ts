@@ -552,6 +552,14 @@ export const fr: Record<MessageKey, string> = {
   'https.title': 'HTTPS (TLS)',
   'https.serve': 'Servir le tableau de bord en HTTPS',
   'https.desc': 'Certificat auto-signé. Acceptez une fois l’avertissement du navigateur, puis vérifiez l’empreinte affichée sur l’écran « Se connecter » du téléphone. Active les flux chiffrés et le talkback au micro.',
+  'https.bind': 'Adresse de liaison',
+  'bind.all': 'Toutes les interfaces',
+  'bind.loopback': 'Localhost uniquement',
+  'bind.custom': 'Personnalisé',
+  'bind.customAddress': 'Adresse IP personnalisée',
+  'bind.hint': 'Une adresse IP attribuée à cet appareil, par exemple son adresse Tailscale.',
+  'bind.invalid': 'Saisissez une adresse IP valide (par exemple 192.168.1.5 ou 100.64.0.5).',
+  'bind.warning': "Seule l'adresse de liaison peut atteindre ce serveur ; les autres interfaces refuseront les connexions. La modifier peut déconnecter ce tableau de bord — rouvrez les réglages sur le téléphone si c'est le cas.",
 
   // ── Keep awake card ──
   'keepawake.title': 'Maintenir actif',
@@ -569,6 +577,7 @@ export const fr: Record<MessageKey, string> = {
   'rtsp.subStream': 'Sous-flux basse résolution (/sub)',
   'rtsp.subStreamDesc': 'Sert un second flux H.264 basse résolution pour les rôles de détection NVR.',
   'rtsp.port': 'Port RTSP',
+  'rtsp.bind': 'Adresse de liaison RTSP',
   'rtsp.inputFormat': "Format d'entrée de l'encodeur",
   'rtsp.restartHint': 'Appliqué au redémarrage du RTSP',
   'rtsp.codec': 'Codec vidéo',

@@ -43,6 +43,11 @@ What protects those assets:
 - **TLS mode**: an optional HTTPS mode with a **self-signed on-device
   certificate**; the fingerprint is displayed in the app for one-tap
   out-of-band verification. It encrypts the web dashboard and its streams.
+- **Bind address**: by default the web and RTSP listeners accept
+  connections on every interface. Each can instead be bound to loopback
+  only or to one specific address (for example the device's Tailscale
+  address), so the rest of the LAN gets no route to the server at all;
+  mDNS/ONVIF discovery follows the bind and stays off under a narrow one.
 
 ## Known risk envelope
 
@@ -61,8 +66,9 @@ is a small-maintainer project and you should know where the seams are:
   actively discourages — prefer Tailscale/WireGuard).
 - **ONVIF device service is unauthenticated by design.** It exposes LAN
   device metadata and stream URIs only (no camera control), is off by
-  default, and RTSP keeps its own auth. Treat it as information exposure
-  on the LAN, not as a control surface.
+  default, its WS-Discovery responder stays off unless the web server
+  binds all interfaces, and RTSP keeps its own auth. Treat it as
+  information exposure on the LAN, not as a control surface.
 - **RTSP itself is plaintext unless you use HTTPS mode.** The RTSP
   *authentication* is digest (not cleartext), but the stream media and
   SDP are not encrypted on the RTSP port. The web dashboard's HTTPS mode

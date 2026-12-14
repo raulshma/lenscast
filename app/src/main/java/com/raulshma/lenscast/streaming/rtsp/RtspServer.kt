@@ -40,6 +40,13 @@ import java.util.concurrent.atomic.AtomicLong
 // port, TLS on/off follows the HTTPS setting, clients use rtsps://.
 class RtspServer(
     private val port: Int = DEFAULT_PORT,
+    /**
+     * The concrete host the listener binds (issue #44), resolved from the
+     * persisted RTSP bind setting by ServerBindPolicy output-side: the
+     * dual-stack wildcard by default, loopback, or a custom literal — an
+     * address no interface holds fails [start] instead of widening.
+     */
+    private val bindHost: String = RtspAddressing.BIND_HOST,
     private val encodedSource: EncodedSource,
     /** Non-null when HTTPS mode is on: the listener serves TLS (rtsps://) on the same port. */
     private val sslServerSocketFactory: javax.net.ssl.SSLServerSocketFactory? = null,
@@ -140,7 +147,7 @@ class RtspServer(
 
             Log.d(
                 TAG,
-                "RTSP server started on port $port${if (isTls()) " (TLS — clients use rtsps://)" else ""}" +
+                "RTSP server started on $bindHost:$port${if (isTls()) " (TLS — clients use rtsps://)" else ""}" +
                     " auth=${authorizer.advertisedScheme()}",
             )
             true
@@ -153,13 +160,15 @@ class RtspServer(
 
     /**
      * The one listener factory, shared by [start] and the accept-loop's
-     * SocketException reopen: dual-stack bind on `::` (v4 peers arrive as
-     * v4-mapped), wrapped in SSL when TLS mode is on.
+     * SocketException reopen: bind on [bindHost] — the dual-stack `::` by
+     * default (v4 peers arrive as v4-mapped), or the loopback/custom host
+     * the bind setting resolved to (issue #44) — wrapped in SSL when TLS
+     * mode is on.
      */
     private fun openBoundSocket(): ServerSocket {
         val socket: ServerSocket = sslServerSocketFactory?.createServerSocket() ?: ServerSocket()
         socket.reuseAddress = true
-        socket.bind(InetSocketAddress(InetAddress.getByName(RtspAddressing.BIND_HOST), port), 5)
+        socket.bind(InetSocketAddress(InetAddress.getByName(bindHost), port), 5)
         return socket
     }
 

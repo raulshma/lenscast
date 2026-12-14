@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
-import { WebStreamCard, RtspCard } from './StreamingCards'
+import { WebStreamCard, HttpsCard, RtspCard } from './StreamingCards'
 import type { AllSettings } from '../../../../types'
 
 afterEach(() => cleanup())
@@ -76,6 +76,60 @@ describe('StreamingCards aspect ratio / resolution controls', () => {
     expect(selects[0].disabled).toBe(false)
     expect(selects[0].value).toBe('1080p43')
     expect(screen.queryByLabelText('Resolution')).toBeNull()
+  })
+})
+
+describe('bind address selectors (issue #44)', () => {
+  const cardProps = (
+    settings: () => AllSettings,
+    save: (patch: Partial<AllSettings['streaming']>) => void,
+  ) => ({
+    settings,
+    updateStreamingAndSave: save,
+    updateStreamingDebounced: vi.fn(),
+    setRecordingConfigAudio: vi.fn(),
+  })
+
+  it('the HTTPS card bind selector saves presets and seeds custom with loopback', () => {
+    const save = vi.fn()
+    render(() => <HttpsCard {...cardProps(() => makeSettings({ bindAddress: 'all' }), save)} />)
+
+    const select = screen.getByLabelText('Bind Address') as HTMLSelectElement
+    expect(select.value).toBe('all')
+    expect(screen.queryByLabelText('Custom IP Address')).toBeNull()
+
+    fireEvent.change(select, { target: { value: 'loopback' } })
+    expect(save).toHaveBeenCalledWith({ bindAddress: 'loopback' })
+
+    fireEvent.change(select, { target: { value: 'custom' } })
+    expect(save).toHaveBeenCalledWith({ bindAddress: '127.0.0.1' })
+  })
+
+  it('a custom draft commits on blur only when it parses as an IP literal', () => {
+    const save = vi.fn()
+    render(() => <HttpsCard {...cardProps(() => makeSettings({ bindAddress: '100.64.0.5' }), save)} />)
+
+    const input = screen.getByLabelText('Custom IP Address') as HTMLInputElement
+    expect(input.value).toBe('100.64.0.5')
+
+    fireEvent.input(input, { target: { value: '999.1.1.1' } })
+    fireEvent.blur(input)
+    expect(save).not.toHaveBeenCalled()
+
+    fireEvent.input(input, { target: { value: '100.64.0.9' } })
+    fireEvent.blur(input)
+    expect(save).toHaveBeenCalledWith({ bindAddress: '100.64.0.9' })
+  })
+
+  it('the RTSP card bind selector saves to the rtspBindAddress key only', () => {
+    const save = vi.fn()
+    render(() => <RtspCard {...cardProps(() => makeSettings({ rtspEnabled: true, rtspBindAddress: 'loopback' }), save)} />)
+
+    const select = screen.getByLabelText('RTSP Bind Address') as HTMLSelectElement
+    expect(select.value).toBe('loopback')
+
+    fireEvent.change(select, { target: { value: 'all' } })
+    expect(save).toHaveBeenCalledWith({ rtspBindAddress: 'all' })
   })
 })
 

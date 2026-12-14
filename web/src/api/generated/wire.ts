@@ -522,6 +522,7 @@ export interface ZonePointDto {
 /** The settings document's streaming half, shared by the GET answer and the PUT body: a PUT may omit any key (an omitted key keeps its stored value; an explicit null resets an optional field). */
 export interface StreamingSettingsDto {
   port: number
+  bindAddress: string
   webStreamingEnabled: boolean
   jpegQuality: number
   showPreview: boolean
@@ -535,6 +536,7 @@ export interface StreamingSettingsDto {
   rtspTlsEnabled: boolean
   rtspBasicAuthCompat: boolean
   rtspPort: number
+  rtspBindAddress: string
   rtspInputFormat: RtspInputFormat
 /** `480p` | `720p` | `720p43` | `1080p` | `1080p43` */
   rtspResolution: RtspResolution
@@ -1505,6 +1507,7 @@ export const WIRE = {
   "ZonePointDto.x": 0,
   "ZonePointDto.y": 0,
   "StreamingSettingsDto.port": 8080,
+  "StreamingSettingsDto.bindAddress": "all",
   "StreamingSettingsDto.webStreamingEnabled": true,
   "StreamingSettingsDto.jpegQuality": 70,
   "StreamingSettingsDto.showPreview": true,
@@ -1517,6 +1520,7 @@ export const WIRE = {
   "StreamingSettingsDto.rtspTlsEnabled": false,
   "StreamingSettingsDto.rtspBasicAuthCompat": true,
   "StreamingSettingsDto.rtspPort": 8554,
+  "StreamingSettingsDto.rtspBindAddress": "all",
   "StreamingSettingsDto.rtspInputFormat": "AUTO",
   "StreamingSettingsDto.rtspResolution": "720p",
   "StreamingSettingsDto.rtspVideoCodec": "h264",

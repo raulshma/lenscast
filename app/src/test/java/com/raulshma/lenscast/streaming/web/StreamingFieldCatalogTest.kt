@@ -307,6 +307,11 @@ internal object StreamingFieldProbes {
         "photoResolution" -> "MATCH_STREAM"
         "photoAspectRatio" -> "R4_3"
         "backupTarget" -> "telegram"
+        // Bind probes exercise both non-default forms (issue #44): the
+        // loopback preset and a custom literal (the generic "probe-<key>"
+        // string would fold to "all" under the policy's write guard).
+        "bindAddress" -> "loopback"
+        "rtspBindAddress" -> "127.0.0.1"
         "overlayPosition" -> "BOTTOM_RIGHT"
         "timestampFormat" -> "HH:mm:ss"
         "overlayTextColor" -> "#FF0000"

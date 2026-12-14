@@ -112,6 +112,14 @@ data class MotionZoneDto(
 @JsonClass(generateAdapter = true)
 data class StreamingSettingsDto(
     val port: Int = StreamDefaults.WEB_PORT,
+    /**
+     * The web listener's bind setting (issue #44): "all" (the default —
+     * every interface), "loopback" (127.0.0.1 only, for a local reverse
+     * proxy), or a custom IP literal (e.g. a Tailscale 100.x address). A
+     * custom address no interface holds fails the server start closed —
+     * it never falls back to all interfaces.
+     */
+    val bindAddress: String = StreamDefaults.WEB_BIND_DEFAULT,
     val webStreamingEnabled: Boolean = true,
     val jpegQuality: Int = StreamDefaults.JPEG_QUALITY,
     val showPreview: Boolean = true,
@@ -130,6 +138,12 @@ data class StreamingSettingsDto(
     /** Advertise Basic instead of Digest for incompatibly strict clients. */
     val rtspBasicAuthCompat: Boolean = StreamDefaults.RTSP_BASIC_AUTH_COMPAT_DEFAULT,
     val rtspPort: Int = StreamDefaults.RTSP_PORT,
+    /**
+     * The RTSP listener's own bind setting (issue #44) — independent of
+     * [bindAddress]: "all" (the default dual-stack wildcard), "loopback",
+     * or a custom IP literal, with the same fail-closed start semantics.
+     */
+    val rtspBindAddress: String = StreamDefaults.RTSP_BIND_DEFAULT,
     val rtspInputFormat: String = StreamDefaults.RTSP_INPUT_FORMAT_AUTO,
     /** The RTSP output resolution wire name: "480p" | "720p" | "720p43" | "1080p" | "1080p43". */
     val rtspResolution: String = RtspResolution.DEFAULT_WIRE_NAME,

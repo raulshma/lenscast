@@ -14,18 +14,30 @@ object NetworkUtils {
             ?: getAllLocalIpAddresses().firstOrNull()
     }
 
-    fun getAllLocalIpAddresses(): List<String> {
+    fun getAllLocalIpAddresses(): List<String> = collectLocalIpAddresses(includeLoopback = false)
+
+    /**
+     * Every address assigned to an up interface, loopback included — the
+     * bind policy's assignment set (issue #44): a custom bind literal is
+     * only offered to a socket when some interface actually holds it, and
+     * `127.0.0.1`/`::1` live on the loopback interface this list otherwise
+     * skips.
+     */
+    fun getAllLocalIpAddressesIncludingLoopback(): List<String> =
+        collectLocalIpAddresses(includeLoopback = true)
+
+    private fun collectLocalIpAddresses(includeLoopback: Boolean): List<String> {
         val out = mutableListOf<String>()
         try {
             val interfaces = NetworkInterface.getNetworkInterfaces() ?: return out
             for (intf in interfaces) {
                 try {
-                    if (!intf.isUp || intf.isLoopback) continue
+                    if (!intf.isUp || (!includeLoopback && intf.isLoopback)) continue
                 } catch (_: Exception) {
                     continue
                 }
                 for (addr in intf.inetAddresses) {
-                    if (addr.isLoopbackAddress) continue
+                    if (!includeLoopback && addr.isLoopbackAddress) continue
                     val host = addr.hostAddress ?: continue
                     // Strip IPv6 zone id (e.g. %wlan0) for URL building.
                     out.add(host.substringBefore('%'))

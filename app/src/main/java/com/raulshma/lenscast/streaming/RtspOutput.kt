@@ -153,7 +153,13 @@ internal class RtspOutput(
     private val onVideoBitrateChanged: (Int) -> Unit = {},
     /** True while HTTPS/TLS mode is on — the advertised scheme becomes rtsps and the listener wraps in SSL. */
     private val secure: () -> Boolean = { false },
-    private val serverFactory: (port: Int) -> RtspServerHandle,
+    /**
+     * Called with the attempted host/port when a start's bind fails — the
+     * owner's settings-visible error surface (issue #44). A successful
+     * start reports through [onStateChanged] instead.
+     */
+    private val onStartFailed: (host: String, port: Int) -> Unit = { _, _ -> },
+    private val serverFactory: (port: Int, bindHost: String) -> RtspServerHandle,
 ) {
 
     /** The output is switched on — start() while disabled refuses. */
@@ -172,6 +178,14 @@ internal class RtspOutput(
     // lifecycle threads start/stop/restart the output.
     @Volatile
     private var port: Int = RtspServer.DEFAULT_PORT
+
+    /**
+     * The concrete bind host (issue #44), resolved from the persisted RTSP
+     * bind setting by the owner through [ServerBindPolicy] — settings land
+     * it here even while stopped, like [port], so the next start binds it.
+     */
+    @Volatile
+    private var bindHost: String = ServerBindPolicy.ALL_HOST
 
     @Volatile
     private var server: RtspServerHandle? = null
@@ -221,6 +235,9 @@ internal class RtspOutput(
 
     /** The configured port, retained even while stopped — the owner's mDNS/URL seam, no reflection. */
     fun port(): Int = port
+
+    /** The retained concrete bind host — the owner's mDNS/URL seam. */
+    fun bindHost(): String = bindHost
 
     // ── lifecycle ──
 
@@ -276,6 +293,22 @@ internal class RtspOutput(
     fun setPort(newPort: Int) {
         if (newPort == port) return
         port = newPort
+        if (enabled.get() && server != null) {
+            restartServer()
+        }
+    }
+
+    /**
+     * A new concrete bind host lands immediately, mirroring [setPort]: a
+     * running, enabled output restarts onto it (dropping its sessions —
+     * a listener cannot move addresses underneath them). A restart onto
+     * an address no interface holds fails the start closed through
+     * [onStartFailed]; the host stays retained so the next start retries
+     * it once the interface returns.
+     */
+    fun setBindHost(newBindHost: String) {
+        if (newBindHost == bindHost) return
+        bindHost = newBindHost
         if (enabled.get() && server != null) {
             restartServer()
         }
@@ -452,7 +485,7 @@ internal class RtspOutput(
 
     private fun startServer() {
         if (server != null) return
-        val newServer = serverFactory(port)
+        val newServer = serverFactory(port, bindHost)
 
         var stream: InputStream? = null
         if (audioWanted()) {
@@ -479,7 +512,7 @@ internal class RtspOutput(
         if (newServer.start(config)) {
             server = newServer
             currentUrl = buildUrl()
-            Log.d(TAG, "RTSP server started on port $port (audio=${stream != null})")
+            Log.d(TAG, "RTSP server started on $bindHost:$port (audio=${stream != null})")
         } else {
             audioStream?.close()
             audioStream = null
@@ -489,7 +522,8 @@ internal class RtspOutput(
             // instead of bouncing off the stale active guard.
             active.set(false)
             onActiveChanged(false)
-            Log.e(TAG, "Failed to start RTSP server on port $port")
+            onStartFailed(bindHost, port)
+            Log.e(TAG, "Failed to start RTSP server on $bindHost:$port")
         }
     }
 
@@ -508,10 +542,23 @@ internal class RtspOutput(
         onStateChanged(server != null, currentUrl)
     }
 
+    /**
+     * The host the advertised RTSP URL carries (issue #44): the bound
+     * address itself under a narrow bind, the usual first-LAN-address pick
+     * under "all".
+     */
+    fun advertisedHost(): String {
+        val host = bindHost
+        return if (host == ServerBindPolicy.ALL_HOST) {
+            NetworkUtils.getLocalIpAddress() ?: "localhost"
+        } else {
+            host
+        }
+    }
+
     private fun buildUrl(): String {
-        val ip = NetworkUtils.getLocalIpAddress() ?: "localhost"
         val scheme = if (secure()) "rtsps" else "rtsp"
-        return "$scheme://${NetworkUtils.formatHostForUrl(ip)}:$port/${RtspUriPolicy.DEFAULT_STREAM_PATH}"
+        return "$scheme://${NetworkUtils.formatHostForUrl(advertisedHost())}:$port/${RtspUriPolicy.DEFAULT_STREAM_PATH}"
     }
 
     companion object {

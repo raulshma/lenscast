@@ -414,6 +414,9 @@
     <string name="option_sunset">Coucher de soleil</string>
     <string name="option_fireworks">Feux d\'artifice</string>
     <string name="option_steady_photo">Photo stable</string>
+    <string name="option_bind_all">Toutes les interfaces</string>
+    <string name="option_bind_loopback">Localhost uniquement</string>
+    <string name="option_bind_custom">Personnalisé</string>
 
     <!-- ── Écran des paramètres de l\'application ── -->
     <string name="settings_app_title">Paramètres de l\'application</string>
@@ -441,6 +444,12 @@
     <string name="settings_enable_web_streaming">Activer la diffusion web</string>
     <string name="settings_streaming_port">Port de diffusion</string>
     <string name="settings_streaming_port_invalid">Saisissez un port entre %1$d et %2$d</string>
+    <string name="settings_bind_address">Adresse de liaison</string>
+    <string name="settings_bind_custom_address">Adresse IP personnalisée</string>
+    <string name="settings_bind_custom_hint">Une adresse IP attribuée à cet appareil, par exemple son adresse Tailscale.</string>
+    <string name="settings_bind_address_invalid">Saisissez une adresse IP valide (par exemple 192.168.1.5 ou 100.64.0.5).</string>
+    <string name="settings_bind_warning">Seule l\'adresse de liaison peut atteindre ce serveur ; les autres interfaces refuseront les connexions.</string>
+    <string name="settings_bind_warning_remote">L\'enregistrement d\'une adresse de liaison sur l\'appareil appairé peut déconnecter cette application. Ne le faites que si vous pouvez rouvrir les réglages de l\'appareil.</string>
     <string name="settings_adaptive_bitrate">Débit adaptatif</string>
     <string name="settings_adaptive_encoded_bitrate">Débit encodé adaptatif</string>
     <string name="settings_adaptive_encoded_bitrate_description">Réduit le débit de l\'encodeur sur un réseau lent (ou en cas de chaleur) et le rétablit quand la bande passante revient — mesuré sur les envois RTSP, WebSocket et HLS</string>
@@ -474,6 +483,7 @@
     <string name="settings_enable_rtsp">Activer la diffusion RTSP</string>
     <string name="settings_rtsp_port">Port RTSP</string>
     <string name="settings_rtsp_port_invalid">Saisissez un port entre %1$d et %2$d</string>
+    <string name="settings_rtsp_bind_address">Adresse de liaison RTSP</string>
     <string name="settings_rtsp_input_format">Format d\'entrée de l\'encodeur RTSP</string>
     <string name="settings_rtsp_basic_auth">Compatibilité Basic Auth RTSP</string>
     <string name="settings_rtsp_basic_auth_description">Annoncer une authentification Basic au lieu de Digest (par défaut, pour une compatibilité maximale avec les lecteurs). Digest reste accepté ; désactivez pour annoncer Digest à la place.</string>

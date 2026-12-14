@@ -141,6 +141,12 @@ data class RemoteMotionZone(
 @JsonClass(generateAdapter = true)
 data class StreamingSettings(
     val port: Int = 8080,
+    /**
+     * The web listener's bind setting (issue #44): `all` | `loopback` | a
+     * custom IP literal — mirrored so a full-section echo never resets a
+     * narrowed bind the companion screen did not touch.
+     */
+    val bindAddress: String = "all",
     val webStreamingEnabled: Boolean = true,
     val jpegQuality: Int = 70,
     val showPreview: Boolean = true,
@@ -157,6 +163,8 @@ data class StreamingSettings(
      */
     val rtspTlsEnabled: Boolean = false,
     val rtspPort: Int = 8554,
+    /** The RTSP listener's own bind setting (issue #44) — independent of [bindAddress]. */
+    val rtspBindAddress: String = "all",
     /**
      * Send RTSP Basic auth instead of Digest when the client cannot speak
      * Digest (the legacy-compat knob). Additive to this transcription

@@ -30,10 +30,11 @@ import javax.net.ssl.X509TrustManager
  * retained TLS listener the certificate is the app's self-signed identity,
  * so the https form pins a trust-everything factory and hostname verifier —
  * sound here because the probe asks exactly one question (did it answer?)
- * and trusts no content, and the URL is loopback, never attacker-chosen.
+ * and trusts no content, and the URL is the bound address, never
+ * attacker-chosen.
  */
 class LoopbackServerProbe(
-    /** Supplies the loopback `/api/system` URL for the CURRENT transport (port/scheme change with it). */
+    /** Supplies the `/api/system` URL on the CURRENT bound address (port/scheme/bind change with it). */
     private val urlProvider: () -> String,
     private val connectTimeoutMs: Int = CONNECT_TIMEOUT_MS,
     private val readTimeoutMs: Int = READ_TIMEOUT_MS,

@@ -407,6 +407,9 @@
     <string name="option_sunset">日落</string>
     <string name="option_fireworks">烟花</string>
     <string name="option_steady_photo">稳定照片</string>
+    <string name="option_bind_all">所有接口</string>
+    <string name="option_bind_loopback">仅本地主机</string>
+    <string name="option_bind_custom">自定义</string>
 
     <!-- ── 应用设置界面 ── -->
     <string name="settings_app_title">应用设置</string>
@@ -434,6 +437,12 @@
     <string name="settings_enable_web_streaming">启用网页直播</string>
     <string name="settings_streaming_port">直播端口</string>
     <string name="settings_streaming_port_invalid">请输入 %1$d 到 %2$d 之间的端口</string>
+    <string name="settings_bind_address">绑定地址</string>
+    <string name="settings_bind_custom_address">自定义 IP 地址</string>
+    <string name="settings_bind_custom_hint">分配给此设备的 IP 地址，例如其 Tailscale 地址。</string>
+    <string name="settings_bind_address_invalid">请输入有效的 IP 地址（例如 192.168.1.5 或 100.64.0.5）。</string>
+    <string name="settings_bind_warning">只有绑定地址可以访问此服务器；其他接口将拒绝连接。</string>
+    <string name="settings_bind_warning_remote">在配对设备上保存绑定地址可能会断开此应用与它的连接。仅当您能重新打开该设备的设置时才这样做。</string>
     <string name="settings_adaptive_bitrate">自适应码率</string>
     <string name="settings_adaptive_encoded_bitrate">编码码率自适应</string>
     <string name="settings_adaptive_encoded_bitrate_description">网络变慢（或设备发热）时自动降低编码器码率，带宽恢复后再回升 — 在 RTSP、WebSocket 和 HLS 发送路径上实测</string>
@@ -467,6 +476,7 @@
     <string name="settings_enable_rtsp">启用 RTSP 直播</string>
     <string name="settings_rtsp_port">RTSP 端口</string>
     <string name="settings_rtsp_port_invalid">请输入 %1$d 到 %2$d 之间的端口</string>
+    <string name="settings_rtsp_bind_address">RTSP 绑定地址</string>
     <string name="settings_rtsp_input_format">RTSP 编码器输入格式</string>
     <string name="settings_rtsp_basic_auth">RTSP Basic Auth 兼容性</string>
     <string name="settings_rtsp_basic_auth_description">默认通告 Basic 认证而非 Digest，以获得最广泛的播放器兼容性。Digest 认证仍可使用；关闭此选项可改为通告 Digest。</string>

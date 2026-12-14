@@ -45,6 +45,7 @@ import com.raulshma.lenscast.core.StreamAuthCrypto
 import com.raulshma.lenscast.core.StreamDefaults
 import com.raulshma.lenscast.core.parseEnum
 import com.raulshma.lenscast.core.push.VapidSubjectPolicy
+import com.raulshma.lenscast.streaming.ServerBindPolicy
 import com.raulshma.lenscast.streaming.model.WebUiLayoutDto
 import com.raulshma.lenscast.streaming.rtsp.RtspInputFormat
 import com.raulshma.lenscast.streaming.rtsp.RtspResolution
@@ -132,6 +133,7 @@ private object Keys {
     val HDR_MODE = stringPreferencesKey("hdr_mode")
     val SCENE_MODE = stringPreferencesKey("scene_mode")
     val STREAMING_PORT = intPreferencesKey("streaming_port")
+    val STREAMING_BIND_ADDRESS = stringPreferencesKey("streaming_bind_address")
     val JPEG_QUALITY = intPreferencesKey("jpeg_quality")
     val STREAM_AUDIO_ENABLED = stringPreferencesKey("stream_audio_enabled")
     val STREAM_AUDIO_BITRATE_KBPS = intPreferencesKey("stream_audio_bitrate_kbps")
@@ -153,6 +155,7 @@ private object Keys {
     val DYNAMIC_THEMING_ENABLED = stringPreferencesKey("dynamic_theming_enabled")
     val RTSP_ENABLED = stringPreferencesKey("rtsp_enabled")
     val RTSP_PORT = intPreferencesKey("rtsp_port")
+    val RTSP_BIND_ADDRESS = stringPreferencesKey("rtsp_bind_address")
     val RTSP_INPUT_FORMAT = stringPreferencesKey("rtsp_input_format")
     val RTSP_RESOLUTION = stringPreferencesKey("rtsp_resolution")
     val RTSP_VIDEO_CODEC = stringPreferencesKey("rtsp_video_codec")
@@ -320,6 +323,19 @@ internal val streamingPortPref = intPref(
     Keys.STREAMING_PORT,
     StreamDefaults.WEB_PORT,
     IntBounds(StreamDefaults.WEB_PORT_MIN, StreamDefaults.WEB_PORT_MAX),
+)
+
+/**
+ * The web listener's bind setting (issue #44): `"all"` / `"loopback"` / a
+ * custom IP literal, canonicalized by [ServerBindPolicy] on the way in —
+ * the store's persist-a-valid-value invariant (an unparseable write folds
+ * to `"all"`; the runtime resolution of a corrupt stored value still
+ * fails closed, see the policy).
+ */
+internal val webBindAddressPref = stringPref(
+    Keys.STREAMING_BIND_ADDRESS,
+    StreamDefaults.WEB_BIND_DEFAULT,
+    normalize = ServerBindPolicy::canonicalSetting,
 )
 
 internal val jpegQualityPref = intPref(
@@ -496,6 +512,13 @@ internal val rtspPortPref = intPref(
     Keys.RTSP_PORT,
     StreamDefaults.RTSP_PORT,
     IntBounds(StreamDefaults.RTSP_PORT_MIN, StreamDefaults.RTSP_PORT_MAX),
+)
+
+/** The RTSP listener's bind setting — independent of the web one (issue #44); same grammar and canonicalization. */
+internal val rtspBindAddressPref = stringPref(
+    Keys.RTSP_BIND_ADDRESS,
+    StreamDefaults.RTSP_BIND_DEFAULT,
+    normalize = ServerBindPolicy::canonicalSetting,
 )
 
 internal val rtspInputFormatPref = enumPref(Keys.RTSP_INPUT_FORMAT, RtspInputFormat.AUTO)
@@ -1825,6 +1848,8 @@ class SettingsDataStore(
 
     val streamingPort: StateFlow<Int> = shared(streamingPortPref)
 
+    val webBindAddress: StateFlow<String> = shared(webBindAddressPref)
+
     val jpegQuality: StateFlow<Int> = shared(jpegQualityPref)
 
     val showPreview: StateFlow<Boolean> = shared(showPreviewPref)
@@ -1886,6 +1911,8 @@ class SettingsDataStore(
     val rtspEnabled: StateFlow<Boolean> = shared(rtspEnabledPref)
 
     val rtspPort: StateFlow<Int> = shared(rtspPortPref)
+
+    val rtspBindAddress: StateFlow<String> = shared(rtspBindAddressPref)
 
     val rtspInputFormat: StateFlow<RtspInputFormat> = shared(rtspInputFormatPref)
 
@@ -2185,6 +2212,8 @@ class SettingsDataStore(
 
     suspend fun saveStreamingPort(port: Int) = streamingPortPref.save(port)
 
+    suspend fun saveWebBindAddress(address: String) = webBindAddressPref.save(address)
+
     suspend fun saveJpegQuality(quality: Int) = jpegQualityPref.save(quality)
 
     suspend fun saveShowPreview(show: Boolean) = showPreviewPref.save(show)
@@ -2252,6 +2281,8 @@ class SettingsDataStore(
     suspend fun saveRtspEnabled(enabled: Boolean) = rtspEnabledPref.save(enabled)
 
     suspend fun saveRtspPort(port: Int) = rtspPortPref.save(port)
+
+    suspend fun saveRtspBindAddress(address: String) = rtspBindAddressPref.save(address)
 
     suspend fun saveRtspInputFormat(format: RtspInputFormat) = rtspInputFormatPref.save(format)
 

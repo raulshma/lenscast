@@ -57,6 +57,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.raulshma.lenscast.AppGraph
 import com.raulshma.lenscast.R
+import com.raulshma.lenscast.core.NetworkUtils
 import com.raulshma.lenscast.core.StreamDefaults
 import com.raulshma.lenscast.data.adaptiveBitrateEnabledPref
 import com.raulshma.lenscast.data.auditRetentionDaysPref
@@ -79,6 +80,7 @@ import com.raulshma.lenscast.data.resumeStreamsOnBootPref
 import com.raulshma.lenscast.data.rtmpEnabledPref
 import com.raulshma.lenscast.data.rtmpUrlPref
 import com.raulshma.lenscast.data.rtspBasicAuthCompatPref
+import com.raulshma.lenscast.data.rtspBindAddressPref
 import com.raulshma.lenscast.data.rtspEnabledPref
 import com.raulshma.lenscast.data.rtspInputFormatPref
 import com.raulshma.lenscast.data.rtspPortPref
@@ -92,6 +94,7 @@ import com.raulshma.lenscast.data.streamAudioChannelsPref
 import com.raulshma.lenscast.data.streamAudioEchoCancellationPref
 import com.raulshma.lenscast.data.streamAudioEnabledPref
 import com.raulshma.lenscast.data.streamingPortPref
+import com.raulshma.lenscast.data.webBindAddressPref
 import com.raulshma.lenscast.data.webStreamingEnabledPref
 import com.raulshma.lenscast.data.whipEnabledPref
 import com.raulshma.lenscast.data.whipStunServerPref
@@ -200,6 +203,24 @@ fun AppSettingsScreen(
     val capabilities = source.capabilities
     val httpsEnabled = source.rememberSetting(httpsEnabledPref)
     val streamingPort = source.rememberSetting(streamingPortPref)
+    val webBindAddress = source.rememberSetting(webBindAddressPref)
+    // This phone's live bind/start failures (issue #44) — the recovery
+    // surface when a narrow bind keeps the listener down. Local backend
+    // only: remotely these flows would describe THIS phone, not the
+    // paired device the rows edit.
+    val webServerError = if (capabilities.bindErrorDisplay) {
+        app.streamingManager.webServerError.collectAsState().value
+    } else {
+        null
+    }
+    val rtspServerError = if (capabilities.bindErrorDisplay) {
+        app.streamingManager.rtspServerError.collectAsState().value
+    } else {
+        null
+    }
+    val bindSeedSuggestion = remember(capabilities.bindErrorDisplay) {
+        if (capabilities.bindErrorDisplay) NetworkUtils.getLocalIpAddress() else null
+    }
     val webStreamingEnabled = source.rememberSetting(webStreamingEnabledPref)
     val jpegQuality = source.rememberSetting(jpegQualityPref)
     val showPreview = source.rememberSetting(showPreviewPref)
@@ -211,6 +232,7 @@ fun AppSettingsScreen(
     val recordingAudioEnabled = source.rememberSetting(recordingAudioEnabledPref)
     val rtspEnabled = source.rememberSetting(rtspEnabledPref)
     val rtspPort = source.rememberSetting(rtspPortPref)
+    val rtspBindAddress = source.rememberSetting(rtspBindAddressPref)
     val rtspBasicAuthCompat = source.rememberSetting(rtspBasicAuthCompatPref)
     val rtspInputFormat = source.rememberSetting(rtspInputFormatPref)
     val rtmpEnabled = source.rememberSetting(rtmpEnabledPref)
@@ -550,6 +572,15 @@ fun AppSettingsScreen(
                         invalidRes = R.string.settings_streaming_port_invalid,
                         enabled = canEdit,
                     )
+                    BindAddressSetting(
+                        title = stringResource(R.string.settings_bind_address),
+                        setting = webBindAddress.value,
+                        onSetting = webBindAddress::set,
+                        enabled = canEdit,
+                        seedSuggestion = bindSeedSuggestion,
+                        error = webServerError,
+                        isRemote = !capabilities.bindErrorDisplay,
+                    )
                     SliderSetting(
                         title = stringResource(R.string.settings_jpeg_quality),
                         value = jpegQuality.value.toFloat(),
@@ -792,6 +823,15 @@ fun AppSettingsScreen(
                             labelRes = R.string.settings_rtsp_port,
                             invalidRes = R.string.settings_rtsp_port_invalid,
                             enabled = canEdit,
+                        )
+                        BindAddressSetting(
+                            title = stringResource(R.string.settings_rtsp_bind_address),
+                            setting = rtspBindAddress.value,
+                            onSetting = rtspBindAddress::set,
+                            enabled = canEdit,
+                            seedSuggestion = bindSeedSuggestion,
+                            error = rtspServerError,
+                            isRemote = !capabilities.bindErrorDisplay,
                         )
                         DropdownSetting(
                             title = stringResource(R.string.settings_rtsp_input_format),

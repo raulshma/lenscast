@@ -411,6 +411,9 @@
     <string name="option_sunset">Atardecer</string>
     <string name="option_fireworks">Fuegos artificiales</string>
     <string name="option_steady_photo">Foto estable</string>
+    <string name="option_bind_all">Todas las interfaces</string>
+    <string name="option_bind_loopback">Solo localhost</string>
+    <string name="option_bind_custom">Personalizado</string>
 
     <!-- ── App settings screen ── -->
     <string name="settings_app_title">Ajustes de la app</string>
@@ -438,6 +441,12 @@
     <string name="settings_enable_web_streaming">Activar transmisión web</string>
     <string name="settings_streaming_port">Puerto de transmisión</string>
     <string name="settings_streaming_port_invalid">Introduce un puerto entre %1$d y %2$d</string>
+    <string name="settings_bind_address">Dirección de enlace</string>
+    <string name="settings_bind_custom_address">Dirección IP personalizada</string>
+    <string name="settings_bind_custom_hint">Una dirección IP asignada a este dispositivo, por ejemplo su dirección de Tailscale.</string>
+    <string name="settings_bind_address_invalid">Introduce una dirección IP válida (por ejemplo, 192.168.1.5 o 100.64.0.5).</string>
+    <string name="settings_bind_warning">Solo la dirección de enlace puede acceder a este servidor; las demás interfaces rechazarán las conexiones.</string>
+    <string name="settings_bind_warning_remote">Guardar una dirección de enlace en el dispositivo emparejado puede desconectar esta aplicación de él. Hazlo solo si puedes volver a abrir los ajustes del dispositivo.</string>
     <string name="settings_adaptive_bitrate">Bitrate adaptativo</string>
     <string name="settings_adaptive_encoded_bitrate">Bitrate adaptativo del codificador</string>
     <string name="settings_adaptive_encoded_bitrate_description">Reduce el bitrate del codificador en redes lentas (o con calor) y lo restaura al recuperar ancho de banda — medido en los envíos RTSP, WebSocket y HLS</string>
@@ -471,6 +480,7 @@
     <string name="settings_enable_rtsp">Activar transmisión RTSP</string>
     <string name="settings_rtsp_port">Puerto RTSP</string>
     <string name="settings_rtsp_port_invalid">Introduce un puerto entre %1$d y %2$d</string>
+    <string name="settings_rtsp_bind_address">Dirección de enlace RTSP</string>
     <string name="settings_rtsp_input_format">Formato de entrada del codificador RTSP</string>
     <string name="settings_rtsp_basic_auth">Compatibilidad con Basic Auth en RTSP</string>
     <string name="settings_rtsp_basic_auth_description">Anunciar autenticación Basic en lugar de Digest (valor predeterminado, para la máxima compatibilidad con los reproductores). Digest sigue aceptándose; desactívalo para anunciar Digest en su lugar.</string>

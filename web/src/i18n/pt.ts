@@ -552,6 +552,14 @@ export const pt: Record<MessageKey, string> = {
   'https.title': 'HTTPS (TLS)',
   'https.serve': 'Servir o painel por HTTPS',
   'https.desc': 'Certificado autoassinado. Aceite o aviso do navegador uma vez e confira a impressão digital exibida na tela «Conectar» do telefone. Habilita transmissões criptografadas e talkback pelo microfone.',
+  'https.bind': 'Endereço de associação',
+  'bind.all': 'Todas as interfaces',
+  'bind.loopback': 'Apenas localhost',
+  'bind.custom': 'Personalizado',
+  'bind.customAddress': 'Endereço IP personalizado',
+  'bind.hint': 'Um endereço IP atribuído a este dispositivo, por exemplo o endereço do Tailscale.',
+  'bind.invalid': 'Insira um endereço IP válido (por exemplo, 192.168.1.5 ou 100.64.0.5).',
+  'bind.warning': 'Apenas o endereço de associação pode acessar este servidor; outras interfaces recusarão conexões. Alterá-lo pode desconectar este painel — reabra as configurações no telefone se isso acontecer.',
 
   // ── Keep awake card ──
   'keepawake.title': 'Manter acordado',
@@ -569,6 +577,7 @@ export const pt: Record<MessageKey, string> = {
   'rtsp.subStream': 'Substream de baixa resolução (/sub)',
   'rtsp.subStreamDesc': 'Serve um segundo stream H.264 de baixa resolução para papéis de detecção de NVR.',
   'rtsp.port': 'Porta RTSP',
+  'rtsp.bind': 'Endereço de associação RTSP',
   'rtsp.inputFormat': 'Formato de entrada do codificador',
   'rtsp.restartHint': 'Aplica-se ao reiniciar o RTSP',
   'rtsp.codec': 'Codec de vídeo',

@@ -71,6 +71,13 @@ class StreamingServer(
     // by TlsCertManager). Must be provided at construction: NanoHTTPD makes the
     // server socket secure before start().
     tlsServerSocketFactory: SSLServerSocketFactory? = null,
+    // The concrete host the listener binds (issue #44), resolved from the
+    // persisted bind setting by ServerBindPolicy manager-side: the
+    // dual-stack wildcard for "all", loopback for "loopback", or the custom
+    // literal. NanoWSD's hostname constructor binds exactly this one
+    // address — an address no interface holds fails start() below, in the
+    // FailedStart state, never a fallback to every interface.
+    private val bindHost: String = ServerBindPolicy.ALL_HOST,
     // ONVIF Profile S device service: composed in MainApplication (the MQTT
     // publisher's pattern) because the manager that builds servers stays free
     // of device-metadata concerns — the transport only translates
@@ -83,7 +90,7 @@ class StreamingServer(
     // transport only translates POST /whep + DELETE /whep/{id} onto it — the
     // SDP offer/answer and the session registry live behind the seam.
     private val whepServer: com.raulshma.lenscast.streaming.whep.WhepServer? = null,
-) : NanoWSD(port), WebServerHandle {
+) : NanoWSD(bindHost, port), WebServerHandle {
 
     val isSecure: Boolean = tlsServerSocketFactory != null
 
@@ -708,7 +715,7 @@ class StreamingServer(
         return try {
             start()
             runState = RunState.Running
-            Log.d(TAG, "Streaming server started on port $port")
+            Log.d(TAG, "Streaming server started on $bindHost:$port")
             true
         } catch (e: Exception) {
             Log.e(TAG, "Failed to start server", e)

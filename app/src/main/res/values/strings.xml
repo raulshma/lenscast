@@ -411,6 +411,9 @@
     <string name="option_sunset">Sunset</string>
     <string name="option_fireworks">Fireworks</string>
     <string name="option_steady_photo">Steady photo</string>
+    <string name="option_bind_all">All interfaces</string>
+    <string name="option_bind_loopback">Localhost only</string>
+    <string name="option_bind_custom">Custom</string>
 
     <!-- ── App settings screen ── -->
     <string name="settings_app_title">App Settings</string>
@@ -438,6 +441,12 @@
     <string name="settings_enable_web_streaming">Enable Web Streaming</string>
     <string name="settings_streaming_port">Streaming Port</string>
     <string name="settings_streaming_port_invalid">Enter a port between %1$d and %2$d</string>
+    <string name="settings_bind_address">Bind Address</string>
+    <string name="settings_bind_custom_address">Custom IP Address</string>
+    <string name="settings_bind_custom_hint">An IP address assigned to this device, for example its Tailscale address.</string>
+    <string name="settings_bind_address_invalid">Enter a valid IP address (for example 192.168.1.5 or 100.64.0.5).</string>
+    <string name="settings_bind_warning">Only the bound address can reach this server; other interfaces will refuse connections.</string>
+    <string name="settings_bind_warning_remote">Saving a bound address on the paired device may disconnect this app from it. Only do this if you can reopen the device settings.</string>
     <string name="settings_adaptive_bitrate">Adaptive Bitrate</string>
     <string name="settings_adaptive_encoded_bitrate">Adaptive Encoded Bitrate</string>
     <string name="settings_adaptive_encoded_bitrate_description">Scales the RTSP/WebRTC encoder bitrate down on a slow network (or in the heat) and back up when bandwidth recovers — measured at the RTSP, WebSocket, and HLS send paths</string>
@@ -471,6 +480,7 @@
     <string name="settings_enable_rtsp">Enable RTSP Streaming</string>
     <string name="settings_rtsp_port">RTSP Port</string>
     <string name="settings_rtsp_port_invalid">Enter a port between %1$d and %2$d</string>
+    <string name="settings_rtsp_bind_address">RTSP Bind Address</string>
     <string name="settings_rtsp_input_format">RTSP Encoder Input Format</string>
     <string name="settings_rtsp_basic_auth">RTSP Basic Auth Compatibility</string>
     <string name="settings_rtsp_basic_auth_description">Advertise Basic auth instead of Digest (the default, for widest player compatibility). Digest is still accepted; turn this off to advertise Digest instead.</string>

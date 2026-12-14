@@ -4,9 +4,9 @@ import com.raulshma.lenscast.streaming.rtsp.EncodedNalUnit
 import javax.net.ssl.SSLServerSocketFactory
 
 /**
- * How a (port, TLS) application landed. [UNCHANGED] means neither value
- * moved — the caller's no-op (a settings re-emission must not churn the
- * transport). The other three are the old `recreateServerIfRunning`
+ * How a (port, bind, TLS) application landed. [UNCHANGED] means none of
+ * the values moved — the caller's no-op (a settings re-emission must not
+ * churn the transport). The other three are the old `recreateServerIfRunning`
  * tri-state verbatim: [NOT_RUNNING] is the old `null` (the transport was
  * stopped, the swap landed, nothing restarted), [STARTED] the old `true`
  * (was serving, replacement started), [START_FAILED] the old `false` (was
@@ -24,12 +24,13 @@ internal enum class ReplaceOutcome {
  * The web transport — the phone's HTTP/HTTPS listener (MJPEG, Web API, WS
  * sidecar, WHEP, HLS) and its replace cycle, pulled out of
  * [StreamingManager] as the last transport without an output module (the
- * [RtspOutput]/[PushOutput] pattern): the retained (port, TLS) config
- * (settings land here even while stopped, so the next start picks them all
- * up), the stop → swap → start-if-was-running replace cycle, the scheme
- * derivation, and the server state mirror. The manager keeps its public
- * surface (setPort/setTlsEnabled/ensureServerRunning, the running flow, the
- * URL builders) and its fan-out; everything "the web server's lifecycle"
+ * [RtspOutput]/[PushOutput] pattern): the retained (port, bind, TLS)
+ * config (settings land here even while stopped, so the next start picks
+ * them all up), the stop → swap → start-if-was-running replace cycle, the
+ * scheme derivation, and the server state mirror. The manager keeps its
+ * public surface (setPort/setBindAddress/setTlsEnabled/
+ * ensureServerRunning, the running flow, the URL builders) and its
+ * fan-out; everything "the web server's lifecycle"
  * means sits behind this narrow interface, JVM-tested over the
  * [WebServerHandle] seam (real server + test fake — two adapters justify
  * the seam).
@@ -74,13 +75,19 @@ internal class WebTransport(
     /** The port the first (pre-settings) instance serves — the StreamDefaults default. */
     initialPort: Int,
     /**
+     * The concrete bind host the first instance serves — the "all
+     * interfaces" dual-stack wildcard until the bind setting lands
+     * (issue #44; [ServerBindPolicy] resolves settings to hosts).
+     */
+    initialBindHost: String = ServerBindPolicy.ALL_HOST,
+    /**
      * Builds the one handle per replace cycle from the new spec — the real
      * [StreamingServer] at the composition root, a recording fake in tests.
-     * Everything the server construction needs besides port and TLS factory
-     * (the Web API stack, the auth gate, the WHEP endpoint) is fixed by the
-     * owner's closure.
+     * Everything the server construction needs besides port, bind host and
+     * TLS factory (the Web API stack, the auth gate, the WHEP endpoint) is
+     * fixed by the owner's closure.
      */
-    private val serverFactory: (port: Int, sslFactory: SSLServerSocketFactory?) -> WebServerHandle,
+    private val serverFactory: (port: Int, bindHost: String, sslFactory: SSLServerSocketFactory?) -> WebServerHandle,
     /** The running-state mirror after every transition, so the owner's flow follows the transport. */
     private val onRunningChanged: (running: Boolean) -> Unit,
     /**
@@ -107,7 +114,7 @@ internal class WebTransport(
     // historical field initializer), so the media/client forwards below have
     // a receiver even while stopped — they no-op inside the unstarted server.
     @Volatile
-    private var server: WebServerHandle = serverFactory(initialPort, null)
+    private var server: WebServerHandle = serverFactory(initialPort, initialBindHost, null)
 
     // The instance that actually owns the listening socket: null while
     // stopped.
@@ -122,10 +129,16 @@ internal class WebTransport(
     // cleanup. Touched only under [lock].
     private var failedStart = false
 
-    // The retained (port, TLS) config: settings land here even while
+    // The retained (port, bind, TLS) config: settings land here even while
     // stopped, so the next start picks them all up.
     @Volatile
     private var port: Int = initialPort
+
+    // The concrete bind host (issue #44), resolved from the persisted
+    // setting by the owner through ServerBindPolicy — the transport only
+    // retains and hands it to the factory.
+    @Volatile
+    private var bindHost: String = initialBindHost
 
     // TLS mode: when on, the server socket is secure (self-signed cert owned
     // by the app's TlsCertManager) and every URL the app hands out uses
@@ -143,6 +156,9 @@ internal class WebTransport(
 
     /** The configured port, retained even while stopped — the owner's mDNS/URL seam. */
     fun port(): Int = port
+
+    /** The retained concrete bind host — the owner's URL/probe/advert seam. */
+    fun bindHost(): String = bindHost
 
     /** True while an instance is actually serving. */
     fun isRunning(): Boolean = started != null
@@ -191,14 +207,17 @@ internal class WebTransport(
 
     /**
      * The one settings entry, in the [RtspOutput.update] style: land the
-     * (port, TLS) change, then run the replace cycle. Either half moving is
-     * a full replace — a port change rebuilds the listener (and, with TLS
+     * (port, bind, TLS) change, then run the replace cycle. Any part moving
+     * is a full replace — a port change rebuilds the listener (and, with TLS
      * retained on, re-resolves its identity, whose failure downgrades to
-     * plain exactly like a TLS toggle would), and a TLS change rebuilds it
-     * under the new scheme. Neither moving is [ReplaceOutcome.UNCHANGED] —
-     * a settings re-emission must not churn the transport, and the resolver
-     * lambda is not invoked (its side effects — the fingerprint refresh, the
-     * fallback log — stay change-scoped like the old createServer calls).
+     * plain exactly like a TLS toggle would), a bind change rebuilds it on
+     * the new address (issue #44 — an unassigned address fails the start
+     * closed through the same [ReplaceOutcome.START_FAILED] path), and a
+     * TLS change rebuilds it under the new scheme. Nothing moving is
+     * [ReplaceOutcome.UNCHANGED] — a settings re-emission must not churn
+     * the transport, and the resolver lambda is not invoked (its side
+     * effects — the fingerprint refresh, the fallback log — stay
+     * change-scoped like the old createServer calls).
      *
      * Ordering inside the cycle (all under the lock):
      * 1. Retain the requested TLS, resolve the identity through [resolveTls]
@@ -214,10 +233,11 @@ internal class WebTransport(
      */
     fun update(
         port: Int = this.port,
+        bindHost: String = this.bindHost,
         tlsRequested: Boolean = this.tlsEnabled,
         resolveTls: () -> SSLServerSocketFactory?,
     ): ReplaceOutcome = synchronized(lock) {
-        if (port == this.port && tlsRequested == this.tlsEnabled) {
+        if (port == this.port && bindHost == this.bindHost && tlsRequested == this.tlsEnabled) {
             return@synchronized ReplaceOutcome.UNCHANGED
         }
         val schemeBefore = scheme()
@@ -231,7 +251,7 @@ internal class WebTransport(
             // (and every advertised URL) follows the real listener.
             tlsEnabled = false
         }
-        val candidate = serverFactory(port, if (tlsEnabled) sslFactory else null)
+        val candidate = serverFactory(port, bindHost, if (tlsEnabled) sslFactory else null)
         val schemeAfter = scheme()
         if (schemeAfter != schemeBefore) {
             // An open dashboard's SSE connection cannot survive the restart
@@ -248,6 +268,7 @@ internal class WebTransport(
         // EADDRINUSE. stopServer is a no-op for a cleanly-stopped instance.
         stopLocked()
         this.port = port
+        this.bindHost = bindHost
         // The swap lands a fresh candidate: any failed-start quiescence of
         // the outgoing instance does not carry over.
         server = candidate

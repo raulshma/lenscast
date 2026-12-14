@@ -552,6 +552,14 @@ export const zh: Record<MessageKey, string> = {
   'https.title': 'HTTPS（TLS）',
   'https.serve': '通过 HTTPS 提供面板',
   'https.desc': '自签名证书。接受一次浏览器警告，然后核对手机「连接」页显示的指纹。启用加密直播和麦克风喊话。',
+  'https.bind': '绑定地址',
+  'bind.all': '所有接口',
+  'bind.loopback': '仅本地主机',
+  'bind.custom': '自定义',
+  'bind.customAddress': '自定义 IP 地址',
+  'bind.hint': '分配给此设备的 IP 地址，例如其 Tailscale 地址。',
+  'bind.invalid': '请输入有效的 IP 地址（例如 192.168.1.5 或 100.64.0.5）。',
+  'bind.warning': '只有绑定地址可以访问此服务器；其他接口将拒绝连接。更改它可能会断开此仪表板——如有需要，请在手机上重新打开设置。',
 
   // ── Keep awake card ──
   'keepawake.title': '保持唤醒',
@@ -569,6 +577,7 @@ export const zh: Record<MessageKey, string> = {
   'rtsp.subStream': '低分辨率子码流（/sub）',
   'rtsp.subStreamDesc': '为 NVR 检测角色提供第二条低分辨率 H.264 流。',
   'rtsp.port': 'RTSP 端口',
+  'rtsp.bind': 'RTSP 绑定地址',
   'rtsp.inputFormat': '编码器输入格式',
   'rtsp.restartHint': '重启 RTSP 后生效',
   'rtsp.codec': '视频编解码器',

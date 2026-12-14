@@ -414,6 +414,9 @@
     <string name="option_sunset">Pôr do sol</string>
     <string name="option_fireworks">Fogos de artifício</string>
     <string name="option_steady_photo">Foto estável</string>
+    <string name="option_bind_all">Todas as interfaces</string>
+    <string name="option_bind_loopback">Apenas localhost</string>
+    <string name="option_bind_custom">Personalizado</string>
 
     <!-- ── Tela de configurações do app ── -->
     <string name="settings_app_title">Configurações do app</string>
@@ -441,6 +444,12 @@
     <string name="settings_enable_web_streaming">Ativar transmissão web</string>
     <string name="settings_streaming_port">Porta de transmissão</string>
     <string name="settings_streaming_port_invalid">Digite uma porta entre %1$d e %2$d</string>
+    <string name="settings_bind_address">Endereço de associação</string>
+    <string name="settings_bind_custom_address">Endereço IP personalizado</string>
+    <string name="settings_bind_custom_hint">Um endereço IP atribuído a este dispositivo, por exemplo o endereço do Tailscale.</string>
+    <string name="settings_bind_address_invalid">Insira um endereço IP válido (por exemplo, 192.168.1.5 ou 100.64.0.5).</string>
+    <string name="settings_bind_warning">Apenas o endereço de associação pode acessar este servidor; outras interfaces recusarão conexões.</string>
+    <string name="settings_bind_warning_remote">Salvar um endereço de associação no dispositivo pareado pode desconectar este app dele. Faça isso apenas se você puder abrir as configurações do dispositivo novamente.</string>
     <string name="settings_adaptive_bitrate">Bitrate adaptativo</string>
     <string name="settings_adaptive_encoded_bitrate">Bitrate adaptativo do codificador</string>
     <string name="settings_adaptive_encoded_bitrate_description">Reduz o bitrate do codificador em redes lentas (ou com calor) e restaura quando a banda volta — medido nos envios RTSP, WebSocket e HLS</string>
@@ -474,6 +483,7 @@
     <string name="settings_enable_rtsp">Ativar transmissão RTSP</string>
     <string name="settings_rtsp_port">Porta RTSP</string>
     <string name="settings_rtsp_port_invalid">Digite uma porta entre %1$d e %2$d</string>
+    <string name="settings_rtsp_bind_address">Endereço de associação RTSP</string>
     <string name="settings_rtsp_input_format">Formato de entrada do codificador RTSP</string>
     <string name="settings_rtsp_basic_auth">Compatibilidade com autenticação Basic no RTSP</string>
     <string name="settings_rtsp_basic_auth_description">Anuncia autenticação Basic em vez de Digest (padrão, para máxima compatibilidade com players). Digest ainda é aceito; desligue para anunciar Digest em vez disso.</string>

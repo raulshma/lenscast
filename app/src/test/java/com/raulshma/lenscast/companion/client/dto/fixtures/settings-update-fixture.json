@@ -1,6 +1,7 @@
 {
   "streaming": {
     "port": 8080,
+   "bindAddress": "all",
     "webStreamingEnabled": true,
     "jpegQuality": 70,
     "showPreview": true,
@@ -12,6 +13,7 @@
     "rtspEnabled": true,
     "rtspTlsEnabled": true,
     "rtspPort": 8554,
+   "rtspBindAddress": "all",
     "rtspBasicAuthCompat": true,
     "rtspInputFormat": "AUTO",
     "rtspResolution": "1080p",

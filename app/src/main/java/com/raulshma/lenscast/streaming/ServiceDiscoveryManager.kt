@@ -43,10 +43,17 @@ class ServiceDiscoveryManager(private val context: Context) {
         port: Int,
         deviceName: String = Build.MODEL,
         rtsp: RtspAdvert? = null,
+        // False when the web listener is bound away from the LAN (issue
+        // #44): no HTTP advert is published, and a stale one from an
+        // all-interfaces bind is dropped so LAN clients are not sent to a
+        // port that no longer answers there.
+        registerHttp: Boolean = true,
     ) {
         acquireMulticastLock()
         val requestedHttp = HttpAdvert(port = port, serviceName = serviceName)
-        if (DiscoveryRegistrationPolicy.shouldSkipHttpRegister(httpAdvert, requestedHttp)) {
+        if (!registerHttp) {
+            unregisterHttpListener()
+        } else if (DiscoveryRegistrationPolicy.shouldSkipHttpRegister(httpAdvert, requestedHttp)) {
             Log.d(TAG, "mDNS HTTP service already registered on port $port")
         } else {
             registerHttp(port, serviceName, requestedHttp)
@@ -57,7 +64,8 @@ class ServiceDiscoveryManager(private val context: Context) {
         if (rtsp != null) registerRtsp(port = rtsp.port, path = rtsp.path, authRequired = rtsp.authRequired, serviceName = serviceName)
     }
 
-    private fun registerHttp(port: Int, serviceName: String, requested: HttpAdvert) {
+    /** Drops the HTTP advert (if any) and clears its change-detection state. */
+    private fun unregisterHttpListener() {
         registrationListener?.let {
             if (DiscoveryRegistrationPolicy.shouldUnregister(listenerPresent = true)) {
                 try {
@@ -69,6 +77,11 @@ class ServiceDiscoveryManager(private val context: Context) {
             registrationListener = null
             isRegistered.set(false)
         }
+        httpAdvert = null
+    }
+
+    private fun registerHttp(port: Int, serviceName: String, requested: HttpAdvert) {
+        unregisterHttpListener()
 
         val serviceInfo = buildHttpServiceInfo(
             name = makeUniqueServiceName(serviceName),

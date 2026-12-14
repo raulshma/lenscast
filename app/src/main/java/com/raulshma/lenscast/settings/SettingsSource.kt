@@ -346,6 +346,15 @@ data class SettingsCapabilities(
      * local true; remote pinned to [canEdit].
      */
     val securitySection: Boolean,
+
+    /**
+     * This phone's live bind/start error lines and bind-address seed
+     * suggestions (issue #44): both describe THIS phone's listeners and
+     * interfaces, so they render only on the local backend. Its absence is
+     * also the screens' remote verdict for the bind rows' disconnect
+     * warning (the values themselves stay device-side and editable).
+     */
+    val bindErrorDisplay: Boolean,
 ) {
     companion object {
 
@@ -366,6 +375,7 @@ data class SettingsCapabilities(
             livePublisherStatus = true,
             pushVapidSubjectField = true,
             securitySection = true,
+            bindErrorDisplay = true,
         )
 
         /**
@@ -385,6 +395,7 @@ data class SettingsCapabilities(
             livePublisherStatus = false,
             pushVapidSubjectField = false,
             securitySection = canEdit,
+            bindErrorDisplay = false,
         )
     }
 }

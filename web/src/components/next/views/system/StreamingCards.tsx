@@ -2,6 +2,7 @@ import { Show, createSignal } from 'solid-js'
 import type { AllSettings, RtspInputFormat, RtspVideoCodec } from '../../../../types'
 import { API_DEFAULTS } from '../../../../api/defaults'
 import { t } from '../../../../lib/i18n'
+import { bindModeOf, isCustomIpLiteral, seedForCustomBind, unbracketBindValue } from '../../../../lib/bindAddress'
 import { streamToggle } from '../../../../lib/streamToggle'
 import { Panel, ToggleField, SliderField, FieldRow, Select, Led, TextInput } from '../../ui'
 import { SettingItem, useGuardedStreamingSave } from '../../ui/SettingItem'
@@ -188,8 +189,75 @@ export function AudioCard(props: StreamingCardProps) {
   )
 }
 
+/**
+ * The bind-address selector shared by the HTTPS and RTSP cards (issue
+ * #44): preset chips over the one persisted string — `all`, `loopback`,
+ * or a custom IP literal the draft commits on blur (only when it parses;
+ * an invalid draft saves nothing and says so). Narrow binds carry the
+ * reachability warning in plain sight: the dashboard changing its own
+ * bind may disconnect itself, recoverable from the phone's settings.
+ */
+function BindField(props: {
+  label: string
+  value: () => string
+  onSave: (value: string) => void
+  disabled: () => boolean
+}) {
+  const [draft, setDraft] = createSignal<string | null>(null)
+  const mode = () => bindModeOf(props.value())
+  const currentLiteral = () =>
+    (isCustomIpLiteral(props.value()) ? unbracketBindValue(props.value()) : seedForCustomBind(props.value()))
+  const commit = () => {
+    const raw = draft()
+    if (raw !== null && isCustomIpLiteral(raw)) props.onSave(unbracketBindValue(raw))
+    setDraft(null)
+  }
+  const draftInvalid = () => {
+    const raw = draft()
+    return raw !== null && raw.trim() !== '' && !isCustomIpLiteral(raw)
+  }
+  const rowHint = () =>
+    (draftInvalid() ? t('bind.invalid') : mode() === 'custom' ? t('bind.hint') : undefined)
+  return (
+    <>
+      <FieldRow label={props.label} hint={rowHint()}>
+        <Select
+          value={mode()}
+          options={[
+            { value: 'all', label: t('bind.all') },
+            { value: 'loopback', label: t('bind.loopback') },
+            { value: 'custom', label: t('bind.custom') },
+          ]}
+          disabled={props.disabled()}
+          onChange={(v) => {
+            setDraft(null)
+            props.onSave(v === 'custom' ? seedForCustomBind(props.value()) : v)
+          }}
+          ariaLabel={props.label}
+        />
+      </FieldRow>
+      <Show when={mode() === 'custom'}>
+        <FieldRow label={t('bind.customAddress')}>
+          <TextInput
+            mono
+            value={draft() ?? currentLiteral()}
+            placeholder="127.0.0.1"
+            disabled={props.disabled()}
+            onInput={(v) => setDraft(v)}
+            onBlur={commit}
+            ariaLabel={t('bind.customAddress')}
+          />
+        </FieldRow>
+      </Show>
+      <Show when={mode() !== 'all'}>
+        <span class="nx-field-hint">{t('bind.warning')}</span>
+      </Show>
+    </>
+  )
+}
+
 export function HttpsCard(props: StreamingCardProps) {
-  const { readOnly, httpsToggle } = useToggles(props)
+  const { s, readOnly, save, httpsToggle } = useToggles(props)
 
   return (
     <Panel title={t('https.title')} badge={<Led tone={httpsToggle.checked() ? 'ok' : 'off'} />}>
@@ -200,6 +268,14 @@ export function HttpsCard(props: StreamingCardProps) {
           checked={httpsToggle.checked()}
           disabled={readOnly()}
           onChange={httpsToggle.onToggle}
+        />
+      </SettingItem>
+      <SettingItem id="streaming.bindAddress">
+        <BindField
+          label={t('https.bind')}
+          value={() => s()?.streaming?.bindAddress ?? API_DEFAULTS.bindAddress}
+          onSave={(v) => save({ bindAddress: v })}
+          disabled={readOnly}
         />
       </SettingItem>
     </Panel>
@@ -287,6 +363,15 @@ export function RtspCard(props: StreamingCardProps) {
             ariaLabel={t('rtsp.port')}
           />
         </FieldRow>
+
+        <SettingItem id="streaming.rtspBindAddress">
+          <BindField
+            label={t('rtsp.bind')}
+            value={() => s()?.streaming?.rtspBindAddress ?? API_DEFAULTS.rtspBindAddress}
+            onSave={(v) => save({ rtspBindAddress: v })}
+            disabled={readOnly}
+          />
+        </SettingItem>
 
         <FieldRow label={t('rtsp.inputFormat')}>
           <Select

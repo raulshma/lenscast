@@ -78,6 +78,7 @@ import com.raulshma.lenscast.streaming.BootReceiverGate
 import com.raulshma.lenscast.streaming.BootResumePolicy
 import com.raulshma.lenscast.streaming.OutputId
 import com.raulshma.lenscast.streaming.ResumeController
+import com.raulshma.lenscast.streaming.ServerBindPolicy
 import com.raulshma.lenscast.streaming.ServerForegroundController
 import com.raulshma.lenscast.streaming.StreamStateJournal
 import com.raulshma.lenscast.streaming.StreamStateJournalWriter
@@ -383,7 +384,7 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
             // The loopback /api/system liveness probe (blueprint item 5): the
             // URL is resolved per probe so a port/TLS change moves it with
             // the listener.
-            loopbackProbe = LoopbackServerProbe(urlProvider = { streamingManager.loopbackSystemUrl() }),
+            loopbackProbe = LoopbackServerProbe(urlProvider = { streamingManager.serverProbeUrl() }),
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
         )
     }
@@ -581,7 +582,16 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
     // the streaming server's dispatch resolves.
     val onvifServer: OnvifServer by lazy {
         OnvifServer(
-            ipAddress = { NetworkUtils.getLocalIpAddress() },
+            // Advertised hosts follow each listener's bind (issue #44): a
+            // narrow bind advertises itself, "all" keeps the LAN pick.
+            ipAddress = {
+                ServerBindPolicy.advertisedHost(settingsDataStore.webBindAddress.value)
+                    ?: NetworkUtils.getLocalIpAddress()
+            },
+            rtspIpAddress = {
+                ServerBindPolicy.advertisedHost(settingsDataStore.rtspBindAddress.value)
+                    ?: NetworkUtils.getLocalIpAddress()
+            },
             rtspPort = { settingsDataStore.rtspPort.value },
             webPort = { settingsDataStore.streamingPort.value },
             audioEnabled = { settingsDataStore.streamAudioEnabled.value },

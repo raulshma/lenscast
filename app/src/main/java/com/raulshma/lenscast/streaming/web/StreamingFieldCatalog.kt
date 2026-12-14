@@ -89,6 +89,7 @@ import com.raulshma.lenscast.data.rtmpUrlPref
 import com.raulshma.lenscast.data.rtspBasicAuthCompatPref
 import com.raulshma.lenscast.data.rtspEnabledPref
 import com.raulshma.lenscast.data.rtspInputFormatPref
+import com.raulshma.lenscast.data.rtspBindAddressPref
 import com.raulshma.lenscast.data.rtspPortPref
 import com.raulshma.lenscast.data.rtspResolutionPref
 import com.raulshma.lenscast.data.rtspSubStreamEnabledPref
@@ -108,6 +109,7 @@ import com.raulshma.lenscast.data.soundTriggerClassesPref
 import com.raulshma.lenscast.data.soundTriggerEnabledPref
 import com.raulshma.lenscast.data.storageQuotaMbPref
 import com.raulshma.lenscast.data.streamingPortPref
+import com.raulshma.lenscast.data.webBindAddressPref
 import com.raulshma.lenscast.data.streamAudioBitrateKbpsPref
 import com.raulshma.lenscast.data.streamAudioChannelsPref
 import com.raulshma.lenscast.data.streamAudioEchoCancellationPref
@@ -133,6 +135,7 @@ import com.raulshma.lenscast.streaming.model.MaskingZoneDto
 import com.raulshma.lenscast.streaming.model.MotionZoneDto
 import com.raulshma.lenscast.streaming.model.ZonePointDto
 import com.raulshma.lenscast.streaming.model.ZonePolygonDto
+import com.raulshma.lenscast.streaming.ServerBindPolicy
 import com.raulshma.lenscast.streaming.model.StreamingSettingsDto
 import com.raulshma.lenscast.streaming.rtsp.RtspInputFormat
 import com.raulshma.lenscast.streaming.rtsp.RtspResolution
@@ -427,6 +430,7 @@ internal object StreamingFieldCatalog {
      */
     internal val entries: List<Convention> = listOf(
         Plain(streamingPortPref, "port") { it.port },
+        Plain(webBindAddressPref, "bindAddress", normalize = ServerBindPolicy::canonicalSetting) { it.bindAddress },
         Plain(webStreamingEnabledPref, "webStreamingEnabled") { it.webStreamingEnabled },
         Plain(jpegQualityPref, "jpegQuality") { it.jpegQuality },
         Plain(showPreviewPref, "showPreview") { it.showPreview },
@@ -439,6 +443,7 @@ internal object StreamingFieldCatalog {
         Plain(rtspTlsEnabledPref, "rtspTlsEnabled") { it.rtspTlsEnabled },
         Plain(rtspBasicAuthCompatPref, "rtspBasicAuthCompat") { it.rtspBasicAuthCompat },
         Plain(rtspPortPref, "rtspPort") { it.rtspPort },
+        Plain(rtspBindAddressPref, "rtspBindAddress", normalize = ServerBindPolicy::canonicalSetting) { it.rtspBindAddress },
         EnumTolerant(
             rtspInputFormatPref, "rtspInputFormat", { it.rtspInputFormat }, { it.name },
             { name -> parseEnumOrNull<RtspInputFormat>(name?.takeIf { it.isNotBlank() }) },

@@ -69,6 +69,7 @@ import com.raulshma.lenscast.data.rtmpUrlPref
 import com.raulshma.lenscast.data.rtspBasicAuthCompatPref
 import com.raulshma.lenscast.data.rtspEnabledPref
 import com.raulshma.lenscast.data.rtspInputFormatPref
+import com.raulshma.lenscast.data.rtspBindAddressPref
 import com.raulshma.lenscast.data.rtspPortPref
 import com.raulshma.lenscast.data.rtspResolutionPref
 import com.raulshma.lenscast.data.rtspSubStreamEnabledPref
@@ -85,6 +86,7 @@ import com.raulshma.lenscast.data.streamAudioChannelsPref
 import com.raulshma.lenscast.data.streamAudioEchoCancellationPref
 import com.raulshma.lenscast.data.streamAudioEnabledPref
 import com.raulshma.lenscast.data.streamingPortPref
+import com.raulshma.lenscast.data.webBindAddressPref
 import com.raulshma.lenscast.data.watchdogCheckIntervalSecondsPref
 import com.raulshma.lenscast.data.watchdogEnabledPref
 import com.raulshma.lenscast.data.watchdogMaxRetriesPref
@@ -206,6 +208,7 @@ class SettingsApplierTest {
             orientationLocked = true,
         )
         val port = 9123
+        val bindAddress = "loopback"
         val tls = !httpsEnabledPref.default
         val audioEnabled = !streamAudioEnabledPref.default
         val audioBitrate = 96
@@ -217,6 +220,7 @@ class SettingsApplierTest {
         )
         val rtspEnabled = !rtspEnabledPref.default
         val rtspPort = 9555
+        val rtspBindAddress = "127.0.0.1"
         val rtspFormat = RtspInputFormat.NV12
         val rtspResolution = RtspResolution.P720_43
         val rtspCodec = RtspVideoCodec.H265
@@ -285,6 +289,7 @@ class SettingsApplierTest {
         val values = listOf(
             Seeded(cameraSettingsPref, camera),
             Seeded(streamingPortPref, port),
+            Seeded(webBindAddressPref, bindAddress),
             Seeded(httpsEnabledPref, tls),
             Seeded(streamAudioEnabledPref, audioEnabled),
             Seeded(streamAudioBitrateKbpsPref, audioBitrate),
@@ -294,6 +299,7 @@ class SettingsApplierTest {
             Seeded(overlaySettingsPref, overlay),
             Seeded(rtspEnabledPref, rtspEnabled),
             Seeded(rtspPortPref, rtspPort),
+            Seeded(rtspBindAddressPref, rtspBindAddress),
             Seeded(rtspInputFormatPref, rtspFormat),
             Seeded(rtspResolutionPref, rtspResolution),
             Seeded(rtspVideoCodecPref, rtspCodec),
@@ -461,12 +467,15 @@ class SettingsApplierTest {
 
         verify(exactly = 1) { streamingManager.setPort(seed.port) }
         verify(exactly = 0) { streamingManager.setPort(streamingPortPref.default) }
+        verify(exactly = 1) { streamingManager.setBindAddress(seed.bindAddress) }
+        verify(exactly = 0) { streamingManager.setBindAddress(webBindAddressPref.default) }
         verify(exactly = 1) { streamingManager.setTlsEnabled(seed.tls) }
         verify(exactly = 0) { streamingManager.setTlsEnabled(httpsEnabledPref.default) }
-        // One ordered transport cycle: TLS lands before the port.
+        // One ordered transport cycle: TLS lands before the port and bind.
         verifyOrder {
             streamingManager.setTlsEnabled(seed.tls)
             streamingManager.setPort(seed.port)
+            streamingManager.setBindAddress(seed.bindAddress)
             streamingManager.ensureServerRunning()
         }
         verify(exactly = 1) { streamingManager.ensureServerRunning() }
@@ -537,6 +546,8 @@ class SettingsApplierTest {
         verify(exactly = 1) { streamingManager.setRtspEnabled(seed.rtspEnabled) }
         verify(exactly = 0) { streamingManager.setRtspEnabled(rtspEnabledPref.default) }
         verify(exactly = 1) { streamingManager.setRtspPort(seed.rtspPort) }
+        verify(exactly = 1) { streamingManager.setRtspBindAddress(seed.rtspBindAddress) }
+        verify(exactly = 0) { streamingManager.setRtspBindAddress(rtspBindAddressPref.default) }
         verify(exactly = 1) { streamingManager.setRtspInputFormat(seed.rtspFormat) }
         verify(exactly = 1) { streamingManager.setRtspResolution(seed.rtspResolution) }
         verify(exactly = 1) { streamingManager.setRtspVideoCodec(seed.rtspCodec) }
@@ -617,8 +628,10 @@ class SettingsApplierTest {
         // — the disabled default never closed it first.
         verify(exactly = 1) { mqttAlertPublisher.start() }
         verify(exactly = 0) { mqttAlertPublisher.close() }
-        verify(exactly = 1) { onvifServer.start() }
-        verify(exactly = 0) { onvifServer.stop() }
+        // ONVIF is seeded on, but the seeded web bind is loopback: the
+        // LAN discovery gate (issue #44) keeps the responder down.
+        verify(exactly = 0) { onvifServer.start() }
+        verify(exactly = 1) { onvifServer.stop() }
     }
 
     @Test
@@ -1213,13 +1226,24 @@ class SettingsApplierTest {
 
     @Test
     fun `onvif runs the endpoint lifecycle on both edges`() = applierTest { rig ->
+        // Seeded on + loopback bind: discovery starts suppressed (stop #1).
         rig.set(onvifEnabledPref, !seed.onvif)
-        verify(exactly = 1) { onvifServer.stop() }
-        verify(exactly = 1) { onvifServer.start() }
+        verify(exactly = 2) { onvifServer.stop() }
+        verify(exactly = 0) { onvifServer.start() }
 
         rig.set(onvifEnabledPref, seed.onvif)
-        verify(exactly = 2) { onvifServer.start() }
-        verify(exactly = 1) { onvifServer.stop() }
+        // Back on, but the loopback bind still gates discovery off.
+        verify(exactly = 3) { onvifServer.stop() }
+        verify(exactly = 0) { onvifServer.start() }
+
+        // Widening the web bind to all interfaces opens the gate.
+        rig.set(webBindAddressPref, "all")
+        verify(exactly = 1) { onvifServer.start() }
+        verify(exactly = 3) { onvifServer.stop() }
+
+        rig.set(webBindAddressPref, seed.bindAddress)
+        verify(exactly = 1) { onvifServer.start() }
+        verify(exactly = 4) { onvifServer.stop() }
     }
 
     @Test
@@ -1290,7 +1314,8 @@ class SettingsApplierTest {
             rig.set(onvifEnabledPref, !seed.onvif)
             verify(exactly = 1) { streamWatchdog.setMaxRetries(9) }
             verify(exactly = 1) { mqttAlertPublisher.close() }
-            verify(exactly = 1) { onvifServer.stop() }
+            // The day-one suppressed stop plus this edge's stop.
+            verify(exactly = 2) { onvifServer.stop() }
 
             // The web port and the camera snapshot each applied exactly once —
             // their own first act — untouched by the three changes.

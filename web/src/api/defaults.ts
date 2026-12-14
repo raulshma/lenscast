@@ -85,6 +85,9 @@ export const API_DEFAULTS = {
   rtspBasicAuthCompat: WIRE['StreamingSettingsDto.rtspBasicAuthCompat'],
   rtspSubStreamEnabled: WIRE['StreamingSettingsDto.rtspSubStreamEnabled'],
   rtspPort: WIRE['StreamingSettingsDto.rtspPort'],
+  // The RTSP listener's own bind setting (issue #44): "all" | "loopback" |
+  // a custom IP literal — independent of the web bind below.
+  rtspBindAddress: WIRE['StreamingSettingsDto.rtspBindAddress'],
   // Pre-/api/status fallbacks for DeviceStatus.streaming's actives (with
   // clientCount among the status fallbacks below): "not answered yet" reads
   // inactive — a UI placeholder, never a claim about the device, and not a
@@ -199,6 +202,8 @@ export const API_DEFAULTS = {
   apiTokenConfigured: WIRE['StreamingSettingsDto.apiTokenConfigured'],
   apiToken: WIRE['StreamingSettingsDto.apiToken'],
   httpsEnabled: WIRE['StreamingSettingsDto.httpsEnabled'],
+  // The web listener's bind setting (issue #44), same grammar as RTSP's.
+  bindAddress: WIRE['StreamingSettingsDto.bindAddress'],
   audioDeviceId: WIRE['StreamingSettingsDto.audioDeviceId'],
   detectionNotificationsEnabled: WIRE['StreamingSettingsDto.detectionNotificationsEnabled'],
   alertQuietHoursEnabled: WIRE['StreamingSettingsDto.alertQuietHoursEnabled'],

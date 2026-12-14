@@ -11,6 +11,7 @@ import io.mockk.every
 import io.mockk.mockk
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -43,13 +44,27 @@ class StreamingServerEmbeddedTest {
     private val streamHandler: com.raulshma.lenscast.streaming.web.StreamWebHandler = mockk()
     private val auditLog: com.raulshma.lenscast.streaming.web.AuditLog = mockk(relaxed = true)
     private val authGate = WebAuthGate()
+    private val webApi: WebApiStack = mockk()
 
     private lateinit var server: StreamingServer
     private var port = 0
 
+    /** One real server on an ephemeral port behind the mocked stack — the bind-host cases build their own. */
+    private fun newServer(bindHost: String = ServerBindPolicy.ALL_HOST): StreamingServer = StreamingServer(
+        port = 0,
+        context = context,
+        audioStreamingManager = mockk(relaxed = true),
+        webApi = webApi,
+        networkQualityMonitor = mockk(relaxed = true),
+        webAuthGate = authGate,
+        encodedStreamActive = { false },
+        bindHost = bindHost,
+        onvifServer = mockk(relaxed = true),
+        whepServer = null,
+    )
+
     @Before
     fun setUp() {
-        val webApi: WebApiStack = mockk()
         every { webApi.router } returns router
         every { webApi.status } returns statusHandler
         every { webApi.stream } returns streamHandler
@@ -60,17 +75,7 @@ class StreamingServerEmbeddedTest {
         // The dashboard-demand gate (light-sensor sampling follows live
         // dashboards) — StreamingServer forwards the SSE client-count pulses.
         every { webApi.onDashboardClientsChanged } returns {}
-        server = StreamingServer(
-            port = 0,
-            context = context,
-            audioStreamingManager = mockk(relaxed = true),
-            webApi = webApi,
-            networkQualityMonitor = mockk(relaxed = true),
-            webAuthGate = authGate,
-            encodedStreamActive = { false },
-            onvifServer = mockk(relaxed = true),
-            whepServer = null,
-        )
+        server = newServer()
         server.start(5_000, true)
         port = server.listeningPort
         assertTrue(port > 0)
@@ -131,6 +136,35 @@ class StreamingServerEmbeddedTest {
             "/api/auth/login",
             body = """{"username":"admin","password":"$password"}""".toByteArray(),
         )
+
+    // ── bind host (issue #44) ──
+
+    @Test
+    fun `loopback bind serves http on 127 dot 0 dot 0 dot 1`() {
+        val loopbackServer = newServer(bindHost = "127.0.0.1")
+        try {
+            assertTrue(loopbackServer.startServer())
+            val boundPort = loopbackServer.listeningPort
+            assertTrue(boundPort > 0)
+            val conn = URL("http://127.0.0.1:$boundPort/api/status").openConnection() as HttpURLConnection
+            conn.connectTimeout = 5_000
+            conn.readTimeout = 5_000
+            assertEquals(200, conn.responseCode)
+            conn.disconnect()
+        } finally {
+            loopbackServer.stopServer()
+        }
+    }
+
+    @Test
+    fun `an unassigned bind address fails the start instead of widening to all interfaces`() {
+        // 203.0.113.0/24 is TEST-NET-3: documentation range, never assigned
+        // to an interface, so the bind must refuse — the FailedStart state
+        // (and stopServer's release discipline), never a wildcard fallback.
+        val refusedServer = newServer(bindHost = "203.0.113.9")
+        assertFalse(refusedServer.startServer())
+        refusedServer.stopServer()
+    }
 
     // ── router dispatch translation ──
 
