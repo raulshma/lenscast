@@ -95,13 +95,27 @@ data class DetectionEvent(
     val labelScores: Map<String, Float>? = null,
 ) {
 
-    /** The event with [clip] listed — once per clip. The first one also fills the two original fields. */
+    /**
+     * The event with [clip] listed — once per clip. The first one also fills
+     * the two original fields, and listing a clip claims the `recording`
+     * action: that claim is the linkage's, never the recording start's, so
+     * an event reads "Recorded" only once a clip actually finalized and
+     * linked to it (issue #30). An event that already carries the action
+     * (recorded before this rule, or a later segment linking) keeps its
+     * list untouched.
+     */
     fun withClip(clip: DetectionEventClip): DetectionEvent {
         if (clips.any { it.clipMediaId == clip.clipMediaId }) return this
+        val recordingAction = DetectionEventAction.RECORDING.wireName
         return copy(
             clips = clips + clip,
             clipMediaId = clipMediaId ?: clip.clipMediaId,
             clipFileName = clipFileName ?: clip.clipFileName,
+            dispatchedActions = if (recordingAction in dispatchedActions) {
+                dispatchedActions
+            } else {
+                dispatchedActions + recordingAction
+            },
         )
     }
 

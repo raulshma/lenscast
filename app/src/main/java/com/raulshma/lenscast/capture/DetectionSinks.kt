@@ -21,8 +21,8 @@ import com.raulshma.lenscast.data.SettingsDataStore
  *
  * [eventId] is the event-moment id every sink reports (the Web Push payload
  * carries it; the other sinks ignore it) and [clipAvailable] says whether
- * the dispatch already claimed the bounded recording (the push payload's
- * clip hint; the other sinks ignore it) — the two arguments the push call
+ * a bounded recording was started for this event (the push payload's clip
+ * hint; the other sinks ignore it) — the two arguments the push call
  * site needs and the rest don't. The trigger-time snapshot rides
  * [DetectionAlert.snapshotJpegBase64]: every sink that wants it reads it
  * there, so one encode feeds the whole fan-out.
@@ -100,8 +100,9 @@ class MqttDetectionSink(
  * UnifiedPush receiver. Claims [DetectionEventAction.PUSH] when a transport
  * gate is on and at least one target on that transport received a dispatch —
  * the sender's own verdict. The only sink that consumes [eventId] (it rides
- * the payload) and [clipAvailable] (the payload's clip hint, true when the
- * event already claimed its bounded recording).
+ * the payload) and [clipAvailable] (the payload's clip hint, true when a
+ * bounded recording was started for the event — its clip links to the
+ * event, and claims `recording` there, only once it finalizes).
  */
 class WebPushDetectionSink(
     private val sender: () -> WebPushSender?,

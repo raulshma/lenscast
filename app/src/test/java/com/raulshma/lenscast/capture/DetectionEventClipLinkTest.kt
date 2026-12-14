@@ -81,6 +81,29 @@ class DetectionEventClipLinkTest {
     }
 
     @Test
+    fun `linking a clip claims the recording action - and only linking does`() {
+        // The "Recorded" chip is the linkage's claim, not the recording
+        // start's: an event whose clip never finalized reads without it
+        // (issue #30's dashboard lie), and the saved clip's arrival is
+        // what earns it.
+        val event = DetectionEvent(
+            id = "e1",
+            type = "motion",
+            source = "lenscast",
+            timestampMs = 1_000L,
+            dispatchedActions = listOf("webhook", "push"),
+        )
+        assertEquals(listOf("webhook", "push"), event.dispatchedActions)
+
+        val linked = event.withClip(DetectionEventClip(77L, "VID_1.mp4"))
+        assertEquals("the clip's arrival claims recording, after the dispatch-time actions", listOf("webhook", "push", "recording"), linked.dispatchedActions)
+
+        // A second segment of the same session's clip does not claim it twice.
+        val relinked = linked.withClip(DetectionEventClip(78L, "VID_2.mp4"))
+        assertEquals(listOf("webhook", "push", "recording"), relinked.dispatchedActions)
+    }
+
+    @Test
     fun `an event recorded before the clip list still reads as its one clip`() {
         val legacy = DetectionEvent(
             id = "e2",

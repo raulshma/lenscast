@@ -626,8 +626,13 @@ asks again; while the loop holds the recorder the link fields stay null.
 Each finalized segment is linked (`clipMediaId`/`clipFileName`) back into
 every event it belongs to, and the event carries them all as `clips` — one
 line per segment in the feed, the first still in the two old fields for a
-consumer that reads one. Surviving events carry the class labels into every
-sink.
+consumer that reads one. The linkage is also what claims the event's
+`recording` action (`DetectionEvent.withClip`): an accepted recording
+start alone claims nothing on the log — the sinks hear of it only as
+their `clipAvailable` hint (`recordingStarted` at dispatch) — so the
+feed's "Recorded" reads only for a clip that actually finalized and
+linked, never for a start that went nowhere (issue #30). Surviving
+events carry the class labels into every sink.
 
 An armed event's auto-photo is linked back to it the same way, once it
 saves (issue #42): `photoId` is the photo's gallery entry — the history id
@@ -668,7 +673,8 @@ dropped the same way — it names a MediaStore number, and predates the
 hook's second use. Pinned by `DetectionEventPhotoUnlinkTest`.
 
 The fan-out itself is a `DetectionSink` list
-(see Detection Sinks) dispatched in order after the recording/photo half —
+(see Detection Sinks) dispatched in order after the photo half (`recording`'s
+claim rides the clip linkage above, not the dispatch) —
 a new sink is a list entry in the constructor default, not an edit to the
 dispatch — and the claimed actions ride the log as the
 `DetectionEventAction` enum's wire names, byte-identical to the old

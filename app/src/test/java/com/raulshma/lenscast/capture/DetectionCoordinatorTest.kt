@@ -19,6 +19,7 @@ import com.raulshma.lenscast.capture.ml.ObjectDetectionEngine
 import com.raulshma.lenscast.capture.ml.SoundClassifier
 import com.raulshma.lenscast.capture.model.DetectionClassPolicy
 import com.raulshma.lenscast.capture.model.DetectionEventDeepLink
+import com.raulshma.lenscast.capture.model.CaptureHistory
 import com.raulshma.lenscast.capture.model.CaptureType
 import com.raulshma.lenscast.capture.model.RecordingConfig
 import com.raulshma.lenscast.capture.model.RecordingTrigger
@@ -290,9 +291,12 @@ class DetectionCoordinatorTest {
         val entry = eventStore.events().single()
         assertEquals("motion", entry.type)
         assertEquals(listOf("person"), entry.labels)
-        // Recording claimed first, then the four sinks in the historical order.
+        // The four sinks in the historical order — and no `recording` yet:
+        // this dispatch logs the sinks, while the Recorded action is the
+        // clip linkage's claim, made only once a clip finalizes and links
+        // (issue #30; unwired history here, so none ever does).
         assertEquals(
-            listOf("recording", "webhook", "mqtt", "push", "notify"),
+            listOf("webhook", "mqtt", "push", "notify"),
             entry.dispatchedActions,
         )
         // One alert shape feeds every sink, carrying the gate's labels.
@@ -301,8 +305,9 @@ class DetectionCoordinatorTest {
         assertEquals(EventKind.MOTION, alerts[0].kind)
         assertEquals(listOf("person"), alerts[0].labels)
         assertNull(alerts[0].snapshotJpegBase64) // no streaming manager in this test
-        // The push sink carries the event id and the clip hint: the bounded
-        // recording was claimed by this same dispatch.
+        // The push sink carries the event id and the clip hint: a bounded
+        // recording was started by this same dispatch (the hint is the
+        // start's; the Recorded action on the log waits for the linkage).
         assertEquals(entry.id, push.dispatched.single().eventId)
         assertTrue(push.dispatched.single().clipAvailable)
         // One look was all it took: no second frame, no re-check.
@@ -453,8 +458,10 @@ class DetectionCoordinatorTest {
         // The clip starts with the session, a post-roll long...
         assertEquals(5L, recorder.starts.single().config.durationSeconds)
         assertEquals(RecordingTrigger.MOTION, recorder.starts.single().config.trigger)
-        // ...and everything went out the once: recording, then the sinks in order.
-        assertEquals(listOf("recording", "mqtt", "webhook", "push"), eventStore.events().single().dispatchedActions)
+        // ...and everything went out the once: the sinks in order, no
+        // `recording` claim yet — that is the clip linkage's, once the
+        // session's clip finalizes and links (issue #30).
+        assertEquals(listOf("mqtt", "webhook", "push"), eventStore.events().single().dispatchedActions)
         assertTrue(push.dispatched.single().clipAvailable)
 
         nowMsValue += 3_000
@@ -505,6 +512,85 @@ class DetectionCoordinatorTest {
         assertTrue("no deadline for a clip that never started", recorder.extends.isEmpty())
         Thread.sleep(300)
         assertEquals("the visit is still one event", 1, eventStore.count())
+    }
+
+    @Test
+    fun `an accepted recording claims no Recorded action until its clip links - the sinks still get the clip hint`() {
+        // Issue #30's dashboard lie, from the detector's side: the start
+        // being accepted is not a clip saved. The event logs without the
+        // recording action (the linkage claims it later, once a clip
+        // finalizes and links — see DetectionEventClipLinkTest), while
+        // the alert fan-out still hears that a bounded recording is on
+        // its way for this event.
+        val push = FakeSink(DetectionEventAction.PUSH)
+        val recorder = FakeClipRecorder()
+        val coordinator = coordinator(
+            sinks = listOf(push),
+            analysisFrame = testFrame(),
+            motionCooldownMs = { 10_000L },
+            motionPostRollMs = { 5_000L },
+            recorder = recorder,
+        )
+        setFlag(store.motionRecordingEnabled) { store.saveMotionRecordingEnabled(true) }
+
+        coordinator.onMotion(1.0, listOf("Porch"))
+        awaitUntil { eventStore.count() == 1 }
+        recorder.confirm()
+
+        val entry = eventStore.events().single()
+        assertEquals(listOf("push"), entry.dispatchedActions)
+        assertNull("no clip has finalized, so none has linked", entry.clipMediaId)
+        assertTrue("the sinks still learn a recording is under way for this event", push.dispatched.single().clipAvailable)
+    }
+
+    @Test
+    fun `the Recorded action lands when the session clip finalizes and links`() {
+        // The other half of the claim's move (issue #30): the same session
+        // clip, once it finalizes into the capture history, links to the
+        // event — and the linkage is what puts `recording` on the event,
+        // after the dispatch-time sinks.
+        val history = CaptureHistoryStore(context)
+        val push = FakeSink(DetectionEventAction.PUSH)
+        val recorder = FakeClipRecorder()
+        val coordinator = coordinator(
+            sinks = listOf(push),
+            analysisFrame = testFrame(),
+            motionCooldownMs = { 10_000L },
+            motionPostRollMs = { 5_000L },
+            recorder = recorder,
+            captureHistoryStore = history,
+        )
+        setFlag(store.motionRecordingEnabled) { store.saveMotionRecordingEnabled(true) }
+
+        coordinator.onMotion(1.0, listOf("Porch"))
+        awaitUntil { eventStore.count() == 1 }
+        recorder.confirm(BASE_NOW_MS)
+
+        val unlinked = eventStore.events().single()
+        assertEquals(listOf("push"), unlinked.dispatchedActions)
+        assertNull(unlinked.clipMediaId)
+
+        // The segment finalizes: a video entry in the recording's window,
+        // then the recorder goes idle and the watcher links it.
+        history.add(
+            CaptureHistory(
+                id = "clip-77",
+                type = CaptureType.VIDEO,
+                fileName = "VID_77.mp4",
+                filePath = "content://media/external/video/media/77",
+                timestamp = BASE_NOW_MS,
+                fileSizeBytes = 123_456L,
+                durationMs = 5_000L,
+            ),
+        )
+        recorder.end()
+
+        awaitUntil("the clip link never reached the event") {
+            eventStore.events().single().clipMediaId == 77L
+        }
+        val linked = eventStore.events().single()
+        assertEquals("VID_77.mp4", linked.clipFileName)
+        assertEquals(listOf("push", "recording"), linked.dispatchedActions)
     }
 
     @Test
@@ -1720,8 +1806,10 @@ class DetectionCoordinatorTest {
         val entry = eventStore.events().single()
         assertEquals(4_000L, entry.durationMs)
         assertEquals("the heartbeat's last tick saw more than either arrival did", 70, entry.peakChangedCells)
-        // The session's clip, then the sink that held the write.
-        assertEquals(listOf("recording", "webhook"), entry.dispatchedActions)
+        // Only the sink that held the write: the session's clip was
+        // started, but its `recording` claim waits for the linkage
+        // (issue #30) — and this rig wires no history for it to link from.
+        assertEquals(listOf("webhook"), entry.dispatchedActions)
     }
 
     @Test
@@ -2190,9 +2278,9 @@ class DetectionCoordinatorTest {
         }
 
         /** The service confirmed the last start: the segment is recording. */
-        fun confirm() {
+        fun confirm(startedAtMs: Long = System.currentTimeMillis()) {
             mutableState.value = RecordingState.Recording(
-                startedAtMs = System.currentTimeMillis(),
+                startedAtMs = startedAtMs,
                 config = synchronized(lock) { started.last().config },
             )
         }

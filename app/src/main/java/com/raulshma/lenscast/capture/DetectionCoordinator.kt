@@ -573,9 +573,11 @@ class DetectionCoordinator(
         val store = settingsDataStore
         val armed = motionArmedNow()
         val dispatchedActions = mutableListOf<DetectionEventAction>()
-        if (sessionClipClaimed(step.eventId)) {
-            dispatchedActions.add(DetectionEventAction.RECORDING)
-        }
+        // The clip hint for the sinks only: the tracker having the clip
+        // means a bounded recording is under way for this session, but the
+        // persisted `recording` action is claimed by the clip's linkage
+        // once it finalizes (issue #30) — never here.
+        val recordingStarted = sessionClipClaimed(step.eventId)
         if (DetectionEventPolicy.shouldAutoPhoto(
                 motionRecordingEnabled = store.motionRecordingEnabled.value,
                 armed = armed,
@@ -593,6 +595,7 @@ class DetectionCoordinator(
             armed = armed,
             labels = facts?.labels ?: emptyList(),
             dispatchedActions = dispatchedActions,
+            recordingStarted = recordingStarted,
             motion = facts,
         )
     }
@@ -1175,6 +1178,10 @@ class DetectionCoordinator(
         val armed = !respectSchedule || motionArmedNow()
 
         val dispatchedActions = mutableListOf<DetectionEventAction>()
+        // The sinks' clip hint only (see dispatchSessionEvent): an accepted
+        // start is under way for this event, but the persisted `recording`
+        // action waits for the clip linkage (issue #30).
+        var recordingStarted = false
         if (kind == EventKind.MOTION || kind == EventKind.SOUND) {
             val isSound = kind == EventKind.SOUND
             val action = DetectionEventPolicy.recordingAction(
@@ -1191,15 +1198,18 @@ class DetectionCoordinator(
             // its alert fan-out) still fires and is still logged.
             when (action) {
                 DetectionEventPolicy.RecordingAction.START -> {
-                    // Claimed only when the controller took the start: over
-                    // a recorder already live or on its way, the service
-                    // would have dropped it, and the clip link would have
-                    // waited on a file that never existed.
+                    // The watcher is armed only when the controller took
+                    // the start: over a recorder already live or on its
+                    // way, the service would have dropped it, and the clip
+                    // link would have waited on a file that never existed.
+                    // The watcher is also what claims `recording` on the
+                    // event — at linkage, once the clip finalized — so a
+                    // start that never becomes a file never reads Recorded.
                     val started = runCatching { startBoundedRecording(isSound = isSound) }
                         .onFailure { Log.w(TAG, "Bounded recording start failed: ${it.message}") }
                         .getOrNull() == RecordingStart.Accepted
+                    recordingStarted = started
                     if (started) {
-                        dispatchedActions.add(DetectionEventAction.RECORDING)
                         // The event is already on disk when the clip link
                         // lands: the watcher updates it once the recording
                         // finalizes (the same post-event-update path other
@@ -1228,6 +1238,7 @@ class DetectionCoordinator(
             armed = armed,
             labels = labels,
             dispatchedActions = dispatchedActions,
+            recordingStarted = recordingStarted,
         )
     }
 
@@ -1290,6 +1301,15 @@ class DetectionCoordinator(
         armed: Boolean,
         labels: List<String>,
         dispatchedActions: MutableList<DetectionEventAction>,
+        /**
+         * A bounded recording was started for this event: the sinks' clip
+         * hint (`clipAvailable`), nothing more. The persisted `recording`
+         * action is deliberately NOT part of [dispatchedActions] — the
+         * clip linkage claims it when the file finalizes and links
+         * (issue #30), so the log never says Recorded for a clip that
+         * never saved.
+         */
+        recordingStarted: Boolean = false,
         /** What a motion session's alert says about its trigger; null for the other kinds. */
         motion: MotionEventFacts? = null,
     ) {
@@ -1324,7 +1344,7 @@ class DetectionCoordinator(
             // notification sink: it silences the phone only — the
             // remote sinks above already dispatched, and the event
             // still logs.
-            val clipAvailable = dispatchedActions.contains(DetectionEventAction.RECORDING)
+            val clipAvailable = recordingStarted
             sinks.forEach { sink ->
                 if (sink.dispatch(alert, eventId, clipAvailable)) {
                     dispatchedActions.add(sink.action)

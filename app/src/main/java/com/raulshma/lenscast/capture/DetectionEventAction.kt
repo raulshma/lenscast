@@ -12,14 +12,18 @@ package com.raulshma.lenscast.capture
  * (`web/src/types.ts`, `EventFeed.tsx`'s action labels) at once.
  *
  * The coordinator appends an entry only when the concern actually ran — the
- * sink's own go/no-go verdict, the recording controller's start, the
- * siren/torch flip — so the feed lists what really happened, in dispatch
- * order: `recording`/`photo` first (the synchronous half), then the four
- * alert sinks (`webhook`, `mqtt`, `push`, `notify`), then the deterrence
- * pair (`siren`, `torch`) before the log write.
+ * sink's own go/no-go verdict, the photo capture, the siren/torch flip — so
+ * the feed lists what really happened, in dispatch order: `photo` first
+ * (the synchronous half), then the four alert sinks (`webhook`, `mqtt`,
+ * `push`, `notify`), then the deterrence pair (`siren`, `torch`) before the
+ * log write. `recording` is the one late claim: it lands when the bounded
+ * clip finalizes and links to the event (see `DetectionEvent.withClip`),
+ * after those — a start the controller accepted claims nothing by itself,
+ * so the feed says "Recorded" only for a clip that actually saved
+ * (issue #30).
  */
 enum class DetectionEventAction(val wireName: String) {
-    /** The event-triggered bounded recording was started. */
+    /** The event-triggered bounded recording finalized and its clip linked to this event. */
     RECORDING("recording"),
 
     /** The legacy auto-photo fired into the gallery (recording-trigger mode off). */
