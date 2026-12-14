@@ -1,6 +1,12 @@
 package com.raulshma.lenscast.settings
 
+import android.content.Context
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import com.raulshma.lenscast.automation.schedule.AutomationRule
+import com.raulshma.lenscast.automation.schedule.AutomationSchedulePolicy
+import com.raulshma.lenscast.automation.schedule.AutomationTriggerKind
 import com.raulshma.lenscast.camera.CameraService
+import com.raulshma.lenscast.camera.LightSensorMonitor
 import com.raulshma.lenscast.camera.model.CameraSettings
 import com.raulshma.lenscast.camera.model.MotionZone
 import com.raulshma.lenscast.camera.model.OverlaySettings
@@ -13,15 +19,88 @@ import com.raulshma.lenscast.core.FsiResumeController
 import com.raulshma.lenscast.core.StreamWatchdog
 import com.raulshma.lenscast.core.mqtt.MqttAlertPublisher
 import com.raulshma.lenscast.core.mqtt.MqttTopics
+import com.raulshma.lenscast.data.SettingEntry
+import com.raulshma.lenscast.data.SettingPref
 import com.raulshma.lenscast.data.SettingsDataStore
 import com.raulshma.lenscast.data.StreamAuthSettings
+import com.raulshma.lenscast.data.adaptiveBitrateEnabledPref
+import com.raulshma.lenscast.data.audioDeviceIdPref
+import com.raulshma.lenscast.data.authSettingsPref
+import com.raulshma.lenscast.data.automationEnabledPref
+import com.raulshma.lenscast.data.automationRulesPref
+import com.raulshma.lenscast.data.cameraSettingsPref
+import com.raulshma.lenscast.data.ecoIdleFpsEnabledPref
+import com.raulshma.lenscast.data.encodedAdaptiveBitrateEnabledPref
+import com.raulshma.lenscast.data.fsiCameraResumePref
+import com.raulshma.lenscast.data.hlsDvrSegmentsPref
+import com.raulshma.lenscast.data.httpsEnabledPref
+import com.raulshma.lenscast.data.jpegQualityPref
+import com.raulshma.lenscast.data.mdnsEnabledPref
+import com.raulshma.lenscast.data.mjpegStaleReapEnabledPref
+import com.raulshma.lenscast.data.motionArmDaysMaskPref
+import com.raulshma.lenscast.data.motionArmEndMinutePref
+import com.raulshma.lenscast.data.motionArmScheduleEnabledPref
+import com.raulshma.lenscast.data.motionArmStartMinutePref
+import com.raulshma.lenscast.data.motionDetectionEnabledPref
+import com.raulshma.lenscast.data.motionPreRollSecondsPref
+import com.raulshma.lenscast.data.motionRecordingEnabledPref
+import com.raulshma.lenscast.data.motionSensitivityPref
+import com.raulshma.lenscast.data.motionZonesPref
+import com.raulshma.lenscast.data.mqttBrokerHostPref
+import com.raulshma.lenscast.data.mqttBrokerPortPref
+import com.raulshma.lenscast.data.mqttDiscoveryPrefixPref
+import com.raulshma.lenscast.data.mqttEnabledPref
+import com.raulshma.lenscast.data.mqttPasswordPref
+import com.raulshma.lenscast.data.mqttTelemetryEnabledPref
+import com.raulshma.lenscast.data.mqttTlsPref
+import com.raulshma.lenscast.data.mqttUsernamePref
+import com.raulshma.lenscast.data.onvifEnabledPref
+import com.raulshma.lenscast.data.overlaySettingsPref
+import com.raulshma.lenscast.data.parkedDispatcher
+import com.raulshma.lenscast.data.photoAspectRatioPref
+import com.raulshma.lenscast.data.photoJpegQualityPref
+import com.raulshma.lenscast.data.photoMaximizeQualityPref
+import com.raulshma.lenscast.data.photoResolutionPref
+import com.raulshma.lenscast.data.rawCaptureEnabledPref
+import com.raulshma.lenscast.data.recordingAudioEnabledPref
+import com.raulshma.lenscast.data.resumeStreamsOnBootPref
+import com.raulshma.lenscast.data.rtmpEnabledPref
+import com.raulshma.lenscast.data.rtmpUrlPref
+import com.raulshma.lenscast.data.rtspBasicAuthCompatPref
+import com.raulshma.lenscast.data.rtspEnabledPref
+import com.raulshma.lenscast.data.rtspInputFormatPref
+import com.raulshma.lenscast.data.rtspPortPref
+import com.raulshma.lenscast.data.rtspResolutionPref
+import com.raulshma.lenscast.data.rtspSubStreamEnabledPref
+import com.raulshma.lenscast.data.rtspTlsEnabledPref
+import com.raulshma.lenscast.data.rtspVideoCodecPref
+import com.raulshma.lenscast.data.soundAdaptiveNoiseFloorPref
+import com.raulshma.lenscast.data.soundCooldownSecondsPref
+import com.raulshma.lenscast.data.soundDetectionEnabledPref
+import com.raulshma.lenscast.data.soundThresholdPercentPref
+import com.raulshma.lenscast.data.srtEnabledPref
+import com.raulshma.lenscast.data.srtUrlPref
+import com.raulshma.lenscast.data.streamAudioBitrateKbpsPref
+import com.raulshma.lenscast.data.streamAudioChannelsPref
+import com.raulshma.lenscast.data.streamAudioEchoCancellationPref
+import com.raulshma.lenscast.data.streamAudioEnabledPref
+import com.raulshma.lenscast.data.streamingPortPref
+import com.raulshma.lenscast.data.watchdogCheckIntervalSecondsPref
+import com.raulshma.lenscast.data.watchdogEnabledPref
+import com.raulshma.lenscast.data.watchdogMaxRetriesPref
+import com.raulshma.lenscast.data.webStreamingEnabledPref
+import com.raulshma.lenscast.data.whipEnabledPref
+import com.raulshma.lenscast.data.whipStunServerPref
+import com.raulshma.lenscast.data.whipTokenPref
+import com.raulshma.lenscast.data.whipUrlPref
+import com.raulshma.lenscast.streaming.BootReceiverGate
 import com.raulshma.lenscast.streaming.OutputId
 import com.raulshma.lenscast.streaming.StreamingManager
 import com.raulshma.lenscast.streaming.onvif.OnvifServer
 import com.raulshma.lenscast.streaming.rtsp.RtspInputFormat
 import com.raulshma.lenscast.streaming.rtsp.RtspResolution
 import com.raulshma.lenscast.streaming.rtsp.RtspVideoCodec
-import io.mockk.clearMocks
+import io.mockk.Called
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.coVerifyOrder
@@ -30,1097 +109,1194 @@ import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
 import io.mockk.verifyOrder
+import java.io.File
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.newSingleThreadContext
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.job
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
-import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Before
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 /**
  * Event-sequence pass over the [SettingsApplier] — the single owner of
- * "persisted settings → runtime" application. The store is mocked as one
- * [MutableStateFlow] per setting, every runtime collaborator is a relaxed
- * mockk, and each test settles the initial fan-out before mutating a flow,
- * then pins the exact runtime calls the change must (and must not) produce —
- * including the documented asymmetry: the camera-settings flow's
- * `distinctUntilChanged` frame-rate fan-out. Group collectors (audio, RTSP,
- * watchdog, motion, sound, discovery) re-apply their whole group per
- * emission, so a single field's change is also a whole-group re-apply —
- * the totals below pin that.
+ * "persisted settings -> runtime" application — over the REAL settings store:
+ * a real DataStore on a private file (the store takes the DataStore in its
+ * constructor, so no test shares the process-wide one), and every runtime
+ * collaborator a relaxed mockk.
+ *
+ * The store's shared StateFlows are parked at their descriptor defaults for
+ * the whole test (ParkedDispatcher.kt on the share-in scope): that is exactly
+ * what a fresh process serves before the disk read lands. Every test starts
+ * from a persisted document in which no setting the applier reads still
+ * holds its default ([Seed]), so a runtime call carrying a default value can
+ * only have come from a placeholder — and the "day one" tests below pin each
+ * rule group to exactly one first act, carrying the persisted value.
+ *
+ * Everything runs on the test scheduler: the store's lane, the applier's
+ * collectors and the test body. A save is answered once its edit has returned
+ * and [Rig.drain] has run every reaction it queued; nothing on a timer runs
+ * unless a test moves the clock. So every assertion is an exact count — no
+ * sleeps, no polling.
  */
 class SettingsApplierTest {
 
-    // ── store flows (one MutableStateFlow per setting the applier reads) ──
+    @get:Rule
+    val temporaryFolder = TemporaryFolder()
 
-    private val cameraSettings = MutableStateFlow(CameraSettings())
-    private val streamingPort = MutableStateFlow(8080)
-    private val httpsEnabled = MutableStateFlow(false)
-    private val streamAudioEnabled = MutableStateFlow(true)
-    private val streamAudioBitrateKbps = MutableStateFlow(128)
-    private val streamAudioChannels = MutableStateFlow(1)
-    private val streamAudioEchoCancellation = MutableStateFlow(true)
-    private val jpegQuality = MutableStateFlow(70)
-    private val overlaySettings = MutableStateFlow(OverlaySettings())
-private val rtspEnabled = MutableStateFlow(false)
-private val rtspPort = MutableStateFlow(8554)
-private val rtspInputFormat = MutableStateFlow(RtspInputFormat.AUTO)
-private val rtspResolution = MutableStateFlow(RtspResolution.P720)
-private val rtspVideoCodec = MutableStateFlow(RtspVideoCodec.H264)
-private val rtspSubStreamEnabled = MutableStateFlow(false)
-private val rtspTlsEnabled = MutableStateFlow(false)
-    private val rtmpEnabled = MutableStateFlow(false)
-    private val rtmpUrl = MutableStateFlow("")
-    private val whipEnabled = MutableStateFlow(false)
-    private val whipUrl = MutableStateFlow("")
-    private val whipToken = MutableStateFlow("")
-    private val whipStunServer = MutableStateFlow("")
-    private val srtEnabled = MutableStateFlow(false)
-    private val srtUrl = MutableStateFlow("")
-    private val photoJpegQuality = MutableStateFlow(70)
-    private val photoMaximizeQuality = MutableStateFlow(false)
-    private val rawCaptureEnabled = MutableStateFlow(false)
-    private val photoAspectRatio = MutableStateFlow(PhotoAspectRatio.R16_9)
-    private val photoResolution = MutableStateFlow(PhotoResolution.MAX)
-    private val webStreamingEnabled = MutableStateFlow(true)
-    private val mdnsEnabled = MutableStateFlow(true)
-    private val adaptiveBitrateEnabled = MutableStateFlow(false)
-    private val encodedAdaptiveBitrateEnabled = MutableStateFlow(false)
-    private val hlsDvrSegments = MutableStateFlow(12)
-    private val authSettings = MutableStateFlow(StreamAuthSettings())
-    private val motionDetectionEnabled = MutableStateFlow(false)
-    private val motionSensitivity = MutableStateFlow(50)
-    private val motionZones = MutableStateFlow(emptyList<MotionZone>())
-    private val motionRecordingEnabled = MutableStateFlow(false)
-    private val motionPreRollSeconds = MutableStateFlow(0)
-    private val recordingAudioEnabled = MutableStateFlow(true)
-    private val motionArmScheduleEnabled = MutableStateFlow(false)
-    private val motionArmStartMinute = MutableStateFlow(0)
-    private val motionArmEndMinute = MutableStateFlow(1439)
-    private val motionArmDaysMask = MutableStateFlow(127)
-    private val motionCooldownSeconds = MutableStateFlow(10)
-    private val audioDeviceId = MutableStateFlow("")
-    private val soundDetectionEnabled = MutableStateFlow(false)
-    private val soundThresholdPercent = MutableStateFlow(20)
-    private val soundCooldownSeconds = MutableStateFlow(60)
-    private val soundAdaptiveNoiseFloor = MutableStateFlow(false)
-    private val watchdogEnabled = MutableStateFlow(false)
-    private val mjpegStaleReapEnabled = MutableStateFlow(true)
-    private val watchdogMaxRetries = MutableStateFlow(3)
-    private val watchdogCheckIntervalSeconds = MutableStateFlow(5)
-    private val mqttEnabled = MutableStateFlow(false)
-    private val mqttBrokerHost = MutableStateFlow("")
-    private val mqttBrokerPort = MutableStateFlow(1883)
-    private val mqttUsername = MutableStateFlow("")
-    private val mqttPassword = MutableStateFlow("")
-    private val mqttTls = MutableStateFlow(false)
-    private val mqttDiscoveryPrefix = MutableStateFlow("lenscast")
-    private val mqttTelemetryEnabled = MutableStateFlow(false)
-    private val onvifEnabled = MutableStateFlow(false)
-    private val ecoIdleFpsEnabled = MutableStateFlow(false)
-    private val fsiCameraResume = MutableStateFlow(false)
-    private val resumeStreamsOnBoot = MutableStateFlow(false)
-
-    // Manager-side flow the MQTT stream-state publisher reads: the
-    // OutputSet's per-output liveness inventory. A push output is live
-    // exactly while its entry is true — a refused start (Error published
-    // after stopQuietly flips active off) never enters it, so it reads OFF.
-    private val outputActiveStates =
-        MutableStateFlow<Map<OutputId, Boolean>>(OutputId.entries.associateWith { false })
-    private val clientCount = MutableStateFlow(0)
-
-    /** Flip one output in the liveness inventory the applier diffs. */
-    private fun setOutputActive(id: OutputId, on: Boolean) {
-        outputActiveStates.value = outputActiveStates.value + (id to on)
-    }
-
-    private val settingsDataStore: SettingsDataStore = mockk()
     private val cameraService: CameraService = mockk(relaxed = true)
     private val streamingManager: StreamingManager = mockk(relaxed = true)
     private val streamWatchdog: StreamWatchdog = mockk(relaxed = true)
     private val mqttAlertPublisher: MqttAlertPublisher = mockk(relaxed = true)
     private val onvifServer: OnvifServer = mockk(relaxed = true)
     private val fsiResumeController: FsiResumeController = mockk(relaxed = true)
-    private val bootReceiverGate: com.raulshma.lenscast.streaming.BootReceiverGate = mockk(relaxed = true)
+    private val bootReceiverGate: BootReceiverGate = mockk(relaxed = true)
+    private val lightSensorMonitor: LightSensorMonitor = mockk(relaxed = true)
 
-    // One dedicated thread: the applier's collectors serialize on it
-    // deterministically, so the flush/apply tests answer on the applier's
-    // own lane instead of racing the shared Default pool.
-    private val applierThread = newSingleThreadContext("SettingsApplierTest-applier")
-    private val scope = CoroutineScope(SupervisorJob() + applierThread)
+    // Runtime flows the applier reads off the manager. Real StateFlows, not
+    // relaxed answers: a relaxed getter hands back a mock that never emits.
+    // The liveness inventory is the OutputSet's per-output truth — a push
+    // output is live exactly while its entry is true.
+    private val outputActiveStates =
+        MutableStateFlow<Map<OutputId, Boolean>>(OutputId.entries.associateWith { false })
+    private val clientCount = MutableStateFlow(0)
+    private val isStreaming = MutableStateFlow(false)
 
-    private lateinit var applier: SettingsApplier
+    private val seed = Seed()
 
-    @Before
-    fun setUp() {
-        // The photo-config rule hops to Main before a rebind (CameraX binds
-        // are main-thread-only). Point Main at the applier's own lane so the
-        // JVM test sees the same synchronous call order as the device.
-        Dispatchers.setMain(applierThread)
-        coEvery { cameraService.applySettings(any()) } returns Unit
+    /** One seeded setting: it must differ from its descriptor default and survive the file. */
+    private class Seeded<T>(val pref: SettingPref<T>, val value: T) {
+        init {
+            check(value != pref.default) { "a seed equals its descriptor default: $value" }
+        }
 
+        fun entry() = SettingEntry(pref, value)
+
+        suspend fun survivesTheFile(store: SettingsDataStore): Boolean = store.disk(pref) == value
+    }
+
+    /**
+     * The persisted document every test starts from: for each setting the
+     * applier reads, a value that differs from its descriptor default.
+     * Booleans are the flipped default; the numbers sit inside their
+     * descriptor bounds; the composite values are in their persisted
+     * (sanitized) shape, so each one survives its codec unchanged.
+     */
+    private class Seed {
+        val camera = CameraSettings(
+            zoomRatio = 2.5f,
+            iso = 800,
+            frameRate = 30,
+            torchEnabled = true,
+            outputRotation = 90,
+            orientationLocked = true,
+        )
+        val port = 9123
+        val tls = !httpsEnabledPref.default
+        val audioEnabled = !streamAudioEnabledPref.default
+        val audioBitrate = 96
+        val audioChannels = 2
+        val audioEcho = !streamAudioEchoCancellationPref.default
+        val jpegQuality = 85
+        val overlay = OverlaySettings.normalized(
+            OverlaySettings(enabled = true, showIlluminance = true, brandingText = "seeded"),
+        )
+        val rtspEnabled = !rtspEnabledPref.default
+        val rtspPort = 9555
+        val rtspFormat = RtspInputFormat.NV12
+        val rtspResolution = RtspResolution.P720_43
+        val rtspCodec = RtspVideoCodec.H265
+        val rtspTls = !rtspTlsEnabledPref.default
+        val rtspSubStream = !rtspSubStreamEnabledPref.default
+        val rtspBasicCompat = !rtspBasicAuthCompatPref.default
+        val rtmpEnabled = !rtmpEnabledPref.default
+        val rtmpUrl = "rtmp://broker/live/key"
+        val whipEnabled = !whipEnabledPref.default
+        val whipUrl = "https://whip.example/live"
+        val whipToken = "token-1"
+        val whipStun = "stun:stun.example:3478"
+        val srtEnabled = !srtEnabledPref.default
+        val srtUrl = "srt://host:9000"
+        val photoJpeg = 85
+        val photoMaximize = !photoMaximizeQualityPref.default
+        val raw = !rawCaptureEnabledPref.default
+        val photoAspect = PhotoAspectRatio.R4_3
+        val photoResolution = PhotoResolution.MATCH_STREAM
+        val web = !webStreamingEnabledPref.default
+        val mdns = !mdnsEnabledPref.default
+        val adaptive = !adaptiveBitrateEnabledPref.default
+        val encodedAdaptive = !encodedAdaptiveBitrateEnabledPref.default
+        val hlsDvr = 24
+        val auth = StreamAuthSettings(enabled = true, username = "admin", passwordHash = "hash")
+        val motionEnabled = !motionDetectionEnabledPref.default
+        val motionSensitivity = 60
+        val zones = listOf(MotionZone.normalized(MotionZone(id = "z1")))
+        val motionRecording = !motionRecordingEnabledPref.default
+        val preRoll = 5
+        val recordingAudio = !recordingAudioEnabledPref.default
+        val armSchedule = !motionArmScheduleEnabledPref.default
+        val armStart = 480
+        val armEnd = 1200
+        val armDays = 42
+        val mic = "mic-2"
+        val soundEnabled = !soundDetectionEnabledPref.default
+        val soundThreshold = 45
+        val soundCooldown = 25
+        val soundFloor = !soundAdaptiveNoiseFloorPref.default
+        val watchdogEnabled = !watchdogEnabledPref.default
+        val watchdogRetries = 7
+        val watchdogInterval = 9
+        val reap = !mjpegStaleReapEnabledPref.default
+        val mqttEnabled = !mqttEnabledPref.default
+        val mqttHost = "broker.local"
+        val mqttPort = 8884
+        val mqttUser = "user"
+        val mqttPassword = "pw"
+        val mqttTls = !mqttTlsPref.default
+        val mqttPrefix = "lcseed"
+        val mqttTelemetry = !mqttTelemetryEnabledPref.default
+        val onvif = !onvifEnabledPref.default
+        val eco = !ecoIdleFpsEnabledPref.default
+        val fsi = !fsiCameraResumePref.default
+        val boot = !resumeStreamsOnBootPref.default
+        // The engine on, with one rule that reads ambient light: the only
+        // shape whose light-sensor verdict is on.
+        val automation = true
+        val rules = listOf(
+            AutomationSchedulePolicy.sanitizeRule(
+                AutomationRule(id = "r1", name = "Night light", triggerType = AutomationTriggerKind.ILLUMINANCE),
+            ),
+        )
+
+        val values = listOf(
+            Seeded(cameraSettingsPref, camera),
+            Seeded(streamingPortPref, port),
+            Seeded(httpsEnabledPref, tls),
+            Seeded(streamAudioEnabledPref, audioEnabled),
+            Seeded(streamAudioBitrateKbpsPref, audioBitrate),
+            Seeded(streamAudioChannelsPref, audioChannels),
+            Seeded(streamAudioEchoCancellationPref, audioEcho),
+            Seeded(jpegQualityPref, jpegQuality),
+            Seeded(overlaySettingsPref, overlay),
+            Seeded(rtspEnabledPref, rtspEnabled),
+            Seeded(rtspPortPref, rtspPort),
+            Seeded(rtspInputFormatPref, rtspFormat),
+            Seeded(rtspResolutionPref, rtspResolution),
+            Seeded(rtspVideoCodecPref, rtspCodec),
+            Seeded(rtspTlsEnabledPref, rtspTls),
+            Seeded(rtspSubStreamEnabledPref, rtspSubStream),
+            Seeded(rtspBasicAuthCompatPref, rtspBasicCompat),
+            Seeded(rtmpEnabledPref, rtmpEnabled),
+            Seeded(rtmpUrlPref, rtmpUrl),
+            Seeded(whipEnabledPref, whipEnabled),
+            Seeded(whipUrlPref, whipUrl),
+            Seeded(whipTokenPref, whipToken),
+            Seeded(whipStunServerPref, whipStun),
+            Seeded(srtEnabledPref, srtEnabled),
+            Seeded(srtUrlPref, srtUrl),
+            Seeded(photoJpegQualityPref, photoJpeg),
+            Seeded(photoMaximizeQualityPref, photoMaximize),
+            Seeded(rawCaptureEnabledPref, raw),
+            Seeded(photoAspectRatioPref, photoAspect),
+            Seeded(photoResolutionPref, photoResolution),
+            Seeded(webStreamingEnabledPref, web),
+            Seeded(mdnsEnabledPref, mdns),
+            Seeded(adaptiveBitrateEnabledPref, adaptive),
+            Seeded(encodedAdaptiveBitrateEnabledPref, encodedAdaptive),
+            Seeded(hlsDvrSegmentsPref, hlsDvr),
+            Seeded(authSettingsPref, auth),
+            Seeded(motionDetectionEnabledPref, motionEnabled),
+            Seeded(motionSensitivityPref, motionSensitivity),
+            Seeded(motionZonesPref, zones),
+            Seeded(motionRecordingEnabledPref, motionRecording),
+            Seeded(motionPreRollSecondsPref, preRoll),
+            Seeded(recordingAudioEnabledPref, recordingAudio),
+            Seeded(motionArmScheduleEnabledPref, armSchedule),
+            Seeded(motionArmStartMinutePref, armStart),
+            Seeded(motionArmEndMinutePref, armEnd),
+            Seeded(motionArmDaysMaskPref, armDays),
+            Seeded(audioDeviceIdPref, mic),
+            Seeded(soundDetectionEnabledPref, soundEnabled),
+            Seeded(soundThresholdPercentPref, soundThreshold),
+            Seeded(soundCooldownSecondsPref, soundCooldown),
+            Seeded(soundAdaptiveNoiseFloorPref, soundFloor),
+            Seeded(watchdogEnabledPref, watchdogEnabled),
+            Seeded(watchdogMaxRetriesPref, watchdogRetries),
+            Seeded(watchdogCheckIntervalSecondsPref, watchdogInterval),
+            Seeded(mjpegStaleReapEnabledPref, reap),
+            Seeded(mqttEnabledPref, mqttEnabled),
+            Seeded(mqttBrokerHostPref, mqttHost),
+            Seeded(mqttBrokerPortPref, mqttPort),
+            Seeded(mqttUsernamePref, mqttUser),
+            Seeded(mqttPasswordPref, mqttPassword),
+            Seeded(mqttTlsPref, mqttTls),
+            Seeded(mqttDiscoveryPrefixPref, mqttPrefix),
+            Seeded(mqttTelemetryEnabledPref, mqttTelemetry),
+            Seeded(onvifEnabledPref, onvif),
+            Seeded(ecoIdleFpsEnabledPref, eco),
+            Seeded(fsiCameraResumePref, fsi),
+            Seeded(resumeStreamsOnBootPref, boot),
+            Seeded(automationEnabledPref, automation),
+            Seeded(automationRulesPref, rules),
+        )
+    }
+
+    /**
+     * One applier over one private store. [set] is the way a test persists a
+     * change: it returns once the file holds the value AND every rule has
+     * reacted to it.
+     */
+    private class Rig(
+        val store: SettingsDataStore,
+        val applier: SettingsApplier,
+        private val rules: CoroutineScope,
+        private val scheduler: TestCoroutineScheduler,
+    ) {
+        fun start() = applier.start(rules)
+
+        /** Runs every task queued on the test lane — and nothing on a timer. */
+        fun drain() = scheduler.runCurrent()
+
+        suspend fun <T> set(pref: SettingPref<T>, value: T) {
+            store.set(pref, value)
+            drain()
+        }
+
+        /** One transaction for several settings: the rules see ONE new document. */
+        suspend fun save(vararg entries: SettingEntry<*>) {
+            store.saveEntries(entries.toList())
+            drain()
+        }
+
+        fun stopRules() = rules.cancel()
+    }
+
+    /**
+     * [seeded] = false is the fresh install: nothing has ever been persisted,
+     * so the file is empty and every setting decodes to its default.
+     * [started] = false hands the rig over before any rule exists.
+     */
+    private fun applierTest(
+        debounceMs: Long = 0,
+        seeded: Boolean = true,
+        started: Boolean = true,
+        body: suspend TestScope.(Rig) -> Unit,
+    ) = runTest {
+        val storeLane = CoroutineScope(coroutineContext + SupervisorJob(coroutineContext.job))
+        val store = SettingsDataStore(
+            context = mockk<Context>(),
+            shareInScope = CoroutineScope(SupervisorJob() + parkedDispatcher()),
+            dataStore = PreferenceDataStoreFactory.create(
+                scope = storeLane,
+                produceFile = { File(temporaryFolder.newFolder(), "applier.preferences_pb") },
+            ),
+        )
         every { streamingManager.outputActiveStates } returns outputActiveStates
         every { streamingManager.clientCount } returns clientCount
+        every { streamingManager.isStreaming } returns isStreaming
         every { streamingManager.getRtspClients() } returns emptyList()
-
-        every { settingsDataStore.settings } returns cameraSettings
-        every { settingsDataStore.streamingPort } returns streamingPort
-        every { settingsDataStore.httpsEnabled } returns httpsEnabled
-        every { settingsDataStore.streamAudioEnabled } returns streamAudioEnabled
-        every { settingsDataStore.streamAudioBitrateKbps } returns streamAudioBitrateKbps
-        every { settingsDataStore.streamAudioChannels } returns streamAudioChannels
-        every { settingsDataStore.streamAudioEchoCancellation } returns streamAudioEchoCancellation
-        every { settingsDataStore.jpegQuality } returns jpegQuality
-        every { settingsDataStore.overlaySettings } returns overlaySettings
-        every { settingsDataStore.rtspEnabled } returns rtspEnabled
-        every { settingsDataStore.rtspPort } returns rtspPort
-        every { settingsDataStore.rtspInputFormat } returns rtspInputFormat
-        every { settingsDataStore.rtspResolution } returns rtspResolution
-        every { settingsDataStore.rtspVideoCodec } returns rtspVideoCodec
-        every { settingsDataStore.rtspSubStreamEnabled } returns rtspSubStreamEnabled
-        every { settingsDataStore.rtspTlsEnabled } returns rtspTlsEnabled
-        every { settingsDataStore.rtmpEnabled } returns rtmpEnabled
-        every { settingsDataStore.rtmpUrl } returns rtmpUrl
-        every { settingsDataStore.whipEnabled } returns whipEnabled
-        every { settingsDataStore.whipUrl } returns whipUrl
-        every { settingsDataStore.whipToken } returns whipToken
-        every { settingsDataStore.whipStunServer } returns whipStunServer
-        every { settingsDataStore.srtEnabled } returns srtEnabled
-        every { settingsDataStore.srtUrl } returns srtUrl
-        every { settingsDataStore.photoJpegQuality } returns photoJpegQuality
-        every { settingsDataStore.photoMaximizeQuality } returns photoMaximizeQuality
-        every { settingsDataStore.rawCaptureEnabled } returns rawCaptureEnabled
-        every { settingsDataStore.photoAspectRatio } returns photoAspectRatio
-        every { settingsDataStore.photoResolution } returns photoResolution
-        every { settingsDataStore.webStreamingEnabled } returns webStreamingEnabled
-        every { settingsDataStore.mdnsEnabled } returns mdnsEnabled
-        every { settingsDataStore.adaptiveBitrateEnabled } returns adaptiveBitrateEnabled
-        every { settingsDataStore.encodedAdaptiveBitrateEnabled } returns encodedAdaptiveBitrateEnabled
-        every { settingsDataStore.hlsDvrSegments } returns hlsDvrSegments
-        every { settingsDataStore.authSettings } returns authSettings
-        every { settingsDataStore.motionDetectionEnabled } returns motionDetectionEnabled
-        every { settingsDataStore.motionSensitivity } returns motionSensitivity
-        every { settingsDataStore.motionZones } returns motionZones
-        every { settingsDataStore.motionRecordingEnabled } returns motionRecordingEnabled
-        every { settingsDataStore.motionPreRollSeconds } returns motionPreRollSeconds
-        every { settingsDataStore.recordingAudioEnabled } returns recordingAudioEnabled
-        every { settingsDataStore.motionArmScheduleEnabled } returns motionArmScheduleEnabled
-        every { settingsDataStore.motionArmStartMinute } returns motionArmStartMinute
-        every { settingsDataStore.motionArmEndMinute } returns motionArmEndMinute
-        every { settingsDataStore.motionArmDaysMask } returns motionArmDaysMask
-        every { settingsDataStore.motionCooldownSeconds } returns motionCooldownSeconds
-        every { settingsDataStore.audioDeviceId } returns audioDeviceId
-        every { settingsDataStore.soundDetectionEnabled } returns soundDetectionEnabled
-        every { settingsDataStore.soundThresholdPercent } returns soundThresholdPercent
-        every { settingsDataStore.soundCooldownSeconds } returns soundCooldownSeconds
-        every { settingsDataStore.soundAdaptiveNoiseFloor } returns soundAdaptiveNoiseFloor
-        every { settingsDataStore.watchdogEnabled } returns watchdogEnabled
-        every { settingsDataStore.mjpegStaleReapEnabled } returns mjpegStaleReapEnabled
-        every { settingsDataStore.watchdogMaxRetries } returns watchdogMaxRetries
-        every { settingsDataStore.watchdogCheckIntervalSeconds } returns watchdogCheckIntervalSeconds
-        every { settingsDataStore.mqttEnabled } returns mqttEnabled
-        every { settingsDataStore.mqttBrokerHost } returns mqttBrokerHost
-        every { settingsDataStore.mqttBrokerPort } returns mqttBrokerPort
-        every { settingsDataStore.mqttUsername } returns mqttUsername
-        every { settingsDataStore.mqttPassword } returns mqttPassword
-        every { settingsDataStore.mqttTls } returns mqttTls
-        every { settingsDataStore.mqttDiscoveryPrefix } returns mqttDiscoveryPrefix
-        every { settingsDataStore.mqttTelemetryEnabled } returns mqttTelemetryEnabled
-        every { settingsDataStore.onvifEnabled } returns onvifEnabled
-        every { settingsDataStore.ecoIdleFpsEnabled } returns ecoIdleFpsEnabled
-        every { settingsDataStore.fsiCameraResume } returns fsiCameraResume
-        every { settingsDataStore.resumeStreamsOnBoot } returns resumeStreamsOnBoot
-        // The suspend disk twin the boot-gate rule seeds from. Answers
-        // lazily from the flow: the real store's disk read and shared flow
-        // agree once hydrated, so the default models that agreement and a
-        // test that needs them to disagree overrides the stub explicitly.
-        coEvery { settingsDataStore.resumeStreamsOnBootNow() } coAnswers { resumeStreamsOnBoot.value }
-
-        applier = SettingsApplier(
-            settingsDataStore = settingsDataStore,
-            cameraService = cameraService,
-            streamingManager = streamingManager,
-            streamWatchdog = streamWatchdog,
-            mqttAlertPublisher = mqttAlertPublisher,
-            onvifServer = onvifServer,
-            fsiResumeController = fsiResumeController,
-            bootReceiverGate = bootReceiverGate,
-            serverApplyDebounceMs = 0,
+        // The photo rule hops to Main before a CameraX rebind; on the test
+        // lane that hop stays inside the same drain.
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val rules = CoroutineScope(coroutineContext + SupervisorJob(coroutineContext.job))
+        val rig = Rig(
+            store = store,
+            applier = SettingsApplier(
+                store, cameraService, streamingManager, streamWatchdog,
+                mqttAlertPublisher, onvifServer, fsiResumeController,
+                bootReceiverGate, lightSensorMonitor,
+                serverApplyDebounceMs = debounceMs,
+            ),
+            rules = rules,
+            scheduler = testScheduler,
         )
-        applier.start(scope)
-    }
-
-    @After
-    fun tearDown() {
-        scope.cancel()
-        Dispatchers.resetMain()
-        applierThread.close()
-    }
-
-    // ── helpers ──
-
-    /** Polls [block] until it passes (mockk verifies included) or times out. */
-    private fun eventually(timeoutMs: Long = 5_000, block: () -> Unit) {
-        val deadline = System.currentTimeMillis() + timeoutMs
-        var last: Throwable? = null
-        while (System.currentTimeMillis() < deadline) {
-            try {
-                block()
-                return
-            } catch (t: Throwable) {
-                last = t
-                Thread.sleep(20)
+        try {
+            if (seeded) {
+                store.saveEntries(seed.values.map { it.entry() })
+                for (setting in seed.values) {
+                    check(setting.survivesTheFile(store)) { "a seed did not survive the file: ${setting.value}" }
+                }
             }
-        }
-        throw AssertionError("Condition not reached within ${timeoutMs}ms", last)
-    }
-
-    /** Lets every collector drain the current emissions before a negative assertion. */
-    private fun settle() {
-        Thread.sleep(200)
-    }
-
-    // ── camera settings: whole-snapshot re-apply + frame-rate asymmetry ──
-
-    @Test
-    fun `camera settings change re-applies the whole snapshot to the camera service`() {
-        eventually {
-            coVerify(exactly = 1) { cameraService.applySettings(CameraSettings()) }
-        }
-        cameraSettings.value = CameraSettings(zoomRatio = 2.5f)
-        eventually {
-            coVerify(exactly = 1) { cameraService.applySettings(CameraSettings(zoomRatio = 2.5f)) }
-            coVerify(exactly = 2) { cameraService.applySettings(any()) }
-        }
-    }
-
-    @Test
-    fun `frame rate change fans out once and an unrelated camera change does not re-fire it`() {
-        eventually {
-            verify(exactly = 1) { streamingManager.setFrameRate(24) }
-            coVerify(exactly = 1) { cameraService.applySettings(any()) }
-        }
-        cameraSettings.value = CameraSettings(frameRate = 30)
-        eventually {
-            verify(exactly = 1) { streamingManager.setFrameRate(30) }
-            coVerify(exactly = 2) { cameraService.applySettings(any()) }
-        }
-        // Same frame rate, different camera field: the composite descriptor
-        // re-emits and applySettings re-applies (idempotent by contract), but
-        // the distinctUntilChanged keeps the runtime frame-rate apply
-        // single-shot per rate.
-        cameraSettings.value = CameraSettings(frameRate = 30, torchEnabled = true)
-        eventually {
-            coVerify(exactly = 3) { cameraService.applySettings(any()) }
-            coVerify(exactly = 1) { cameraService.applySettings(CameraSettings(frameRate = 30, torchEnabled = true)) }
-        }
-        settle()
-        verify(exactly = 1) { streamingManager.setFrameRate(30) }
-    }
-
-    // ── flush + direct apply: the restore's serialized camera-apply seam ──
-
-    @Test
-    fun `flush camera apply returns only after the latest emission reached the camera`() {
-        kotlinx.coroutines.runBlocking {
-            eventually { coVerify(exactly = 1) { cameraService.applySettings(CameraSettings()) } }
-            val manual = CameraSettings(iso = 800, torchEnabled = true)
-            cameraSettings.value = manual
-            applier.flushCameraApply()
-            // flushCameraApply returned: the manual emission's apply has
-            // COMPLETED — not merely started.
-            coVerify(atLeast = 1) { cameraService.applySettings(manual) }
-        }
-    }
-
-    @Test
-    fun `flush after a quick burst leaves the latest value applied and none pending`() {
-        kotlinx.coroutines.runBlocking {
-            eventually { coVerify(exactly = 1) { cameraService.applySettings(CameraSettings()) } }
-            cameraSettings.value = CameraSettings(iso = 400)
-            cameraSettings.value = CameraSettings(iso = 800)
-            applier.flushCameraApply()
-            // StateFlow conflation may skip the middle emission entirely;
-            // the join guarantee is the LATEST delivered value's apply.
-            coVerify(atLeast = 1) { cameraService.applySettings(CameraSettings(iso = 800)) }
-        }
-    }
-
-    @Test
-    fun `apply camera settings now drives the camera directly and later emissions still land`() {
-        kotlinx.coroutines.runBlocking {
-            val live = CameraSettings(iso = null, torchEnabled = false, zoomRatio = 2.5f)
-            applier.applyCameraSettingsNow(live)
-            coVerify(exactly = 1) { cameraService.applySettings(live) }
-            // A store emission after the direct apply lands through the
-            // collector on top — the documented idempotent overlap.
-            val next = live.copy(frameRate = 30)
-            cameraSettings.value = next
-            applier.flushCameraApply()
-            coVerify(exactly = 1) { cameraService.applySettings(next) }
-        }
-    }
-
-    @Test
-    fun `apply camera action drives the intent-honored apply then persists under one lock`() {
-        kotlinx.coroutines.runBlocking {
-            // The automation torch action's seam (issue #21): the intent
-            // apply lands the requested pair first, the persist rides the
-            // same mutex hold, so the collector's eventual apply of the
-            // persisted value converges against a snapshot that already
-            // matches the live fact — the no-op restatement.
-            val doc = CameraSettings(torchEnabled = true, torchStrength = 3)
-            coEvery { settingsDataStore.saveSettings(any()) } returns Unit
-
-            applier.applyCameraAction(doc, true)
-
-            coVerifyOrder {
-                cameraService.applySettings(doc, true)
-                settingsDataStore.saveSettings(doc)
+            if (started) {
+                rig.start()
+                rig.drain()
             }
+            body(rig)
+        } finally {
+            rig.stopRules()
+            storeLane.cancel()
+            Dispatchers.resetMain()
         }
     }
 
+    /** Flip one output in the liveness inventory the MQTT stream-state rule diffs. */
+    private fun setOutputActive(rig: Rig, id: OutputId, on: Boolean) {
+        outputActiveStates.value = outputActiveStates.value + (id to on)
+        rig.drain()
+    }
+
+    // ── day one: no rule acts on a placeholder ──
+    //
+    // The shared flows still replay the descriptor defaults (the share-in
+    // scope is parked), so the one act each rule made came from the file: it
+    // carries the persisted value, and the default-valued call never happened.
+
     @Test
-    fun `the wired torch fact persister persists one field-level camera write`() {
-        kotlinx.coroutines.runBlocking {
-            // Issue #25: the camera service's convergence hands over the
-            // LED fact only, and the wiring folds it into the store's
-            // field-level write — never the old whole-document save of the
-            // collector's snapshot.
-            val factSlot = slot<suspend (Boolean) -> Unit>()
-            verify { cameraService.setTorchFactPersister(capture(factSlot)) }
-            val transformSlot = slot<(CameraSettings) -> CameraSettings>()
-            coEvery { settingsDataStore.updateCameraSettings(capture(transformSlot)) } returns Unit
+    fun `the web server starts on the persisted port and TLS mode, never on the default port`() = applierTest { rig ->
+        assertEquals(streamingPortPref.default, rig.store.streamingPort.value)
 
-            factSlot.captured(true)
+        verify(exactly = 1) { streamingManager.setPort(seed.port) }
+        verify(exactly = 0) { streamingManager.setPort(streamingPortPref.default) }
+        verify(exactly = 1) { streamingManager.setTlsEnabled(seed.tls) }
+        verify(exactly = 0) { streamingManager.setTlsEnabled(httpsEnabledPref.default) }
+        // One ordered transport cycle: TLS lands before the port.
+        verifyOrder {
+            streamingManager.setTlsEnabled(seed.tls)
+            streamingManager.setPort(seed.port)
+            streamingManager.ensureServerRunning()
+        }
+        verify(exactly = 1) { streamingManager.ensureServerRunning() }
+    }
 
-            coVerify(exactly = 1) { settingsDataStore.updateCameraSettings(any()) }
-            // The captured fact is true, so the transform moves ONLY
-            // torchEnabled; every other field comes from the disk truth the
-            // store hands the transform.
-            assertEquals(
-                CameraSettings(iso = 800, zoomRatio = 2.5f, torchEnabled = true),
-                transformSlot.captured(CameraSettings(iso = 800, zoomRatio = 2.5f, torchEnabled = false)),
+    @Test
+    fun `the camera's first snapshot is the persisted one`() = applierTest { rig ->
+        assertEquals(cameraSettingsPref.default, rig.store.settings.value)
+
+        coVerify(exactly = 1) { cameraService.applySettings(seed.camera) }
+        coVerify(exactly = 0) { cameraService.applySettings(cameraSettingsPref.default) }
+    }
+
+    @Test
+    fun `frame rate, output rotation and the encode tier start from the persisted document`() = applierTest { rig ->
+        verify(exactly = 1) { streamingManager.setFrameRate(seed.camera.frameRate) }
+        verify(exactly = 0) { streamingManager.setFrameRate(cameraSettingsPref.default.frameRate) }
+        verify(exactly = 1) {
+            streamingManager.setOutputRotation(seed.camera.outputRotation, seed.camera.orientationLocked)
+        }
+        verify(exactly = 0) {
+            streamingManager.setOutputRotation(cameraSettingsPref.default.outputRotation, cameraSettingsPref.default.orientationLocked)
+        }
+        coVerify(exactly = 1) {
+            cameraService.setStreamTarget(StreamTarget(960, 720, StreamAspect.STANDARD_4_3))
+        }
+        coVerify(exactly = 1) { cameraService.setStreamTarget(any()) }
+    }
+
+    @Test
+    fun `the photo capture config starts from the persisted knobs`() = applierTest { rig ->
+        verify(exactly = 1) {
+            cameraService.applyPhotoCaptureConfig(
+                PhotoCapturePlan.PhotoCaptureConfig(85, seed.photoMaximize, seed.raw, PhotoAspectRatio.R4_3, PhotoResolution.MATCH_STREAM)
+            )
+        }
+        verify(exactly = 1) { cameraService.applyPhotoCaptureConfig(any()) }
+    }
+
+    @Test
+    fun `audio, jpeg quality, overlay and discovery start from the persisted settings`() = applierTest { rig ->
+        verify(exactly = 1) {
+            streamingManager.setAudioConfig(seed.audioEnabled, seed.audioBitrate, seed.audioChannels, seed.audioEcho)
+        }
+        verify(exactly = 0) {
+            streamingManager.setAudioConfig(
+                streamAudioEnabledPref.default,
+                streamAudioBitrateKbpsPref.default,
+                streamAudioChannelsPref.default,
+                streamAudioEchoCancellationPref.default,
+            )
+        }
+        verify(exactly = 1) { streamingManager.setJpegQuality(seed.jpegQuality) }
+        verify(exactly = 0) { streamingManager.setJpegQuality(jpegQualityPref.default) }
+        verify(exactly = 1) { streamingManager.setOverlaySettings(seed.overlay) }
+        verify(exactly = 0) { streamingManager.setOverlaySettings(overlaySettingsPref.default) }
+        verify(exactly = 1) { streamingManager.setWebStreamingEnabled(seed.web) }
+        verify(exactly = 0) { streamingManager.setWebStreamingEnabled(webStreamingEnabledPref.default) }
+        verify(exactly = 1) { streamingManager.setMdnsEnabled(seed.mdns) }
+        verify(exactly = 1) { streamingManager.setAdaptiveBitrateEnabled(seed.adaptive) }
+        verify(exactly = 0) { streamingManager.setAdaptiveBitrateEnabled(adaptiveBitrateEnabledPref.default) }
+        verify(exactly = 1) { streamingManager.setEncodedAdaptiveBitrateEnabled(seed.encodedAdaptive) }
+        verify(exactly = 1) { streamingManager.setHlsDvrSegments(seed.hlsDvr) }
+    }
+
+    @Test
+    fun `the rtsp group, its own flags and the auth settings start persisted`() = applierTest { rig ->
+        verify(exactly = 1) { streamingManager.setRtspEnabled(seed.rtspEnabled) }
+        verify(exactly = 0) { streamingManager.setRtspEnabled(rtspEnabledPref.default) }
+        verify(exactly = 1) { streamingManager.setRtspPort(seed.rtspPort) }
+        verify(exactly = 1) { streamingManager.setRtspInputFormat(seed.rtspFormat) }
+        verify(exactly = 1) { streamingManager.setRtspResolution(seed.rtspResolution) }
+        verify(exactly = 1) { streamingManager.setRtspVideoCodec(seed.rtspCodec) }
+        verify(exactly = 1) { streamingManager.setRtspTlsEnabled(seed.rtspTls) }
+        verify(exactly = 1) { streamingManager.setRtspSubStreamEnabled(seed.rtspSubStream) }
+        verify(exactly = 1) { streamingManager.refreshRtspAuth() }
+        verify(exactly = 1) { streamingManager.updateAuthSettings(seed.auth) }
+        verify(exactly = 0) { streamingManager.updateAuthSettings(authSettingsPref.default) }
+    }
+
+    @Test
+    fun `motion, pre-recording, microphone, sound, stale-reap and eco idle start from the persisted settings`() = applierTest { rig ->
+        verify(exactly = 1) { streamingManager.setMotionDetectionEnabled(seed.motionEnabled) }
+        verify(exactly = 0) { streamingManager.setMotionDetectionEnabled(motionDetectionEnabledPref.default) }
+        verify(exactly = 1) { streamingManager.setMotionSensitivity(seed.motionSensitivity / 100f) }
+        verify(exactly = 1) { streamingManager.setMotionZones(seed.zones) }
+        verify(exactly = 1) { streamingManager.setAudioDeviceId(seed.mic) }
+        verify(exactly = 1) { streamingManager.setSoundDetection(seed.soundEnabled, seed.soundThreshold, seed.soundFloor) }
+        verify(exactly = 1) { streamingManager.setSoundCooldownSeconds(seed.soundCooldown) }
+        verify(exactly = 1) { streamingManager.setMjpegStaleReapEnabled(seed.reap) }
+        verify(exactly = 0) { streamingManager.setMjpegStaleReapEnabled(mjpegStaleReapEnabledPref.default) }
+        verify(exactly = 1) { streamingManager.setEcoIdleFpsEnabled(seed.eco) }
+        // The eight pre-recording inputs arrive as ONE snapshot.
+        verify(exactly = 1) {
+            streamingManager.setPreRecordingConfig(
+                motionEnabled = seed.motionEnabled,
+                motionRecordingEnabled = seed.motionRecording,
+                preRollSeconds = seed.preRoll,
+                recordingAudioEnabled = seed.recordingAudio,
+                armScheduleEnabled = seed.armSchedule,
+                armStartMinute = seed.armStart,
+                armEndMinute = seed.armEnd,
+                armDaysMask = seed.armDays,
+            )
+        }
+        verify(exactly = 0) {
+            streamingManager.setPreRecordingConfig(
+                motionEnabled = motionDetectionEnabledPref.default,
+                motionRecordingEnabled = motionRecordingEnabledPref.default,
+                preRollSeconds = motionPreRollSecondsPref.default,
+                recordingAudioEnabled = recordingAudioEnabledPref.default,
+                armScheduleEnabled = motionArmScheduleEnabledPref.default,
+                armStartMinute = motionArmStartMinutePref.default,
+                armEndMinute = motionArmEndMinutePref.default,
+                armDaysMask = motionArmDaysMaskPref.default,
             )
         }
     }
 
     @Test
-    fun `flush on an applier that was never started returns immediately`() {
-        kotlinx.coroutines.runBlocking {
-            SettingsApplier(
-                settingsDataStore = settingsDataStore,
-                cameraService = cameraService,
-                streamingManager = streamingManager,
-                streamWatchdog = streamWatchdog,
-                mqttAlertPublisher = mqttAlertPublisher,
-                onvifServer = onvifServer,
-                fsiResumeController = fsiResumeController,
-                bootReceiverGate = bootReceiverGate,
-                serverApplyDebounceMs = 0,
-            ).flushCameraApply()
+    fun `the push outputs start armed with their persisted targets, target before gate`() = applierTest { rig ->
+        verifyOrder {
+            streamingManager.setRtmpUrl(seed.rtmpUrl)
+            streamingManager.setRtmpEnabled(seed.rtmpEnabled)
         }
+        verifyOrder {
+            streamingManager.setWhipUrl(seed.whipUrl)
+            streamingManager.setWhipToken(seed.whipToken)
+            streamingManager.setWhipStunServer(seed.whipStun)
+            streamingManager.setWhipEnabled(seed.whipEnabled)
+        }
+        verifyOrder {
+            streamingManager.setSrtUrl(seed.srtUrl)
+            streamingManager.setSrtEnabled(seed.srtEnabled)
+        }
+        verify(exactly = 0) { streamingManager.setRtmpEnabled(rtmpEnabledPref.default) }
+        verify(exactly = 0) { streamingManager.setWhipEnabled(whipEnabledPref.default) }
+        verify(exactly = 0) { streamingManager.setSrtEnabled(srtEnabledPref.default) }
+    }
+
+    @Test
+    fun `the watchdog, the mqtt connection and the onvif endpoint start from the persisted flags`() = applierTest { rig ->
+        verify(exactly = 1) { streamWatchdog.setEnabled(seed.watchdogEnabled) }
+        verify(exactly = 1) { streamWatchdog.setMaxRetries(seed.watchdogRetries) }
+        verify(exactly = 1) { streamWatchdog.setCheckIntervalSeconds(seed.watchdogInterval) }
+        verify(exactly = 0) { streamWatchdog.setEnabled(watchdogEnabledPref.default) }
+        // Enabled on disk: the connection rule's first run is connect/announce
+        // — the disabled default never closed it first.
+        verify(exactly = 1) { mqttAlertPublisher.start() }
+        verify(exactly = 0) { mqttAlertPublisher.close() }
+        verify(exactly = 1) { onvifServer.start() }
+        verify(exactly = 0) { onvifServer.stop() }
+    }
+
+    @Test
+    fun `the boot receiver gate and the fsi prompt start from the persisted state`() = applierTest { rig ->
+        verify(exactly = 1) { bootReceiverGate.apply(seed.boot) }
+        verify(exactly = 0) { bootReceiverGate.apply(!seed.boot) }
+        verify(exactly = 1) { fsiResumeController.onSettingApplied(seed.fsi) }
+        verify(exactly = 0) { fsiResumeController.onSettingApplied(!seed.fsi) }
+    }
+
+    @Test
+    fun `the light sensor's two settings inputs start from the persisted verdicts`() = applierTest { rig ->
+        verify(exactly = 1) { lightSensorMonitor.setAutomationDemand(true) }
+        verify(exactly = 0) { lightSensorMonitor.setAutomationDemand(false) }
+        verify(exactly = 1) { lightSensorMonitor.setOverlayEnabled(true) }
+        verify(exactly = 1) { lightSensorMonitor.setStreamingActive(false) }
+    }
+
+    @Test
+    fun `a fresh install applies each default once - the gate lands its state and mqtt never connects`() =
+        applierTest(seeded = false) { rig ->
+            coVerify(exactly = 1) { cameraService.applySettings(cameraSettingsPref.default) }
+            coVerify(exactly = 1) { cameraService.applySettings(any()) }
+            verify(exactly = 1) { bootReceiverGate.apply(resumeStreamsOnBootPref.default) }
+            verify(exactly = 1) { bootReceiverGate.apply(any()) }
+            verify(exactly = 1) { mqttAlertPublisher.close() }
+            verify(exactly = 0) { mqttAlertPublisher.start() }
+        }
+
+    // ── flush + direct apply: the restore's serialized camera-apply seam ──
+
+    @Test
+    fun `flush returns only once the snapshot on disk has completed its apply`() = applierTest { rig ->
+        // The service parks inside the apply: the call is made, the apply is
+        // not finished.
+        val parked = CompletableDeferred<Unit>()
+        coEvery { cameraService.applySettings(any()) } coAnswers { parked.await() }
+        val next = seed.camera.copy(iso = 400)
+        rig.set(cameraSettingsPref, next)
+        coVerify(exactly = 1) { cameraService.applySettings(next) }
+
+        val flush = async { rig.applier.flushCameraApply() }
+        rig.drain()
+        assertFalse(flush.isCompleted)
+
+        parked.complete(Unit)
+        rig.drain()
+        assertTrue(flush.isCompleted)
+        // It returned on convergence, not by sitting out the timeout.
+        assertEquals(0L, testScheduler.currentTime)
+    }
+
+    @Test
+    fun `flush waits for the last snapshot of a burst, and the snapshots behind it are never applied`() =
+        applierTest(started = false) { rig ->
+            // The seed's own apply is parked inside the service, so everything
+            // saved while it is in flight piles up behind it.
+            val parked = CompletableDeferred<Unit>()
+            coEvery { cameraService.applySettings(any()) } coAnswers { parked.await() }
+            rig.start()
+            rig.drain()
+            coVerify(exactly = 1) { cameraService.applySettings(seed.camera) }
+
+            rig.set(cameraSettingsPref, seed.camera.copy(iso = 400))
+            // Ends on 500, not back on the seed's own 800: a burst returning
+            // to the seed value re-applies it (conflation drops the 400, and
+            // the collector cannot know the last snapshot equals the one it
+            // already applied — idempotent, but a second apply).
+            rig.set(cameraSettingsPref, seed.camera.copy(iso = 500))
+            val flush = async { rig.applier.flushCameraApply() }
+            rig.drain()
+            assertFalse(flush.isCompleted)
+
+            parked.complete(Unit)
+            rig.drain()
+            assertTrue(flush.isCompleted)
+            coVerify(exactly = 1) { cameraService.applySettings(seed.camera.copy(iso = 500)) }
+            coVerify(exactly = 1) { cameraService.applySettings(seed.camera) }
+            coVerify(exactly = 0) { cameraService.applySettings(seed.camera.copy(iso = 400)) }
+            coVerify(exactly = 2) { cameraService.applySettings(any()) }
+        }
+
+    @Test
+    fun `flush joins on the file, not on a shared flow's value`() = applierTest { rig ->
+        // The shared flow still replays the default — the placeholder a
+        // value-based join would wait for in vain, since the camera holds
+        // the persisted snapshot, not that one.
+        assertEquals(cameraSettingsPref.default, rig.store.settings.value)
+
+        rig.applier.flushCameraApply()
+
+        assertEquals(0L, testScheduler.currentTime)
+    }
+
+    @Test
+    fun `flush gives up at its timeout when no rule can converge it`() = applierTest { rig ->
+        rig.stopRules()
+        rig.set(cameraSettingsPref, seed.camera.copy(iso = 400))
+
+        val flush = async { rig.applier.flushCameraApply() }
+        rig.drain()
+        advanceTimeBy(4_999)
+        assertFalse(flush.isCompleted)
+        advanceTimeBy(1)
+        rig.drain()
+        assertTrue(flush.isCompleted)
+    }
+
+    @Test
+    fun `flush on an applier that was never started returns without touching anything`() =
+        applierTest(started = false) { rig ->
+            rig.applier.flushCameraApply()
+
+            coVerify(exactly = 0) { cameraService.applySettings(any()) }
+            verify { cameraService wasNot Called }
+            assertEquals(0L, testScheduler.currentTime)
+        }
+
+    @Test
+    fun `a direct apply waits for a store-driven apply in flight`() = applierTest { rig ->
+        val parked = CompletableDeferred<Unit>()
+        coEvery { cameraService.applySettings(any()) } coAnswers { parked.await() }
+        val driven = seed.camera.copy(iso = 400)
+        rig.set(cameraSettingsPref, driven)
+        val live = seed.camera.copy(zoomRatio = 4f)
+
+        val direct = async { rig.applier.applyCameraSettingsNow(live) }
+        rig.drain()
+        assertFalse(direct.isCompleted)
+        coVerify(exactly = 0) { cameraService.applySettings(live) }
+
+        parked.complete(Unit)
+        rig.drain()
+        assertTrue(direct.isCompleted)
+        coVerifyOrder {
+            cameraService.applySettings(driven)
+            cameraService.applySettings(live)
+        }
+    }
+
+    @Test
+    fun `a direct apply lands at once when nothing is in flight, and later snapshots still land`() =
+        applierTest { rig ->
+            val live = seed.camera.copy(zoomRatio = 4f)
+            rig.applier.applyCameraSettingsNow(live)
+            coVerify(exactly = 1) { cameraService.applySettings(live) }
+
+            val next = live.copy(iso = 200)
+            rig.set(cameraSettingsPref, next)
+            rig.applier.flushCameraApply()
+            coVerify(exactly = 1) { cameraService.applySettings(next) }
+        }
+
+    @Test
+    fun `a camera action applies the intent first and persists second, under one lock`() = applierTest { rig ->
+        val doc = seed.camera.copy(torchStrength = 3)
+        var onDiskWhenApplied: CameraSettings? = null
+        coEvery { cameraService.applySettings(doc, true) } coAnswers {
+            onDiskWhenApplied = rig.store.disk(cameraSettingsPref)
+        }
+
+        rig.applier.applyCameraAction(doc, true)
+        rig.drain()
+
+        // The intent apply ran while the file still held the previous snapshot...
+        assertEquals(seed.camera, onDiskWhenApplied)
+        // ...and the persist followed it.
+        assertEquals(doc, rig.store.disk(cameraSettingsPref))
+        coVerify(exactly = 1) { cameraService.applySettings(doc, true) }
+        // The collector's restatement of the persisted snapshot is the plain apply.
+        coVerify(exactly = 1) { cameraService.applySettings(doc, null) }
+    }
+
+    @Test
+    fun `the torch fact persister folds the LED fact into the file and the camera follows`() = applierTest { rig ->
+        val persister = slot<suspend (Boolean) -> Unit>()
+        verify { cameraService.setTorchFactPersister(capture(persister)) }
+
+        persister.captured(false)
+        rig.drain()
+
+        // One field moved inside the file's own snapshot — never a whole
+        // document written over it.
+        assertEquals(seed.camera.copy(torchEnabled = false), rig.store.disk(cameraSettingsPref))
+        coVerify(exactly = 1) { cameraService.applySettings(seed.camera.copy(torchEnabled = false)) }
+    }
+
+    // ── camera settings: whole-snapshot re-apply + frame-rate asymmetry ──
+
+    @Test
+    fun `a camera change re-applies the whole snapshot to the camera service`() = applierTest { rig ->
+        val next = seed.camera.copy(zoomRatio = 3f)
+        rig.set(cameraSettingsPref, next)
+        coVerify(exactly = 1) { cameraService.applySettings(next) }
+        coVerify(exactly = 2) { cameraService.applySettings(any()) }
+    }
+
+    @Test
+    fun `a frame rate change fans out once, and an unrelated camera change does not re-fire it`() =
+        applierTest { rig ->
+            rig.set(cameraSettingsPref, seed.camera.copy(frameRate = 15))
+            verify(exactly = 1) { streamingManager.setFrameRate(15) }
+            verify(exactly = 2) { streamingManager.setFrameRate(any()) }
+
+            // Same frame rate, different camera field: the snapshot is
+            // re-applied (idempotent by contract), the runtime frame rate is not.
+            rig.set(cameraSettingsPref, seed.camera.copy(frameRate = 15, zoomRatio = 3f))
+            coVerify(exactly = 3) { cameraService.applySettings(any()) }
+            verify(exactly = 1) { streamingManager.setFrameRate(15) }
+            verify(exactly = 2) { streamingManager.setFrameRate(any()) }
+        }
+
+    @Test
+    fun `an output rotation change lands with its lock flag`() = applierTest { rig ->
+        rig.set(cameraSettingsPref, seed.camera.copy(outputRotation = 180))
+        verify(exactly = 1) { streamingManager.setOutputRotation(180, true) }
+        verify(exactly = 2) { streamingManager.setOutputRotation(any(), any()) }
     }
 
     // ── web server port + TLS ──
 
     @Test
-    fun `port change applies once and re-runs ensureServerRunning and an identical value does not re-apply`() {
-        eventually {
-            verify(exactly = 1) { streamingManager.setPort(8080) }
-            verify(exactly = 1) { streamingManager.setTlsEnabled(false) }
-            verify(exactly = 1) { streamingManager.ensureServerRunning() }
-        }
-        streamingPort.value = 9123
-        eventually {
-            verify(exactly = 1) { streamingManager.setPort(9123) }
-            verify(exactly = 2) { streamingManager.setTlsEnabled(false) }
+    fun `a port change applies once and re-runs ensureServerRunning, and an identical save re-applies nothing`() =
+        applierTest { rig ->
+            rig.set(streamingPortPref, 9231)
+            verify(exactly = 1) { streamingManager.setPort(9231) }
+            verify(exactly = 2) { streamingManager.setTlsEnabled(seed.tls) }
+            verify(exactly = 2) { streamingManager.ensureServerRunning() }
+
+            rig.set(streamingPortPref, 9231)
+            verify(exactly = 2) { streamingManager.setPort(any()) }
+            verify(exactly = 2) { streamingManager.setTlsEnabled(any()) }
             verify(exactly = 2) { streamingManager.ensureServerRunning() }
         }
-        // StateFlow conflation: re-writing the same persisted value emits
-        // nothing, so the runtime sees no second apply.
-        streamingPort.value = 9123
-        settle()
-        verify(exactly = 1) { streamingManager.setPort(9123) }
-        verify(exactly = 2) { streamingManager.setPort(any()) }
-        verify(exactly = 2) { streamingManager.setTlsEnabled(false) }
-    }
 
     @Test
-    fun `tls toggle rides the manager's stop-recreate-start seam`() {
-        eventually {
-            verify(exactly = 1) { streamingManager.setTlsEnabled(false) }
-            verify(exactly = 1) { streamingManager.setPort(8080) }
-        }
-        httpsEnabled.value = true
-        eventually {
-            verify(exactly = 1) { streamingManager.setTlsEnabled(true) }
-            verify(exactly = 2) { streamingManager.setTlsEnabled(any()) }
-            // Port and TLS share one collector: every emission re-runs the
-            // ordered transport apply, which is idempotent for unchanged port.
-            verify(exactly = 2) { streamingManager.setPort(8080) }
-            verify(exactly = 2) { streamingManager.ensureServerRunning() }
-        }
-        // One collector, TLS first: this order is what keeps the port and TLS
+    fun `a tls toggle rides the same ordered transport cycle`() = applierTest { rig ->
+        rig.set(httpsEnabledPref, !seed.tls)
+        verify(exactly = 1) { streamingManager.setTlsEnabled(!seed.tls) }
+        verify(exactly = 2) { streamingManager.setTlsEnabled(any()) }
+        verify(exactly = 2) { streamingManager.setPort(seed.port) }
+        verify(exactly = 2) { streamingManager.ensureServerRunning() }
+        // One rule, TLS first: this order is what keeps the port and TLS
         // restart cycles from interleaving (the EADDRINUSE desync).
         verifyOrder {
-            streamingManager.setTlsEnabled(true)
-            streamingManager.setPort(8080)
+            streamingManager.setTlsEnabled(!seed.tls)
+            streamingManager.setPort(seed.port)
             streamingManager.ensureServerRunning()
         }
     }
 
     @Test
-    fun `a slider burst of port values lands as one debounced restart`() {
-        // Issue #14: the Streaming Port slider emits one value per frame, and
-        // the old per-emission apply restarted the transport dozens of times
-        // per drag — the churn whose service teardown raced the next start's
-        // foreground obligation and crashed the app. The settle window must
-        // collapse the whole drag into the final value's single restart.
-        scope.cancel() // silence the immediate-apply applier from setup
-        val burstPort = MutableStateFlow(8080)
-        val burstHttps = MutableStateFlow(false)
-        every { settingsDataStore.streamingPort } returns burstPort
-        every { settingsDataStore.httpsEnabled } returns burstHttps
-        clearMocks(streamingManager)
-        val burstScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        try {
-            SettingsApplier(
-                settingsDataStore = settingsDataStore,
-                cameraService = cameraService,
-                streamingManager = streamingManager,
-                streamWatchdog = streamWatchdog,
-                mqttAlertPublisher = mqttAlertPublisher,
-                onvifServer = onvifServer,
-                fsiResumeController = fsiResumeController,
-                bootReceiverGate = bootReceiverGate,
-                serverApplyDebounceMs = 400,
-            ).start(burstScope)
-            eventually {
-                verify(exactly = 1) { streamingManager.setPort(8080) }
-                verify(exactly = 1) { streamingManager.ensureServerRunning() }
-            }
-            // A drag: one emission per frame, each inside the previous one's
-            // settle window.
-            burstPort.value = 9000
-            Thread.sleep(30)
-            burstPort.value = 11000
-            Thread.sleep(30)
-            burstPort.value = 13000
-            Thread.sleep(150) // still inside the settle window
-            verify(exactly = 1) { streamingManager.setPort(any()) }
-            verify(exactly = 1) { streamingManager.ensureServerRunning() }
-            eventually {
-                verify(exactly = 1) { streamingManager.setPort(13000) }
-                verify(exactly = 2) { streamingManager.ensureServerRunning() }
-            }
-            Thread.sleep(200) // outlive the settle: no trailing applies behind the last one
-            verify(exactly = 0) { streamingManager.setPort(9000) }
-            verify(exactly = 0) { streamingManager.setPort(11000) }
-            verify(exactly = 1) { streamingManager.setPort(13000) }
-            verify(exactly = 2) { streamingManager.ensureServerRunning() }
-        } finally {
-            burstScope.cancel()
-        }
+    fun `a slider burst of port values lands as one debounced restart`() = applierTest(debounceMs = 400) { rig ->
+        // Even the first value waits out the window.
+        verify(exactly = 0) { streamingManager.setPort(any()) }
+        advanceTimeBy(399)
+        rig.drain()
+        verify(exactly = 0) { streamingManager.setPort(any()) }
+        advanceTimeBy(1)
+        rig.drain()
+        verify(exactly = 1) { streamingManager.setPort(seed.port) }
+        verify(exactly = 1) { streamingManager.ensureServerRunning() }
+
+        // A drag: one value per frame, each inside the previous one's window.
+        rig.set(streamingPortPref, 9000)
+        advanceTimeBy(30)
+        rig.set(streamingPortPref, 11000)
+        advanceTimeBy(30)
+        rig.set(streamingPortPref, 13000)
+        advanceTimeBy(150)
+        rig.drain()
+        verify(exactly = 1) { streamingManager.setPort(any()) }
+
+        advanceTimeBy(250)
+        rig.drain()
+        verify(exactly = 1) { streamingManager.setPort(13000) }
+        verify(exactly = 2) { streamingManager.ensureServerRunning() }
+
+        // Outliving the window: no trailing applies behind the last value.
+        advanceTimeBy(1_000)
+        rig.drain()
+        verify(exactly = 0) { streamingManager.setPort(9000) }
+        verify(exactly = 0) { streamingManager.setPort(11000) }
+        verify(exactly = 2) { streamingManager.setPort(any()) }
+        verify(exactly = 2) { streamingManager.ensureServerRunning() }
     }
 
-    // ── audio coalescing ──
+    // ── stream outputs ──
 
     @Test
-    fun `one audio field change lands as a single coalesced setAudioConfig`() {
-        eventually {
-            verify(exactly = 1) { streamingManager.setAudioConfig(true, 128, 1, true) }
+    fun `one audio field change lands as a single coalesced setAudioConfig`() = applierTest { rig ->
+        rig.set(streamAudioBitrateKbpsPref, 128)
+        verify(exactly = 1) {
+            streamingManager.setAudioConfig(seed.audioEnabled, 128, seed.audioChannels, seed.audioEcho)
         }
-        streamAudioBitrateKbps.value = 96
-        eventually {
-            verify(exactly = 1) { streamingManager.setAudioConfig(enabled = true, bitrateKbps = 96, channels = 1, echoCancellation = true) }
-            verify(exactly = 2) { streamingManager.setAudioConfig(any(), any(), any(), any()) }
-        }
-    }
-
-    // ── RTSP settings group ──
-
-    @Test
-    fun `one rtsp field change re-applies the whole rtsp group in one pass`() {
-        eventually {
-            verify(exactly = 1) { streamingManager.setRtspEnabled(false) }
-            verify(exactly = 1) { streamingManager.setRtspPort(8554) }
-            verify(exactly = 1) { streamingManager.setRtspInputFormat(RtspInputFormat.AUTO) }
-            verify(exactly = 1) { streamingManager.setRtspResolution(RtspResolution.P720) }
-            verify(exactly = 1) { streamingManager.setRtspVideoCodec(RtspVideoCodec.H264) }
-        }
-        rtspPort.value = 9555
-        eventually {
-            verify(exactly = 1) { streamingManager.setRtspPort(9555) }
-            verify(exactly = 2) { streamingManager.setRtspEnabled(false) }
-            verify(exactly = 2) { streamingManager.setRtspInputFormat(RtspInputFormat.AUTO) }
-            verify(exactly = 2) { streamingManager.setRtspResolution(RtspResolution.P720) }
-            verify(exactly = 2) { streamingManager.setRtspVideoCodec(RtspVideoCodec.H264) }
-            verify(exactly = 2) { streamingManager.setRtspPort(any()) }
-        }
+        verify(exactly = 2) { streamingManager.setAudioConfig(any(), any(), any(), any()) }
     }
 
     @Test
-    fun `rtsp sub-stream toggle lands on the hub`() {
-        eventually {
-            verify(exactly = 1) { streamingManager.setRtspSubStreamEnabled(false) }
-        }
-        rtspSubStreamEnabled.value = true
-        eventually {
-            verify(exactly = 1) { streamingManager.setRtspSubStreamEnabled(true) }
-            verify(exactly = 2) { streamingManager.setRtspSubStreamEnabled(any()) }
-        }
+    fun `a jpeg change re-applies the quality and the overlay as one group`() = applierTest { rig ->
+        rig.set(jpegQualityPref, 90)
+        verify(exactly = 1) { streamingManager.setJpegQuality(90) }
+        verify(exactly = 2) { streamingManager.setJpegQuality(any()) }
+        verify(exactly = 2) { streamingManager.setOverlaySettings(seed.overlay) }
+
+        // ...and the other way round: the group is one rule either direction.
+        val overlay = seed.overlay.copy(showTimestamp = false)
+        rig.set(overlaySettingsPref, overlay)
+        verify(exactly = 1) { streamingManager.setOverlaySettings(overlay) }
+        verify(exactly = 3) { streamingManager.setOverlaySettings(any()) }
+        verify(exactly = 3) { streamingManager.setJpegQuality(any()) }
     }
 
     @Test
-    fun `rtsp tls toggle lands on the manager independently of the rtsp group`() {
-        eventually {
-            verify(exactly = 1) { streamingManager.setRtspTlsEnabled(false) }
-        }
-        rtspTlsEnabled.value = true
-        eventually {
-            verify(exactly = 1) { streamingManager.setRtspTlsEnabled(true) }
-            verify(exactly = 2) { streamingManager.setRtspTlsEnabled(any()) }
-        }
-        // The dedicated single-flow rule means an unrelated RTSP group change
-        // (the five-flow combine) does not re-fire the TLS setter.
-        rtspPort.value = 9555
-        eventually {
-            verify(exactly = 1) { streamingManager.setRtspPort(9555) }
-        }
+    fun `one rtsp field change re-applies the whole rtsp group in one pass`() = applierTest { rig ->
+        rig.set(rtspPortPref, 9655)
+        verify(exactly = 1) { streamingManager.setRtspPort(9655) }
+        verify(exactly = 2) { streamingManager.setRtspPort(any()) }
+        verify(exactly = 2) { streamingManager.setRtspEnabled(seed.rtspEnabled) }
+        verify(exactly = 2) { streamingManager.setRtspInputFormat(seed.rtspFormat) }
+        verify(exactly = 2) { streamingManager.setRtspResolution(seed.rtspResolution) }
+        verify(exactly = 2) { streamingManager.setRtspVideoCodec(seed.rtspCodec) }
+    }
+
+    @Test
+    fun `the rtsp tls, sub-stream and basic-compat toggles each follow their own flag`() = applierTest { rig ->
+        rig.set(rtspTlsEnabledPref, !seed.rtspTls)
+        verify(exactly = 1) { streamingManager.setRtspTlsEnabled(!seed.rtspTls) }
+        rig.set(rtspSubStreamEnabledPref, !seed.rtspSubStream)
+        verify(exactly = 1) { streamingManager.setRtspSubStreamEnabled(!seed.rtspSubStream) }
+        rig.set(rtspBasicAuthCompatPref, !seed.rtspBasicCompat)
+        verify(exactly = 2) { streamingManager.refreshRtspAuth() }
+        // None of the three re-fires the RTSP group...
+        verify(exactly = 1) { streamingManager.setRtspEnabled(seed.rtspEnabled) }
+        verify(exactly = 1) { streamingManager.setRtspEnabled(any()) }
+        // ...and a group change re-fires none of them.
+        rig.set(rtspPortPref, 9655)
+        verify(exactly = 1) { streamingManager.setRtspPort(9655) }
         verify(exactly = 2) { streamingManager.setRtspTlsEnabled(any()) }
-    }
-
-    // ── encode resolution → camera analysis seam ──
-
-    @Test
-    fun `the encode resolution's tier lands on the camera analysis seam`() {
-        eventually {
-            coVerify(exactly = 1) {
-                cameraService.setStreamTarget(StreamTarget(1280, 720, StreamAspect.WIDE_16_9))
-            }
-        }
-        rtspResolution.value = RtspResolution.P720_43
-        eventually {
-            coVerify(exactly = 1) {
-                cameraService.setStreamTarget(StreamTarget(960, 720, StreamAspect.STANDARD_4_3))
-            }
-        }
-        // A same-aspect tier change still emits — the seam itself dedupes.
-        rtspResolution.value = RtspResolution.P1080_43
-        eventually {
-            verify(exactly = 1) { streamingManager.setRtspResolution(RtspResolution.P1080_43) }
-            coVerify(exactly = 1) {
-                cameraService.setStreamTarget(StreamTarget(1440, 1080, StreamAspect.STANDARD_4_3))
-            }
-        }
+        verify(exactly = 2) { streamingManager.setRtspSubStreamEnabled(any()) }
+        verify(exactly = 2) { streamingManager.refreshRtspAuth() }
     }
 
     @Test
-    fun `an unrelated rtsp field change does not re-fire the camera tier`() {
-        eventually {
-            coVerify(exactly = 1) {
-                cameraService.setStreamTarget(StreamTarget(1280, 720, StreamAspect.WIDE_16_9))
-            }
+    fun `the encode resolution's tier lands on the camera analysis seam, alone`() = applierTest { rig ->
+        rig.set(rtspResolutionPref, RtspResolution.P1080_43)
+        coVerify(exactly = 1) {
+            cameraService.setStreamTarget(StreamTarget(1440, 1080, StreamAspect.STANDARD_4_3))
         }
-        rtspPort.value = 9555
-        eventually {
-            verify(exactly = 1) { streamingManager.setRtspPort(9555) }
+        // An unrelated RTSP field change does not re-fire the camera tier.
+        rig.set(rtspPortPref, 9655)
+        verify(exactly = 1) { streamingManager.setRtspPort(9655) }
+        coVerify(exactly = 2) { cameraService.setStreamTarget(any()) }
+    }
+
+    @Test
+    fun `the auth settings hand the whole value type to the manager`() = applierTest { rig ->
+        val auth = seed.auth.copy(username = "root")
+        rig.set(authSettingsPref, auth)
+        verify(exactly = 1) { streamingManager.updateAuthSettings(auth) }
+        verify(exactly = 2) { streamingManager.updateAuthSettings(any()) }
+        // The Basic-compat refresh is its own rule.
+        verify(exactly = 1) { streamingManager.refreshRtspAuth() }
+    }
+
+    @Test
+    fun `the photo capture config follows any of its knobs`() = applierTest { rig ->
+        rig.set(photoJpegQualityPref, 95)
+        verify(exactly = 1) {
+            cameraService.applyPhotoCaptureConfig(
+                PhotoCapturePlan.PhotoCaptureConfig(95, seed.photoMaximize, seed.raw, PhotoAspectRatio.R4_3, PhotoResolution.MATCH_STREAM)
+            )
         }
-        coVerify(exactly = 1) { cameraService.setStreamTarget(any()) }
+        verify(exactly = 2) { cameraService.applyPhotoCaptureConfig(any()) }
+    }
+
+    @Test
+    fun `one discovery field change re-applies the whole group`() = applierTest { rig ->
+        rig.set(adaptiveBitrateEnabledPref, !seed.adaptive)
+        verify(exactly = 1) { streamingManager.setAdaptiveBitrateEnabled(!seed.adaptive) }
+        verify(exactly = 2) { streamingManager.setWebStreamingEnabled(seed.web) }
+        verify(exactly = 2) { streamingManager.setMdnsEnabled(seed.mdns) }
+        verify(exactly = 2) { streamingManager.setEncodedAdaptiveBitrateEnabled(seed.encodedAdaptive) }
+        verify(exactly = 2) { streamingManager.setHlsDvrSegments(seed.hlsDvr) }
+    }
+
+    @Test
+    fun `motion sensitivity scales percent to the zero-to-one ladder and zones pass through`() =
+        applierTest { rig ->
+            rig.set(motionSensitivityPref, 55)
+            verify(exactly = 1) { streamingManager.setMotionSensitivity(55 / 100f) }
+            verify(exactly = 2) { streamingManager.setMotionDetectionEnabled(seed.motionEnabled) }
+            verify(exactly = 2) { streamingManager.setMotionZones(seed.zones) }
+
+            val zone = MotionZone.normalized(MotionZone(id = "z2"))
+            rig.set(motionZonesPref, listOf(zone))
+            verify(exactly = 1) { streamingManager.setMotionZones(listOf(zone)) }
+            verify(exactly = 3) { streamingManager.setMotionZones(any()) }
+            verify(exactly = 2) { streamingManager.setMotionSensitivity(55 / 100f) }
+        }
+
+    @Test
+    fun `the eight pre-recording inputs arrive as one snapshot per save`() = applierTest { rig ->
+        rig.save(SettingEntry(motionArmStartMinutePref, 600), SettingEntry(motionArmEndMinutePref, 900))
+        verify(exactly = 1) {
+            streamingManager.setPreRecordingConfig(
+                motionEnabled = seed.motionEnabled,
+                motionRecordingEnabled = seed.motionRecording,
+                preRollSeconds = seed.preRoll,
+                recordingAudioEnabled = seed.recordingAudio,
+                armScheduleEnabled = seed.armSchedule,
+                armStartMinute = 600,
+                armEndMinute = 900,
+                armDaysMask = seed.armDays,
+            )
+        }
+        verify(exactly = 2) { streamingManager.setPreRecordingConfig(any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `the preferred microphone, the sound detector, stale-reap and eco idle follow their persisted values`() =
+        applierTest { rig ->
+            rig.set(audioDeviceIdPref, "mic-3")
+            verify(exactly = 1) { streamingManager.setAudioDeviceId("mic-3") }
+
+            rig.set(soundThresholdPercentPref, 55)
+            verify(exactly = 1) { streamingManager.setSoundDetection(seed.soundEnabled, 55, seed.soundFloor) }
+            verify(exactly = 2) { streamingManager.setSoundCooldownSeconds(seed.soundCooldown) }
+            rig.set(soundAdaptiveNoiseFloorPref, !seed.soundFloor)
+            verify(exactly = 1) { streamingManager.setSoundDetection(seed.soundEnabled, 55, !seed.soundFloor) }
+            verify(exactly = 3) { streamingManager.setSoundCooldownSeconds(seed.soundCooldown) }
+
+            rig.set(mjpegStaleReapEnabledPref, !seed.reap)
+            verify(exactly = 1) { streamingManager.setMjpegStaleReapEnabled(!seed.reap) }
+            verify(exactly = 2) { streamingManager.setMjpegStaleReapEnabled(any()) }
+
+            rig.set(ecoIdleFpsEnabledPref, !seed.eco)
+            verify(exactly = 1) { streamingManager.setEcoIdleFpsEnabled(!seed.eco) }
+            verify(exactly = 2) { streamingManager.setEcoIdleFpsEnabled(any()) }
+        }
+
+    @Test
+    fun `one watchdog field change re-applies the whole watchdog group`() = applierTest { rig ->
+        rig.set(watchdogMaxRetriesPref, 3)
+        verify(exactly = 1) { streamWatchdog.setMaxRetries(3) }
+        verify(exactly = 2) { streamWatchdog.setEnabled(seed.watchdogEnabled) }
+        verify(exactly = 2) { streamWatchdog.setCheckIntervalSeconds(seed.watchdogInterval) }
+        verify(exactly = 2) { streamWatchdog.setMaxRetries(any()) }
     }
 
     // ── push outputs: RTMP / WHIP / SRT lifecycle rule ──
 
     @Test
-    fun `rtmp url change routes url first and re-runs the enable gate`() {
-        eventually {
-            verify(exactly = 1) { streamingManager.setRtmpUrl("") }
-            verify(exactly = 1) { streamingManager.setRtmpEnabled(false) }
-        }
-        rtmpUrl.value = "rtmp://broker/live/key"
-        eventually {
-            verify(exactly = 1) { streamingManager.setRtmpUrl("rtmp://broker/live/key") }
-            verify(exactly = 2) { streamingManager.setRtmpEnabled(false) }
-        }
-    }
-
-    @Test
-    fun `whip group applies endpoint token stun then the enable gate`() {
-        eventually {
-            verify(exactly = 1) { streamingManager.setWhipUrl("") }
-            verify(exactly = 1) { streamingManager.setWhipToken("") }
-            verify(exactly = 1) { streamingManager.setWhipStunServer("") }
-            verify(exactly = 1) { streamingManager.setWhipEnabled(false) }
-        }
-        whipEnabled.value = true
-        eventually {
-            verify(exactly = 2) { streamingManager.setWhipUrl("") }
-            verify(exactly = 2) { streamingManager.setWhipToken("") }
-            verify(exactly = 2) { streamingManager.setWhipStunServer("") }
-            verify(exactly = 1) { streamingManager.setWhipEnabled(true) }
-            verify(exactly = 2) { streamingManager.setWhipEnabled(any()) }
-        }
-    }
-
-    @Test
-    fun `srt url change routes url first and re-runs the enable gate`() {
-        eventually {
-            verify(exactly = 1) { streamingManager.setSrtUrl("") }
-            verify(exactly = 1) { streamingManager.setSrtEnabled(false) }
-        }
-        srtUrl.value = "srt://host:9000"
-        eventually {
-            verify(exactly = 1) { streamingManager.setSrtUrl("srt://host:9000") }
-            verify(exactly = 2) { streamingManager.setSrtEnabled(false) }
-        }
-    }
-
-    @Test
-    fun `push settings applied now land each output's target first and then its gate`() {
-        // Disk truth the collectors have NOT seen — their flows still hold
-        // the descriptor defaults (disabled, blank target) — so every call
-        // verified below is this landing's own. The resume re-arm depends on
-        // both halves being on the manager before a push start (issue #41).
-        coEvery { settingsDataStore.rtmpEnabledFromDisk() } returns true
-        coEvery { settingsDataStore.rtmpUrlFromDisk() } returns "rtmp://broker/live/key"
-        coEvery { settingsDataStore.whipEnabledFromDisk() } returns true
-        coEvery { settingsDataStore.whipUrlFromDisk() } returns "https://whip.example/live"
-        coEvery { settingsDataStore.whipTokenFromDisk() } returns "token-1"
-        coEvery { settingsDataStore.whipStunServerFromDisk() } returns "stun:stun.example:3478"
-        coEvery { settingsDataStore.srtEnabledFromDisk() } returns true
-        coEvery { settingsDataStore.srtUrlFromDisk() } returns "srt://host:9000"
-
-        kotlinx.coroutines.runBlocking {
-            applier.applyPushSettingsNow(OutputId.RTMP)
-            applier.applyPushSettingsNow(OutputId.WHIP)
-            applier.applyPushSettingsNow(OutputId.SRT)
-        }
-
+    fun `an rtmp url change routes the target first and re-runs the enable gate`() = applierTest { rig ->
+        rig.set(rtmpUrlPref, "rtmp://other/live/key")
+        verify(exactly = 1) { streamingManager.setRtmpUrl("rtmp://other/live/key") }
+        verify(exactly = 2) { streamingManager.setRtmpEnabled(seed.rtmpEnabled) }
         verifyOrder {
-            streamingManager.setRtmpUrl("rtmp://broker/live/key")
-            streamingManager.setRtmpEnabled(true)
-            streamingManager.setWhipUrl("https://whip.example/live")
-            streamingManager.setWhipToken("token-1")
-            streamingManager.setWhipStunServer("stun:stun.example:3478")
-            streamingManager.setWhipEnabled(true)
-            streamingManager.setSrtUrl("srt://host:9000")
-            streamingManager.setSrtEnabled(true)
+            streamingManager.setRtmpUrl("rtmp://other/live/key")
+            streamingManager.setRtmpEnabled(seed.rtmpEnabled)
         }
     }
 
     @Test
-    fun `push settings applied now land nothing for a toggle kind`() {
-        // The store mock is not relaxed: had this call read any push twin,
-        // the unstubbed suspend would throw before an assertion ran.
-        kotlinx.coroutines.runBlocking {
-            applier.applyPushSettingsNow(OutputId.WEB)
-            applier.applyPushSettingsNow(OutputId.RTSP)
+    fun `a whip endpoint change re-lands endpoint token and stun, then the enable gate`() = applierTest { rig ->
+        rig.set(whipTokenPref, "token-2")
+        verify(exactly = 2) { streamingManager.setWhipUrl(seed.whipUrl) }
+        verify(exactly = 1) { streamingManager.setWhipToken("token-2") }
+        verify(exactly = 2) { streamingManager.setWhipToken(any()) }
+        verify(exactly = 2) { streamingManager.setWhipStunServer(seed.whipStun) }
+        verify(exactly = 2) { streamingManager.setWhipEnabled(seed.whipEnabled) }
+        verifyOrder {
+            streamingManager.setWhipUrl(seed.whipUrl)
+            streamingManager.setWhipToken("token-2")
+            streamingManager.setWhipStunServer(seed.whipStun)
+            streamingManager.setWhipEnabled(seed.whipEnabled)
         }
-        verify(exactly = 0) { streamingManager.setRtmpEnabled(true) }
-        verify(exactly = 0) { streamingManager.setWhipEnabled(true) }
-        verify(exactly = 0) { streamingManager.setSrtEnabled(true) }
     }
 
-    // ── photo capture config ──
+    @Test
+    fun `an srt url change routes the target first and re-runs the enable gate`() = applierTest { rig ->
+        rig.set(srtUrlPref, "srt://other:9000")
+        verify(exactly = 1) { streamingManager.setSrtUrl("srt://other:9000") }
+        verify(exactly = 2) { streamingManager.setSrtEnabled(seed.srtEnabled) }
+        verifyOrder {
+            streamingManager.setSrtUrl("srt://other:9000")
+            streamingManager.setSrtEnabled(seed.srtEnabled)
+        }
+    }
+
+    // ── the resume re-arm's push landing ──
 
     @Test
-    fun `photo knobs fold into one immutable PhotoCaptureConfig per emission`() {
-        eventually {
-            verify(exactly = 1) {
-                cameraService.applyPhotoCaptureConfig(
-                    PhotoCapturePlan.PhotoCaptureConfig(70, false, false, PhotoAspectRatio.R16_9, PhotoResolution.MAX)
-                )
+    fun `push settings applied now land each output's target first and then its gate, straight from the file`() =
+        applierTest(started = false) { rig ->
+            // No collector exists — the applier was never started — so every
+            // call below is the landing's own, read from the file.
+            rig.applier.applyPushSettingsNow(OutputId.RTMP)
+            rig.applier.applyPushSettingsNow(OutputId.WHIP)
+            rig.applier.applyPushSettingsNow(OutputId.SRT)
+
+            verifyOrder {
+                streamingManager.setRtmpUrl(seed.rtmpUrl)
+                streamingManager.setRtmpEnabled(seed.rtmpEnabled)
+                streamingManager.setWhipUrl(seed.whipUrl)
+                streamingManager.setWhipToken(seed.whipToken)
+                streamingManager.setWhipStunServer(seed.whipStun)
+                streamingManager.setWhipEnabled(seed.whipEnabled)
+                streamingManager.setSrtUrl(seed.srtUrl)
+                streamingManager.setSrtEnabled(seed.srtEnabled)
             }
         }
-        photoJpegQuality.value = 85
-        eventually {
-            verify(exactly = 1) {
-                cameraService.applyPhotoCaptureConfig(
-                    PhotoCapturePlan.PhotoCaptureConfig(85, false, false, PhotoAspectRatio.R16_9, PhotoResolution.MAX)
-                )
-            }
-            verify(exactly = 2) { cameraService.applyPhotoCaptureConfig(any()) }
-        }
-        photoResolution.value = PhotoResolution.MATCH_STREAM
-        eventually {
-            verify(exactly = 1) {
-                cameraService.applyPhotoCaptureConfig(
-                    PhotoCapturePlan.PhotoCaptureConfig(85, false, false, PhotoAspectRatio.R16_9, PhotoResolution.MATCH_STREAM)
-                )
-            }
-            verify(exactly = 3) { cameraService.applyPhotoCaptureConfig(any()) }
-        }
-    }
-
-    // ── discovery + adaptive + HLS DVR ──
 
     @Test
-    fun `discovery group applies web mdns adaptive encoded-adaptive and dvr together`() {
-        eventually {
-            verify(exactly = 1) { streamingManager.setWebStreamingEnabled(true) }
-            verify(exactly = 1) { streamingManager.setMdnsEnabled(true) }
-            verify(exactly = 1) { streamingManager.setAdaptiveBitrateEnabled(false) }
-            verify(exactly = 1) { streamingManager.setEncodedAdaptiveBitrateEnabled(false) }
-            verify(exactly = 1) { streamingManager.setHlsDvrSegments(12) }
-        }
-        adaptiveBitrateEnabled.value = true
-        eventually {
-            verify(exactly = 1) { streamingManager.setAdaptiveBitrateEnabled(true) }
-            verify(exactly = 2) { streamingManager.setWebStreamingEnabled(true) }
-            verify(exactly = 2) { streamingManager.setMdnsEnabled(true) }
-            verify(exactly = 2) { streamingManager.setEncodedAdaptiveBitrateEnabled(false) }
-            verify(exactly = 2) { streamingManager.setHlsDvrSegments(12) }
-        }
-    }
+    fun `push settings applied now land nothing for a toggle output`() = applierTest(started = false) { rig ->
+        rig.applier.applyPushSettingsNow(OutputId.WEB)
+        rig.applier.applyPushSettingsNow(OutputId.RTSP)
 
-    // ── auth settings ──
-
-    @Test
-    fun `auth settings hand the whole value type to the manager`() {
-        eventually {
-            verify(exactly = 1) { streamingManager.updateAuthSettings(StreamAuthSettings()) }
-        }
-        val auth = StreamAuthSettings(enabled = true, username = "admin", passwordHash = "hash")
-        authSettings.value = auth
-        eventually {
-            verify(exactly = 1) { streamingManager.updateAuthSettings(auth) }
-            verify(exactly = 2) { streamingManager.updateAuthSettings(any()) }
-        }
-    }
-
-    // ── motion detection ──
-
-    @Test
-    fun `motion sensitivity scales percent to the zero-to-one ladder and zones pass through`() {
-        eventually {
-            verify(exactly = 1) { streamingManager.setMotionSensitivity(0.5f) }
-            verify(exactly = 1) { streamingManager.setMotionZones(emptyList()) }
-            verify(exactly = 1) { streamingManager.setMotionDetectionEnabled(false) }
-        }
-        motionSensitivity.value = 60
-        eventually {
-            verify(exactly = 1) { streamingManager.setMotionSensitivity(0.6f) }
-            verify(exactly = 2) { streamingManager.setMotionDetectionEnabled(false) }
-        }
-        val zone = MotionZone(id = "z1")
-        motionZones.value = listOf(zone)
-        eventually {
-            verify(exactly = 1) { streamingManager.setMotionZones(listOf(zone)) }
-            verify(exactly = 2) { streamingManager.setMotionSensitivity(0.6f) }
-            verify(exactly = 3) { streamingManager.setMotionDetectionEnabled(false) }
-        }
-    }
-
-    // ── sound detection ──
-
-    @Test
-    fun `sound threshold rides setSoundDetection and the cooldown is its own call`() {
-        eventually {
-            verify(exactly = 1) { streamingManager.setSoundDetection(false, 20, false) }
-            verify(exactly = 1) { streamingManager.setSoundCooldownSeconds(60) }
-        }
-        soundThresholdPercent.value = 30
-        eventually {
-            verify(exactly = 1) { streamingManager.setSoundDetection(false, 30, false) }
-            verify(exactly = 2) { streamingManager.setSoundCooldownSeconds(60) }
-        }
-        soundAdaptiveNoiseFloor.value = true
-        eventually {
-            verify(exactly = 1) { streamingManager.setSoundDetection(false, 30, true) }
-            verify(exactly = 3) { streamingManager.setSoundCooldownSeconds(60) }
-        }
-    }
-
-    // ── preferred microphone ──
-
-    @Test
-    fun `preferred microphone applies live to the capture record`() {
-        eventually {
-            verify(exactly = 1) { streamingManager.setAudioDeviceId("") }
-        }
-        audioDeviceId.value = "mic-2"
-        eventually {
-            verify(exactly = 1) { streamingManager.setAudioDeviceId("mic-2") }
-            verify(exactly = 2) { streamingManager.setAudioDeviceId(any()) }
-        }
-    }
-
-    // ── watchdog ──
-
-    @Test
-    fun `one watchdog field change re-applies the whole watchdog group`() {
-        eventually {
-            verify(exactly = 1) { streamWatchdog.setEnabled(false) }
-            verify(exactly = 1) { streamWatchdog.setMaxRetries(3) }
-            verify(exactly = 1) { streamWatchdog.setCheckIntervalSeconds(5) }
-        }
-        watchdogMaxRetries.value = 7
-        eventually {
-            verify(exactly = 1) { streamWatchdog.setMaxRetries(7) }
-            verify(exactly = 2) { streamWatchdog.setEnabled(false) }
-            verify(exactly = 2) { streamWatchdog.setCheckIntervalSeconds(5) }
-            verify(exactly = 2) { streamWatchdog.setMaxRetries(any()) }
-        }
-    }
-
-    @Test
-    fun `mjpeg stale reap toggle lands on the streaming manager`() {
-        eventually {
-            verify(exactly = 1) { streamingManager.setMjpegStaleReapEnabled(true) }
-        }
-        mjpegStaleReapEnabled.value = false
-        eventually {
-            verify(exactly = 1) { streamingManager.setMjpegStaleReapEnabled(false) }
-        }
+        verify { streamingManager wasNot Called }
     }
 
     // ── MQTT connection lifecycle ──
 
     @Test
-    fun `mqtt lifecycle rule closes while disabled and reconnects on any setting emission while enabled`() {
-        // The eight combined flows initialize as ONE emission, answered with
-        // the disabled branch: close, never start.
-        eventually {
+    fun `mqtt closes on disable, connects on enable, and reconnects on any setting change while enabled`() =
+        applierTest { rig ->
+            rig.set(mqttEnabledPref, false)
             verify(exactly = 1) { mqttAlertPublisher.close() }
-            verify(exactly = 0) { mqttAlertPublisher.start() }
-        }
-        mqttEnabled.value = true
-        eventually {
             verify(exactly = 1) { mqttAlertPublisher.start() }
-        }
-        // A non-gate MQTT setting emission re-runs the rule; the live gate read
-        // says enabled → connect/announce, never close.
-        mqttBrokerHost.value = "broker.local"
-        eventually {
+
+            rig.set(mqttEnabledPref, true)
             verify(exactly = 2) { mqttAlertPublisher.start() }
             verify(exactly = 1) { mqttAlertPublisher.close() }
+
+            // A non-gate MQTT setting change re-runs the rule; the emission
+            // already says enabled, so it is connect/announce — never close.
+            rig.set(mqttBrokerHostPref, "broker2.local")
+            verify(exactly = 3) { mqttAlertPublisher.start() }
+            verify(exactly = 1) { mqttAlertPublisher.close() }
         }
-    }
 
     // ── MQTT stream states ──
 
     @Test
-    fun `mqtt stream states replay current truth once then publish only outputs that moved`() {
-        eventually {
-            verify(exactly = 1) { mqttAlertPublisher.notifyStreamState(MqttTopics.StreamOutput.WEB, false) }
-            verify(exactly = 1) { mqttAlertPublisher.notifyStreamState(MqttTopics.StreamOutput.RTSP, false) }
-            verify(exactly = 1) { mqttAlertPublisher.notifyStreamState(MqttTopics.StreamOutput.RTMP, false) }
-            verify(exactly = 1) { mqttAlertPublisher.notifyStreamState(MqttTopics.StreamOutput.WHIP, false) }
-            verify(exactly = 1) { mqttAlertPublisher.notifyStreamState(MqttTopics.StreamOutput.SRT, false) }
+    fun `mqtt stream states replay current truth once then publish only outputs that moved`() = applierTest { rig ->
+        // The first delivery replays the manager's current truth: all five
+        // outputs off, so a just-connected broker learns the state at once.
+        for (output in MqttTopics.StreamOutput.entries) {
+            verify(exactly = 1) { mqttAlertPublisher.notifyStreamState(output, false) }
         }
-        setOutputActive(OutputId.WEB, true)
-        eventually {
-            verify(exactly = 1) { mqttAlertPublisher.notifyStreamState(MqttTopics.StreamOutput.WEB, true) }
-        }
+        setOutputActive(rig, OutputId.WEB, true)
+        verify(exactly = 1) { mqttAlertPublisher.notifyStreamState(MqttTopics.StreamOutput.WEB, true) }
         verify(exactly = 1) { mqttAlertPublisher.notifyStreamState(MqttTopics.StreamOutput.RTSP, false) }
         // A push output is live from a passing start until its stop — its
         // liveness entry being true (connecting/reconnecting included)
         // already publishes ON.
-        setOutputActive(OutputId.RTMP, true)
-        eventually {
-            verify(exactly = 1) { mqttAlertPublisher.notifyStreamState(MqttTopics.StreamOutput.RTMP, true) }
-        }
-        // Live-and-reconnecting SRT publishes ON; the same errored output
-        // once inactive is Refused (its Error lands after stopQuietly flips
-        // active off) and must publish OFF — the old status-derived rule
-        // (`status != Idle`) published that Refused as retained ON.
-        setOutputActive(OutputId.SRT, true)
-        eventually {
-            verify(exactly = 1) { mqttAlertPublisher.notifyStreamState(MqttTopics.StreamOutput.SRT, true) }
-        }
-        setOutputActive(OutputId.SRT, false)
-        eventually {
-            // Exactly one more OFF: the refused transition, never a second ON.
-            verify(exactly = 2) { mqttAlertPublisher.notifyStreamState(MqttTopics.StreamOutput.SRT, false) }
-            verify(exactly = 1) { mqttAlertPublisher.notifyStreamState(MqttTopics.StreamOutput.SRT, true) }
-        }
+        setOutputActive(rig, OutputId.RTMP, true)
+        verify(exactly = 1) { mqttAlertPublisher.notifyStreamState(MqttTopics.StreamOutput.RTMP, true) }
+        // A refused push start publishes OFF: liveness, never the transport's
+        // Error status (the old status-derived rule published it retained ON).
+        setOutputActive(rig, OutputId.SRT, true)
+        setOutputActive(rig, OutputId.SRT, false)
+        verify(exactly = 2) { mqttAlertPublisher.notifyStreamState(MqttTopics.StreamOutput.SRT, false) }
+        verify(exactly = 1) { mqttAlertPublisher.notifyStreamState(MqttTopics.StreamOutput.SRT, true) }
         verify(exactly = 1) { mqttAlertPublisher.notifyStreamState(MqttTopics.StreamOutput.WHIP, false) }
     }
 
     // ── MQTT client events ──
 
     @Test
-    fun `mjpeg client events publish on change only, never on the initial count`() {
-        settle()
-        verify(exactly = 0) {
-            mqttAlertPublisher.notifyClientEvent(MqttTopics.ClientKind.MJPEG, any(), any())
-        }
+    fun `mjpeg client events publish on change only, never on the initial count`() = applierTest { rig ->
+        verify(exactly = 0) { mqttAlertPublisher.notifyClientEvent(any(), any(), any()) }
+
         clientCount.value = 1
-        eventually {
-            verify(exactly = 1) {
-                mqttAlertPublisher.notifyClientEvent(MqttTopics.ClientKind.MJPEG, connected = true, activeCount = 1)
-            }
-        }
-        clientCount.value = 1
-        settle()
+        rig.drain()
         verify(exactly = 1) {
-            mqttAlertPublisher.notifyClientEvent(MqttTopics.ClientKind.MJPEG, any(), any())
+            mqttAlertPublisher.notifyClientEvent(MqttTopics.ClientKind.MJPEG, connected = true, activeCount = 1)
         }
+
+        clientCount.value = 1
+        rig.drain()
+        verify(exactly = 1) { mqttAlertPublisher.notifyClientEvent(any(), any(), any()) }
+
         clientCount.value = 0
-        eventually {
-            verify(exactly = 1) {
-                mqttAlertPublisher.notifyClientEvent(MqttTopics.ClientKind.MJPEG, connected = false, activeCount = 0)
-            }
+        rig.drain()
+        verify(exactly = 1) {
+            mqttAlertPublisher.notifyClientEvent(MqttTopics.ClientKind.MJPEG, connected = false, activeCount = 0)
         }
     }
 
-    // ── ONVIF ──
+    // ── endpoint + gates ──
 
     @Test
-    fun `onvif toggle runs the endpoint lifecycle rule`() {
-        eventually {
-            verify(exactly = 1) { onvifServer.stop() }
-            verify(exactly = 0) { onvifServer.start() }
-        }
-        onvifEnabled.value = true
-        eventually {
-            verify(exactly = 1) { onvifServer.start() }
-            verify(exactly = 1) { onvifServer.stop() }
-        }
-    }
+    fun `onvif runs the endpoint lifecycle on both edges`() = applierTest { rig ->
+        rig.set(onvifEnabledPref, !seed.onvif)
+        verify(exactly = 1) { onvifServer.stop() }
+        verify(exactly = 1) { onvifServer.start() }
 
-    // ── eco idle ──
-
-    @Test
-    fun `eco idle toggle lands on the manager`() {
-        eventually {
-            verify(exactly = 1) { streamingManager.setEcoIdleFpsEnabled(false) }
-        }
-        ecoIdleFpsEnabled.value = true
-        eventually {
-            verify(exactly = 1) { streamingManager.setEcoIdleFpsEnabled(true) }
-            verify(exactly = 2) { streamingManager.setEcoIdleFpsEnabled(any()) }
-        }
-    }
-
-    // ── FSI camera resume (blueprint P1 item 11) ──
-
-    @Test
-    fun `fsi camera resume toggle lands on the prompt controller`() {
-        // The dedicated single-flow rule: the initial emission applies the
-        // descriptor default (off), a flip applies the new value — the
-        // prompt controller reads the applied flag at each evaluation, so
-        // the applier is its only push source.
-        eventually {
-            verify(exactly = 1) { fsiResumeController.onSettingApplied(false) }
-        }
-        fsiCameraResume.value = true
-        eventually {
-            verify(exactly = 1) { fsiResumeController.onSettingApplied(true) }
-            verify(exactly = 2) { fsiResumeController.onSettingApplied(any()) }
-        }
-    }
-
-    // ── boot receiver gate (issue #29) ──
-
-    @Test
-    fun `boot gate seeds from the disk truth before the shared flow is collected`() {
-        // An opted-in user: disk says ON. The disk read is the hydration
-        // signal (the Store Hydration rule) — it suspends until the same
-        // DataStore read that populates the shared flow has landed, so the
-        // gate's FIRST apply must be the disk value, and nothing may apply
-        // the descriptor default before it.
-        coEvery { settingsDataStore.resumeStreamsOnBootNow() } returns true
-        resumeStreamsOnBoot.value = true
-
-        eventually {
-            // Exactly two applies, both ON: the disk seed, then the flow's
-            // replay of the same hydrated value — never the default's OFF.
-            verify(exactly = 2) { bootReceiverGate.apply(true) }
-        }
-        verify(exactly = 0) { bootReceiverGate.apply(false) }
+        rig.set(onvifEnabledPref, seed.onvif)
+        verify(exactly = 2) { onvifServer.start() }
+        verify(exactly = 1) { onvifServer.stop() }
     }
 
     @Test
-    fun `boot gate lands an explicit disabled state for a default install`() {
-        eventually {
-            // Two applies, both OFF — the disk seed, then the flow's replay
-            // of the same default (the agreeing-ON case above counts the
-            // same pair); the gate never lands on ON.
-            verify(exactly = 2) { bootReceiverGate.apply(false) }
-        }
-        verify(exactly = 0) { bootReceiverGate.apply(true) }
+    fun `the boot receiver gate follows the setting, one apply per value`() = applierTest { rig ->
+        rig.set(resumeStreamsOnBootPref, !seed.boot)
+        verify(exactly = 1) { bootReceiverGate.apply(!seed.boot) }
+        verify(exactly = 2) { bootReceiverGate.apply(any()) }
+
+        rig.set(resumeStreamsOnBootPref, seed.boot)
+        verify(exactly = 2) { bootReceiverGate.apply(seed.boot) }
+        verify(exactly = 3) { bootReceiverGate.apply(any()) }
     }
 
     @Test
-    fun `boot gate follows live toggles of the resume-on-boot setting`() {
-        eventually {
-            verify(atLeast = 1) { bootReceiverGate.apply(false) }
-        }
-        clearMocks(bootReceiverGate)
-        resumeStreamsOnBoot.value = true
-        eventually {
-            verify(exactly = 1) { bootReceiverGate.apply(true) }
-        }
-        resumeStreamsOnBoot.value = false
-        eventually {
-            verify(exactly = 1) { bootReceiverGate.apply(false) }
-            verify(exactly = 2) { bootReceiverGate.apply(any()) }
-        }
+    fun `the light sensor's automation demand follows the persisted rules`() = applierTest { rig ->
+        // An edit that leaves the verdict alone — the rule still reads light —
+        // is not a change.
+        rig.set(automationRulesPref, seed.rules.map { it.copy(name = "Hall light") })
+        verify(exactly = 1) { lightSensorMonitor.setAutomationDemand(any()) }
+
+        // Replacing the rules with ones that never read light drops the demand.
+        val clockRule = AutomationSchedulePolicy.sanitizeRule(
+            AutomationRule(id = "r2", name = "Evening", triggerType = AutomationTriggerKind.TIME_OF_DAY),
+        )
+        rig.set(automationRulesPref, listOf(clockRule))
+        verify(exactly = 1) { lightSensorMonitor.setAutomationDemand(false) }
+        verify(exactly = 2) { lightSensorMonitor.setAutomationDemand(any()) }
+
+        // With the verdict already off, disabling the engine changes nothing...
+        rig.set(automationEnabledPref, false)
+        verify(exactly = 2) { lightSensorMonitor.setAutomationDemand(any()) }
+        // ...nor does restoring the light-reading rule while it stays off.
+        rig.set(automationRulesPref, seed.rules)
+        verify(exactly = 2) { lightSensorMonitor.setAutomationDemand(any()) }
+
+        // Re-enabling the engine raises the demand again.
+        rig.set(automationEnabledPref, true)
+        verify(exactly = 2) { lightSensorMonitor.setAutomationDemand(true) }
+        verify(exactly = 3) { lightSensorMonitor.setAutomationDemand(any()) }
     }
 
     @Test
-    fun `boot gate honors a toggle that lands between the disk read and the subscription`() {
-        // Disk says ON, then the user flips OFF before the collector
-        // subscribes: the StateFlow replays that fresh OFF intent, and the
-        // gate must follow it. A positional skip (drop(1)) discards exactly
-        // this replay and leaves the receiver ENABLED after the user turned
-        // it off.
-        coEvery { settingsDataStore.resumeStreamsOnBootNow() } returns true
-        resumeStreamsOnBoot.value = false
+    fun `the overlay's illuminance readout needs the overlay showing it and a live stream`() = applierTest { rig ->
+        // Runtime truth re-fires the pair: the stream is on, and the overlay
+        // flag is re-stated beside it.
+        isStreaming.value = true
+        rig.drain()
+        verify(exactly = 1) { lightSensorMonitor.setStreamingActive(true) }
+        verify(exactly = 2) { lightSensorMonitor.setOverlayEnabled(true) }
 
-        eventually {
-            verify(exactly = 1) { bootReceiverGate.apply(true) }
-            verify(exactly = 1) { bootReceiverGate.apply(false) }
-        }
-        verifyOrder {
-            bootReceiverGate.apply(true)
-            bootReceiverGate.apply(false)
-        }
+        // An overlay edit that leaves the illuminance readout on is not a change.
+        rig.set(overlaySettingsPref, seed.overlay.copy(showTimestamp = false))
+        verify(exactly = 2) { lightSensorMonitor.setOverlayEnabled(any()) }
+
+        // Hiding the readout drops it — with the stream state re-stated beside it.
+        rig.set(overlaySettingsPref, seed.overlay.copy(showIlluminance = false))
+        verify(exactly = 1) { lightSensorMonitor.setOverlayEnabled(false) }
+        verify(exactly = 2) { lightSensorMonitor.setStreamingActive(true) }
     }
 
     // ── no cross-application ──
 
     @Test
-    fun `watchdog mqtt and onvif changes never cross-apply onto the streaming or camera runtime`() {
-        eventually {
-            verify(exactly = 1) { streamingManager.setPort(8080) }
-            coVerify(exactly = 1) { cameraService.applySettings(any()) }
-            // Settle the three collectors under test before mutating:
-            // otherwise a mutation landing between their subscription and
-            // their first emission re-runs the rule and breaks the
-            // exactly-once pinning on loaded runners.
-            verify(exactly = 1) { streamWatchdog.setMaxRetries(3) }
+    fun `watchdog, mqtt and onvif changes never cross-apply onto the streaming or camera runtime`() =
+        applierTest { rig ->
+            rig.set(watchdogMaxRetriesPref, 9)
+            rig.set(mqttEnabledPref, false)
+            rig.set(onvifEnabledPref, !seed.onvif)
+            verify(exactly = 1) { streamWatchdog.setMaxRetries(9) }
             verify(exactly = 1) { mqttAlertPublisher.close() }
             verify(exactly = 1) { onvifServer.stop() }
+
+            // The web port and the camera snapshot each applied exactly once —
+            // their own first act — untouched by the three changes.
+            verify(exactly = 1) { streamingManager.setPort(seed.port) }
+            verify(exactly = 1) { streamingManager.setTlsEnabled(seed.tls) }
+            verify(exactly = 1) { streamingManager.setFrameRate(any()) }
+            coVerify(exactly = 1) { cameraService.applySettings(any()) }
         }
-        watchdogMaxRetries.value = 9
-        mqttEnabled.value = true
-        onvifEnabled.value = true
-        eventually {
-            verify(exactly = 1) { streamWatchdog.setMaxRetries(9) }
-            verify(exactly = 1) { mqttAlertPublisher.start() }
-            verify(exactly = 1) { onvifServer.start() }
-        }
-        // A non-gate MQTT setting emission with the gate live re-runs start.
-        mqttBrokerHost.value = "broker2.local"
-        eventually {
-            verify(exactly = 2) { mqttAlertPublisher.start() }
-        }
-        settle()
-        // The web port and the camera snapshot each applied exactly once —
-        // their own flows' initial emission — untouched by the three changes.
-        verify(exactly = 1) { streamingManager.setPort(8080) }
-        verify(exactly = 1) { streamingManager.setTlsEnabled(false) }
-        verify(exactly = 1) { streamingManager.setFrameRate(any()) }
-        coVerify(exactly = 1) { cameraService.applySettings(any()) }
-    }
 }

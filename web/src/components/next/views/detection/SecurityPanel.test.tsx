@@ -8,6 +8,8 @@ import detectionStatsFixture from '../../../../../contract/detection-stats.json'
 import settingsFixture from '../../../../../contract/settings.json'
 import suppressedEpisodesFixture from '../../../../../contract/suppressed-episodes.json'
 import { en } from '../../../../i18n/en'
+/** String-keyed view of the catalog for the dynamic-key lookups below. */
+const enTable: Readonly<Record<string, string>> = en
 import { getDetectionStats, getSuppressedEpisodes, getSuppressedSnapshot } from '../../../../api/client'
 import {
   maskEditActive,
@@ -138,7 +140,7 @@ describe('SecurityPanel — motion diagnostics', () => {
   const gateOn: Partial<AllSettings['streaming']> = { mlDetectionEnabled: true }
   /** An en string with its placeholders filled, the way t() fills them. */
   const text = (key: string, params: Record<string, string | number> = {}): string =>
-    Object.entries(params).reduce((out, [name, value]) => out.replace(`{${name}}`, String(value)), en[key])
+    Object.entries(params).reduce((out, [name, value]) => out.replace(`{${name}}`, String(value)), enTable[key])
 
   beforeEach(() => {
     readStats.mockReset().mockResolvedValue(detectionStatsFixture as DetectionStats)

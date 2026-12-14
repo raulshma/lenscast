@@ -8,7 +8,6 @@ import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraState as CameraXCameraState
 import androidx.camera.core.ExposureState
 import androidx.camera.core.TorchState as CameraXTorchState
-import androidx.camera.core.UseCase
 import androidx.camera.core.ZoomState
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.lifecycle.LifecycleOwner
@@ -18,7 +17,6 @@ import com.raulshma.lenscast.camera.model.CameraSettings
 import com.raulshma.lenscast.camera.model.TorchState
 import io.mockk.every
 import io.mockk.mockk
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -59,32 +57,24 @@ class CameraServiceTorchConvergenceTest {
     private lateinit var torchLiveData: MutableLiveData<Int>
     private lateinit var cameraStateLiveData: MutableLiveData<CameraXCameraState>
 
+    /** The recording bind surface; [RecordingCameraBinding.onBind] simulates CameraX's torch reset per bind. */
+    private lateinit var fakeBinding: RecordingCameraBinding
+
     /** Every torch fact the convergence persisted, in order. */
     private val persistedFacts = ArrayList<Boolean>()
 
     /** Tracks the simulated hardware torch transitions driven via [CameraControl.enableTorch]. */
     private val drivenTorchCalls = ArrayList<Boolean>()
 
-    /** The live LED fact, driven through the same reflective seam the torch observation publishes through. */
-    @Suppress("UNCHECKED_CAST")
+    /** The live LED fact, driven through the same internal flow the torch observation publishes through. */
     private fun setLiveTorchFact(on: Boolean) {
-        val field = CameraService::class.java.getDeclaredField("_torchState")
-        field.isAccessible = true
-        val flow = field.get(service) as MutableStateFlow<TorchState>
-        flow.value = if (on) TorchState.On(null) else TorchState.Off
+        service._torchState.value = if (on) TorchState.On(null) else TorchState.Off
     }
 
-    @Suppress("UNCHECKED_CAST")
-    private fun liveTorchFact(): TorchState {
-        val field = CameraService::class.java.getDeclaredField("_torchState")
-        field.isAccessible = true
-        return (field.get(service) as MutableStateFlow<TorchState>).value
-    }
+    private fun liveTorchFact(): TorchState = service.torchState.value
 
     private fun setLiveCamera(cam: Camera?) {
-        val field = CameraService::class.java.getDeclaredField("liveCamera")
-        field.isAccessible = true
-        field.set(service, cam)
+        service.liveCamera = cam
     }
 
     @Before
@@ -107,7 +97,12 @@ class CameraServiceTorchConvergenceTest {
             every { state.exposureCompensationIndex } returns 0
         }
 
-        service = CameraService(RuntimeEnvironment.getApplication())
+        fakeBinding = RecordingCameraBinding(camera)
+        service = CameraService(
+            RuntimeEnvironment.getApplication(),
+            CaptureOptionsSubmitter { _, _ -> Futures.immediateFuture(null) },
+            bindingFactory = { _, _ -> fakeBinding },
+        )
         service.setTorchFactPersister { persistedFacts.add(it) }
         setLiveCamera(camera)
     }
@@ -120,22 +115,10 @@ class CameraServiceTorchConvergenceTest {
             torchLiveData.value = if (on) CameraXTorchState.ON else CameraXTorchState.OFF
             Futures.immediateFuture(null)
         }
+        // A fresh CameraX bind resets hardware torch state to OFF.
+        fakeBinding.onBind = { torchLiveData.value = CameraXTorchState.OFF }
         val provider = mockk<ProcessCameraProvider>(relaxed = true)
-        every { provider.bindToLifecycle(any(), any(), *anyVararg<UseCase>()) } answers {
-            // A fresh CameraX bind resets hardware torch state to OFF.
-            torchLiveData.value = CameraXTorchState.OFF
-            camera
-        }
-        every {
-            provider.bindToLifecycle(any(), any(), any<androidx.camera.core.SessionConfig>())
-        } answers {
-            torchLiveData.value = CameraXTorchState.OFF
-            camera
-        }
-        CameraService::class.java.getDeclaredField("cameraProvider").apply {
-            isAccessible = true
-            set(service, provider)
-        }
+        service.cameraProvider = provider
         service.setLifecycleOwner(mockk<LifecycleOwner>(relaxed = true))
         service.acquireKeepAlive()
         assertTrue(service.rebindUseCases())

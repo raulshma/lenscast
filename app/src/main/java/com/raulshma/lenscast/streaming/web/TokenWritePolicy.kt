@@ -103,4 +103,30 @@ object TokenWritePolicy {
 
     /** True when a POST carrying a valid API token may proceed to [path]. */
     fun allowsPost(path: String): Boolean = path in TOKEN_WRITABLE_POST_ROUTES
+
+    /**
+     * Path prefixes a token never touches, on any verb: credential and
+     * session control, and the browser push subscription list — session-cookie
+     * state that enumerates deliver-to endpoints. UnifiedPush receivers use the
+     * token-writable `/api/push/unifiedpush` routes instead.
+     */
+    val SESSION_ONLY_PATH_PREFIXES: List<String> = listOf(
+        "/api/auth/",
+        "/api/push/subscriptions",
+    )
+
+    /**
+     * The whole method-and-path verdict on a request carrying a valid API
+     * token: GET/HEAD anywhere outside [SESSION_ONLY_PATH_PREFIXES], POST on
+     * exactly [TOKEN_WRITABLE_POST_ROUTES], and nothing else — a PUT or DELETE
+     * is never a token's to send. The Web Auth Gate enforces this (then
+     * compares the token itself), and [OpenApiSpec] derives each operation's
+     * `security` from it, so the document cannot promise a bearer token the
+     * gate refuses. [path] carries no query string.
+     */
+    fun allows(method: String, path: String): Boolean = when (method) {
+        "GET", "HEAD" -> SESSION_ONLY_PATH_PREFIXES.none { path.startsWith(it) }
+        "POST" -> allowsPost(path)
+        else -> false
+    }
 }

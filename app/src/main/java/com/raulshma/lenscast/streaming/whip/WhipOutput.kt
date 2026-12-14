@@ -5,6 +5,7 @@ import com.raulshma.lenscast.streaming.PushConnectConfig
 import com.raulshma.lenscast.streaming.PushOutput
 import com.raulshma.lenscast.streaming.PushPhase
 import com.raulshma.lenscast.streaming.PushRestartTrigger
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * WHIP's retained push config: the endpoint URL, the optional bearer token,
@@ -53,7 +54,8 @@ internal class WhipOutput(
     settle: () -> Unit = {},
 ) {
 
-    private val output = PushOutput(
+    /** The shared deep module behind this thin transport — exposed for the manager's one [com.raulshma.lenscast.streaming.PushLiveOutput] adapter. */
+    internal val core = PushOutput(
         label = "WHIP",
         tag = TAG,
         onStatusChanged = onStatusChanged,
@@ -89,30 +91,39 @@ internal class WhipOutput(
     private var targetFps: Int = com.raulshma.lenscast.core.StreamDefaults.STREAM_FPS
 
     /** Switches the output on/off; true when the flag actually changed. Disabling stops a live output. */
-    fun setEnabled(on: Boolean): Boolean = output.setEnabled(on)
+    fun setEnabled(on: Boolean): Boolean = core.setEnabled(on)
 
-    fun isEnabled(): Boolean = output.isEnabled()
+    fun isEnabled(): Boolean = core.isEnabled()
 
     /** True from [start] until [stop] — the owner's "WHIP output live" answer. */
-    fun isActive(): Boolean = output.isActive()
+    fun isActive(): Boolean = core.isActive()
 
     /** The configured endpoint URL, retained even while stopped. */
-    fun configuredUrl(): String = output.retainedConfig().url
+    fun configuredUrl(): String = core.retainedConfig().url
 
-    fun status(): WhipStatus = output.status()
+    fun status(): WhipStatus = core.status()
 
     /** The derived [PushPhase] — the status × active pair named ([PushOutput.phase]). */
-    fun phase(): PushPhase = output.phase()
+    fun phase(): PushPhase = core.phase()
+
+    /** The deep module's status flow mirror — the manager's [com.raulshma.lenscast.streaming.StreamingManager.whipStatus] delegate. */
+    val statusState: StateFlow<WhipStatus> get() = core.statusState
+
+    /** The deep module's active flow mirror — the manager's derived streaming flow input. */
+    val activeState: StateFlow<Boolean> get() = core.activeState
+
+    /** The deep module's enabled flow mirror — the manager's enabled delegate. */
+    val enabledState: StateFlow<Boolean> get() = core.enabledState
 
     /**
      * Starts the push (no-op when already live); the validation ladder runs
      * synchronously in the deep module and a refusal leaves the status line
      * carrying the readable reason.
      */
-    fun start(): PushOutput.StartResult = output.start()
+    fun start(): PushOutput.StartResult = core.start()
 
     /** Stops the publisher (clean DELETE + teardown) — no-op when already stopped. */
-    fun stop() = output.stop()
+    fun stop() = core.stop()
 
     /**
      * New settings land immediately; a live output restarts on any of them
@@ -121,21 +132,21 @@ internal class WhipOutput(
      * call is a no-op, so a settings re-emission never churns a live output.
      */
     fun setUrl(newUrl: String) {
-        output.update { it.copy(url = newUrl.trim()) }
+        core.update { it.copy(url = newUrl.trim()) }
     }
 
     fun setToken(newToken: String) {
-        output.update { it.copy(token = newToken.trim()) }
+        core.update { it.copy(token = newToken.trim()) }
     }
 
     fun setStunServer(newServer: String) {
-        output.update { it.copy(stunServer = newServer.trim()) }
+        core.update { it.copy(stunServer = newServer.trim()) }
     }
 
     /** The stream's target fps — the throttle's interval moves live, no restart owed. */
     fun setFrameRate(fps: Int) {
         targetFps = FrameTiming.effectiveFps(fps)
-        output.currentPublisher()?.setFrameRate(targetFps)
+        core.currentPublisher()?.setFrameRate(targetFps)
     }
 
     /**
@@ -149,14 +160,14 @@ internal class WhipOutput(
      * output is live, diff or not.
      */
     fun onMicVerdictChanged() {
-        output.update(PushRestartTrigger.WHILE_ACTIVE)
+        core.update(PushRestartTrigger.WHILE_ACTIVE)
     }
 
     // ── the analysis tap's sink ──
 
     /** One camera NV21 frame from the manager's push fan-out. No-op while stopped. */
     fun feedVideoFrame(nv21: ByteArray, width: Int, height: Int, rotation: Int, timestampNs: Long = 0L) {
-        output.currentPublisher()?.feedVideoFrame(nv21, width, height, rotation, timestampNs)
+        core.currentPublisher()?.feedVideoFrame(nv21, width, height, rotation, timestampNs)
     }
 
     private companion object {

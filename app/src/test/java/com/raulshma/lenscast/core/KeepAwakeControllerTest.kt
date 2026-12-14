@@ -3,173 +3,121 @@ package com.raulshma.lenscast.core
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.job
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
 import org.junit.Test
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * The keep-awake hold's collector logic over a mockk [PowerManager] seam
- * (plain JVM — [android.util.Log] rides the unit-test default-values mode):
- * the disk-first start read wins over the eager flow's stale default, and
- * the hold tracks the setting's every transition.
+ * The keep-awake hold over a mockk [PowerManager] seam (plain JVM —
+ * [android.util.Log] rides the unit-test default-values mode).
+ *
+ * The setting arrives as the store's placeholder-free flow: it has no value
+ * until the disk read lands, and its first value is the persisted one. A
+ * channel stands in for it — nothing is emitted until the test sends, so
+ * "the read has not landed yet" is a state the test can hold open — and the
+ * controller runs on the test scheduler, so every step is driven to
+ * completion and nothing is checked on a timer.
  */
 class KeepAwakeControllerTest {
 
     private val powerManager: PowerManager = mockk(relaxed = true)
 
-    private fun awaitUntil(message: String = "condition never became true", condition: () -> Boolean) {
-        val deadline = System.currentTimeMillis() + 10_000
-        while (!condition()) {
-            check(System.currentTimeMillis() < deadline) { message }
-            Thread.sleep(10)
-        }
-    }
-
-    private fun controller(
-        diskValue: Boolean,
-        flow: MutableStateFlow<Boolean>,
-        scope: CoroutineScope,
-    ) = KeepAwakeController(
-        keepAwakeEnabledFromDisk = { diskValue },
-        keepAwakeEnabled = flow,
-        powerManager = powerManager,
-        scope = scope,
-    )
-
-    @Test
-    fun `start holds when the disk reads on`() {
-        val scope = CoroutineScope(Job() + Dispatchers.Default)
+    /**
+     * The controller on a child scope of the test's, cancelled when the body
+     * returns — its collector never completes on its own, and the test must
+     * not wait for it.
+     */
+    private fun keepAwake(body: suspend TestScope.(KeepAwakeController, Channel<Boolean>) -> Unit) = runTest {
+        val setting = Channel<Boolean>(Channel.UNLIMITED)
+        val scope = CoroutineScope(coroutineContext + SupervisorJob(coroutineContext.job))
         try {
-            controller(diskValue = true, flow = MutableStateFlow(true), scope = scope).start()
-
-            awaitUntil { runCatching { verify(exactly = 1) { powerManager.acquireKeepAwake() } }.isSuccess }
-            verify(exactly = 0) { powerManager.releaseKeepAwake() }
+            body(KeepAwakeController(powerManager, scope), setting)
         } finally {
             scope.cancel()
         }
     }
 
     @Test
-    fun `start with the disk off never holds, not even on the flow's stale default`() {
-        // The eager shared flow still serves its on-by-default value while the
-        // startup disk read runs — the collector must neither acquire on it
-        // nor treat the later truth as a change.
-        val flow = MutableStateFlow(true)
-        val scope = CoroutineScope(Job() + Dispatchers.Default)
-        try {
-            controller(diskValue = false, flow = flow, scope = scope).start()
-            Thread.sleep(200)
-            verify(exactly = 0) { powerManager.acquireKeepAwake() }
+    fun `the hold starts on the first value when it is on`() = keepAwake { controller, setting ->
+        controller.start(setting.receiveAsFlow())
+        advanceUntilIdle()
+        setting.send(true)
+        advanceUntilIdle()
 
-            // The disk truth lands — still no transition, holding is already false.
-            flow.value = false
-            Thread.sleep(200)
-            verify(exactly = 0) { powerManager.acquireKeepAwake() }
-            verify(exactly = 0) { powerManager.releaseKeepAwake() }
-
-            // The user enables: the hold starts.
-            flow.value = true
-            awaitUntil {
-                runCatching { verify(exactly = 1) { powerManager.acquireKeepAwake() } }.isSuccess
-            }
-            verify(exactly = 0) { powerManager.releaseKeepAwake() }
-        } finally {
-            scope.cancel()
-        }
+        verify(exactly = 1) { powerManager.acquireKeepAwake() }
+        verify(exactly = 0) { powerManager.releaseKeepAwake() }
     }
 
     @Test
-    fun `toggling off releases and toggling back on re-acquires`() {
-        val flow = MutableStateFlow(true)
-        val scope = CoroutineScope(Job() + Dispatchers.Default)
-        try {
-            controller(diskValue = true, flow = flow, scope = scope).start()
-            awaitUntil {
-                runCatching { verify(exactly = 1) { powerManager.acquireKeepAwake() } }.isSuccess
-            }
+    fun `nothing is held before the first value, and an off first value keeps it that way`() = keepAwake { controller, setting ->
+        controller.start(setting.receiveAsFlow())
+        advanceUntilIdle()
 
-            flow.value = false
-            awaitUntil {
-                runCatching { verify(exactly = 1) { powerManager.releaseKeepAwake() } }.isSuccess
-            }
+        // The disk read has not landed: no seed, no placeholder act.
+        verify(exactly = 0) { powerManager.acquireKeepAwake() }
+        verify(exactly = 0) { powerManager.releaseKeepAwake() }
 
-            flow.value = true
-            awaitUntil {
-                runCatching { verify(exactly = 2) { powerManager.acquireKeepAwake() } }.isSuccess
-            }
-
-            // A repeat of the held state is not a second release: StateFlow
-            // conflates, but an explicit same-value emission must stay inert.
-            flow.value = true
-            Thread.sleep(200)
-            verify(exactly = 1) { powerManager.releaseKeepAwake() }
-        } finally {
-            scope.cancel()
-        }
+        setting.send(false)
+        advanceUntilIdle()
+        verify(exactly = 0) { powerManager.acquireKeepAwake() }
+        verify(exactly = 0) { powerManager.releaseKeepAwake() }
     }
 
     @Test
-    fun `start is idempotent - a second call adds no collector`() = runBlocking {
-        val scope = CoroutineScope(Job() + Dispatchers.Default)
-        try {
-            val controller = controller(diskValue = true, flow = MutableStateFlow(true), scope = scope)
-            controller.start()
-            awaitUntil {
-                runCatching { verify(exactly = 1) { powerManager.acquireKeepAwake() } }.isSuccess
-            }
-            controller.start()
-            Thread.sleep(200)
-            verify(exactly = 1) { powerManager.acquireKeepAwake() }
-        } finally {
-            scope.cancel()
-        }
+    fun `an off first value followed by on holds once`() = keepAwake { controller, setting ->
+        controller.start(setting.receiveAsFlow())
+        setting.send(false)
+        advanceUntilIdle()
+        setting.send(true)
+        advanceUntilIdle()
+
+        verify(exactly = 1) { powerManager.acquireKeepAwake() }
+        verify(exactly = 0) { powerManager.releaseKeepAwake() }
     }
 
     @Test
-    fun `a toggle landing in the startup gap is not lost`() {
-        // The race the blanket drop(1) had: the startup disk read returns
-        // the pre-write value, then the write lands, and the flow's first
-        // emission carries the post-write value. A StateFlow never re-emits
-        // it, so the dropped emission stranded the hold until the next
-        // toggle. The disk-confirmed first emission must apply it instead:
-        // the re-read at collect time sees the write and trusts the value.
-        //
-        // Deterministic simulation: the startup read (call 1) answers the
-        // pre-write value; the first emission's confirm re-read (call 2)
-        // lands the write first — exactly the gap ordering, without relying
-        // on thread interleaving.
-        var diskValue = false
-        val reads = AtomicInteger(0)
-        val scope = CoroutineScope(Job() + Dispatchers.Default)
-        try {
-            val controller = KeepAwakeController(
-                keepAwakeEnabledFromDisk = {
-                    when (reads.incrementAndGet()) {
-                        1 -> false
-                        else -> {
-                            // The write lands in the gap: the disk now holds
-                            // what the first emission carries.
-                            diskValue = true
-                            diskValue
-                        }
-                    }
-                },
-                keepAwakeEnabled = MutableStateFlow(true),
-                powerManager = powerManager,
-                scope = scope,
-            )
-            controller.start()
+    fun `toggling off releases and toggling back on re-acquires`() = keepAwake { controller, setting ->
+        controller.start(setting.receiveAsFlow())
+        setting.send(true)
+        advanceUntilIdle()
+        setting.send(false)
+        advanceUntilIdle()
+        verify(exactly = 1) { powerManager.releaseKeepAwake() }
+        setting.send(true)
+        advanceUntilIdle()
 
-            awaitUntil {
-                runCatching { verify(exactly = 1) { powerManager.acquireKeepAwake() } }.isSuccess
-            }
-            verify(exactly = 0) { powerManager.releaseKeepAwake() }
-        } finally {
-            scope.cancel()
-        }
+        verify(exactly = 2) { powerManager.acquireKeepAwake() }
+        verify(exactly = 1) { powerManager.releaseKeepAwake() }
+    }
+
+    @Test
+    fun `a repeated value is inert`() = keepAwake { controller, setting ->
+        controller.start(setting.receiveAsFlow())
+        setting.send(true)
+        advanceUntilIdle()
+        setting.send(true)
+        advanceUntilIdle()
+
+        verify(exactly = 1) { powerManager.acquireKeepAwake() }
+        verify(exactly = 0) { powerManager.releaseKeepAwake() }
+    }
+
+    @Test
+    fun `start is idempotent - a second call adds no collector`() = keepAwake { controller, setting ->
+        val second = Channel<Boolean>(Channel.UNLIMITED)
+        controller.start(setting.receiveAsFlow())
+        controller.start(second.receiveAsFlow())
+        setting.send(true)
+        second.send(true)
+        advanceUntilIdle()
+
+        verify(exactly = 1) { powerManager.acquireKeepAwake() }
+        verify(exactly = 0) { powerManager.releaseKeepAwake() }
     }
 }

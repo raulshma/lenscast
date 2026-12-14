@@ -4,6 +4,8 @@ import type {
   WebUiLayoutPresetDto,
   WebUiSectionPlacementDto,
 } from '../types'
+import type { MessageKey } from '../i18n/en'
+import { WIRE, WIRE_BOUNDS } from '../api/generated/wire'
 import { newId } from './ids'
 
 export type {
@@ -15,22 +17,25 @@ export type {
 
 export const INSPECTOR_LAYOUT_STORAGE_KEY = 'lenscast.nextInspectorLayout'
 
+// The layout document's schema, default column width and sanitizer bounds,
+// read off the generated wire constants (contract/openapi.json via
+// `npm run gen`) — the same values API_DEFAULTS' webUiLayout* keys carry.
 export const INSPECTOR_LAYOUT_LIMITS = {
-  schemaVersion: 1,
-  columnWidthMinPx: 260,
-  columnWidthDefaultPx: 320,
-  columnWidthMaxPx: 560,
-  maxSections: 48,
-  maxCustomPresets: 12,
-  maxCustomItemsPerSection: 24,
-  maxTitleLength: 48,
-  maxPresetNameLength: 40,
+  schemaVersion: WIRE['WebUiLayoutDto.schemaVersion'],
+  columnWidthMinPx: WIRE_BOUNDS['WebUiColumnDto.widthPx'].min,
+  columnWidthDefaultPx: WIRE['WebUiColumnDto.widthPx'],
+  columnWidthMaxPx: WIRE_BOUNDS['WebUiColumnDto.widthPx'].max,
+  maxSections: WIRE_BOUNDS['WebUiLayoutDto.sections'].maxItems,
+  maxCustomPresets: WIRE_BOUNDS['WebUiLayoutDto.presets'].maxItems,
+  maxCustomItemsPerSection: WIRE_BOUNDS['WebUiSectionPlacementDto.items'].maxItems,
+  maxTitleLength: WIRE_BOUNDS['WebUiSectionPlacementDto.customTitle'].maxLength,
+  maxPresetNameLength: WIRE_BOUNDS['WebUiLayoutPresetDto.name'].maxLength,
 } as const
 
 export interface BuiltinInspectorPreset {
   id: string
   /** i18n key for the preset's label; this module stays i18n-free, skins translate it with t(). */
-  nameKey: string
+  nameKey: MessageKey
   widthPx: number
   sections: Array<{ sectionId: string; collapsed?: boolean }>
 }
@@ -85,7 +90,7 @@ const DEFAULT_BUILTIN_PRESET = BUILTIN_PRESETS.find((preset) => preset.id === 'd
  * built-in on an id collision, matching the label site this replaces.
  */
 export type InspectorPresetLabel =
-  | { kind: 'key'; key: string }
+  | { kind: 'key'; key: MessageKey }
   | { kind: 'name'; name: string }
 
 export function inspectorPresetLabel(

@@ -8,7 +8,7 @@ import type {
   AutomationRuleDto,
 } from '../types'
 import { API_DEFAULTS } from '../api/defaults'
-import { t } from '../lib/i18n'
+import { t, type MessageKey } from '../lib/i18n'
 import {
   automationActionLabelKey,
   automationConditionLabelKey,
@@ -30,6 +30,13 @@ import { AutomationClockGlyph, AutomationIcon } from '../lib/automationIcons'
 import { isDayArmed, toggleArmDayMask } from '../armDays'
 import { createAutomationRuleDraft } from '../hooks/useAutomationRuleDraft'
 import { createLuxReadout } from '../hooks/useLuxReadout'
+
+/** Missed-run policy id (device vocabulary) → its label key; a policy newer firmware adds falls back to the default policy's label. */
+const MISSED_POLICY_LABEL_KEYS: Record<string, MessageKey> = {
+  catch_up: 'automation.missed.catch_up',
+  skip: 'automation.missed.skip',
+  window: 'automation.missed.window',
+}
 
 interface Props {
   /** The draft being edited; the editor works on a local copy and only onSave hands it back. */
@@ -369,7 +376,7 @@ export default function AutomationRuleEditor(props: Props) {
                           setMissedRunPolicy(policy)
                         }}
                       >
-                        {t(`automation.missed.${policy}`)}
+                        {t(MISSED_POLICY_LABEL_KEYS[policy] ?? 'automation.missed.catch_up')}
                       </button>
                     )}
                   </For>
@@ -907,12 +914,12 @@ function AutomationTimeWindowEditor(props: {
 }
 
 /**
- * The localized label of one STRING param's canonical value — the shared
+ * The localized label key of one STRING param's canonical value — the shared
  * Off/Auto/On words (the app's AutomationScreen.enumValueLabel). An unknown
- * id falls back to itself, so a future vocabulary grows the labels without
- * hiding the chip.
+ * value has no key (null): the caller renders the value itself, so a future
+ * vocabulary grows the labels without hiding the chip.
  */
-function enumModeLabelKey(value: string): string {
+function enumModeLabelKey(value: string): MessageKey | null {
   switch (value) {
     case 'off':
       return 'common.off'
@@ -921,7 +928,7 @@ function enumModeLabelKey(value: string): string {
     case 'on':
       return 'common.on'
     default:
-      return value
+      return null
   }
 }
 
@@ -1089,16 +1096,19 @@ function AutomationParamEditor(props: {
         </div>
         <div class="arm-days-row" role="group" aria-label={label()}>
           <For each={props.spec.values ?? []}>
-            {(mode) => (
-              <button
-                type="button"
-                class="arm-day-chip"
-                classList={{ active: effective() === mode }}
-                onClick={() => props.onChange(props.spec.name, mode)}
-              >
-                {t(enumModeLabelKey(mode))}
-              </button>
-            )}
+            {(mode) => {
+              const labelKey = enumModeLabelKey(mode)
+              return (
+                <button
+                  type="button"
+                  class="arm-day-chip"
+                  classList={{ active: effective() === mode }}
+                  onClick={() => props.onChange(props.spec.name, mode)}
+                >
+                  {labelKey ? t(labelKey) : mode}
+                </button>
+              )
+            }}
           </For>
         </div>
       </div>

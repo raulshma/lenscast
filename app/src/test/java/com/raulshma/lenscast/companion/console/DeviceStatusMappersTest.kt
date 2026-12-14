@@ -87,7 +87,7 @@ class DeviceStatusMappersTest {
         rtspActive: Boolean = false,
         webEnabled: Boolean = true,
         rtspEnabled: Boolean = false,
-        whepClients: Int? = 5,
+        whepClients: Int = 5,
     ) = StreamingStatus(
         isActive = isActive,
         url = "http://192.168.1.10:8080/stream",
@@ -221,6 +221,7 @@ class DeviceStatusMappersTest {
                 codec = "h264",
                 width = 1280,
                 height = 720,
+                qualityLevel = "GOOD",
             ),
         )
         assertEquals(

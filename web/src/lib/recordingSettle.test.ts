@@ -207,7 +207,7 @@ describe('pendingVerbState', () => {
     starting: 'recording.starting',
     stop: 'recording.stop',
     stopping: 'recording.stopping',
-  }
+  } as const
 
   it('derives disabled polarity and label key for idle, active, and pending actions', () => {
     expect(pendingVerbState(null, false, KEYS)).toEqual({ isPending: false, isStop: false, labelKey: KEYS.start })

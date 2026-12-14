@@ -101,6 +101,13 @@ class CameraService internal constructor(
     // This constructor is internal because the seam type is; the public
     // one below keeps every CameraService(context) call site unchanged.
     private val captureOptionsSubmitter: CaptureOptionsSubmitter,
+    // The CameraX bind surface, injectable so the bind ladder runs over a
+    // recording fake on the JVM (see [CameraBinding]/[SessionBindExecutor])
+    // instead of reflective reach-ins past this service. The factory also
+    // takes the live selected-lens read: the production adapter binds the
+    // lens selected at attempt time, as the inline ladder did per attempt.
+    private val bindingFactory: (ProcessCameraProvider, () -> CameraSelector) -> CameraBinding =
+        { provider, selector -> CameraXBinding(provider, selector) },
 ) {
     /** The production shape — the capture-request write rides CameraX. */
     constructor(context: Context) : this(context, DefaultCaptureOptionsSubmitter)
@@ -131,7 +138,9 @@ class CameraService internal constructor(
         }
     }
 
-    private var cameraProvider: ProcessCameraProvider? = null
+    // Internal (not private) so JVM suites plant/read the provider stand-in
+    // directly — the bind surface itself rides the injected [CameraBinding].
+    internal var cameraProvider: ProcessCameraProvider? = null
     private var preview: Preview? = null
     private var imageCapture: ImageCapture? = null
     private var imageAnalysis: ImageAnalysis? = null
@@ -139,7 +148,7 @@ class CameraService internal constructor(
     /**
      * The camera of the LIVE session — the instance every control apply, remote
      * PTZ/torch flip, live-zoom read, and observation attach must reach. Set by
-     * [bindLargestCompatible] on every successful bind — the normal bind and
+     * the session-bound effect on every successful bind — the normal bind and
      * the recording bind ([bindRecording]) alike, since a recording REPLACES
      * the session and a settings apply landing mid-recording must reach the
      * recording session's instance — and cleared by [clearBoundUseCases].
@@ -148,7 +157,7 @@ class CameraService internal constructor(
      * start and dashboard changes went dead until the next full rebind.
      */
     @Volatile
-    private var liveCamera: Camera? = null
+    internal var liveCamera: Camera? = null
     private var lifecycleOwner: LifecycleOwner? = null
     private var frameListener: ((ByteArray, Int, Int, Int) -> Unit)? = null
     private var timestampedFrameListener: ((ByteArray, Int, Int, Int, Long) -> Unit)? = null
@@ -174,9 +183,6 @@ class CameraService internal constructor(
     // instead of retrying the failing config forever, until the user turns
     // RAW+JPEG off and on again ([applyPhotoCaptureConfig] lifts it).
     private var rawBindFallback = false
-
-    /** Set when a fresh bind's capability query invalidates the config it just built. */
-    private var correctivePhotoConfigRebind = false
 
     private val _isRawCaptureSupported = MutableStateFlow(false)
 
@@ -214,7 +220,7 @@ class CameraService internal constructor(
      * stays in plain fields: it is what the camera is bound WITH, not what it
      * is asked to do.
      */
-    private var sessionDemand = SessionDemand()
+    internal var sessionDemand = SessionDemand()
 
     /**
      * The single mutation seam for [sessionDemand]: copies the record, swaps
@@ -323,8 +329,24 @@ class CameraService internal constructor(
 
     private val keepAliveLifecycle = KeepAliveLifecycle()
 
-    private val _cameraState = MutableStateFlow<CameraState>(CameraState.Idle)
+    internal val _cameraState = MutableStateFlow<CameraState>(CameraState.Idle)
     val cameraState: StateFlow<CameraState> = _cameraState.asStateFlow()
+
+    /** Which writer is claiming a [cameraState] publication — recorded on every publish so the one writer stays auditable. */
+    internal enum class StateClaim { PROVIDER, BIND_CLAIM, OBSERVED, RECOVERY, LIFECYCLE }
+
+    /**
+     * The ONE writer of [cameraState]. Sixteen statement-at-a-time writes
+     * used to land here from provider readiness, bind claims, the observed
+     * open-state truth, recovery one-offs, and release; routing them all
+     * through this seam (with the [StateClaim] named) keeps the writer
+     * greppable to a single site and every claim attributable in the log.
+     * StateFlow conflation is unchanged — a same-value claim emits nothing.
+     */
+    private fun publishCameraState(state: CameraState, claim: StateClaim) {
+        _cameraState.value = state
+        Log.d(TAG, "cameraState published: $state (claim=$claim)")
+    }
 
     /**
      * The observed-open fact, separate from [cameraState]: a successful bind
@@ -377,7 +399,7 @@ class CameraService internal constructor(
      * session). Writers: the torch observation below and the apply seam's
      * strength bookkeeping.
      */
-    private val _torchState = MutableStateFlow<TorchState>(TorchState.Off)
+    internal val _torchState = MutableStateFlow<TorchState>(TorchState.Off)
     val torchState: StateFlow<TorchState> = _torchState.asStateFlow()
 
     /**
@@ -411,7 +433,7 @@ class CameraService internal constructor(
      * as before this field existed. Volatile because applies read it from
      * the applier's dispatchers while binds write it on main.
      */
-    @Volatile private var captureSupport: CaptureSupport = CaptureSupport.UNRESTRICTED
+    @Volatile internal var captureSupport: CaptureSupport = CaptureSupport.UNRESTRICTED
 
     // The capture-options future's listener runs on whatever thread
     // completes it; no hop is needed for a log line.
@@ -459,7 +481,7 @@ class CameraService internal constructor(
      * `Camera2CameraCaptureResult` on the classpath), and the only
      * alternative is restricted `androidx.camera.core.impl` API.
      */
-    private val captureReadbackCallback = object : CameraCaptureSession.CaptureCallback() {
+    internal val captureReadbackCallback = object : CameraCaptureSession.CaptureCallback() {
         override fun onCaptureCompleted(
             session: CameraCaptureSession,
             request: CaptureRequest,
@@ -742,7 +764,7 @@ class CameraService internal constructor(
                     val disabled = plan.messageKind is BindChoreography.ErrorMessage.DisabledByPolicy
                     Log.w(TAG, "Observed camera-state error (disabled=$disabled, code=${plan.errorCode}, verdict=${plan.verdict})")
                     _cameraOpenObserved.value = false
-                    _cameraState.value = CameraState.Error(
+                    publishCameraState(CameraState.Error(
                         when (plan.messageKind) {
                             BindChoreography.ErrorMessage.DisabledByPolicy ->
                                 "Camera disabled by policy (while-in-use denial)"
@@ -751,7 +773,7 @@ class CameraService internal constructor(
                                 "Camera error, code ${plan.messageKind.code}"
                         },
                         plan.verdict,
-                    )
+                    ), StateClaim.OBSERVED)
                     // Some HALs advertise RAW but reject CameraX's two
                     // RAW_SENSOR stream configuration (endConfigure ENOSYS).
                     // A failed RAW bind must not kill stills: fold RAW off,
@@ -807,7 +829,7 @@ class CameraService internal constructor(
                         }
                     }
                     if (plan.publishReady) {
-                        _cameraState.value = CameraState.Ready
+                        publishCameraState(CameraState.Ready, StateClaim.OBSERVED)
                     }
                     if (plan.reassertControls) {
                         // The event-driven third rung: the timed ones count
@@ -844,7 +866,7 @@ class CameraService internal constructor(
      * arrive on the main-thread LiveData dispatch while the OPEN reset and
      * the posted rebind hop through [controlsHandler].
      */
-    private val errorRebindAttempts = java.util.concurrent.atomic.AtomicInteger(0)
+    internal val errorRebindAttempts = java.util.concurrent.atomic.AtomicInteger(0)
 
     /**
      * The pending ERROR_CAMERA_REMOVED wait, when one is registered — the
@@ -993,13 +1015,13 @@ class CameraService internal constructor(
         photoConfig = config
         val effective = PhotoCapturePlan.effective(config, _isRawCaptureSupported.value)
         if (rearmsRaw || PhotoCapturePlan.needsRebind(boundPhotoConfig, effective)) {
-            when (
-                val action = CameraSessionArbiter.decide(
-                    demandState(CameraSessionArbiter.Trigger.RebindIfFree)
-                )
-            ) {
-                is CameraSessionArbiter.BindingAction -> executeBinding(action)
-                else -> Log.d(TAG, "applyPhotoCaptureConfig: deferred until next active session")
+            runVerdict(CameraSessionArbiter.Trigger.RebindIfFree, "applyPhotoCaptureConfig") { action ->
+                if (action is CameraSessionArbiter.BindingAction) {
+                    executeBinding(action)
+                } else {
+                    Log.d(TAG, "applyPhotoCaptureConfig: deferred until next active session")
+                    true
+                }
             }
         }
     }
@@ -1017,7 +1039,7 @@ class CameraService internal constructor(
     suspend fun initialize(): Result<Unit> = withContext(Dispatchers.Main) {
         try {
             Log.d(TAG, "Starting camera initialization...")
-            _cameraState.value = CameraState.Initializing
+            publishCameraState(CameraState.Initializing, StateClaim.PROVIDER)
             var provider = awaitProvider()
             // CameraX is a process-global singleton that snapshots the camera
             // list once at construction. A first snapshot taken while camera
@@ -1039,12 +1061,12 @@ class CameraService internal constructor(
             }
             cameraProvider = provider
             enumerateCameras(provider)
-            _cameraState.value = CameraState.Ready
+            publishCameraState(CameraState.Ready, StateClaim.PROVIDER)
             Log.d(TAG, "Camera initialized successfully")
             Result.success(Unit)
         } catch (e: Exception) {
             Log.e(TAG, "Camera initialization failed", e)
-            _cameraState.value = CameraState.Error(e.message ?: "Camera initialization failed")
+            publishCameraState(CameraState.Error(e.message ?: "Camera initialization failed"), StateClaim.PROVIDER)
             Result.failure(e)
         }
     }
@@ -1108,21 +1130,21 @@ class CameraService internal constructor(
         // path instead.
         if (!hasCameraPermission()) {
             Log.w(TAG, "ensureCameraProviderAvailable: CAMERA permission not granted; refusing to initialize")
-            _cameraState.value = CameraState.Error(CAMERA_PERMISSION_REQUIRED_MESSAGE)
+            publishCameraState(CameraState.Error(CAMERA_PERMISSION_REQUIRED_MESSAGE), StateClaim.PROVIDER)
             return null
         }
 
         return try {
             Log.d(TAG, "ensureCameraProviderAvailable: initializing camera provider")
-            _cameraState.value = CameraState.Initializing
+            publishCameraState(CameraState.Initializing, StateClaim.PROVIDER)
             val provider = ProcessCameraProvider.getInstance(context).get(10, TimeUnit.SECONDS)
             cameraProvider = provider
             enumerateCameras(provider)
-            _cameraState.value = CameraState.Ready
+            publishCameraState(CameraState.Ready, StateClaim.PROVIDER)
             provider
         } catch (e: Exception) {
             Log.e(TAG, "ensureCameraProviderAvailable: failed", e)
-            _cameraState.value = CameraState.Error(e.message ?: "Camera initialization failed")
+            publishCameraState(CameraState.Error(e.message ?: "Camera initialization failed"), StateClaim.PROVIDER)
             null
         }
     }
@@ -1160,6 +1182,61 @@ class CameraService internal constructor(
             resolutionChangePending = pendingResolution != null,
             trigger = trigger,
         )
+    }
+
+    /** One arbiter consult over a fresh [demandState] snapshot — the read half every verdict site shares. */
+    private fun consultVerdict(
+        trigger: CameraSessionArbiter.Trigger,
+    ): CameraSessionArbiter.CameraSessionAction =
+        CameraSessionArbiter.decide(demandState(trigger))
+
+    /**
+     * The one verdict executor, CALLER_THREAD mode: consult on the caller
+     * thread and execute the action in place through [execute]. Every
+     * entry point that used to hand-assemble its own
+     * `when (CameraSessionArbiter.decide(...))` now funnels through here;
+     * the per-site handling (skip logs, result plumbing) stays in the
+     * lambda, the consult-and-dispatch shape does not repeat. The
+     * off-main consults keep their pre-existing window against a
+     * concurrently starting exclusive session — preserved, not fixed;
+     * [runVerdictMainRechecked] is the mode that closes it.
+     *
+     * @return whatever [execute] returned for the consulted action.
+     */
+    private fun runVerdict(
+        trigger: CameraSessionArbiter.Trigger,
+        where: String,
+        execute: (CameraSessionArbiter.CameraSessionAction) -> Boolean,
+    ): Boolean {
+        val action = consultVerdict(trigger)
+        Log.d(TAG, "$where: verdict=$action")
+        return execute(action)
+    }
+
+    /**
+     * The one verdict executor, MAIN_RECHECKED mode: consult on the
+     * caller thread, hop to Main, re-check `exclusiveSessionActive`
+     * ([executeBindingUnlessExclusiveStarted]), then execute the same
+     * action. For the applier-dispatched entries whose consult reads
+     * [sessionDemand] off-main while its writers are Main-confined — the
+     * stale-verdict window the recheck exists to close. A non-binding
+     * verdict runs [onSkipped] (the site's deferral log) instead.
+     */
+    private suspend fun runVerdictMainRechecked(
+        trigger: CameraSessionArbiter.Trigger,
+        where: String,
+        onSkipped: () -> Unit = {},
+    ): Boolean {
+        val action = consultVerdict(trigger)
+        val binding = action as? CameraSessionArbiter.BindingAction
+        Log.d(TAG, "$where: verdict=$action")
+        if (binding == null) {
+            onSkipped()
+            return false
+        }
+        return withContext(Dispatchers.Main) {
+            executeBindingUnlessExclusiveStarted(binding)
+        }
     }
 
     @androidx.camera.camera2.interop.ExperimentalCamera2Interop
@@ -1324,13 +1401,13 @@ class CameraService internal constructor(
         // One arbiter consult: rebind only while the camera is free (demand
         // active, no exclusive session) — the same verdict as switch/recover;
         // otherwise the selector lands on the next active session.
-        when (
-            val action = CameraSessionArbiter.decide(
-                demandState(CameraSessionArbiter.Trigger.RebindIfFree)
-            )
-        ) {
-            is CameraSessionArbiter.BindingAction -> executeBinding(action)
-            else -> Log.d(TAG, "selectLens: selector updated; camera will switch on next active session")
+        runVerdict(CameraSessionArbiter.Trigger.RebindIfFree, "selectLens") { action ->
+            if (action is CameraSessionArbiter.BindingAction) {
+                executeBinding(action)
+            } else {
+                Log.d(TAG, "selectLens: selector updated; camera will switch on next active session")
+                true
+            }
         }
     }
 
@@ -1348,20 +1425,17 @@ class CameraService internal constructor(
      * session reads this to flag the stream blocked-by-lock instead of
      * believing the camera came up.
      */
-    fun rebindUseCases(): Boolean {
-        return when (
-            val action = CameraSessionArbiter.decide(
-                demandState(CameraSessionArbiter.Trigger.RebindCheck)
-            )
-        ) {
-            CameraSessionArbiter.CameraSessionAction.Noop -> {
-                Log.d(TAG, "rebindUseCases: skipped while an exclusive session is active")
-                true
+    fun rebindUseCases(): Boolean =
+        runVerdict(CameraSessionArbiter.Trigger.RebindCheck, "rebindUseCases") { action ->
+            when (action) {
+                CameraSessionArbiter.CameraSessionAction.Noop -> {
+                    Log.d(TAG, "rebindUseCases: skipped while an exclusive session is active")
+                    true
+                }
+                is CameraSessionArbiter.BindingAction -> executeBinding(action)
+                else -> true
             }
-            is CameraSessionArbiter.BindingAction -> executeBinding(action)
-            else -> true
         }
-    }
 
     /**
      * The remote reset-camera lever (blueprint P1 item 10, prior-art §7.2 —
@@ -1470,14 +1544,16 @@ class CameraService internal constructor(
      * the standard binding.
      *
      * This is the recording seam: callers never touch the provider, the
-     * getters, or the combination ladder directly. The ladder itself — the
-     * settle choreography the 5ad333c fix taught this seam — is the pure
-     * [BindChoreography.recordingBindPlan]'s step list: detach the
-     * observations riding the outgoing camera, rebind (no write-back),
-     * reattach to the session that just bound, schedule the deferred
-     * controls apply. Without it the fresh session came up at platform
-     * defaults — auto AE, manual ISO/exposure silently gone for the whole
-     * recording. This method only executes the steps.
+     * getters, or the combination ladder directly. The bind itself is the
+     * RECORDING [BindChoreography.sessionBindPlan] run through the one
+     * [SessionBindExecutor] both producers share — detach the observations
+     * riding the outgoing camera, bind with no write-back, reattach to the
+     * session that just bound, schedule the deferred applies. Without that
+     * settle choreography (the 5ad333c lesson) the fresh session came up at
+     * platform defaults — auto AE, manual ISO/exposure silently gone for
+     * the whole recording. The ladder ([BindChoreography.recordingBindAttempts],
+     * largest-first with VideoCapture riding every rung) is supplied to the
+     * executor through [SessionBindEffects]; this method only wires it.
      */
     fun bindRecording(videoCapture: VideoCapture<Recorder>): Boolean {
         val provider = ensureCameraProviderAvailable() ?: run {
@@ -1499,46 +1575,409 @@ class CameraService internal constructor(
                 imageAnalysis?.let { BindChoreography.BindSlot.ImageAnalysis to it },
                 BindChoreography.BindSlot.VideoCapture to videoCapture,
             ).toMap()
-        return try {
-            val plan = BindChoreography.recordingBindPlan(
+        val effects = SessionBindEffects(provider).apply {
+            recordingLadder = BindChoreography.recordingBindAttempts(
                 previewBound = preview != null,
                 imageCaptureBound = imageCapture != null,
                 imageAnalysisBound = imageAnalysis != null,
-            )
-            var bound: Camera? = null
-            for (step in plan.steps) {
-                when (step) {
-                    is BindChoreography.RecordingBindStep.DetachObservations -> {
-                        cameraRebindListener?.invoke()
-                        synchronized(torchLock) {
-                            torchSettlePending = true
-                            pendingHardwareTorchTarget = null
-                            torchDriveToken++
-                        }
-                        stopTorchObservation()
-                        stopCameraOpenObservation()
-                    }
-                    is BindChoreography.RecordingBindStep.BindRecordingSession -> bindLargestCompatible(
-                        provider,
-                        owner,
-                        combinations = step.attempts.map { attempt ->
-                            attempt.map { slot -> standardCases.getValue(slot) }
-                        },
-                        writeBack = step.writeBackStandardFields,
-                    ).also { bound = it.camera }
-                    is BindChoreography.RecordingBindStep.AttachObservations -> {
-                        val cam = bound!! // the plan orders Attach after Bind — set by the step above
-                        observeTorchState(cam)
-                        observeCameraOpenState(cam)
-                    }
-                    is BindChoreography.RecordingBindStep.SchedulePostBindApplies -> schedulePostBindControlsApply()
-                }
-            }
-            true
+            ).map { attempt -> attempt.map { slot -> standardCases.getValue(slot) } }
+        }
+        val executor = SessionBindExecutor { bindingFactory(provider) { _selectedLens.value.selector } }
+        return try {
+            executor.run(BindChoreography.sessionBindPlan(BindChoreography.SessionKind.RECORDING), owner, effects)
         } catch (e: Exception) {
             Log.e(TAG, "bindRecording: no compatible combination found", e)
             clearBoundUseCases()
             false
+        }
+    }
+
+    /**
+     * The service's [BindEffects] — every mutation a session bind performs,
+     * behind the executor's sequencing. One implementation for both
+     * producers: [buildSession] branches on the kind (build the standard
+     * use cases fresh, or ride the standing instances plus the recording),
+     * everything else is shared verbatim — which is the point: the detach,
+     * the live-session write-back, and the observation attach can no longer
+     * drift between the two producers.
+     */
+    private inner class SessionBindEffects(
+        private val provider: ProcessCameraProvider,
+    ) : BindEffects {
+
+        override var sessionFps: Range<Int>? = null
+
+        /** Set by [capabilitiesRead] when the bound camera's RAW capability changed the effective photo config. */
+        var correctiveRebindOwed: Boolean = false
+            private set
+
+        /** The recording ladder's instances, resolved by `bindRecording` at entry. */
+        var recordingLadder: List<List<UseCase>> = emptyList()
+
+        private var effectivePhotoConfigAtBuild: PhotoCapturePlan.PhotoCaptureConfig? = null
+        private var selectedLensAtBuild: CameraLensInfo? = null
+
+        override fun buildSession(kind: BindChoreography.SessionKind): List<List<UseCase>> = when (kind) {
+            BindChoreography.SessionKind.STANDARD -> buildStandardSession()
+            BindChoreography.SessionKind.RECORDING -> recordingLadder
+        }
+
+        /**
+         * Builds the standard use-case set and its combination ladder —
+         * the pre-bind half of the old `bindUseCases`: photo-plan
+         * translation, pre-bind support query, fps-range and
+         * physical-lens extenders, the preview surface, the analysis
+         * analyzer, and the read-back hook registration. The hook stays
+         * here because this is the only place an analysis use case is
+         * built; the recording bind re-binds the instance, and the hook
+         * with it (guarded by the read-back suite's rebind test).
+         */
+        @androidx.camera.camera2.interop.ExperimentalCamera2Interop
+        private fun buildStandardSession(): List<List<UseCase>> {
+            // The photo-use-case decisions (quality clamp, capture mode, RAW
+            // output format, capability fold) are the pure Photo Capture Plan's;
+            // this builder only translates them onto CameraX.
+            val effectivePhotoConfig = PhotoCapturePlan.effective(photoConfig, _isRawCaptureSupported.value)
+            effectivePhotoConfigAtBuild = effectivePhotoConfig
+
+            // The photo use case's resolution selector is decoupled from the video
+            // stream by default (PhotoResolution.MAX → HIGHEST_AVAILABLE_STRATEGY
+            // at the chosen AspectRatioStrategy) so still captures use full
+            // standard sensor resolution (issue #33). PhotoResolution.MATCH_STREAM
+            // keeps the legacy video-tier bound via PhotoAspectRatioPolicy.
+            val resolutionPlan = PhotoCapturePlan.resolutionPlan(
+                effectivePhotoConfig,
+                currentResolution.width,
+                currentResolution.height,
+            )
+            val aspectStrategy = when (resolutionPlan.aspect) {
+                PhotoAspectRatio.R4_3 -> AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
+                PhotoAspectRatio.R16_9 -> AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
+            }
+            val resolutionStrategy = when (resolutionPlan) {
+                is PhotoCapturePlan.ResolutionPlan.HighestAvailable ->
+                    ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY
+                is PhotoCapturePlan.ResolutionPlan.Bounded ->
+                    ResolutionStrategy(
+                        Size(resolutionPlan.width, resolutionPlan.height),
+                        ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER,
+                    )
+            }
+            val captureResolutionSelector = ResolutionSelector.Builder()
+                .setAspectRatioStrategy(aspectStrategy)
+                .setResolutionStrategy(resolutionStrategy)
+                .setAllowedResolutionMode(
+                    // The plan owns the why (ResolutionPlan.highResolutionSizes):
+                    // the full-sensor sizes are the HAL's high-resolution output
+                    // sizes, offered to a still use case only in the
+                    // higher-resolution mode — the default capture-rate mode
+                    // capped MAX at 1440×1080 (issue #33). The trade is the one
+                    // the capture-rate mode was chosen for: a capture on those
+                    // sizes can slow the session's other use cases while it runs.
+                    if (resolutionPlan.highResolutionSizes) {
+                        ResolutionSelector.PREFER_HIGHER_RESOLUTION_OVER_CAPTURE_RATE
+                    } else {
+                        ResolutionSelector.PREFER_CAPTURE_RATE_OVER_HIGHER_RESOLUTION
+                    }
+                )
+                .build()
+            val analysisResolutionSelector = ResolutionSelector.Builder()
+                .setResolutionStrategy(
+                    ResolutionStrategy(
+                        getStreamingAnalysisResolution(currentResolution),
+                        ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER
+                    )
+                )
+                .build()
+
+            // Intentionally DO NOT bind ResolutionSelector to Preview.
+            // Let CameraX decide the best display aspect ratio natively to prevent surface bind failures.
+            val previewBuilder = Preview.Builder()
+            val captureBuilder = ImageCapture.Builder()
+                .setJpegQuality(effectivePhotoConfig.jpegQuality)
+                .setTargetRotation(captureTargetRotation())
+                .setCaptureMode(
+                    when (PhotoCapturePlan.captureMode(effectivePhotoConfig)) {
+                        PhotoCapturePlan.CaptureMode.MAXIMIZE_QUALITY ->
+                            ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY
+                        PhotoCapturePlan.CaptureMode.MINIMIZE_LATENCY ->
+                            ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY
+                    }
+                )
+                .setResolutionSelector(captureResolutionSelector)
+            if (PhotoCapturePlan.outputFormat(effectivePhotoConfig) ==
+                PhotoCapturePlan.PhotoOutputFormat.RAW_JPEG
+            ) {
+                captureBuilder.setOutputFormat(ImageCapture.OUTPUT_FORMAT_RAW_JPEG)
+            }
+            val analysisBuilder = ImageAnalysis.Builder()
+                .setResolutionSelector(analysisResolutionSelector)
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+            // The read-back's frame hook. Registered here because this is the
+            // only place an analysis use case is built; the recording bind
+            // re-binds the instance, and the hook with it.
+            Camera2Interop.Extender(analysisBuilder).setSessionCaptureCallback(captureReadbackCallback)
+
+            // If CameraX's dynamic camera presence list dropped the selected lens
+            // mid-session, re-enumerate currently exposed lenses before building
+            // pre-bind support and binding (issue #26 item 1).
+            if (hasMissingSelectedLens()) {
+                Log.w(TAG, "bindUseCases: selected lens missing from availableCameraInfos; re-enumerating")
+                enumerateCameras(provider)
+            }
+
+            val selectedLens = _availableLenses.value.getOrNull(_selectedLens.value.index)
+            selectedLensAtBuild = selectedLens
+            val preBindSupport = queryPreBindSupport(provider, selectedLens?.physicalCameraId)
+            val bindPlan = CameraControlPlan.from(
+                activeSettings,
+                _availableIsoRange.value,
+                sensorExposureTimeRange,
+                preBindSupport,
+            )
+            val bindFpsRange = Range(bindPlan.fpsLower, bindPlan.fpsUpper)
+            sessionFps = bindFpsRange
+            Camera2Interop.Extender(previewBuilder)
+                .setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, bindFpsRange)
+            Camera2Interop.Extender(captureBuilder)
+                .setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, bindFpsRange)
+            Camera2Interop.Extender(analysisBuilder)
+                .setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, bindFpsRange)
+
+            // setPhysicalCameraId is API 28+; below P the logical camera serves
+            // all use cases, which is the pre-multi-lens behavior anyway.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && selectedLens?.physicalCameraId != null) {
+                val physId = selectedLens.physicalCameraId
+                Camera2Interop.Extender(previewBuilder).setPhysicalCameraId(physId)
+                Camera2Interop.Extender(captureBuilder).setPhysicalCameraId(physId)
+                Camera2Interop.Extender(analysisBuilder).setPhysicalCameraId(physId)
+                Log.d(TAG, "bindUseCases: applied physicalCameraId $physId to all use cases")
+            }
+
+            val previewView = sessionDemand.currentPreviewView
+            preview = if (shouldAttachPreview() && previewView != null) {
+                previewBuilder.build().also {
+                    Log.d(TAG, "bindUseCases: setting surfaceProvider")
+                    it.surfaceProvider = previewView.surfaceProvider
+                }
+            } else {
+                null
+            }
+
+            imageCapture = captureBuilder.build()
+
+            imageAnalysis = analysisBuilder.build()
+                .also { analysis ->
+                    analysis.setAnalyzer(analysisExecutor) { imageProxy ->
+                        processFrame(imageProxy)
+                    }
+                }
+
+            return orderedCombinations(listOfNotNull(preview, imageCapture, imageAnalysis), extra = null)
+        }
+
+        override fun sessionDetaching() {
+            // Mark the bind settle window active before unbinding: CameraX's
+            // unbindAll() + fresh bind resets torchState to OFF until the
+            // OPEN / post-bind controls apply re-lights it.
+            synchronized(torchLock) {
+                torchSettlePending = true
+                pendingHardwareTorchTarget = null
+                torchDriveToken++
+            }
+            // Detach the previous session's observations first: the old
+            // camera's live data dies with the unbind that follows, and the
+            // attach must follow the new bind (main-thread posts stay in order).
+            cameraRebindListener?.invoke()
+            stopTorchObservation()
+            stopCameraOpenObservation()
+        }
+
+        override fun sessionUnbound() = clearBoundUseCases()
+
+        override fun sessionBound(
+            camera: Camera,
+            useCases: List<UseCase>,
+            writeBack: Boolean,
+            appliedSessionFps: Range<Int>?,
+        ) {
+            // Both variants bind a live session — the writeBack=false
+            // caller (bindRecording) must route its control applies and
+            // observations at this instance too, not the dead predecessor.
+            liveCamera = camera
+            bindGeneration++
+            cameraRebindListener?.invoke()
+
+            if (writeBack) {
+                preview = useCases.filterIsInstance<Preview>().firstOrNull()
+                imageCapture = useCases.filterIsInstance<ImageCapture>().firstOrNull()
+                imageAnalysis = useCases.filterIsInstance<ImageAnalysis>().firstOrNull()
+                boundFpsRange = appliedSessionFps
+            }
+
+            Log.d(
+                TAG,
+                "sessionBound: bound ${useCases.joinToString { it.javaClass.simpleName }}" +
+                    if (appliedSessionFps != null) " (sessionFps=$appliedSessionFps)" else "",
+            )
+        }
+
+        override fun lensesEnumerated() = enumerateCameras(provider)
+
+        override fun observationsAttached(camera: Camera) {
+            // The live torch fact: observe the camera just bound. Every
+            // flip (local enableTorch, a remote writer, the re-asserted
+            // strength) republishes [torchState].
+            observeTorchState(camera)
+            // The live open fact: bind is bookkeeping, the observed
+            // camera-state transitions are the readiness truth.
+            observeCameraOpenState(camera)
+        }
+
+        /**
+         * The post-bind capability reads, moved verbatim from the old
+         * standard bind's skeleton: refresh the live RAW capability (and
+         * report whether the config just built is now stale — the
+         * corrective-owed verdict the executor aborts on), the zoom and
+         * exposure ceilings, the sensor ISO/exposure ranges, the
+         * capture-request capability lists, and the torch-strength
+         * ceiling. Each query keeps its old failure semantics: a failed
+         * read leaves the previous value standing.
+         */
+        @androidx.camera.camera2.interop.ExperimentalCamera2Interop
+        override fun capabilitiesRead(camera: Camera): Boolean {
+            // Refresh the live RAW capability from the camera just
+            // bound; if the plan's capability fold changed what should
+            // have been built (first bind starts with no camera to
+            // query), one self-correcting rebind lands the right config
+            // after this bind finishes its control apply.
+            _isRawCaptureSupported.value = rawCaptureSupported(camera.cameraInfo) && !rawBindFallback
+            boundPhotoConfig = PhotoCapturePlan.effective(photoConfig, _isRawCaptureSupported.value)
+            val corrective = boundPhotoConfig != effectivePhotoConfigAtBuild
+            if (corrective) {
+                Log.d(TAG, "bindUseCases: RAW capability changed the effective photo config; rebinding")
+            }
+            correctiveRebindOwed = corrective
+            camera.cameraInfo.zoomState.value?.let { zoom ->
+                // One ceiling: the device max clamped to the persistence
+                // bound, so pinch and settings re-apply agree.
+                _availableZoomRange.value = CameraSettings.effectiveZoomRange(zoom.maxZoomRatio)
+            }
+            val expState = camera.cameraInfo.exposureState
+            _availableExposureRange.value = expState.exposureCompensationRange.lower..
+                    expState.exposureCompensationRange.upper
+
+            // Query sensor ISO and exposure time ranges for the selected lens
+            try {
+                val cameraId = selectedLensAtBuild?.physicalCameraId
+                    ?: Camera2CameraInfo.from(camera.cameraInfo).cameraId
+                val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as android.hardware.camera2.CameraManager
+                val chars = cameraManager.getCameraCharacteristics(cameraId)
+                chars.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)?.let { range ->
+                    _availableIsoRange.value = range.lower..range.upper
+                }
+                chars.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)?.let { range ->
+                    sensorExposureTimeRange = range.lower..range.upper
+                }
+                Log.d(TAG, "Sensor ranges for camera $cameraId: ISO=${_availableIsoRange.value}, exposure=${sensorExposureTimeRange}")
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to query sensor ranges", e)
+            }
+
+            // The capture-request capability lists, read beside the
+            // sensor ranges: the LOGICAL camera the session opened,
+            // intersected with the selected physical lens when one drives
+            // the use cases — a logical multi-camera can advertise what
+            // only one of its physical lenses has, so the intersection is
+            // what the selected lens can honour. The plan folds them
+            // (CameraControlPlan's capability stage) so an unadvertised
+            // value never reaches the one capture bundle. A missing list
+            // stays unrestricted (CaptureSupport's null contract); a
+            // failed query keeps the previous value — an unreadable
+            // capability must not read as "unsupported" and neutralise a
+            // control that works.
+            try {
+                val cameraManager =
+                    context.getSystemService(Context.CAMERA_SERVICE) as android.hardware.camera2.CameraManager
+                val logicalId = Camera2CameraInfo.from(camera.cameraInfo).cameraId
+                val logical = captureSupportOf(cameraManager.getCameraCharacteristics(logicalId))
+                val physicalId = selectedLensAtBuild?.physicalCameraId
+                captureSupport = if (physicalId != null) {
+                    logical.intersect(captureSupportOf(cameraManager.getCameraCharacteristics(physicalId)))
+                } else {
+                    logical
+                }
+                Log.d(TAG, "Capture support for camera $logicalId (physical=$physicalId): $captureSupport")
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to query capture support — keeping the previous capability lists", e)
+            }
+
+            val maxHalFps = captureSupport.targetFpsRanges?.maxOfOrNull { it.upper } ?: Int.MAX_VALUE
+            if (activeSettings.frameRate > maxHalFps) {
+                Log.i(
+                    TAG,
+                    "Requested ${activeSettings.frameRate} fps exceeds HAL max $maxHalFps fps; bound with $sessionFps",
+                )
+            }
+
+            // Torch strength ceiling for the API 33+ per-level torch API.
+            // Read from the BOUND camera's own characteristics — the same
+            // camera whose flash unit backs enableTorch (the torch lives
+            // on the logical camera, not the selected physical lens), so
+            // the id is resolved the Camera2CameraInfo way rather than the
+            // physical-lens fallback the sensor ranges above use. Null
+            // (pre-33, no flash unit, missing key, failed query) means the
+            // TorchStrengthPolicy ladder never calls the strength API and
+            // plain enableTorch stays the whole story.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                camera.cameraInfo.hasFlashUnit()
+            ) {
+                try {
+                    val cameraManager =
+                        context.getSystemService(Context.CAMERA_SERVICE) as android.hardware.camera2.CameraManager
+                    val torchChars =
+                        cameraManager.getCameraCharacteristics(Camera2CameraInfo.from(camera.cameraInfo).cameraId)
+                    _torchStrengthMaxLevel.value =
+                        torchChars.get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL)
+                } catch (e: Exception) {
+                    Log.w(TAG, "Failed to query torch strength max level", e)
+                }
+            } else {
+                _torchStrengthMaxLevel.value = null
+            }
+            // The #16b triage line: a reported max of 1 means the HAL
+            // drives no brightness ladder — any requested strength is a
+            // plain on/off regardless of what the settings hold. One
+            // INFO per bind pairs the ceiling with the persisted ask.
+            Log.i(
+                TAG,
+                "Torch strength: device max=${_torchStrengthMaxLevel.value ?: "unsupported"}, " +
+                    "requested=${activeSettings.torchStrength ?: "default"}",
+            )
+            return corrective
+        }
+
+        override fun postBindAppliesScheduled() = schedulePostBindControlsApply()
+
+        override fun published(outcome: BindOutcome) {
+            when (outcome) {
+                // A successful bind CLAIMS camera readiness — CameraX 1.5's
+                // bindToLifecycle returns before the camera opens, and a
+                // while-in-use denial can still surface as an ERROR in the
+                // camera state later. The service only used to post Ready
+                // from initialize(), so a bind that recovered after a failure
+                // left the state stuck on Error — the sticky UI rule then hid
+                // a working camera behind the error screen, and the watchdog's
+                // recovery verification (which reads Ready) failed even when
+                // frames flowed. The claimed state stands until the observed
+                // transitions correct it: [observeCameraOpenState] republishes
+                // Ready on the actual open and Error on a policy denial.
+                // [cameraOpenObserved] carries the difference between this
+                // claim and a confirmed open.
+                BindOutcome.Bound -> publishCameraState(CameraState.Ready, StateClaim.BIND_CLAIM)
+                is BindOutcome.Failed ->
+                    publishCameraState(CameraState.Error("Failed to start camera: ${outcome.message}"), StateClaim.BIND_CLAIM)
+            }
         }
     }
 
@@ -1558,6 +1997,21 @@ class CameraService internal constructor(
         return Size(width, height)
     }
 
+    /**
+     * Records the preview demand and binds the standard session — through
+     * the arbiter like every other entry. Under an exclusive session
+     * (a recording holds the camera) the RebindCheck verdict is Noop: the
+     * demand and the view above are recorded and nothing binds, so the
+     * viewfinder stays dark until the recording's owed `unbindRecording()`
+     * rebind attaches it. That is deliberate (and a change): the camera
+     * screen's enter-effect re-runs this on every re-entry, ungated by
+     * recording state, and the unconsulted bind this replaced ran a
+     * standard bind whose `unbindAll` dropped the recording's
+     * VideoCapture mid-clip. The on-device symptom of that old path is
+     * unverified — the expectation is a CameraX source-inactive finalize
+     * error on the recording — so this KDoc records the mechanism, not
+     * an observed failure. Pinned by `CameraServiceLifecycleTest`.
+     */
     @androidx.camera.camera2.interop.ExperimentalCamera2Interop
     fun startPreview(previewView: PreviewView) {
         val provider = ensureCameraProviderAvailable()
@@ -1578,7 +2032,21 @@ class CameraService internal constructor(
             return
         }
 
-        bindUseCases(provider, owner)
+        // The demand just recorded makes the RebindCheck verdict a Rebind
+        // (demand active) or the exclusive session's Noop — never Unbind.
+        runVerdict(CameraSessionArbiter.Trigger.RebindCheck, "startPreview") { action ->
+            when (action) {
+                CameraSessionArbiter.CameraSessionAction.Noop -> {
+                    Log.d(
+                        TAG,
+                        "startPreview: exclusive session active — preview demand and view recorded, binding deferred until the session's rebind",
+                    )
+                    true
+                }
+                is CameraSessionArbiter.BindingAction -> bindUseCases(provider, owner)
+                else -> true
+            }
+        }
     }
 
     fun stopPreview() {
@@ -1591,15 +2059,15 @@ class CameraService internal constructor(
         // One consult on the post-stop state: the old exclusive-session early
         // return is the arbiter's Noop now, and the no-demand unbind (or the
         // keep-alive rebind) is its shared ladder.
-        when (
-            val action = CameraSessionArbiter.decide(
-                demandState(CameraSessionArbiter.Trigger.RebindCheck)
-            )
-        ) {
-            CameraSessionArbiter.CameraSessionAction.Noop ->
-                Log.d(TAG, "stopPreview: preview released while exclusive session remains active")
-            is CameraSessionArbiter.BindingAction -> executeBinding(action)
-            else -> {}
+        runVerdict(CameraSessionArbiter.Trigger.RebindCheck, "stopPreview") { action ->
+            when (action) {
+                CameraSessionArbiter.CameraSessionAction.Noop -> {
+                    Log.d(TAG, "stopPreview: preview released while exclusive session remains active")
+                    true
+                }
+                is CameraSessionArbiter.BindingAction -> executeBinding(action)
+                else -> true
+            }
         }
     }
 
@@ -1672,12 +2140,25 @@ class CameraService internal constructor(
     }
 
     /**
-     * The CameraX bind itself. @return true when the bind landed
-     * ([CameraState.Ready] — the same fact the camera UI reads), false on
-     * either failure path (a use-case combination no combination ladder can
-     * satisfy, or the OS denying the open — the locked device's while-in-use
-     * policy). The state write stays the single truth; the return only
-     * propagates it to programmatic callers.
+     * The standard CameraX bind — one [SessionBindExecutor] run over the
+     * STANDARD plan, with [SessionBindEffects] supplying the build, the
+     * capability reads, and the publication. @return true when the bind
+     * landed ([CameraState.Ready] — the same fact the camera UI reads),
+     * false on either failure path (a use-case combination no combination
+     * ladder can satisfy, or the OS denying the open — the locked device's
+     * while-in-use policy). The state write stays the single truth; the
+     * return only propagates it to programmatic callers.
+     *
+     * A successful bind that owes a corrective rebind (the capability read
+     * changed the effective photo config — see
+     * [SessionBindEffects.capabilitiesRead]) runs one more standard bind
+     * through [rebindUseCases], whose own publication already carries the
+     * outcome; a skipped corrective (an exclusive session started
+     * meanwhile) still claims Ready, exactly as the inline code fell
+     * through to its claim. An exception escaping the executor (a
+     * capability read failing outside its guarded sections) publishes
+     * Error and returns false, as the old outer catch did — without
+     * clearing the bound session.
      */
     @androidx.camera.camera2.interop.ExperimentalCamera2Interop
     private fun bindUseCases(
@@ -1686,447 +2167,28 @@ class CameraService internal constructor(
     ): Boolean {
         Log.d(TAG, "bindUseCases: selector=${_selectedLens.value.selector}, resolution=$currentResolution, attachPreview=${shouldAttachPreview()}")
 
-        // The photo-use-case decisions (quality clamp, capture mode, RAW
-        // output format, capability fold) are the pure Photo Capture Plan's;
-        // this builder only translates them onto CameraX.
-        val effectivePhotoConfig = PhotoCapturePlan.effective(photoConfig, _isRawCaptureSupported.value)
-
-        // The photo use case's resolution selector is decoupled from the video
-        // stream by default (PhotoResolution.MAX → HIGHEST_AVAILABLE_STRATEGY
-        // at the chosen AspectRatioStrategy) so still captures use full
-        // standard sensor resolution (issue #33). PhotoResolution.MATCH_STREAM
-        // keeps the legacy video-tier bound via PhotoAspectRatioPolicy.
-        val resolutionPlan = PhotoCapturePlan.resolutionPlan(
-            effectivePhotoConfig,
-            currentResolution.width,
-            currentResolution.height,
-        )
-        val aspectStrategy = when (resolutionPlan.aspect) {
-            PhotoAspectRatio.R4_3 -> AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
-            PhotoAspectRatio.R16_9 -> AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
-        }
-        val resolutionStrategy = when (resolutionPlan) {
-            is PhotoCapturePlan.ResolutionPlan.HighestAvailable ->
-                ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY
-            is PhotoCapturePlan.ResolutionPlan.Bounded ->
-                ResolutionStrategy(
-                    Size(resolutionPlan.width, resolutionPlan.height),
-                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER,
-                )
-        }
-        val captureResolutionSelector = ResolutionSelector.Builder()
-            .setAspectRatioStrategy(aspectStrategy)
-            .setResolutionStrategy(resolutionStrategy)
-            .setAllowedResolutionMode(
-                // The plan owns the why (ResolutionPlan.highResolutionSizes):
-                // the full-sensor sizes are the HAL's high-resolution output
-                // sizes, offered to a still use case only in the
-                // higher-resolution mode — the default capture-rate mode
-                // capped MAX at 1440×1080 (issue #33). The trade is the one
-                // the capture-rate mode was chosen for: a capture on those
-                // sizes can slow the session's other use cases while it runs.
-                if (resolutionPlan.highResolutionSizes) {
-                    ResolutionSelector.PREFER_HIGHER_RESOLUTION_OVER_CAPTURE_RATE
-                } else {
-                    ResolutionSelector.PREFER_CAPTURE_RATE_OVER_HIGHER_RESOLUTION
-                }
-            )
-            .build()
-        val analysisResolutionSelector = ResolutionSelector.Builder()
-            .setResolutionStrategy(
-                ResolutionStrategy(
-                    getStreamingAnalysisResolution(currentResolution),
-                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER
-                )
-            )
-            .build()
-
-        // Intentionally DO NOT bind ResolutionSelector to Preview.
-        // Let CameraX decide the best display aspect ratio natively to prevent surface bind failures.
-        val previewBuilder = Preview.Builder()
-        val captureBuilder = ImageCapture.Builder()
-            .setJpegQuality(effectivePhotoConfig.jpegQuality)
-            .setTargetRotation(captureTargetRotation())
-            .setCaptureMode(
-                when (PhotoCapturePlan.captureMode(effectivePhotoConfig)) {
-                    PhotoCapturePlan.CaptureMode.MAXIMIZE_QUALITY ->
-                        ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY
-                    PhotoCapturePlan.CaptureMode.MINIMIZE_LATENCY ->
-                        ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY
-                }
-            )
-            .setResolutionSelector(captureResolutionSelector)
-        if (PhotoCapturePlan.outputFormat(effectivePhotoConfig) ==
-            PhotoCapturePlan.PhotoOutputFormat.RAW_JPEG
-        ) {
-            captureBuilder.setOutputFormat(ImageCapture.OUTPUT_FORMAT_RAW_JPEG)
-        }
-        val analysisBuilder = ImageAnalysis.Builder()
-            .setResolutionSelector(analysisResolutionSelector)
-            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-        // The read-back's frame hook. Registered here because this is the
-        // only place an analysis use case is built; the recording bind
-        // re-binds the instance, and the hook with it.
-        Camera2Interop.Extender(analysisBuilder).setSessionCaptureCallback(captureReadbackCallback)
-
-        // If CameraX's dynamic camera presence list dropped the selected lens
-        // mid-session, re-enumerate currently exposed lenses before building
-        // pre-bind support and binding (issue #26 item 1).
-        if (hasMissingSelectedLens()) {
-            Log.w(TAG, "bindUseCases: selected lens missing from availableCameraInfos; re-enumerating")
-            enumerateCameras(provider)
-        }
-
-        val selectedLens = _availableLenses.value.getOrNull(_selectedLens.value.index)
-        val preBindSupport = queryPreBindSupport(provider, selectedLens?.physicalCameraId)
-        val bindPlan = CameraControlPlan.from(
-            activeSettings,
-            _availableIsoRange.value,
-            sensorExposureTimeRange,
-            preBindSupport,
-        )
-        val bindFpsRange = Range(bindPlan.fpsLower, bindPlan.fpsUpper)
-        Camera2Interop.Extender(previewBuilder)
-            .setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, bindFpsRange)
-        Camera2Interop.Extender(captureBuilder)
-            .setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, bindFpsRange)
-        Camera2Interop.Extender(analysisBuilder)
-            .setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, bindFpsRange)
-
-        // setPhysicalCameraId is API 28+; below P the logical camera serves
-        // all use cases, which is the pre-multi-lens behavior anyway.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && selectedLens?.physicalCameraId != null) {
-            val physId = selectedLens.physicalCameraId
-            Camera2Interop.Extender(previewBuilder).setPhysicalCameraId(physId)
-            Camera2Interop.Extender(captureBuilder).setPhysicalCameraId(physId)
-            Camera2Interop.Extender(analysisBuilder).setPhysicalCameraId(physId)
-            Log.d(TAG, "bindUseCases: applied physicalCameraId $physId to all use cases")
-        }
-
-        val previewView = sessionDemand.currentPreviewView
-        preview = if (shouldAttachPreview() && previewView != null) {
-            previewBuilder.build().also {
-                Log.d(TAG, "bindUseCases: setting surfaceProvider")
-                it.surfaceProvider = previewView.surfaceProvider
-            }
-        } else {
-            null
-        }
-
-        imageCapture = captureBuilder.build()
-
-        imageAnalysis = analysisBuilder.build()
-            .also { analysis ->
-                analysis.setAnalyzer(analysisExecutor) { imageProxy ->
-                    processFrame(imageProxy)
-                }
-            }
-
-        try {
-            // Mark the bind settle window active before unbinding: CameraX's
-            // unbindAll() + fresh bind resets torchState to OFF until the
-            // OPEN / post-bind controls apply re-lights it.
-            synchronized(torchLock) {
-                torchSettlePending = true
-                pendingHardwareTorchTarget = null
-                torchDriveToken++
-            }
-            // Detach the previous session's torch observation first: the old
-            // camera's live data dies with the unbind below, and the attach
-            // must follow the new bind (main-thread posts stay in order).
-            cameraRebindListener?.invoke()
-            stopTorchObservation()
-            stopCameraOpenObservation()
-            provider.unbindAll()
-            val boundSession: BoundSession = try {
-                bindLargestCompatible(
-                    provider,
-                    owner,
-                    combinations = orderedCombinations(
-                        listOfNotNull(preview, imageCapture, imageAnalysis),
-                        extra = null,
-                    ),
-                    writeBack = true,
-                    targetFpsRange = bindFpsRange,
-                )
-            } catch (e: Exception) {
-                if (e is IllegalArgumentException && provider.availableCameraInfos.isNotEmpty()) {
-                    Log.w(TAG, "bindUseCases: camera selector missing at bind; re-enumerating and retrying once", e)
-                    enumerateCameras(provider)
-                    try {
-                        bindLargestCompatible(
-                            provider,
-                            owner,
-                            combinations = orderedCombinations(
-                                listOfNotNull(preview, imageCapture, imageAnalysis),
-                                extra = null,
-                            ),
-                            writeBack = true,
-                            targetFpsRange = bindFpsRange,
-                        )
-                    } catch (retryError: Exception) {
-                        Log.e(TAG, "bindUseCases: failed to bind camera after re-enumeration", retryError)
-                        clearBoundUseCases()
-                        _cameraState.value = CameraState.Error("Failed to start camera: ${retryError.message}")
-                        return false
-                    }
-                } else {
-                    Log.e(TAG, "bindUseCases: failed to bind camera", e)
-                    clearBoundUseCases()
-                    _cameraState.value = CameraState.Error("Failed to start camera: ${e.message}")
-                    return false
-                }
-            }
-
-            boundSession.camera.let { cam ->
-                boundFpsRange = boundSession.appliedSessionFps
-                // The live torch fact: observe the camera just bound. Every
-                // flip (local enableTorch, a remote writer, the re-asserted
-                // strength) republishes [torchState].
-                observeTorchState(cam)
-                // The live open fact: bind is bookkeeping, the observed
-                // camera-state transitions are the readiness truth.
-                observeCameraOpenState(cam)
-
-                // Refresh the live RAW capability from the camera just
-                // bound; if the plan's capability fold changed what should
-                // have been built (first bind starts with no camera to
-                // query), one self-correcting rebind lands the right config
-                // after this bind finishes its control apply.
-                _isRawCaptureSupported.value = rawCaptureSupported(cam.cameraInfo) && !rawBindFallback
-                boundPhotoConfig = PhotoCapturePlan.effective(photoConfig, _isRawCaptureSupported.value)
-                if (boundPhotoConfig != effectivePhotoConfig) {
-                    Log.d(TAG, "bindUseCases: RAW capability changed the effective photo config; rebinding")
-                    correctivePhotoConfigRebind = true
-                }
-                cam.cameraInfo.zoomState.value?.let { zoom ->
-                    // One ceiling: the device max clamped to the persistence
-                    // bound, so pinch and settings re-apply agree.
-                    _availableZoomRange.value = CameraSettings.effectiveZoomRange(zoom.maxZoomRatio)
-                }
-                val expState = cam.cameraInfo.exposureState
-                _availableExposureRange.value = expState.exposureCompensationRange.lower..
-                        expState.exposureCompensationRange.upper
-
-                // Query sensor ISO and exposure time ranges for the selected lens
-                try {
-                    val cameraId = selectedLens?.physicalCameraId
-                        ?: Camera2CameraInfo.from(cam.cameraInfo).cameraId
-                    val cameraManager = context.getSystemService(Context.CAMERA_SERVICE) as android.hardware.camera2.CameraManager
-                    val chars = cameraManager.getCameraCharacteristics(cameraId)
-                    chars.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)?.let { range ->
-                        _availableIsoRange.value = range.lower..range.upper
-                    }
-                    chars.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)?.let { range ->
-                        sensorExposureTimeRange = range.lower..range.upper
-                    }
-                    Log.d(TAG, "Sensor ranges for camera $cameraId: ISO=${_availableIsoRange.value}, exposure=${sensorExposureTimeRange}")
-                } catch (e: Exception) {
-                    Log.w(TAG, "Failed to query sensor ranges", e)
-                }
-
-                // The capture-request capability lists, read beside the
-                // sensor ranges: the LOGICAL camera the session opened,
-                // intersected with the selected physical lens when one drives
-                // the use cases — a logical multi-camera can advertise what
-                // only one of its physical lenses has, so the intersection is
-                // what the selected lens can honour. The plan folds them
-                // (CameraControlPlan's capability stage) so an unadvertised
-                // value never reaches the one capture bundle. A missing list
-                // stays unrestricted (CaptureSupport's null contract); a
-                // failed query keeps the previous value — an unreadable
-                // capability must not read as "unsupported" and neutralise a
-                // control that works.
-                try {
-                    val cameraManager =
-                        context.getSystemService(Context.CAMERA_SERVICE) as android.hardware.camera2.CameraManager
-                    val logicalId = Camera2CameraInfo.from(cam.cameraInfo).cameraId
-                    val logical = captureSupportOf(cameraManager.getCameraCharacteristics(logicalId))
-                    val physicalId = selectedLens?.physicalCameraId
-                    captureSupport = if (physicalId != null) {
-                        logical.intersect(captureSupportOf(cameraManager.getCameraCharacteristics(physicalId)))
-                    } else {
-                        logical
-                    }
-                    Log.d(TAG, "Capture support for camera $logicalId (physical=$physicalId): $captureSupport")
-                } catch (e: Exception) {
-                    Log.w(TAG, "Failed to query capture support — keeping the previous capability lists", e)
-                }
-
-                val maxHalFps = captureSupport.targetFpsRanges?.maxOfOrNull { it.upper } ?: Int.MAX_VALUE
-                if (activeSettings.frameRate > maxHalFps) {
-                    Log.i(
-                        TAG,
-                        "Requested ${activeSettings.frameRate} fps exceeds HAL max $maxHalFps fps; bound with $bindFpsRange",
-                    )
-                }
-
-                // Torch strength ceiling for the API 33+ per-level torch API.
-                // Read from the BOUND camera's own characteristics — the same
-                // camera whose flash unit backs enableTorch (the torch lives
-                // on the logical camera, not the selected physical lens), so
-                // the id is resolved the Camera2CameraInfo way rather than the
-                // physical-lens fallback the sensor ranges above use. Null
-                // (pre-33, no flash unit, missing key, failed query) means the
-                // TorchStrengthPolicy ladder never calls the strength API and
-                // plain enableTorch stays the whole story.
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                    cam.cameraInfo.hasFlashUnit()
-                ) {
-                    try {
-                        val cameraManager =
-                            context.getSystemService(Context.CAMERA_SERVICE) as android.hardware.camera2.CameraManager
-                        val torchChars =
-                            cameraManager.getCameraCharacteristics(Camera2CameraInfo.from(cam.cameraInfo).cameraId)
-                        _torchStrengthMaxLevel.value =
-                            torchChars.get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL)
-                    } catch (e: Exception) {
-                        Log.w(TAG, "Failed to query torch strength max level", e)
-                    }
-                } else {
-                    _torchStrengthMaxLevel.value = null
-                }
-                // The #16b triage line: a reported max of 1 means the HAL
-                // drives no brightness ladder — any requested strength is a
-                // plain on/off regardless of what the settings hold. One
-                // INFO per bind pairs the ceiling with the persisted ask.
-                Log.i(
-                    TAG,
-                    "Torch strength: device max=${_torchStrengthMaxLevel.value ?: "unsupported"}, " +
-                        "requested=${activeSettings.torchStrength ?: "default"}",
-                )
-            }
-
-            // CameraX drops control calls issued synchronously inside the
-            // bind window (the camera2 session is still settling): a fresh
-            // camera would come up at the platform default 1.0 zoom while
-            // activeSettings says otherwise — the restart-restores-zoom
-            // contract silently broke on rebinds. Defer the apply past the
-            // settle instead (the bounded ladder from ControlsApplyPolicy —
-            // the same choreography bindRecording runs for its own session).
-            schedulePostBindControlsApply()
-
-            // Deferred from the capability check above: rebuild once so the
-            // ImageCapture matches the effective photo config. Its verdict
-            // propagates: a failed corrective rebind has already published
-            // Error, and the claimed Ready below would stomp that honest
-            // state and report a working camera that is not bound.
-            if (correctivePhotoConfigRebind) {
-                correctivePhotoConfigRebind = false
-                if (!rebindUseCases()) return false
-            }
-
-            // A successful bind CLAIMS camera readiness — CameraX 1.5's
-            // bindToLifecycle returns before the camera opens, and a
-            // while-in-use denial can still surface as an ERROR in the
-            // camera state later. The service only used to post Ready from
-            // initialize(), so a bind that recovered after a failure left
-            // the state stuck on Error — the sticky UI rule then hid a
-            // working camera behind the error screen, and the watchdog's
-            // recovery verification (which reads Ready) failed even when
-            // frames flowed. The claimed state stands until the observed
-            // transitions correct it: [observeCameraOpenState] republishes
-            // Ready on the actual open and Error on a policy denial.
-            // [cameraOpenObserved] carries the difference between this
-            // claim and a confirmed open.
-            _cameraState.value = CameraState.Ready
-            return true
+        val effects = SessionBindEffects(provider)
+        val executor = SessionBindExecutor { bindingFactory(provider) { _selectedLens.value.selector } }
+        val bound = try {
+            executor.run(BindChoreography.sessionBindPlan(BindChoreography.SessionKind.STANDARD), owner, effects)
         } catch (e: Exception) {
             Log.e(TAG, "bindUseCases: failed to bind camera", e)
-            _cameraState.value = CameraState.Error("Failed to start camera: ${e.message}")
+            publishCameraState(CameraState.Error("Failed to start camera: ${e.message}"), StateClaim.BIND_CLAIM)
             return false
         }
-    }
-
-    /**
-     * Bind the largest compatible use-case combination, largest first, from
-     * the [combinations] ladder the caller passes — preview-start computes
-     * it with [orderedCombinations], the recording bind gets it as the pure
-     * [BindChoreography.recordingBindPlan]'s attempt list — then, via the
-     * empty subset, the extra alone. One ladder shape for both session
-     * producers so they fall back identically on constraint-limited
-     * devices. [writeBack] updates the preview/capture/analysis fields from
-     * whatever actually bound; recording passes false so [unbindRecording]
-     * can restore the standard set.
-     */
-    private data class BoundSession(
-        val camera: Camera,
-        val appliedSessionFps: Range<Int>?,
-    )
-
-    private fun bindLargestCompatible(
-        provider: ProcessCameraProvider,
-        owner: LifecycleOwner,
-        combinations: List<List<UseCase>>,
-        writeBack: Boolean,
-        targetFpsRange: Range<Int>? = null,
-    ): BoundSession {
-        fun tryBind(useCases: List<UseCase>, withSessionFps: Boolean): Camera {
-            provider.unbindAll()
-            return if (withSessionFps && targetFpsRange != null) {
-                val sessionConfig = androidx.camera.core.SessionConfig.Builder(useCases)
-                    .setFrameRateRange(targetFpsRange)
-                    .build()
-                provider.bindToLifecycle(owner, _selectedLens.value.selector, sessionConfig)
-            } else {
-                provider.bindToLifecycle(owner, _selectedLens.value.selector, *useCases.toTypedArray())
+        if (!bound && effects.correctiveRebindOwed) {
+            // Deferred from the capability read: rebuild once so the
+            // ImageCapture matches the effective photo config. The
+            // corrective bind's verdict propagates — it already published
+            // Ready or Error, and re-claiming Ready here after a failed
+            // corrective would stomp that honest Error.
+            val rebound = rebindUseCases()
+            if (rebound) {
+                publishCameraState(CameraState.Ready, StateClaim.BIND_CLAIM)
             }
+            return rebound
         }
-
-        fun acceptBound(
-            useCases: List<UseCase>,
-            boundCamera: Camera,
-            appliedSessionFps: Range<Int>?,
-        ): BoundSession {
-            // Both variants bind a live session — the write-back=false
-            // caller (bindRecording) must route its control applies and
-            // observations at this instance too, not the dead predecessor.
-            liveCamera = boundCamera
-            bindGeneration++
-            cameraRebindListener?.invoke()
-
-            if (writeBack) {
-                preview = useCases.filterIsInstance<Preview>().firstOrNull()
-                imageCapture = useCases.filterIsInstance<ImageCapture>().firstOrNull()
-                imageAnalysis = useCases.filterIsInstance<ImageAnalysis>().firstOrNull()
-            }
-
-            Log.d(
-                TAG,
-                "bindLargestCompatible: bound ${useCases.joinToString { it.javaClass.simpleName }}" +
-                    if (appliedSessionFps != null) " (sessionFps=$appliedSessionFps)" else "",
-            )
-            return BoundSession(boundCamera, appliedSessionFps)
-        }
-
-        var lastError: Exception? = null
-        val passes = if (targetFpsRange != null) listOf(true, false) else listOf(false)
-        // Combinations are outer so a rejected session-level fps range falls
-        // back to legacy binding for the FULL use-case set before dropping
-        // ImageCapture / ImageAnalysis.
-        for (useCases in combinations) {
-            if (useCases.isEmpty()) continue
-            for (withSessionFps in passes) {
-                try {
-                    val boundCamera = tryBind(useCases, withSessionFps)
-                    val appliedFps = if (withSessionFps) targetFpsRange else null
-                    return acceptBound(useCases, boundCamera, appliedFps)
-                } catch (e: Exception) {
-                    if (e is IllegalArgumentException && e.message?.contains("No available camera") == true) {
-                        throw e
-                    }
-                    lastError = e
-                    Log.w(
-                        TAG,
-                        "bindLargestCompatible: failed for ${useCases.joinToString { it.javaClass.simpleName }}" +
-                            if (withSessionFps) " (sessionFps=$targetFpsRange)" else "",
-                        e
-                    )
-                }
-            }
-        }
-
-        throw lastError ?: IllegalStateException("No compatible camera use case combination found")
+        return bound
     }
 
     private fun clearBoundUseCases() {
@@ -2228,13 +2290,8 @@ class CameraService internal constructor(
             } else {
                 // Headless switch (preview hidden): rebind to the new selector
                 // only while the camera is free — one arbiter consult.
-                when (
-                    val action = CameraSessionArbiter.decide(
-                        demandState(CameraSessionArbiter.Trigger.RebindIfFree)
-                    )
-                ) {
-                    is CameraSessionArbiter.BindingAction -> executeBinding(action)
-                    else -> {}
+                runVerdict(CameraSessionArbiter.Trigger.RebindIfFree, "switchCamera") { action ->
+                    if (action is CameraSessionArbiter.BindingAction) executeBinding(action) else true
                 }
             }
             return
@@ -2476,20 +2533,18 @@ class CameraService internal constructor(
 
     private fun triggerAutoRecovery() {
         try {
-            when (
-                val action = CameraSessionArbiter.decide(
-                    demandState(CameraSessionArbiter.Trigger.RebindIfFree)
-                )
-            ) {
-                is CameraSessionArbiter.BindingAction -> {
-                    executeBinding(action)
-                    Log.d(TAG, "Auto-recovery: rebind use cases attempted")
+            runVerdict(CameraSessionArbiter.Trigger.RebindIfFree, "triggerAutoRecovery") { action ->
+                if (action is CameraSessionArbiter.BindingAction) {
+                    executeBinding(action).also {
+                        Log.d(TAG, "Auto-recovery: rebind use cases attempted")
+                    }
+                } else {
+                    true
                 }
-                else -> {}
             }
         } catch (e: Exception) {
             Log.e(TAG, "Auto-recovery: rebind failed", e)
-            _cameraState.value = CameraState.Error("Camera error, please restart the app")
+            publishCameraState(CameraState.Error("Camera error, please restart the app"), StateClaim.RECOVERY)
         }
     }
 
@@ -2521,7 +2576,7 @@ class CameraService internal constructor(
 
     private var pendingResolution: Size? = null
     private var currentResolution: Size = Size(1920, 1080)
-    private var boundFpsRange: Range<Int>? = null
+    internal var boundFpsRange: Range<Int>? = null
 
     /** The analysis stream's latest sensor-to-display rotation (degrees); the default covers the pre-first-frame bind. */
     @Volatile private var lastSensorRotationDegrees = 0
@@ -2565,17 +2620,8 @@ class CameraService internal constructor(
     suspend fun setStreamTarget(target: StreamTarget) {
         if (target == streamTarget) return
         streamTarget = target
-        when (
-            val action = CameraSessionArbiter.decide(
-                demandState(CameraSessionArbiter.Trigger.RebindIfFree)
-            )
-        ) {
-            is CameraSessionArbiter.BindingAction -> {
-                withContext(Dispatchers.Main) {
-                    executeBindingUnlessExclusiveStarted(action)
-                }
-            }
-            else -> Log.d(TAG, "setStreamTarget: deferring $target rebind until next active session")
+        runVerdictMainRechecked(CameraSessionArbiter.Trigger.RebindIfFree, "setStreamTarget") {
+            Log.d(TAG, "setStreamTarget: deferring $target rebind until next active session")
         }
     }
 
@@ -2761,8 +2807,8 @@ class CameraService internal constructor(
         if (step is CameraApplyPlanPolicy.Step.ParkResolution && plan.updateCurrentResolution) {
             currentResolution = Size(step.size.width, step.size.height)
         }
-        val action = CameraSessionArbiter.decide(
-            demandState(CameraSessionArbiter.Trigger.RebindIfFree)
+        val action = consultVerdict(
+            CameraSessionArbiter.Trigger.RebindIfFree
         ) as? CameraSessionArbiter.BindingAction
         if (action == null) {
             when (step) {
@@ -3170,30 +3216,37 @@ class CameraService internal constructor(
         // One arbiter consult. Its demand input is previewRequested ALONE
         // (see the arbiter) — keep-alive-only sessions are not restored here;
         // that asymmetry is preserved, not fixed.
-        when (
-            val action = CameraSessionArbiter.decide(
-                demandState(CameraSessionArbiter.Trigger.ActivityResumed)
-            )
-        ) {
-            CameraSessionArbiter.CameraSessionAction.ApplyPendingResolution -> {
-                applyPendingResolution()
-                Log.d(TAG, "onActivityResume: restored preview")
-            }
-            is CameraSessionArbiter.BindingAction -> {
-                executeBinding(action)
-                Log.d(TAG, "onActivityResume: restored preview")
-            }
-            else -> if (recoverPolicyDenied) {
-                val demand = demandState(CameraSessionArbiter.Trigger.RebindIfFree)
-                if (demand.demandActive) {
-                    val freeAction = CameraSessionArbiter.decide(demand)
-                    if (freeAction is CameraSessionArbiter.BindingAction) {
-                        executeBinding(freeAction)
-                        Log.d(TAG, "onActivityResume: restored keep-alive session after policy denial")
+        runVerdict(CameraSessionArbiter.Trigger.ActivityResumed, "onActivityResume") { action ->
+            when (action) {
+                CameraSessionArbiter.CameraSessionAction.ApplyPendingResolution -> {
+                    applyPendingResolution()
+                    Log.d(TAG, "onActivityResume: restored preview")
+                    true
+                }
+                is CameraSessionArbiter.BindingAction -> {
+                    executeBinding(action).also {
+                        Log.d(TAG, "onActivityResume: restored preview")
                     }
-                } else if (ensureCameraProviderAvailable() != null) {
-                    _cameraState.value = CameraState.Ready
-                    Log.d(TAG, "onActivityResume: cleared POLICY_DENIED error — ready for preview")
+                }
+                else -> {
+                    if (recoverPolicyDenied) {
+                        val demand = demandState(CameraSessionArbiter.Trigger.RebindIfFree)
+                        if (demand.demandActive) {
+                            runVerdict(CameraSessionArbiter.Trigger.RebindIfFree, "onActivityResume") { freeAction ->
+                                if (freeAction is CameraSessionArbiter.BindingAction) {
+                                    executeBinding(freeAction).also {
+                                        Log.d(TAG, "onActivityResume: restored keep-alive session after policy denial")
+                                    }
+                                } else {
+                                    true
+                                }
+                            }
+                        } else if (ensureCameraProviderAvailable() != null) {
+                            publishCameraState(CameraState.Ready, StateClaim.RECOVERY)
+                            Log.d(TAG, "onActivityResume: cleared POLICY_DENIED error — ready for preview")
+                        }
+                    }
+                    true
                 }
             }
         }
@@ -3201,14 +3254,12 @@ class CameraService internal constructor(
 
     fun onActivityStop() {
         updateDemand { it.copy(isActivityForeground = false) }
-        when (
-            CameraSessionArbiter.decide(demandState(CameraSessionArbiter.Trigger.ActivityStopping))
-        ) {
-            CameraSessionArbiter.CameraSessionAction.DetachSurface -> {
+        runVerdict(CameraSessionArbiter.Trigger.ActivityStopping, "onActivityStop") { action ->
+            if (action is CameraSessionArbiter.CameraSessionAction.DetachSurface) {
                 preview?.surfaceProvider = null
                 Log.d(TAG, "onActivityStop: detached preview surface for background operation")
             }
-            else -> {}
+            true
         }
     }
 
@@ -3219,7 +3270,7 @@ class CameraService internal constructor(
         cameraProvider?.unbindAll()
         cameraProvider = null
         clearBoundUseCases()
-        _cameraState.value = CameraState.Idle
+        publishCameraState(CameraState.Idle, StateClaim.LIFECYCLE)
         _isRawCaptureSupported.value = false
         // Demand reset. PRESERVED un-paired combo — a known, visible decision,
         // not something to "fix" here: previewRequested, exclusiveSessionRefCount

@@ -705,4 +705,111 @@ internal object StreamingFieldCatalog {
                 }
             },
         )
+
+    // ── The settings-source lens (additive; the entries above are untouched) ──
+    //
+    // The REMOTE settings adapter derives every per-field flow and write from
+    // the ONE catalog above instead of carrying its own per-field ladders.
+    // The lens is typed on the wire JSON value tree (`Map<String, Any?>`) —
+    // never on [StreamingSettingsDto] — because the companion's settings
+    // family is its own DTO declaration (plain `String` secrets where the
+    // server carries the `Secret` type, `Double?` focus distances there
+    // versus … here): both sides convert through the same tree the wire
+    // speaks. Reading reconstitutes the server DTO from the tree so the
+    // entries' own accessors and conventions interpret it (`Plain`'s
+    // normalize, `EnumTolerant`'s tolerant parse, `toOverlaySettings` for
+    // the composite); writing runs the descriptor's encode into scratch
+    // preferences and reads the entry's wire shape back out of them.
+
+    /**
+     * The [SettingPref] an entry owns: its declared descriptor for every
+     * convention except [HashStore], whose wire token's stored form is the
+     * hash descriptor it carries.
+     */
+    internal fun prefOf(entry: Convention): SettingPref<*> = when (entry) {
+        is Plain<*> -> entry.pref
+        is EnumTolerant<*> -> entry.pref
+        is SecretOverwrite -> entry.pref
+        is RedactedOverwrite -> entry.pref
+        is StringSet -> entry.pref
+        is MotionZones -> entry.pref
+        is HashGate -> entry.pref
+        is HashStore -> entry.hashPref
+        is OverlayComposite -> entry.pref
+    }
+
+    /** The catalog entry owning [pref] (by identity), or null when the catalog carries no such field. */
+    internal fun entryFor(pref: SettingPref<*>): Convention? =
+        entries.firstOrNull { prefOf(it) === pref }
+
+    /** One descriptor encode→decode round trip over scratch preferences: the descriptor's clamp/normalize, applied. */
+    private fun <T> SettingPref<T>.roundTripped(value: T): T {
+        val scratch = androidx.datastore.preferences.core.emptyPreferences().toMutablePreferences()
+        encode(scratch, value)
+        return decode(scratch)
+    }
+
+    private fun <T> scratchPrefs(pref: SettingPref<T>, value: T): Preferences {
+        val scratch = androidx.datastore.preferences.core.emptyPreferences().toMutablePreferences()
+        pref.encode(scratch, value)
+        return scratch
+    }
+
+    /**
+     * The typed value [pref] reads off one wire tree: the owning entry's
+     * accessor interpreted through its convention — a tolerant enum parse
+     * falling back to the descriptor default on an unknown or blank name,
+     * BLANK for the write-only secrets ([SecretOverwrite]/[HashStore]: the
+     * stored credential never reads back), the enabled flag for [HashGate],
+     * and [toOverlaySettings] for the [OverlayComposite]. The descriptor's
+     * own normalization is applied where the convention carries a stored
+     * shape ([StringSet]/[MotionZones] round-trip their accessor values
+     * through the descriptor, exactly as a local read would).
+     */
+    @Suppress("UNCHECKED_CAST")
+    internal fun <T> value(pref: SettingPref<T>, stream: Map<String, Any?>): T {
+        val entry = entryFor(pref)
+            ?: error("no streaming catalog entry for setting pref $pref")
+        val dto = requireNotNull(dtoAdapter.fromJsonValue(stream)) {
+            "The streaming wire tree produced no document"
+        }
+        return when (entry) {
+            is Plain<*> -> @Suppress("UNCHECKED_CAST") (entry as Plain<Any?>)
+                .normalize(entry.accessor(dto)) as T
+            is EnumTolerant<*> -> (entry.parse(entry.accessor(dto)) ?: pref.default) as T
+            is SecretOverwrite -> "" as T
+            is RedactedOverwrite -> entry.pref.roundTripped(entry.accessor(dto)) as T
+            is StringSet -> entry.pref.roundTripped(entry.accessor(dto).toSet()) as T
+            is MotionZones -> entry.pref.roundTripped(entry.accessor(dto).map(::toMotionZone)) as T
+            is HashGate -> entry.enabledAccessor(dto) as T
+            is HashStore -> "" as T
+            is OverlayComposite -> toOverlaySettings(dto, entry.pref.default) as T
+        }
+    }
+
+    /**
+     * The wire patch one typed write contributes: [pref]'s encode into
+     * scratch preferences, then the owning entry's decode of that scratch
+     * snapshot — the descriptor's clamp/normalize rides along, and the
+     * entry's wire shape (one key, or the overlay composite's seventeen)
+     * is the patch. The caller merges the patch over a freshly read tree.
+     *
+     * One convention cannot ride the decode: [SecretOverwrite] decodes
+     * BLANK by design (the stored secret never leaves the device), so a
+     * presented plaintext would be erased by its own decode. Its patch is
+     * the presented (descriptor-normalized) value itself — the write
+     * travels once to the PUT, and the server's keep-or-overwrite rule
+     * (blank keeps the stored credential) still owns the outcome. The
+     * read side stays blank ([value]).
+     */
+    @Suppress("UNCHECKED_CAST")
+    internal fun <T> wireValue(pref: SettingPref<T>, value: T): Map<String, Any?> {
+        val entry = entryFor(pref)
+            ?: error("no streaming catalog entry for setting pref $pref")
+        return if (entry is SecretOverwrite) {
+            mapOf(entry.wireKey to pref.roundTripped(value))
+        } else {
+            entry.decode(scratchPrefs(pref, value))
+        }
+    }
 }

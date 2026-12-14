@@ -1,4 +1,5 @@
 import { t } from './i18n'
+import type { MessageKey } from '../i18n/en'
 import type { FlashMode, FocusMode, HdrMode, LensInfo, NightVisionMode, WhiteBalance } from '../types'
 
 // The camera labels every camera-control surface shares: lens chip names
@@ -56,7 +57,7 @@ export function lensLabel(lens: LensInfo): string {
 }
 
 /** Wire value → i18n key for the focus-mode options (labels live in the catalog). */
-export const FOCUS_MODE_I18N_KEYS: Record<FocusMode, string> = {
+export const FOCUS_MODE_I18N_KEYS: Record<FocusMode, MessageKey> = {
   AUTO: 'common.auto',
   MANUAL: 'common.manual',
   MACRO: 'option.macro',
@@ -65,7 +66,7 @@ export const FOCUS_MODE_I18N_KEYS: Record<FocusMode, string> = {
 }
 
 /** Wire value → i18n key for the white-balance options (labels live in the catalog). */
-export const WB_MODE_I18N_KEYS: Record<WhiteBalance, string> = {
+export const WB_MODE_I18N_KEYS: Record<WhiteBalance, MessageKey> = {
   AUTO: 'common.auto',
   DAYLIGHT: 'option.wb.daylight',
   CLOUDY: 'option.wb.cloudy',
@@ -75,7 +76,7 @@ export const WB_MODE_I18N_KEYS: Record<WhiteBalance, string> = {
 }
 
 /** Wire value → i18n key for the scene-mode options ('' = Auto). */
-export const SCENE_KEYS: Record<string, string> = {
+export const SCENE_KEYS: Record<string, MessageKey> = {
   '': 'common.auto',
   ACTION: 'option.scene.action',
   BARCODE: 'option.scene.barcode',
@@ -98,21 +99,21 @@ export const SCENE_KEYS: Record<string, string> = {
 }
 
 /** Wire value → i18n key for the HDR options. */
-export const HDR_KEYS: Record<HdrMode, string> = {
+export const HDR_KEYS: Record<HdrMode, MessageKey> = {
   OFF: 'common.off',
   ON: 'common.on',
   AUTO: 'common.auto',
 }
 
 /** Wire value → i18n key for the night-vision options. */
-export const NIGHT_VISION_KEYS: Record<NightVisionMode, string> = {
+export const NIGHT_VISION_KEYS: Record<NightVisionMode, MessageKey> = {
   OFF: 'common.off',
   AUTO: 'common.auto',
   ON: 'option.irOn',
 }
 
 /** Wire value → i18n key for the flash options. */
-export const FLASH_KEYS: Record<FlashMode, string> = {
+export const FLASH_KEYS: Record<FlashMode, MessageKey> = {
   OFF: 'common.off',
   ON: 'common.on',
   AUTO: 'common.auto',

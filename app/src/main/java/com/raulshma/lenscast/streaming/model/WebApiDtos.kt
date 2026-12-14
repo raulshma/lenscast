@@ -128,9 +128,9 @@ data class StreamingSettingsDto(
      */
     val rtspTlsEnabled: Boolean = false,
     /** Advertise Basic instead of Digest for incompatibly strict clients. */
-    val rtspBasicAuthCompat: Boolean = false,
+    val rtspBasicAuthCompat: Boolean = StreamDefaults.RTSP_BASIC_AUTH_COMPAT_DEFAULT,
     val rtspPort: Int = StreamDefaults.RTSP_PORT,
-    val rtspInputFormat: String = "",
+    val rtspInputFormat: String = StreamDefaults.RTSP_INPUT_FORMAT_AUTO,
     /** The RTSP output resolution wire name: "480p" | "720p" | "720p43" | "1080p" | "1080p43". */
     val rtspResolution: String = RtspResolution.DEFAULT_WIRE_NAME,
     /**
@@ -221,13 +221,13 @@ data class StreamingSettingsDto(
     val overlayLineHeight: Int = OverlaySettings.DEFAULT.lineHeight,
     val maskingEnabled: Boolean = false,
     val maskingZones: List<MaskingZoneDto> = emptyList(),
-    val watchdogEnabled: Boolean = false,
+    val watchdogEnabled: Boolean = StreamDefaults.WATCHDOG_ENABLED_DEFAULT,
     /**
      * The MJPEG stale-client reap (issue #38): on (default) the pump
      * terminates viewer streams parked on a dead frame source; off restores
      * the historical wait-forever behavior.
      */
-    val mjpegStaleReapEnabled: Boolean = false,
+    val mjpegStaleReapEnabled: Boolean = StreamDefaults.MJPEG_STALE_REAP_ENABLED_DEFAULT,
     val watchdogMaxRetries: Int = StreamDefaults.WATCHDOG_MAX_RETRIES,
     val watchdogCheckIntervalSeconds: Int = StreamDefaults.WATCHDOG_CHECK_INTERVAL_SECONDS,
     /**
@@ -642,10 +642,15 @@ data class StatusResponseDto(
     val whepStream: WhepStreamStatusDto? = null,
     /** Smoothed ambient illuminance; absent while no demand gate is active or no sample has arrived. */
     val illuminanceLux: Int? = null,
-    /** Whether the device exposes an ambient-light sensor. */
-    val lightSensorAvailable: Boolean = false,
-    /** Whether the bound camera supports RAW+JPEG still capture (`OUTPUT_FORMAT_RAW_JPEG`). */
-    val rawCaptureSupported: Boolean = false,
+    /**
+     * Whether the device exposes an ambient-light sensor. The device always
+     * answers true or false; null is only what a payload from before the key
+     * existed decodes to — the companion reads an older device's silence as
+     * "no answer", never as the false claim a `false` default would invent.
+     */
+    val lightSensorAvailable: Boolean? = null,
+    /** Whether the bound camera supports RAW+JPEG still capture (`OUTPUT_FORMAT_RAW_JPEG`); null as above on a pre-key payload. */
+    val rawCaptureSupported: Boolean? = null,
 )
 
 /** A device control range, min inclusive / max inclusive. */
@@ -662,7 +667,7 @@ data class WatchdogStatusDto(
     val consecutiveFailures: Int,
     val totalRecoveries: Int,
     val lastRecoveryTimestamp: Long,
-    val lastFailureReason: String?,
+    val lastFailureReason: String? = null,
 )
 
 @JsonClass(generateAdapter = true)
@@ -724,9 +729,10 @@ data class EncodedStreamStatusDto(
      * Where the encoded sinks' lane sits on the quality ladder (issue #41):
      * the level the adaptive ladder adapts through, graded over the drain
      * rate the sinks report (`EXCELLENT` | `GOOD` | `FAIR` | `POOR` |
-     * `CRITICAL`). Absent on pre-issue-41 firmware.
+     * `CRITICAL`). Absent on pre-issue-41 firmware — null here is only what
+     * such a payload decodes to (the device always grades a measured block).
      */
-    val qualityLevel: String,
+    val qualityLevel: String? = null,
 )
 
 /**
@@ -754,9 +760,9 @@ data class EncodedStreamStatusDto(
 data class WhepStreamStatusDto(
     val measuredBitrateKbps: Int,
     val fps: Double,
-    val codec: String?,
-    val width: Int?,
-    val height: Int?,
+    val codec: String? = null,
+    val width: Int? = null,
+    val height: Int? = null,
     val roundTripTimeMs: Double? = null,
     val packetLossPercent: Double? = null,
     val qualityLevel: String? = null,
@@ -876,10 +882,13 @@ data class LensDto(
      * (telephoto bases are now generic ratios, e.g. "3.4x", not the old fixed bands). */
     val label: String,
     /**
-     * Display role ("WIDE", "FRONT", "ULTRAWIDE", "ZOOM", …) — the dashboard builds
-     * its localized chip label from this instead of the English label.
+     * Display role — a LensLabelKind name ("WIDE", "FRONT", "ULTRAWIDE",
+     * "ZOOM", …) — the dashboard builds its localized chip label from this
+     * instead of the English label. Null on a payload from before the field
+     * existed, so the companion decodes an older device's lens list instead
+     * of refusing it.
      */
-    val kind: String,
+    val kind: String? = null,
     val focalLength: Double,
     /**
      * Magnification relative to the main wide lens for ZOOM lenses; null for
@@ -1236,19 +1245,24 @@ data class SystemInfoResponseDto(
      * AppRelaunch relaunch alarm cannot arm (blueprint P0-B item 7).
      */
     val canScheduleExactAlarms: Boolean? = null,
-    /** The app is on the battery-optimization allowlist — the "Unrestricted" state. */
-    val isIgnoringBatteryOptimizations: Boolean,
-    /** The device is in doze (device-idle) mode at snapshot time. */
-    val isDeviceInDozeMode: Boolean,
+    /**
+     * The app is on the battery-optimization allowlist — the "Unrestricted"
+     * state. Null only on a payload from firmware predating the field (the
+     * device always answers): "no answer", never a fabricated verdict.
+     */
+    val isIgnoringBatteryOptimizations: Boolean? = null,
+    /** The device is in doze (device-idle) mode at snapshot time; null as above on pre-field firmware. */
+    val isDeviceInDozeMode: Boolean? = null,
     /**
      * The Settings > Battery per-app state as UNRESTRICTED / OPTIMIZED /
      * RESTRICTED (android-14-15-background-limits.md §4.2: Restricted
      * "fully prevents an app from running in the background" — no FGS
      * launches, existing FGS demoted, alarms untriggered; Unrestricted means
      * "alarms: no execution limits; network: unrestricted"). Derived
-     * allowlist-first — see SystemWebHandler.batteryOptimizationState.
+     * allowlist-first — see SystemWebHandler.batteryOptimizationState. Null
+     * only on a payload from firmware predating the field.
      */
-    val batteryOptimizationState: String,
+    val batteryOptimizationState: String? = null,
     /**
      * The crash-relaunch loop guard's state (blueprint P0 item 1's telemetry,
      * the deferred half of item 7): the persisted consecutive-crash count and
@@ -1301,11 +1315,11 @@ data class BatteryDetailDto(
     val level: Int,
     val isCharging: Boolean,
     /** Tenths of a degree Celsius, as the platform reports it; null when absent. */
-    val temperatureTenthsC: Int?,
+    val temperatureTenthsC: Int? = null,
     /** Millivolts; null when absent. */
-    val voltageMillivolts: Int?,
+    val voltageMillivolts: Int? = null,
     /** The platform's health constant name ("good", "overheat", ...); null when unknown. */
-    val health: String?,
+    val health: String? = null,
     /**
      * The battery charge counter (BATTERY_PROPERTY_CHARGE_COUNTER) in mAh;
      * null when the device does not report it. Full-charge drift across

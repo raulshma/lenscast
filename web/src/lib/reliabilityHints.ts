@@ -1,4 +1,5 @@
 import type { SystemInfo, SystemRestartResponse } from '../types'
+import type { MessageKey } from '../i18n/en'
 
 // The reliability callouts (unattended-reliability-blueprint.md P0-B items
 // 7/8): the GET /api/system grant/doze/battery facts and the typed restart
@@ -22,7 +23,7 @@ export const RESET_REASON_CAMERA_REMOVED = 'camera_removed'
 export interface ReliabilityAdvisory {
   level: 'warning' | 'info'
   /** The i18n key carrying the localized message. */
-  messageKey: string
+  messageKey: MessageKey
 }
 
 /** The GET /api/system fields the advisories read. */
@@ -67,7 +68,7 @@ export function reliabilityAdvisories(facts: ReliabilityFacts): ReliabilityAdvis
  */
 export function restartRefusalDisplay(
   result: SystemRestartResponse,
-): { messageKey: string } | { deviceHint: string } {
+): { messageKey: MessageKey } | { deviceHint: string } {
   if (result.reason === RESTART_REASON_EXACT_ALARM_NOT_GRANTED) {
     return { messageKey: 'system.restartDenied.exactAlarm' }
   }
@@ -86,7 +87,7 @@ export function restartRefusalDisplay(
  */
 export function resetCameraFailureDisplay(
   result: import('../types').CameraResetResponse,
-): { messageKey: string } | { deviceHint: string } {
+): { messageKey: MessageKey } | { deviceHint: string } {
   switch (result.reason) {
     case RESET_REASON_REBIND_DENIED:
       return { messageKey: 'system.resetCameraDenied.rebind' }

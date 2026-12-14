@@ -1,7 +1,7 @@
 package com.raulshma.lenscast.automation
 
 import android.util.Log
-import com.raulshma.lenscast.MainApplication
+import com.raulshma.lenscast.AppGraph
 import com.raulshma.lenscast.automation.schedule.AutomationActionSpec
 import com.raulshma.lenscast.automation.schedule.AutomationLiveState
 import com.raulshma.lenscast.automation.schedule.AutomationRestorePolicy
@@ -44,7 +44,7 @@ import kotlinx.coroutines.sync.withLock
  * application path (the collector's eventual re-apply of the same persisted
  * value is a no-op restatement).
  */
-class AutomationTestController(private val app: MainApplication) {
+class AutomationTestController(private val app: AppGraph) {
 
     private val mutex = Mutex()
 
@@ -118,7 +118,7 @@ class AutomationTestController(private val app: MainApplication) {
      * persisted one.
      */
     private suspend fun applyRestoredCameraState(actions: List<AutomationActionSpec>) {
-        val applier = app.settingsApplier
+        val applier = app.cameraApplier
         applier.flushCameraApply()
         applier.applyCameraSettingsNow(
             AutomationRestorePolicy.restoredCameraSettings(
@@ -149,8 +149,8 @@ class AutomationTestController(private val app: MainApplication) {
      * no strength intent of its own (SettingsWebHandler's rebuild precedent).
      *
      * This is only the seam-facing half: one [AutomationLiveState] reading,
-     * assembled here because the collaborators live in MainApplication's
-     * lazy seam graph. The per-axis rendering is the catalog's —
+     * assembled here because the collaborators live in the [AppGraph] seam
+     * graph the host owns. The per-axis rendering is the catalog's —
      * [AutomationRestorePolicy.captureSnapshot] loops the entries' declared
      * axes, so a snapshot value cannot exist without a declaring entry.
      */

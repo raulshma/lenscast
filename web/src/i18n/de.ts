@@ -1,12 +1,12 @@
 /**
- * Deutsche Katalog — Partial über en's MessageKey-Union; fehlende Schlüssel
- * fallen beim Lookup auf Englisch zurück. Fachbegriffe folgen der
+ * Deutsche Katalog — vollständig über en's MessageKey-Union getypt (Record<MessageKey, string>);
+ * ein fehlender Schlüssel ist ein Typfehler. Fachbegriffe folgen der
  * Android-App (values-de/strings.xml): Aufzeichnung, Bewegungserkennung,
  * Tonerkennung, Manipulation, Stream, Galerie.
  */
 import { en, type MessageKey } from './en'
 
-export const de: Partial<Record<MessageKey, string>> = {
+export const de: Record<MessageKey, string> = {
   // ── Navbar ──
   'nav.theme.dark': 'Zum dunklen Design wechseln',
   'nav.theme.light': 'Zum hellen Design wechseln',
@@ -506,6 +506,15 @@ export const de: Partial<Record<MessageKey, string>> = {
   'watchdog.state.recovering': 'Wird wiederhergestellt…',
   'watchdog.state.failed': 'Fehlgeschlagen',
   'watchdog.state.cooldown': 'Abklingzeit',
+  'watchdog.fsiResume': 'Hinweis zum Fortsetzen der Kamera',
+  'watchdog.mjpegReap': 'Veraltete MJPEG-Betrachter beenden',
+  'watchdog.mjpegReap.desc': 'Wenn eine Weile kein neues Bild eintrifft, beendet der Server geparkte MJPEG-Betrachter-Streams, statt ihre Betrachterplätze für immer zu halten. Deaktivieren, damit Betrachter eine lange Kamera-Störung aussitzen können.',
+  'watchdog.fsiResume.desc': 'Wenn ein Absturz oder Neustart den Server ohne Kamera weiterlaufen lässt, leuchtet der Bildschirm einmal kurz auf, um die Kamera wieder zu aktivieren und den Stream fortzusetzen, den Sie laufen ließen. Opt-in: Schaltet das Display ein.',
+  'watchdog.crashGuard': 'Absturz-Neustartschutz',
+  'watchdog.heartbeat': 'Alarm-Herzschlag',
+  'watchdog.heartbeat.armed': 'Aktiviert',
+  'watchdog.heartbeat.disarmed': 'Deaktiviert',
+  'watchdog.heartbeat.misses': 'verpasste Herzschläge',
 
   // ── Web streaming card ──
   'webstream.title': 'Web-Streaming',
@@ -868,6 +877,23 @@ export const de: Partial<Record<MessageKey, string>> = {
   'system.restartButton': 'Neustart',
   'system.restartConfirm': 'LensCast-App neu starten? Streams werden beim Wiederstart aus den gespeicherten Einstellungen erneut aktiviert.',
   'system.restarting': 'Neustart läuft — das Dashboard verbindet sich automatisch mit der neuen Sitzung.',
+  'system.restartDenied.exactAlarm': 'Neustart abgelehnt: Das Gerät hat „Wecker & Erinnerungen“ nicht gewährt, sodass sich die App nicht selbst neu starten kann. Gewähren Sie die Berechtigung unter Einstellungen → Apps → LensCast und versuchen Sie es erneut.',
+  'system.restartDenied.generic': 'Neustart wurde vom Gerät abgelehnt; es wurde nichts neu gestartet.',
+  'system.softRestartButton': 'Soft-Neustart',
+  'system.softRestartConfirm': 'Soft-Neustart ausführen? Die Streaming-Pipeline aktiviert sich direkt neu, ohne die App zu beenden — die kameraschonende Option.',
+  'system.restartConfirmOptions': 'Beim Soft-Neustart werden die Streams direkt neu aktiviert und die App bleibt laufen. Beim vollständigen Neustart wird die App beendet und neu gestartet — die Streams aktivieren sich aus ihren gespeicherten Einstellungen neu.',
+  'system.restartDenied.softFailed': 'Der Soft-Neustart ist auf dem Gerät fehlgeschlagen',
+  'system.camera': 'Kamera',
+  'system.resetCamera': 'Kamera zurücksetzen',
+  'system.resetCameraDone': 'Kamera-Neubindung gesendet — die Kamera wurde direkt neu aktiviert.',
+  'system.resetCameraDenied.rebind': 'Die Kamera-Neubindung ist nicht gelungen (zum Beispiel ist das Gerät gesperrt). Entsperren Sie das Gerät oder versuchen Sie es erneut.',
+  'system.resetCameraDenied.budget': 'Das Budget für Kamera-Neubindungen ist ohne Wiederherstellung aufgebraucht. Starten Sie das Gerät neu, falls die Kamera aus bleibt.',
+  'system.resetCameraDenied.reboot': 'Schwerwiegender Kamera-Fehler — starten Sie das Gerät neu.',
+  'system.resetCameraDenied.removed': 'Die Kamera-Hardware wurde entfernt (ausgesteckt). Schließen Sie sie wieder an; LensCast bindet sie bei ihrer Rückkehr neu.',
+  'system.resetCameraDenied.generic': 'Das Zurücksetzen der Kamera wurde vom Gerät abgelehnt; es wurde nichts zurückgesetzt.',
+  'system.reliability.exactAlarms': 'Gewähren Sie „Wecker & Erinnerungen“ für LensCast in den Geräteeinstellungen — ohne diese Berechtigung kann sich die App nach einem Neustart über das Dashboard nicht selbst neu starten.',
+  'system.reliability.restricted': 'Das Gerät beschränkt LensCast im Hintergrund — Hintergrundarbeit wird blockiert und die App kann gestoppt werden. Stellen Sie die Option unter Einstellungen → Akku auf „Unbeschränkt“.',
+  'system.reliability.optimized': 'Die Akkuoptimierung ist aktiv. Für unbeaufsichtigten 24/7-Betrieb stellen Sie LensCast unter Einstellungen → Akku auf „Unbeschränkt“.',
   'system.volumeFree': 'Volume frei',
 
   // ── MQTT card ──
@@ -944,6 +970,8 @@ export const de: Partial<Record<MessageKey, string>> = {
   'clients.slotsInUse': '{used} / {max} MJPEG-Betrachterplätze belegt',
   'clients.listFailed': 'Clients konnten nicht gelistet werden',
   'clients.kickFailed': 'Trennen fehlgeschlagen',
+  'clients.previewStreams': 'Vorschau-Streams',
+  'clients.streamProtocols': 'Streaming-Protokolle',
 
   // ── Access & sessions card ──
   'auth.title': 'Zugang & Sitzungen',
@@ -982,6 +1010,8 @@ export const de: Partial<Record<MessageKey, string>> = {
   'auth.noExpiry': 'läuft nie ab',
   'auth.sessionsExpire': 'Sitzungen laufen ab',
   'auth.sessionsExpireHint': 'Eine Anmeldung hält 24 Stunden — oder, wenn „Sitzungen laufen ab“ für das Konto aus ist, bis die Sitzung hier entzogen wird, das Passwort sich ändert oder der Browser sie vergisst. Die Einstellung gilt für neue Anmeldungen.',
+  'auth.trustForwardedClientIp': 'Weitergeleitete Client-IP vertrauen',
+  'auth.trustForwardedClientIpHint': 'Nur aktivieren, wenn ein Reverse-Proxy vor LensCast (NAS-/Container-Proxy, nginx, …) die echte Client-Adresse in X-Forwarded-For oder X-Real-IP weiterleitet — Sitzungen, das Audit-Protokoll und verbundene Clients zeigen dann die Adresse jedes Geräts statt der des Proxys. Deaktiviert lassen, wenn Browser LensCast direkt erreichen können: Jeder könnte dann diese Header fälschen, und die Adresse, die LensCast aufzeichnet (und nach der Login-Versuche begrenzt werden), wäre nicht mehr vertrauenswürdig.',
   'auth.fromIp': 'von {ip}',
   'auth.revoke': 'Widerrufen',
   'auth.tokenFailed': 'Token-Aktualisierung fehlgeschlagen',

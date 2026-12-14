@@ -4,6 +4,7 @@
 // mapping without a browser.
 
 import { pushStatusView, type PushStatusInput, type PushStatusLabelSet, type PushStatusView } from './statusVariant'
+import type { MessageKey } from '../i18n/en'
 
 export const WHIP_STATUS_LABELS_EN: PushStatusLabelSet = {
   idle: 'Idle',
@@ -14,7 +15,7 @@ export const WHIP_STATUS_LABELS_EN: PushStatusLabelSet = {
 }
 
 /** Localized WHIP status labels via `tr` (the i18n `t`). Skins call this inside their status accessor — per call, no memo — so locale stays reactive. */
-export function localizedWhipLabels(tr: (key: string) => string): PushStatusLabelSet {
+export function localizedWhipLabels(tr: (key: MessageKey) => string): PushStatusLabelSet {
   return {
     idle: tr('status.idle'),
     connecting: tr('status.connecting'),
@@ -61,7 +62,7 @@ export const WHIP_STUN_HINTS_EN: WhipStunHintSet = {
 }
 
 /** Localized WHIP STUN hints via `tr`. Skins call this inside their field accessor — per call, no memo — so locale stays reactive. */
-export function localizedWhipHints(tr: (key: string) => string): WhipStunHintSet {
+export function localizedWhipHints(tr: (key: MessageKey) => string): WhipStunHintSet {
   return {
     invalid: tr('whip.stunInvalid'),
     present: tr('whip.stunSet'),

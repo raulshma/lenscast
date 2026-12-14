@@ -163,7 +163,7 @@ data class StreamingSettings(
      * (P6): the server DTO and the web console carry it; the app settings
      * screen edits it.
      */
-    val rtspBasicAuthCompat: Boolean = false,
+    val rtspBasicAuthCompat: Boolean = true,
     /** `AUTO` | `NV21` | `NV12` | `I420`. */
     val rtspInputFormat: String = "AUTO",
     /** `480p` | `720p` | `720p43` | `1080p` | `1080p43`. */
@@ -203,8 +203,8 @@ data class StreamingSettings(
     val overlayLineHeight: Int = 4,
     val maskingEnabled: Boolean = false,
     val maskingZones: List<RemoteMaskingZone> = emptyList(),
-    val watchdogEnabled: Boolean = false,
-    val mjpegStaleReapEnabled: Boolean = false,
+    val watchdogEnabled: Boolean = true,
+    val mjpegStaleReapEnabled: Boolean = true,
     val watchdogMaxRetries: Int = 5,
     val watchdogCheckIntervalSeconds: Int = 5,
     /**

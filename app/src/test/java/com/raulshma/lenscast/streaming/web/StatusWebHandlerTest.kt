@@ -354,9 +354,9 @@ class StatusWebHandlerTest {
         assertNotNull(isoRange)
         assertEquals(50.0, isoRange!!.min, 0.0)
         assertEquals(6400.0, isoRange.max, 0.0)
-        assertTrue(response.rawCaptureSupported)
+        assertTrue(response.rawCaptureSupported == true)
         assertEquals(271, response.illuminanceLux)
-        assertTrue(response.lightSensorAvailable)
+        assertTrue(response.lightSensorAvailable == true)
 
         // ── watchdog ──
         val wd = response.watchdog

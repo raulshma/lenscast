@@ -5,6 +5,7 @@ import com.raulshma.lenscast.streaming.PushConnectConfig
 import com.raulshma.lenscast.streaming.PushOutput
 import com.raulshma.lenscast.streaming.PushPhase
 import com.raulshma.lenscast.streaming.rtsp.EncodedNalUnit
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * SRT's retained push config: just the push URL — userinfo and streamid
@@ -46,7 +47,8 @@ internal class SrtOutput(
     private val settle: () -> Unit,
 ) {
 
-    private val output = PushOutput(
+    /** The shared deep module behind this thin transport — exposed for the manager's one [com.raulshma.lenscast.streaming.PushLiveOutput] adapter. */
+    internal val core = PushOutput(
         label = "SRT",
         tag = TAG,
         onStatusChanged = onStatusChanged,
@@ -65,33 +67,42 @@ internal class SrtOutput(
     )
 
     /** Switches the output on/off; true when the flag actually changed. Disabling stops a live output. */
-    fun setEnabled(on: Boolean): Boolean = output.setEnabled(on)
+    fun setEnabled(on: Boolean): Boolean = core.setEnabled(on)
 
-    fun isEnabled(): Boolean = output.isEnabled()
+    fun isEnabled(): Boolean = core.isEnabled()
 
     /** True from [start] until [stop] — the owner's "SRT output live" answer. */
-    fun isActive(): Boolean = output.isActive()
+    fun isActive(): Boolean = core.isActive()
 
     /** The configured push URL, retained even while stopped. */
-    fun configuredUrl(): String = output.retainedConfig().url
+    fun configuredUrl(): String = core.retainedConfig().url
 
-    fun status(): SrtStatus = output.status()
+    fun status(): SrtStatus = core.status()
 
     /** The derived [PushPhase] — the status × active pair named ([PushOutput.phase]). */
-    fun phase(): PushPhase = output.phase()
+    fun phase(): PushPhase = core.phase()
+
+    /** The deep module's status flow mirror — the manager's [com.raulshma.lenscast.streaming.StreamingManager.srtStatus] delegate. */
+    val statusState: StateFlow<SrtStatus> get() = core.statusState
+
+    /** The deep module's active flow mirror — the manager's derived streaming flow input. */
+    val activeState: StateFlow<Boolean> get() = core.activeState
+
+    /** The deep module's enabled flow mirror — the manager's enabled delegate. */
+    val enabledState: StateFlow<Boolean> get() = core.enabledState
 
     /**
      * Starts the push (no-op when already live); the validation ladder runs
      * synchronously in the deep module and a refusal leaves the status line
      * carrying the readable reason.
      */
-    fun start(): PushOutput.StartResult = output.start()
+    fun start(): PushOutput.StartResult = core.start()
 
     /** Stops the publisher (shutdown notice + socket release) — no-op when already stopped. */
-    fun stop() = output.stop()
+    fun stop() = core.stop()
 
     /** The live codec reaction — the deep module gates a live push on the hub's new codec (H.265 stops it). */
-    fun onCodecChanged() = output.onCodecChanged()
+    fun onCodecChanged() = core.onCodecChanged()
 
     /**
      * A new push URL lands immediately; a live output restarts on it through
@@ -100,25 +111,25 @@ internal class SrtOutput(
      * settings re-emission never churns a live output.
      */
     fun setUrl(newUrl: String) {
-        output.update { it.copy(url = newUrl.trim()) }
+        core.update { it.copy(url = newUrl.trim()) }
     }
 
     // ── the encoded-stream hub's sink ──
 
     /** One encoded H.264 access unit from the encoded-stream hub. No-op while stopped. */
     fun feedEncodedVideo(nalUnits: List<EncodedNalUnit>) {
-        output.currentPublisher()?.feedVideo(nalUnits)
+        core.currentPublisher()?.feedVideo(nalUnits)
     }
 
     /** One AAC access unit from the encoded-stream hub. No-op while stopped. */
     fun feedEncodedAudio(aacData: ByteArray) {
-        output.currentPublisher()?.feedAudio(aacData)
+        core.currentPublisher()?.feedAudio(aacData)
     }
 
     // ── reads ──
 
     /** The live wire stats (RTT, loss counts) — the status surfaces' read seam. */
-    fun stats(): SrtStats = output.currentPublisher()?.stats() ?: SrtStats()
+    fun stats(): SrtStats = core.currentPublisher()?.stats() ?: SrtStats()
 
     private companion object {
         private const val TAG = "SrtOutput"

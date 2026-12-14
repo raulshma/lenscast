@@ -103,6 +103,15 @@ npm run test        # vitest run
 npm run build       # production build (also runs as part of Gradle)
 ```
 
+Web UI strings are typed: `web/src/i18n/en.ts` is the one declaration of
+the key set (a const object; `MessageKey = keyof typeof en`), the six
+other catalogs are complete `Record<MessageKey, string>`, and
+`t()`/`tCount()` take `MessageKey`/`PluralBaseKey` (`web/src/lib/i18n.ts`).
+Adding a string means one key in `en` plus its six translations — a
+forgotten translation fails `npm run typecheck`, and a hand-edited hole
+fails `npm test` (`web/src/i18n/catalogs.test.ts` mirrors key-set equality
+and placeholder parity at runtime).
+
 For web-console debugging **without a device**, `scripts/web/` holds a
 mock-API + headless-Chromium rig that drives the real app — see
 `scripts/README.md`.
@@ -127,11 +136,40 @@ function, no `Context`, no `Log`. The Android-facing class
 reads and delegates every decision. This is what makes the logic
 JVM-testable.
 
+**One session producer, one state writer.** Both camera binds run one
+`BindChoreography.sessionBindPlan` through `SessionBindExecutor` — never
+hand-roll a bind ladder in `CameraService`; a new rung is plan data plus one
+executor arm plus one `BindEffects` method, pinned in `BindChoreographyTest`
+and `SessionBindExecutorTest`. Arbiter verdicts funnel through `runVerdict`
+(or `runVerdictMainRechecked` off-main); camera state is written only via
+`publishCameraState(state, claim)`. JVM bind tests run over the injected
+`CameraBinding` fake and internal seams — no reflective reach-ins into
+`CameraService` (CameraX's `mUseCaseConfig` in the read-back suite is the
+one documented exception).
+
 **Test conventions.** Every pure policy gets a mirroring JVM unit test
 (`app/src/test/...`, JUnit 4, backtick method names — see
 `BatteryQualityPolicyTest.kt`): cover each tier, then the boundary pairs
 between tiers. Parser/responder code gets a `…FuzzTest` with randomized
 inputs. Web logic is tested by vitest under `web/src/`.
+
+**Store reads: act on `live`, render on shared flows.** Code that acts on a
+setting collects `settingsDataStore.live { … }` (or takes one untorn
+`read { … }` / `disk(pref)` pass); its first value is the persisted one
+because it suspends on DataStore's first disk read. Never gate an act on a
+shared flow's first value or `.value`, and never add a skip, a
+seed-and-confirm, or a content heuristic — the disk read is the one
+hydration signal (`*FromDisk()` twins included). Tests hand the store a
+private DataStore file via its constructor and park the share-in scope
+(`ParkedDispatcher`) to hold the default-first race open deterministically;
+see `SettingsDataStoreLiveTest` and the day-one section of
+`SettingsApplierTest`.
+
+**Screens bind descriptors, never members.** Use one
+`source.rememberSetting(xPref)` handle per control (camera leaves via
+`edit(cameraSettingsPref) { … }`); add no per-field SettingsSource members.
+New streaming prefs need a catalog entry + `SettingsLanes` verdict (both
+gates iterate automatically).
 
 **Defaults and bounds live in `StreamDefaults`.** Never re-copy a default
 literal or a `(min, max)` bound — reference
@@ -139,16 +177,12 @@ literal or a `(min, max)` bound — reference
 change lands everywhere at once. Policy-internal tier constants are the
 one exception: they live inside their policy object.
 
-**Contract fixtures must stay in sync.** The REST API contract is pinned
-by fixtures consumed from three sides:
-
-- Kotlin DTOs (`app/src/main/java/com/raulshma/lenscast/streaming/model/`),
-  exercised by `DtoContractFixtureTest.kt`
-- JSON fixtures (`web/contract/*.json`)
-- TypeScript types (`web/src/types.ts`), checked by `web/src/contract.test.ts`
-
-If you change a DTO field, update all three in the same change — a
-drift fails CI, but only after review time is wasted.
+**The wire contract is generated.** Derived, not hand-mirrored: schemas
+from `WireShape`, routes from `ROUTE_TABLE`, defaults from `StreamDefaults`.
+Change one declaration, regenerate `openapi.json` (one-off JVM dump), then
+`npm --prefix web run gen`. `types.ts` re-exports generated types;
+`defaults.ts` reads `WIRE`/`WIRE_BOUNDS` (`WEB_OVERRIDES` for web-only
+divergences).
 
 ## Commit / PR hygiene
 

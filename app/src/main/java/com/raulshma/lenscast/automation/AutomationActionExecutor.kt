@@ -1,7 +1,7 @@
 package com.raulshma.lenscast.automation
 
 import android.util.Log
-import com.raulshma.lenscast.MainApplication
+import com.raulshma.lenscast.AppGraph
 import com.raulshma.lenscast.automation.schedule.AutomationActionRunner
 import com.raulshma.lenscast.automation.schedule.AutomationActionSpec
 import com.raulshma.lenscast.automation.schedule.AutomationActionCatalog
@@ -26,14 +26,14 @@ import kotlinx.coroutines.withContext
  * SirenAutoStop timer — never a second implementation.
  *
  * Deliberately stateless and cheap to construct: a front-end builds an
- * instance per command against [MainApplication]'s lazy seam graph. Policy
+ * instance per command against the [AppGraph] seam graph. Policy
  * stays next to the wire: the receiver resolves the extras through
  * [AutomationIntentPolicy] and hands in already-decided verdicts (the
  * `enabled` toggle target, the clamped recording duration, the siren
  * auto-stop delay or null for "run until stopped"). This class executes; it
  * does not re-decide.
  */
-class AutomationActionExecutor(private val app: MainApplication) : AutomationActionRunner {
+class AutomationActionExecutor(private val app: AppGraph) : AutomationActionRunner {
 
     /**
      * The scheduler's entry point: [AutomationActionRunner] is implemented by
@@ -184,7 +184,7 @@ class AutomationActionExecutor(private val app: MainApplication) : AutomationAct
         val merged = AutomationSchedulePolicy.mergeCameraSettings(current, action)
         val torchIntent = AutomationActionCatalog.typeFor(action.type)?.torchIntent(action.params)
         if (torchIntent != null) {
-            app.settingsApplier.applyCameraAction(merged, torchIntent)
+            app.cameraApplier.applyCameraAction(merged, torchIntent)
         } else {
             app.settingsDataStore.saveSettings(merged)
         }

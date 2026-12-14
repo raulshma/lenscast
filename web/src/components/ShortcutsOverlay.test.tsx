@@ -5,6 +5,8 @@ import ShortcutsOverlay from './ShortcutsOverlay'
 import { DEFAULT_KEYMAP, SHORTCUT_ACTIONS, keyLabel } from '../lib/shortcuts'
 import { SHORTCUTS_STORAGE_KEY, resetShortcutStoreForTests, shortcutStore } from '../lib/shortcutStore'
 import { en } from '../i18n/en'
+/** String-keyed view of the catalog for the dynamic-key lookups below. */
+const enTable: Readonly<Record<string, string>> = en
 
 // The shortcuts overlay lists every action with the key it fires right now,
 // and is where that key is changed (issue #41). The rules behind a change —
@@ -12,7 +14,7 @@ import { en } from '../i18n/en'
 // lib/shortcuts.test.ts; this file pins the listening: the row that waits,
 // the key that answers it before anything else hears it, and what is said.
 
-const labelOf = (action: string) => en[`shortcuts.action.${action}`]
+const labelOf = (action: string) => enTable[`shortcuts.action.${action}`]
 const row = (action: string) => document.querySelector(`[data-shortcut="${action}"]`) as HTMLElement
 const keyButton = (action: string) => row(action).querySelector('.shortcuts-key-button') as HTMLButtonElement
 const removeButton = (action: string) => row(action).querySelector('.shortcuts-remove') as HTMLButtonElement

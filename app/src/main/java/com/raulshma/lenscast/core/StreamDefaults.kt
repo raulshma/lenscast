@@ -16,6 +16,22 @@ object StreamDefaults {
     const val WATCHDOG_MAX_RETRIES = 5
     const val WATCHDOG_CHECK_INTERVAL_SECONDS = 5
 
+    // Boolean and string setting defaults. Each is the ONE value that both
+    // the wire DTO default (StreamingSettingsDto — what the OpenAPI document
+    // publishes and what a GET answers) and the store descriptor
+    // (data/SettingsDataStore — what a fresh install decodes) name, so a
+    // default is declared once and never re-typed on either side. The wire
+    // invariant is a documented default MUST equal the store default: PUT
+    // writes only the keys it carries, so a DTO default is never a write
+    // fallback — a mismatch here would only mislead every client's UI.
+    const val RTSP_BASIC_AUTH_COMPAT_DEFAULT = true
+    // The neutral encoder-input value (RtspInputFormat.AUTO's wire name);
+    // declared as the literal because core must not depend on the rtsp
+    // package — StoreDefaultsTest pins the enum to it.
+    const val RTSP_INPUT_FORMAT_AUTO = "AUTO"
+    const val WATCHDOG_ENABLED_DEFAULT = true
+    const val MJPEG_STALE_REAP_ENABLED_DEFAULT = true
+
     // Validation bounds. The store coerces persisted values into these;
     // StreamingManager, NetworkQualityMonitor and the Web API DTO mapping
     // coerce runtime values with the same pairs.

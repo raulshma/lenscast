@@ -118,46 +118,51 @@ class TokenWritePolicyTest {
     }
 
     @Test
-    fun `the allow-list is exactly the documented set`() {
+    fun `every allow-listed path is a POST row the router declares`() {
+        val postRows = ApiRouter.ROUTE_TABLE.filter { it.method == ApiMethod.POST }.map { it.path }.toSet()
+        // A route that is not registered server-side has no business being
+        // token-writable.
+        assertEquals(emptySet<String>(), TokenWritePolicy.TOKEN_WRITABLE_POST_ROUTES - postRows)
+    }
+
+    @Test
+    fun `the POST rows left off the allow-list are exactly the session-only writes`() {
+        val postRows = ApiRouter.ROUTE_TABLE.filter { it.method == ApiMethod.POST }.map { it.path }.toSet()
+        // The list's negative space, deliberately: persisted configuration,
+        // credential control, destructive media actions, and the browser's
+        // own push subscription never ride a token.
         assertEquals(
             setOf(
-                "/api/stream/start",
-                "/api/stream/resume",
-                "/api/stream/stop",
-                "/api/stream/web/start",
-                "/api/stream/web/stop",
-                "/api/stream/rtsp/start",
-                "/api/stream/rtsp/stop",
-                "/api/stream/rtmp/start",
-                "/api/stream/rtmp/stop",
-                "/api/stream/whip/start",
-                "/api/stream/whip/stop",
-                "/api/stream/srt/start",
-                "/api/stream/srt/stop",
-                "/api/capture",
-                "/api/recording/start",
-                "/api/recording/stop",
-                "/api/recording/cancel-schedule",
-                "/api/deterrence/siren",
-                "/api/camera/torch",
-                "/api/camera/zoom",
-                "/api/camera/focus",
-                "/api/camera/lens",
-                "/api/capture/interval/start",
-                "/api/capture/interval/stop",
-                "/api/settings/ml-model/download",
-                "/api/settings/audio-model/download",
-                "/api/detection/test",
-                "/api/detection/capture",
-                "/api/detection/capture/stop",
-                "/api/system/restart",
-                "/api/system/reset-camera",
-                "/api/automation/test",
-                "/api/automation/test/restore",
-                "/api/push/unifiedpush",
-                "/api/push/unifiedpush/remove",
+                "/api/settings",
+                "/api/automation",
+                "/api/settings/import",
+                "/api/auth/config",
+                "/api/media/batch-delete",
+                "/api/push/subscriptions",
             ),
-            TokenWritePolicy.TOKEN_WRITABLE_POST_ROUTES,
+            postRows - TokenWritePolicy.TOKEN_WRITABLE_POST_ROUTES,
         )
+    }
+
+    @Test
+    fun `a token reads every GET route but the session-only ones`() {
+        val unreadable = ApiRouter.ROUTE_TABLE
+            .filter { it.method == ApiMethod.GET }
+            .filterNot { TokenWritePolicy.allows("GET", it.path) }
+            .map { it.specPath }
+            .toSet()
+        assertEquals(setOf("/api/auth/config", "/api/auth/sessions", "/api/push/subscriptions"), unreadable)
+        // HEAD rides the GET ladder.
+        assertTrue(TokenWritePolicy.allows("HEAD", "/api/status"))
+        assertFalse(TokenWritePolicy.allows("HEAD", "/api/auth/session"))
+    }
+
+    @Test
+    fun `no PUT or DELETE is ever a token's to send`() {
+        for (method in listOf("PUT", "DELETE", "PATCH")) {
+            assertFalse(TokenWritePolicy.allows(method, "/api/stream/start"))
+            assertFalse(TokenWritePolicy.allows(method, "/api/settings"))
+            assertFalse(TokenWritePolicy.allows(method, "/api/stream/clients/abc"))
+        }
     }
 }

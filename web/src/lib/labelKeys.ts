@@ -1,4 +1,5 @@
 import type { MaskingType, OverlayPosition, PhotoAspectRatio, PhotoResolution, RecordingQuality } from '../types'
+import type { MessageKey } from '../i18n/en'
 
 // The non-camera wire→i18n label-key maps every streaming/recording surface
 // shares (classic cards and next panels alike): overlay position, masking
@@ -8,7 +9,7 @@ import type { MaskingType, OverlayPosition, PhotoAspectRatio, PhotoResolution, R
 // camera-capture maps live in ./cameraLabels beside this file.
 
 /** Wire value → i18n key for the overlay-position options. */
-export const POS_KEYS: Record<OverlayPosition, string> = {
+export const POS_KEYS: Record<OverlayPosition, MessageKey> = {
   TOP_LEFT: 'option.pos.topLeft',
   TOP_RIGHT: 'option.pos.topRight',
   BOTTOM_LEFT: 'option.pos.bottomLeft',
@@ -16,27 +17,27 @@ export const POS_KEYS: Record<OverlayPosition, string> = {
 }
 
 /** Wire value → i18n key for the masking-type options. */
-export const MASK_KEYS: Record<MaskingType, string> = {
+export const MASK_KEYS: Record<MaskingType, MessageKey> = {
   BLACKOUT: 'option.mask.blackout',
   PIXELATE: 'option.mask.pixelate',
   BLUR: 'option.mask.blur',
 }
 
 /** Wire value → i18n key for the recording-quality options. */
-export const QUALITY_KEYS: Record<RecordingQuality, string> = {
+export const QUALITY_KEYS: Record<RecordingQuality, MessageKey> = {
   HIGH: 'option.quality.high',
   MEDIUM: 'option.quality.medium',
   LOW: 'option.quality.low',
 }
 
 /** Wire value → i18n key for the still-photo resolution options. */
-export const PHOTO_RESOLUTION_KEYS: Record<PhotoResolution, string> = {
+export const PHOTO_RESOLUTION_KEYS: Record<PhotoResolution, MessageKey> = {
   MAX: 'photoCapture.resolutionMax',
   MATCH_STREAM: 'photoCapture.resolutionMatchStream',
 }
 
 /** Wire value → i18n key for the still-photo aspect-ratio options. */
-export const PHOTO_ASPECT_KEYS: Record<PhotoAspectRatio, string> = {
+export const PHOTO_ASPECT_KEYS: Record<PhotoAspectRatio, MessageKey> = {
   R16_9: 'photoCapture.aspect16_9',
   R4_3: 'photoCapture.aspect4_3',
 }

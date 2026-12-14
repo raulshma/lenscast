@@ -4,8 +4,8 @@ package com.raulshma.lenscast.camera.model
  * The pure bind choreography behind the camera-open observer and the
  * session producers of [com.raulshma.lenscast.camera.CameraService]: what
  * one observed camera-state emission decides, which post-bind controls
- * rungs survive a newer bind, and what the recording bind's
- * detach/rebind/reattach ladder binds at each rung — one data-in/data-out
+ * rungs survive a newer bind, and the session bind ladder both producers
+ * run (detach/bind/attach/schedule, as [sessionBindPlan] data) — one data-in/data-out
  * plan per decision, which the service then executes against LiveData, the
  * Handler, and CameraX. The same move [CameraSessionArbiter] made for the
  * demand gates, applied to the sequencing glue that survived that
@@ -252,79 +252,129 @@ object BindChoreography {
         if (rung.boundGeneration == bindGenerationNow) RungAction.ApplyControls
         else RungAction.CancelStaleGeneration
 
-    // ── the recording bind ladder ──
+    // ── the session bind plan (both session producers, one ladder) ──
 
-    /** The use-case slots a session producer can bind, in the service's field terms. */
-    enum class BindSlot { Preview, ImageCapture, ImageAnalysis, VideoCapture }
-
-    /** The detach/rebind/reattach ladder the recording bind executes, in order. */
-    sealed interface RecordingBindStep {
-        /** Detach the torch and camera-open observations riding the outgoing camera. */
-        data object DetachObservations : RecordingBindStep
-
-        /**
-         * Bind the recording session. [attempts] is the largest-first
-         * ladder — the service unbinds before each attempt and falls down
-         * the ladder on bind failure, VideoCapture riding every rung.
-         */
-        data class BindRecordingSession(
-            val attempts: List<List<BindSlot>>,
-
-            /**
-             * false for the recording bind, deliberately: the preview-side
-             * fields must keep their values so the unbind path can restore
-             * the standard binding — the stale-field hazard 5ad333c closed
-             * from the other side (control applies route at the live
-             * session, never at the write-back fields).
-             */
-            val writeBackStandardFields: Boolean,
-        ) : RecordingBindStep
-
-        /** Reattach both observations to the session the bind just produced. */
-        data object AttachObservations : RecordingBindStep
-
-        /** Schedule the deferred controls-apply ladder ([ControlsApplyPolicy]'s rungs). */
-        data object SchedulePostBindApplies : RecordingBindStep
-    }
-
-    data class RecordingBindPlan(val steps: List<RecordingBindStep>)
+    /** Which session producer a bind belongs to — the standard preview/headless bind, or the recording bind. */
+    enum class SessionKind { STANDARD, RECORDING }
 
     /**
-     * The recording bind plan — the settle choreography 5ad333c taught the
-     * recording seam, as an ordered step list: detach the outgoing
-     * session's observations, bind (no write-back), reattach to the fresh
-     * session, schedule the deferred applies. [previewBound]/
-     * [imageCaptureBound]/[imageAnalysisBound] are the standard binding
-     * demand — the use cases currently standing; each rides the ladder,
-     * VideoCapture rides every rung, and the ladder falls to VideoCapture
-     * alone when the standard set cannot bind alongside it.
+     * One rung of a session bind, in execution order. Both producers run
+     * the same detach → bind → attach → schedule protocol; the five
+     * differences between them are [BindSession] data (D1–D5 below), plus
+     * the two standard-only rungs ([ReadBoundCapabilities],
+     * [PublishOutcome]) the recording plan omits. The executor
+     * (`camera/SessionBindExecutor.kt`) is the one interpretation of this
+     * list — adding a rung means listing it here, pinning the order in
+     * tests, and implementing one arm there.
      */
-    fun recordingBindPlan(
+    sealed interface BindStep {
+        /** Detach the outgoing session's observations, then unbind everything. */
+        data object DetachOutgoingSession : BindStep
+
+        /**
+         * Bind the session's use-case ladder (largest first, supplied by
+         * the service's build effect). [writeBackStandardFields] (D2):
+         * standard only — the recording bind must leave the preview-side
+         * fields standing so `unbindRecording()` can restore the standard
+         * set (the stale-field hazard 5ad333c closed). [sessionFpsPasses]
+         * (D1): standard only — the session-config frame-rate pass, with
+         * the legacy vararg bind as its fallback. [retryOnLensEnumeration]
+         * (D4): standard only — a failed ladder re-enumerates the lenses
+         * and walks once more when cameras exist.
+         */
+        data class BindSession(
+            val kind: SessionKind,
+            val writeBackStandardFields: Boolean,
+            val sessionFpsPasses: Boolean,
+            val retryOnLensEnumeration: Boolean,
+        ) : BindStep
+
+        /** Attach both observations (torch + camera-open) to the camera that just bound. */
+        data object AttachObservations : BindStep
+
+        /** Read the bound camera's capabilities back (device ranges, capture support, RAW fold). Standard only (D3). */
+        data object ReadBoundCapabilities : BindStep
+
+        /** Schedule the deferred post-bind controls applies. */
+        data object SchedulePostBindApplies : BindStep
+
+        /**
+         * Publish the bind's outcome to the camera-state flow. Standard
+         * only (D5): the recording bind publishes nothing on success or
+         * failure — its caller owns the recording ledger, and a failed
+         * recording bind deliberately leaves the standing state (possibly
+         * a stale Ready) untouched.
+         */
+        data object PublishOutcome : BindStep
+    }
+
+    /** One session producer's bind as ordered rungs. */
+    data class SessionBindPlan(val kind: SessionKind, val steps: List<BindStep>)
+
+    /**
+     * The session bind plans — one protocol, two producers. STANDARD runs
+     * all six rungs; RECORDING runs detach, bind (no write-back, no
+     * session-fps passes, no lens retry), attach, schedule. This
+     * recorder's attempt list is [recordingBindAttempts] below.
+     */
+    fun sessionBindPlan(kind: SessionKind): SessionBindPlan = when (kind) {
+        SessionKind.STANDARD -> SessionBindPlan(
+            kind,
+            listOf(
+                BindStep.DetachOutgoingSession,
+                BindStep.BindSession(
+                    kind = SessionKind.STANDARD,
+                    writeBackStandardFields = true,
+                    sessionFpsPasses = true,
+                    retryOnLensEnumeration = true,
+                ),
+                BindStep.AttachObservations,
+                BindStep.ReadBoundCapabilities,
+                BindStep.SchedulePostBindApplies,
+                BindStep.PublishOutcome,
+            ),
+        )
+        SessionKind.RECORDING -> SessionBindPlan(
+            kind,
+            listOf(
+                BindStep.DetachOutgoingSession,
+                BindStep.BindSession(
+                    kind = SessionKind.RECORDING,
+                    writeBackStandardFields = false,
+                    sessionFpsPasses = false,
+                    retryOnLensEnumeration = false,
+                ),
+                BindStep.AttachObservations,
+                BindStep.SchedulePostBindApplies,
+            ),
+        )
+    }
+
+    /**
+     * The recording bind's attempt ladder in slot terms: the standing
+     * standard set (per the bound flags), largest first, VideoCapture
+     * riding every rung, falling to VideoCapture alone when the standard
+     * set cannot bind alongside it. ImageAnalysis outranks ImageCapture
+     * during a recording (issue #34 — see the ordering note on the base
+     * list below). The service resolves slots to its standing instances.
+     */
+    fun recordingBindAttempts(
         previewBound: Boolean,
         imageCaptureBound: Boolean,
         imageAnalysisBound: Boolean,
-    ): RecordingBindPlan {
-        // ImageAnalysis outranks ImageCapture during a recording: dropping
-        // analysis kills Web/RTSP streaming and live motion detection for the
-        // entire clip, whereas still capture cannot run mid-exclusive session
-        // anyway (issue #34).
+    ): List<List<BindSlot>> {
         val base = listOfNotNull(
             if (previewBound) BindSlot.Preview else null,
             if (imageAnalysisBound) BindSlot.ImageAnalysis else null,
             if (imageCaptureBound) BindSlot.ImageCapture else null,
         )
-        return RecordingBindPlan(
-            listOf(
-                RecordingBindStep.DetachObservations,
-                RecordingBindStep.BindRecordingSession(
-                    attempts = orderedCombinations(base, BindSlot.VideoCapture),
-                    writeBackStandardFields = false,
-                ),
-                RecordingBindStep.AttachObservations,
-                RecordingBindStep.SchedulePostBindApplies,
-            )
-        )
+        return orderedCombinations(base, BindSlot.VideoCapture)
     }
+
+    // ── the recording bind attempt ladder ──
+
+    /** The use-case slots a session producer can bind, in the service's field terms. */
+    enum class BindSlot { Preview, ImageCapture, ImageAnalysis, VideoCapture }
 
     // ── the combination ladder (canonical home; the service keeps a delegating camera-package re-export) ──
 

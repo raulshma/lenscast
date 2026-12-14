@@ -4,6 +4,10 @@ import com.raulshma.lenscast.contracttest.fixtureFile
 import com.raulshma.lenscast.contracttest.stringAnyMapAdapter
 import com.raulshma.lenscast.contracttest.withoutNullObjectMembers
 import com.raulshma.lenscast.core.AppJson
+import com.raulshma.lenscast.streaming.model.CameraSettingsDto
+import com.raulshma.lenscast.streaming.model.MaskingZoneDto
+import com.raulshma.lenscast.streaming.model.MotionZoneDto
+import com.raulshma.lenscast.streaming.model.StreamingSettingsDto
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -98,11 +102,11 @@ class SettingsDtosTest {
         assertEquals(420, streaming.motionArmEndMinute)
         assertEquals(125, streaming.motionArmDaysMask)
 
-        // The RTSP group: the legacy-compat knob rides NON-default (true —
-        // the round trip below re-encodes it verbatim), the additive field
-        // the older-device decode test covers as its absent-field case.
+        // The RTSP group: the legacy-compat knob is the additive field the
+        // older-device decode test below covers as its absent-field case
+        // (it decodes to the server default, true, as the fixture carries it).
         assertTrue(streaming.rtspBasicAuthCompat)
-        // The RTSP listener's own TLS gate, likewise NON-default here.
+        // The RTSP listener's own TLS gate, NON-default here.
         assertTrue(streaming.rtspTlsEnabled)
         assertTrue(streaming.showIlluminance)
         assertTrue(streaming.mjpegStaleReapEnabled)
@@ -247,6 +251,59 @@ class SettingsDtosTest {
         assertWireMapMatchesFixture("settings.json", fixture, adapter.toJson(document))
     }
 
+    /** The wire map a value serializes to under the production Moshi. */
+    private fun wireMap(value: Any): Map<String, Any?> {
+        val json = moshi.adapter(value.javaClass).toJson(value)
+        @Suppress("UNCHECKED_CAST")
+        return stringAnyMapAdapter.fromJson(json) as Map<String, Any?>
+    }
+
+    @Test
+    fun `the companion settings mirror defaults to the server wire`() {
+        // Derived lockstep for the settings mirror that cannot alias (the
+        // companion reads secrets as String and focusDistance as Double?
+        // where the server declares Secret/Float?): the no-arg wire of each
+        // companion type must equal the server DTO's — every omission
+        // default a PUT echo could resurrect is pinned here, not just the
+        // fields a fixture happens to carry. Zones are gated with identical
+        // explicit values instead: their no-arg defaults are construction
+        // defaults on both sides (the server's are the domain zone's), and
+        // the one declared representation exception is `polygons` (server
+        // null-omitted vs companion empty list), stripped below.
+        assertEquals(wireMap(StreamingSettingsDto()), wireMap(StreamingSettings()))
+        assertEquals(wireMap(CameraSettingsDto()), wireMap(RemoteCameraSettings()))
+        assertEquals(
+            wireMap(
+                MaskingZoneDto(
+                    id = "z", label = "Doorway", enabled = true, type = "PIXELATE",
+                    x = 0.1, y = 0.2, width = 0.3, height = 0.4,
+                    pixelateSize = 12, blurRadius = 5.0, color = "#e11d48",
+                ),
+            ) - "polygons",
+            wireMap(
+                RemoteMaskingZone(
+                    id = "z", label = "Doorway", enabled = true, type = "PIXELATE",
+                    x = 0.1, y = 0.2, width = 0.3, height = 0.4,
+                    pixelateSize = 12, blurRadius = 5.0, color = "#e11d48",
+                ),
+            ) - "polygons",
+        )
+        assertEquals(
+            wireMap(
+                MotionZoneDto(
+                    id = "z", label = "Driveway", enabled = true,
+                    x = 0.1, y = 0.2, width = 0.3, height = 0.4, color = "#2563eb",
+                ),
+            ) - "polygons",
+            wireMap(
+                RemoteMotionZone(
+                    id = "z", label = "Driveway", enabled = true,
+                    x = 0.1, y = 0.2, width = 0.3, height = 0.4, color = "#2563eb",
+                ),
+            ) - "polygons",
+        )
+    }
+
     @Test
     fun `an older device omitting the additive streaming fields decodes cleanly`() {
         // Wire tolerance: every StreamingSettings field carries a default, so
@@ -270,8 +327,11 @@ class SettingsDtosTest {
         assertEquals("AUTO", streaming.rtspInputFormat)
         assertEquals("720p", streaming.rtspResolution)
         // The compat knob is this test's own absent-field case: omitted →
-        // the default false (the checked-in fixture carries the true side).
-        assertEquals(false, streaming.rtspBasicAuthCompat)
+        // the server's default true (the checked-in fixture carries the
+        // same side, as a fresh device answers it).
+        assertEquals(true, streaming.rtspBasicAuthCompat)
+        assertEquals(true, streaming.watchdogEnabled)
+        assertEquals(true, streaming.mjpegStaleReapEnabled)
         assertEquals(false, streaming.rtspTlsEnabled)
         assertEquals(false, streaming.fsiCameraResumeEnabled)
         // Zone colour's server default: blank (zones saved before colours

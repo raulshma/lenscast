@@ -177,6 +177,22 @@ internal class OutputSet(
     /** True while the named output is enabled; false for an unregistered id. */
     fun isEnabled(id: OutputId): Boolean = byId[id]?.isEnabled() ?: false
 
+    /**
+     * The gated start of the named output — the one start path: the set's
+     * own fan-outs ([startAllEnabled], [restore], the resume branch of
+     * [setEnabled]) call this, and so does the manager's by-id push seam.
+     * Throws for an unregistered id (the inventory is fixed at construction;
+     * callers that name outputs conditionally guard with [byId]-registered
+     * ids, as the manager's push seam does with [OutputId.PUSH]).
+     */
+    fun start(id: OutputId): Boolean = byId.getValue(id).start()
+
+    /** The named output's stop — the stop half of the one by-id path. */
+    fun stop(id: OutputId) = byId.getValue(id).stop()
+
+    /** The named output's roster count (0/1 for the push lanes). */
+    fun connectedCount(id: OutputId): Int = byId.getValue(id).connectedCount()
+
     /** The synchronous any-live read — the [anyLive] flow's predicate, read off the outputs directly. */
     fun isAnyLive(): Boolean = outputs.any { it.isActive() }
 
@@ -202,7 +218,7 @@ internal class OutputSet(
         if (!anyEnabled()) return false
         for (output in outputs) {
             if (!output.isEnabled()) continue
-            if (!output.start() && output.id in decisive) return false
+            if (!start(output.id) && output.id in decisive) return false
         }
         return true
     }
@@ -215,7 +231,7 @@ internal class OutputSet(
      */
     fun stopAll() {
         clearSuspended()
-        outputs.forEach { it.stop() }
+        outputs.forEach { stop(it.id) }
     }
 
     /** The pause fan-out: identical at this level — the manager keeps the server up around it. */
@@ -236,7 +252,7 @@ internal class OutputSet(
     fun restore(snapshot: LiveOutputSnapshot) {
         for (output in outputs) {
             if (output.id in snapshot.live && output.isEnabled() && !output.isActive()) {
-                output.start()
+                start(output.id)
             }
         }
     }
@@ -261,13 +277,13 @@ internal class OutputSet(
             if (wasActive && id in resumeOnEnable) {
                 synchronized(suspendLock) { suspended += id }
             }
-            output.stop()
+            stop(id)
         } else {
             if (!output.setEnabled(true)) return
             if (id !in resumeOnEnable) return
             val wasSuspended = synchronized(suspendLock) { suspended.remove(id) }
             if (wasSuspended || resumeGate(id)) {
-                output.start()
+                start(id)
             }
         }
     }
@@ -282,5 +298,5 @@ internal class OutputSet(
 
     /** Every output's roster count, keyed by output — the connect surfaces' one assembly. */
     fun rosterCounts(): Map<OutputId, Int> =
-        outputs.associate { it.id to it.connectedCount() }
+        outputs.associate { it.id to connectedCount(it.id) }
 }

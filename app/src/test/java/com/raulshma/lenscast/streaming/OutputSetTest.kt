@@ -148,6 +148,62 @@ class OutputSetTest {
         f.all.forEach { assertEquals(0, it.startCalls) }
     }
 
+    // ── by-id verbs ──
+
+    @Test
+    fun `start by id starts only the named output`() {
+        val f = Fixture()
+
+        assertTrue(f.set.start(OutputId.RTMP))
+
+        assertEquals(1, f.rtmp.startCalls)
+        assertTrue(f.rtmp.isActive())
+        assertEquals(0, f.web.startCalls)
+        assertEquals(0, f.rtsp.startCalls)
+        assertEquals(0, f.whip.startCalls)
+        assertEquals(0, f.srt.startCalls)
+    }
+
+    @Test
+    fun `start by id answers the named output's own verdict`() {
+        val f = Fixture()
+        f.srt.startSucceeds = false
+
+        assertFalse(f.set.start(OutputId.SRT))
+        assertFalse(f.srt.isActive())
+        assertEquals(0, f.web.startCalls)
+        assertEquals(0, f.rtmp.startCalls)
+    }
+
+    @Test
+    fun `stop by id stops only the named output`() {
+        val f = Fixture()
+        f.web.forceActive()
+        f.rtmp.forceActive()
+        f.srt.forceActive()
+
+        f.set.stop(OutputId.RTMP)
+
+        assertEquals(1, f.rtmp.stopCalls)
+        assertFalse(f.rtmp.isActive())
+        assertEquals(0, f.web.stopCalls)
+        assertEquals(0, f.srt.stopCalls)
+        assertTrue(f.web.isActive())
+        assertTrue(f.srt.isActive())
+    }
+
+    @Test
+    fun `connectedCount by id answers the named output's count`() {
+        val f = Fixture()
+        f.web.connected = 3
+        f.rtmp.connected = 1
+        f.srt.connected = 0
+
+        assertEquals(3, f.set.connectedCount(OutputId.WEB))
+        assertEquals(1, f.set.connectedCount(OutputId.RTMP))
+        assertEquals(0, f.set.connectedCount(OutputId.SRT))
+    }
+
     // ── snapshot / restore ──
 
     @Test

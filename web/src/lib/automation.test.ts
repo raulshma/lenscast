@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import {
   AUTO_SENTINEL_PARAM_NAMES,
+  AUTOMATION_ACTION_TYPES,
+  AUTOMATION_CONDITION_TYPES,
+  AUTOMATION_TRIGGER_TYPES,
   automationLimits,
   automationActionLabelKey,
+  automationDescKey,
   automationConditionLabelKey,
   automationConditionSummaryLines,
   automationDayLabelKey,
@@ -124,6 +128,21 @@ describe('automation label keys', () => {
     expect(automationActionLabelKey('camera_exposure')).toBe('automation.action.camera_exposure')
     expect(automationActionLabelKey('capture_photo')).toBe('automation.action.capture_photo')
     expect(automationActionLabelKey('mystery')).toBe('automation.action.unknown')
+  })
+
+  it('every catalog id has a label and a description key (the tables cannot drift behind the fixture)', () => {
+    for (const id of AUTOMATION_ACTION_TYPES) {
+      expect(automationActionLabelKey(id), id).not.toBe('automation.action.unknown')
+      expect(automationDescKey('action', id), id).not.toBe('automation.action.unknown')
+    }
+    for (const id of AUTOMATION_TRIGGER_TYPES) {
+      expect(automationTriggerLabelKey(id), id).not.toBe('automation.action.unknown')
+      expect(automationDescKey('trigger', id), id).not.toBe('automation.action.unknown')
+    }
+    for (const id of AUTOMATION_CONDITION_TYPES) {
+      expect(automationConditionLabelKey(id), id).not.toBe('automation.action.unknown')
+      expect(automationDescKey('condition', id), id).not.toBe('automation.action.unknown')
+    }
   })
 
   it('param labels disambiguate by type where the catalog reuses names', () => {

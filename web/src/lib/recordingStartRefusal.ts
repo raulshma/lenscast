@@ -1,4 +1,5 @@
 import type { RecordingStartResponse } from '../types'
+import type { MessageKey } from '../i18n/en'
 
 // The recording-start refusal (issue #31): POST /api/recording/start used to
 // answer success for every start, including the ones the device dropped on
@@ -25,7 +26,7 @@ export const RECORDING_START_REASON_DENIED = 'start_denied'
  */
 export function recordingStartRefusalDisplay(
   result: RecordingStartResponse,
-): { messageKey: string } | { deviceHint: string } {
+): { messageKey: MessageKey } | { deviceHint: string } {
   switch (result.reason) {
     case RECORDING_START_REASON_ACTIVE:
       return { messageKey: 'recording.startDenied.active' }

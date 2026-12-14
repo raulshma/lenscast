@@ -6,6 +6,8 @@ import { cleanup, fireEvent, render, within } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import settingsFixture from '../../../../../../contract/settings.json'
 import { en } from '../../../../../i18n/en'
+/** String-keyed view of the catalog for the dynamic-key lookups below. */
+const enTable: Readonly<Record<string, string>> = en
 import {
   maskEditActive,
   maskEditFocusZoneId,
@@ -348,7 +350,7 @@ describe('PrivacyMaskingPanel — what stays here, and what the picture does now
     // Open a zone's settings: the only sliders left are the mask's own strength.
     fireEvent.click(panel.disclosure('a', zoneName(1)))
     for (const field of ['x', 'y', 'width', 'height']) {
-      expect(within(panel.root()).queryByLabelText(en[`privacy.${field}`])).toBeNull()
+      expect(within(panel.root()).queryByLabelText(enTable[`privacy.${field}`])).toBeNull()
     }
     expect(within(panel.root()).getAllByRole('slider').map((slider) => slider.getAttribute('aria-label'))).toEqual([
       en['privacy.pixelSize'],

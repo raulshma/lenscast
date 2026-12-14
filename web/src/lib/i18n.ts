@@ -1,14 +1,18 @@
 // Dashboard i18n — the pollLadder pattern adapted to a locale: the current
 // locale is one module-level Solid signal, `t()` reads it (so any JSX that
 // calls t() re-renders on switch), and the catalogs are plain Record objects
-// in src/i18n (en is the typed source of truth, every other locale is Partial
-// with en fallback at lookup — a missing key can never crash, it shows the
-// English string). Plural handling is deliberately ICU-lite: `tCount(base, n)`
+// in src/i18n (en is the one declaration of the key set as a const object,
+// every other locale is a complete Record<MessageKey, string> — a missing
+// or mistyped key is a compile error; the en fallback at lookup stays as a
+// runtime belt for keys the type system cannot see). Plural handling is
+// deliberately ICU-lite: `tCount(base, n)`
 // picks a `_one/_few/_many/_other` suffix (ru uses all four, fr 0/1→one, zh
 // always `_other`, the rest n===1→one) and falls back `_other` → bare key, in
 // the current locale first, then en.
 import { createSignal } from 'solid-js'
-import { en } from '../i18n/en'
+import { en, type MessageKey } from '../i18n/en'
+
+export type { MessageKey }
 import { de } from '../i18n/de'
 import { es } from '../i18n/es'
 import { fr } from '../i18n/fr'
@@ -42,7 +46,7 @@ const BCP47_TAGS: Record<Locale, string> = {
   pt: 'pt-BR',
 }
 
-const CATALOGS: Record<Locale, Partial<Record<string, string>>> = { en, de, es, fr, ru, zh, pt }
+const CATALOGS: Record<Locale, Record<MessageKey, string>> = { en, de, es, fr, ru, zh, pt }
 
 const STORAGE_KEY = 'lenscast-locale'
 
@@ -107,11 +111,24 @@ function interpolate(template: string, params?: TParams): string {
   )
 }
 
-/** Translate one key (current locale → en fallback → the key itself). */
-export function t(key: string, params?: TParams): string {
+/**
+ * Translate one key (current locale → en fallback → the key itself). The
+ * key type is the literal `MessageKey` union from `en`, so a typo or a
+ * renamed key fails typecheck instead of rendering at runtime.
+ */
+export function t(key: MessageKey, params?: TParams): string {
   const template = CATALOGS[locale()][key] ?? en[key]
   return template === undefined ? key : interpolate(template, params)
 }
+
+/**
+ * The base of a plural family: a key whose `_one` sibling exists in `en`
+ * (`gallery.count` for `gallery.count_one` etc.). Derived from the catalog
+ * itself, so a plural base is only ever a family the catalogs actually carry.
+ */
+export type PluralBaseKey = {
+  [K in MessageKey]: K extends `${infer Base}_one` ? Base : never
+}[MessageKey]
 
 export type PluralCategory = 'one' | 'few' | 'many' | 'other'
 
@@ -140,17 +157,21 @@ export function pluralCategory(count: number, forLocale: Locale = locale()): Plu
  * `_other`, then the bare key — the current locale wins over en at every rung
  * so a partially translated plural never mixes languages.
  */
-export function tCount(baseKey: string, count: number, params?: TParams): string {
+export function tCount(baseKey: PluralBaseKey, count: number, params?: TParams): string {
   const category = pluralCategory(count)
   const candidates = [`${baseKey}_${category}`, `${baseKey}_other`, baseKey]
   const merged: TParams = { ...params, count }
-  const table = CATALOGS[locale()]
+  // The suffixed candidates are runtime strings, so the lookup tables are
+  // widened to string-keyed views here — the public base type above is what
+  // keeps callers honest.
+  const table: Readonly<Record<string, string>> = CATALOGS[locale()]
+  const enTable: Readonly<Record<string, string>> = en
   for (const key of candidates) {
     const template = table[key]
     if (template !== undefined) return interpolate(template, merged)
   }
   for (const key of candidates) {
-    const template = en[key]
+    const template = enTable[key]
     if (template !== undefined) return interpolate(template, merged)
   }
   return candidates[0]

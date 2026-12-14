@@ -8,13 +8,13 @@ import com.raulshma.lenscast.capture.model.RecordingConfig
 import com.raulshma.lenscast.capture.model.TimelapseState
 import com.raulshma.lenscast.core.MicGate
 import com.raulshma.lenscast.data.SettingsDataStore
+import com.raulshma.lenscast.data.recordingAudioEnabledPref
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -277,45 +277,28 @@ class LocalCaptureSource(
     override val autoTimelapseEnabled: StateFlow<Boolean> = settingsDataStore.autoTimelapseEnabled
 
     /**
-     * The seed a new recording draft's `includeAudio` starts from, gated on
-     * the store's hydration: the shared flow's value is the descriptor
-     * default (the startup placeholder) until DataStore's first disk read
-     * lands — the store's default-first race — and publishing that here
-     * would seed the draft, and so every start, with the placeholder
-     * answer. The recording-audio setting's FromDisk twin is the readiness
-     * signal and the first truth; the shared flow then supplies the change
-     * notifications only. A delivery that disagrees with the last disk
-     * answer is re-consulted against the twin and ITS answer published:
-     * the share-in's own disk-read landing races this one (both consume
-     * the same first DataStore emission, on separate scopes), so the
-     * replayed placeholder can still arrive after this read landed — the
-     * twin's fresh answer is what keeps a persisted false from ever being
-     * replaced by that replay.
+     * The seed a new recording draft's `includeAudio` starts from, straight
+     * from the settings store's placeholder-free view of the recording-audio
+     * setting: `null` only until the store's disk read lands — the flow
+     * suspends on it, so it can never publish the descriptor default as a
+     * seed — and then the persisted value, kept in sync with every later
+     * change. (The draft's other edits are preserved.)
      */
-    override val includeAudioDefault: StateFlow<Boolean?> = flow {
-        var persisted = settingsDataStore.recordingAudioEnabledFromDisk()
-        emit(persisted)
-        settingsDataStore.recordingAudioEnabled.collect { delivered ->
-            if (delivered != persisted) {
-                val fresh = settingsDataStore.recordingAudioEnabledFromDisk()
-                if (fresh != persisted) {
-                    persisted = fresh
-                    emit(fresh)
-                }
-            }
-        }
-    }.stateIn(scope, SharingStarted.Eagerly, null)
+    override val includeAudioDefault: StateFlow<Boolean?> = settingsDataStore
+        .live { it[recordingAudioEnabledPref] }
+        .map { it as Boolean? }
+        .stateIn(scope, SharingStarted.Eagerly, null)
 
     /**
      * The start path's audio-hydration gate: a start that races the
      * hydration window (the draft has never been synced:
      * [includeAudioDefault] still holds null, the readiness verdict) must
-     * not carry the placeholder audio answer, so the persisted setting is
-     * applied from the disk twin. The read is fresh per start — a failed
+     * not wait on the screen to find the persisted setting, so it is read
+     * from the disk twin directly. The read is fresh per start — a failed
      * read is never retained, so the next attempt retries it, and a read
      * that fails again logs and aborts the start (null return) rather than
-     * substituting the placeholder answer. After hydration the draft rides
-     * whole, its user edits preserved.
+     * substituting an answer nobody persisted. After hydration the draft
+     * rides whole, its user edits preserved.
      */
     private suspend fun hydrationGatedStartDraft(draft: RecordingConfig): RecordingConfig? {
         if (includeAudioDefault.value != null) return draft

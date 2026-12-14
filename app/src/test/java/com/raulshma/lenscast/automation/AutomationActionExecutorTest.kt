@@ -1,7 +1,7 @@
 package com.raulshma.lenscast.automation
 
 import androidx.camera.core.CameraSelector
-import com.raulshma.lenscast.MainApplication
+import com.raulshma.lenscast.AppGraph
 import com.raulshma.lenscast.automation.schedule.AutomationActionSpec
 import com.raulshma.lenscast.camera.CameraService
 import com.raulshma.lenscast.camera.model.CameraLensInfo
@@ -15,7 +15,7 @@ import com.raulshma.lenscast.capture.model.RecordingConfig
 import com.raulshma.lenscast.core.SirenAutoStop
 import com.raulshma.lenscast.core.SirenPlayer
 import com.raulshma.lenscast.data.SettingsDataStore
-import com.raulshma.lenscast.settings.SettingsApplier
+import com.raulshma.lenscast.settings.CameraApplier
 import com.raulshma.lenscast.streaming.StreamStateJournal
 import com.raulshma.lenscast.streaming.StreamingManager
 import io.mockk.coEvery
@@ -70,10 +70,10 @@ import org.junit.Test
  */
 class AutomationActionExecutorTest {
 
-    private val app: MainApplication = mockk()
+    private val app: AppGraph = mockk()
     private val settingsDataStore: SettingsDataStore = mockk()
     private val cameraService: CameraService = mockk()
-    private val settingsApplier: SettingsApplier = mockk()
+    private val cameraApplier: CameraApplier = mockk()
     private val streamToggle: StreamToggle = mockk(relaxed = true)
     private val streamStateJournal: StreamStateJournal = mockk()
     private val photoCaptureManager: PhotoCaptureManager = mockk()
@@ -101,7 +101,7 @@ class AutomationActionExecutorTest {
     fun setUp() {
         every { app.settingsDataStore } returns settingsDataStore
         every { app.cameraService } returns cameraService
-        every { app.settingsApplier } returns settingsApplier
+        every { app.cameraApplier } returns cameraApplier
         every { app.streamToggle } returns streamToggle
         every { app.streamStateJournal } returns streamStateJournal
         every { app.photoCaptureManager } returns photoCaptureManager
@@ -123,7 +123,7 @@ class AutomationActionExecutorTest {
         }
         // The real applier seam persists the intent-applied document; model
         // that read-your-write so later actions of a rule accumulate on it.
-        coEvery { settingsApplier.applyCameraAction(any(), any()) } answers {
+        coEvery { cameraApplier.applyCameraAction(any(), any()) } answers {
             disk = firstArg()
             savedDocuments.add(firstArg())
         }
@@ -275,7 +275,7 @@ class AutomationActionExecutorTest {
         executor().runActions(listOf(AutomationActionSpec("torch", mapOf("enabled" to "true"))))
 
         val doc = slot<CameraSettings>()
-        coVerify(exactly = 1) { settingsApplier.applyCameraAction(capture(doc), true) }
+        coVerify(exactly = 1) { cameraApplier.applyCameraAction(capture(doc), true) }
         // The merge still folds verbatim onto the disk base — intent only
         // changes HOW the document lands, never WHAT was merged.
         assertTrue(doc.captured.torchEnabled)
@@ -292,7 +292,7 @@ class AutomationActionExecutorTest {
         executor().runActions(listOf(AutomationActionSpec("torch", mapOf("enabled" to "false"))))
 
         val doc = slot<CameraSettings>()
-        coVerify(exactly = 1) { settingsApplier.applyCameraAction(capture(doc), false) }
+        coVerify(exactly = 1) { cameraApplier.applyCameraAction(capture(doc), false) }
         assertTrue(!doc.captured.torchEnabled)
     }
 
@@ -308,7 +308,7 @@ class AutomationActionExecutorTest {
 
         executor().runActions(listOf(AutomationActionSpec("torch", mapOf("strength" to "5"))))
 
-        coVerify(exactly = 0) { settingsApplier.applyCameraAction(any(), any()) }
+        coVerify(exactly = 0) { cameraApplier.applyCameraAction(any(), any()) }
         val last = savedDocuments.single()
         assertTrue(last.torchEnabled)
         assertEquals(5, last.torchStrength)
@@ -325,7 +325,7 @@ class AutomationActionExecutorTest {
         // exposure/fps merges declare no torch intent, so they ride the
         // store and the applier collector stays the single runtime apply.
         coVerify(exactly = 2) { settingsDataStore.saveSettings(any()) }
-        coVerify(exactly = 0) { settingsApplier.applyCameraAction(any(), any()) }
+        coVerify(exactly = 0) { cameraApplier.applyCameraAction(any(), any()) }
         coVerify(exactly = 0) { cameraService.applySettings(any(), any()) }
         // The last document exists and is the accumulated one.
         assertNotNull(savedDocuments.lastOrNull())

@@ -21,9 +21,13 @@ interface Props {
 
 export default function InspectorPanelFrame(props: Props) {
   const definition = () => inspectorSection(props.section().sectionId)
-  const title = () => props.section().kind === 'custom'
-    ? props.section().customTitle || t('next.inspector.configurator.pinnedControls')
-    : props.section().customTitle || t(inspectorSectionTitle(props.section().sectionId))
+  const title = () => {
+    if (props.section().kind === 'custom') {
+      return props.section().customTitle || t('next.inspector.configurator.pinnedControls')
+    }
+    const titleKey = inspectorSectionTitle(props.section().sectionId)
+    return props.section().customTitle || (titleKey ? t(titleKey) : props.section().sectionId)
+  }
   const allHidden = () => props.section().kind === 'custom'
     ? props.section().items.length === 0
     : (definition()?.itemIds.length ?? 0) > 0

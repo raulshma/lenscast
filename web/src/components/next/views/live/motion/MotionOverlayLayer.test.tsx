@@ -8,6 +8,8 @@ import type { PreviewMedia } from '../../../../StreamPreview'
 import type { MotionLive } from '../../../../../types'
 import type { PixelSize } from '../../../../../lib/maskingZonePolicy'
 import { en } from '../../../../../i18n/en'
+/** String-keyed view of the catalog for the dynamic-key lookups below. */
+const enTable: Readonly<Record<string, string>> = en
 import MotionOverlayLayer from './MotionOverlayLayer'
 import {
   FakeResizeObserver,
@@ -50,7 +52,7 @@ const sample = (overrides: Partial<MotionLive> = {}): MotionLive => ({
 
 /** An en string with its placeholders filled, the way t() fills them. */
 const text = (key: string, params: Record<string, string | number> = {}): string =>
-  Object.entries(params).reduce((out, [name, value]) => out.replace(`{${name}}`, String(value)), en[key])
+  Object.entries(params).reduce((out, [name, value]) => out.replace(`{${name}}`, String(value)), enTable[key])
 
 // ── The DOM jsdom does not provide ──
 

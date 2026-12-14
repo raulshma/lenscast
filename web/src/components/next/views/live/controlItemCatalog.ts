@@ -1,4 +1,5 @@
 import type { Component } from 'solid-js'
+import type { MessageKey } from '../../../../i18n/en'
 import { INSPECTOR_SECTIONS } from './inspectorRegistry'
 import { CONTROL_FIELDS, type ControlFieldProps } from '../system/cards/fields'
 
@@ -16,7 +17,7 @@ export { CONTROL_FIELDS }
 export interface ControlItemDefinition {
   id: string
   sectionId: string
-  labelKey: string
+  labelKey: MessageKey | undefined
   keywords: readonly string[]
   custom: boolean
   field?: Component<ControlFieldProps>
@@ -79,7 +80,7 @@ export const FIELD_EXCLUSIONS: Readonly<Record<string, string>> = {
   'audit.list': 'panel-only: AuditPanel log list',
 }
 
-const ITEM_LABEL_KEYS: Readonly<Record<string, string>> = {
+const ITEM_LABEL_KEYS: Readonly<Record<string, MessageKey>> = {
   'channels.status': 'next.channels',
   'clients.list': 'clients.slotsTitle',
   'storage.summary': 'storage.forecast',
@@ -132,6 +133,7 @@ const ITEM_LABEL_KEYS: Readonly<Record<string, string>> = {
   'watchdog.fsiResume': 'watchdog.fsiResume',
   'watchdog.crashGuard': 'watchdog.crashGuard',
   'watchdog.heartbeat': 'watchdog.heartbeat',
+  'watchdog.mjpegReap': 'watchdog.mjpegReap',
   'streaming.webEnabled': 'webstream.enable',
   'streaming.webQuality': 'webstream.jpegQuality',
   'streaming.resolution': 'webstream.resolution',
@@ -176,7 +178,10 @@ function definitionFor(id: string, sectionId: string, keywords: readonly string[
   return {
     id,
     sectionId,
-    labelKey: ITEM_LABEL_KEYS[id] ?? `next.inspector.item.${id}`,
+    // No synthesized fallback key: an item with no entry above has no label
+    // key (labelKey undefined, rendered as its raw id) instead of naming a
+    // `next.inspector.item.<id>` key that may not exist in the catalogs.
+    labelKey: ITEM_LABEL_KEYS[id],
     keywords: [id, ...keywords],
     custom: field != null,
     field,

@@ -1949,21 +1949,21 @@ class DeviceConsoleViewModel(
                 // the settings screens' source writers — both sides PUT whole
                 // sections, so interleaved chains can lose an update past the
                 // server's key-level merge. The gate is the cached source's
-                // write mutex ([RemoteSettingsSource.withSettingsWriteLock]);
+                // withSettingsWrite serialization (the interface core).
                 // the safe cast keeps a hypothetical non-remote seam gate-less
                 // (null → the console's lane mutex alone) instead of crashing.
-                settingsWriteGate =
-                    (companion.settingsSource(session.deviceId, appContext)
-                        as? com.raulshma.lenscast.companion.console.RemoteSettingsSource)
-                        ?.let { source ->
-                            // The explicit type: a nested lambda taking a
-                            // suspend parameter cannot infer its function
-                            // shape inline in this position.
-                            val gate: suspend (suspend () -> Unit) -> Unit = { block ->
-                                source.withSettingsWriteLock { block() }
-                            }
-                            gate
-                        },
+                settingsWriteGate = run {
+                    // The explicit type: a nested lambda taking a suspend
+                    // parameter cannot infer its shape inline here. The gate
+                    // is the settings source's own write serialization
+                    // ([SettingsSource.withSettingsWrite]) — no cast to the
+                    // remote implementation: the interface owns the gate.
+                    val source = companion.settingsSource(session.deviceId, appContext)
+                    val gate: suspend (suspend () -> Unit) -> Unit = { block ->
+                        source.withSettingsWrite { block() }
+                    }
+                    gate
+                },
                 settingsDataStore = settingsDataStore,
                 appContext = appContext.applicationContext,
                 scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),

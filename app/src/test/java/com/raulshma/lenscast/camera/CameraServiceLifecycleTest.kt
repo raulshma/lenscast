@@ -5,7 +5,6 @@ import android.util.Range
 import androidx.camera.core.CameraState as CameraXCameraState
 import androidx.camera.core.SessionConfig
 import androidx.camera.core.UseCase
-import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.lifecycle.LifecycleOwner
 import com.raulshma.lenscast.camera.model.CameraErrorPolicy
@@ -22,6 +21,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -29,7 +29,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Lifecycle and bind-time session tests for [CameraService]:
@@ -54,20 +53,18 @@ class CameraServiceLifecycleTest {
     }
 
     private fun setCameraState(state: CameraState) {
-        @Suppress("UNCHECKED_CAST")
-        val flow = fixture.serviceField<kotlinx.coroutines.flow.MutableStateFlow<CameraState>>("_cameraState")
-        flow.value = state
+        fixture.service._cameraState.value = state
     }
 
     private fun setErrorRebindAttempts(attempts: Int) {
-        fixture.serviceField<AtomicInteger>("errorRebindAttempts").set(attempts)
+        fixture.service.errorRebindAttempts.set(attempts)
     }
 
     private fun errorRebindAttempts(): Int =
-        fixture.serviceField<AtomicInteger>("errorRebindAttempts").get()
+        fixture.service.errorRebindAttempts.get()
 
     private fun setSessionDemand(demand: SessionDemand) {
-        fixture.setServiceField("sessionDemand", demand)
+        fixture.service.sessionDemand = demand
     }
 
     @Test
@@ -183,11 +180,8 @@ class CameraServiceLifecycleTest {
     }
 
     @Test
-    fun `bindLargestCompatible falls back to legacy vararg bind when SessionConfig binds throw`() {
-        val provider = fixture.serviceField<ProcessCameraProvider>("cameraProvider")
-        every {
-            provider.bindToLifecycle(any(), any(), any<SessionConfig>())
-        } throws IllegalArgumentException("SessionConfig frame rate rejected by mock HAL")
+    fun `the legacy vararg bind lands when SessionConfig binds throw`() {
+        fixture.binding.refuseSessionFpsBinds = true
 
         fixture.service.acquireKeepAlive()
         val bound = fixture.service.rebindUseCases()
@@ -197,6 +191,33 @@ class CameraServiceLifecycleTest {
         assertEquals(1, fixture.binds.size)
         assertTrue(fixture.sessionConfigs.isEmpty())
         shadowOf(Looper.getMainLooper()).idle()
+    }
+
+    @Test
+    fun `startPreview under an exclusive session records the view and binds nothing`() {
+        // The deliberate change: re-entering the camera screen mid-recording
+        // records preview demand but must not run a standard bind (whose
+        // unbindAll would drop the recording's VideoCapture). The viewfinder
+        // stays dark until the recording's owed rebind attaches it.
+        val view = mockk<PreviewView>(relaxed = true)
+        fixture.service.beginExclusiveSession()
+
+        fixture.service.startPreview(view)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(0, fixture.binding.bindAttempts)
+        assertEquals(0, fixture.binding.unbindCalls)
+        assertTrue(fixture.service.sessionDemand.previewRequested)
+        assertSame(view, fixture.service.sessionDemand.currentPreviewView)
+
+        // Once the exclusive session ends, the owed rebind binds with the
+        // recorded demand and view.
+        fixture.service.endExclusiveSession()
+        fixture.service.unbindRecording()
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertTrue(fixture.binding.bindAttempts >= 1)
+        assertTrue(fixture.binds.any { bind -> bind.any { it is androidx.camera.core.Preview } })
     }
 
     @Test
@@ -226,28 +247,21 @@ class CameraServiceLifecycleTest {
 
     @Test
     fun `rebindUseCases re-enumerates and binds available camera when selected lens disappears`() {
-        val provider = fixture.serviceField<ProcessCameraProvider>("cameraProvider")
+        val provider = fixture.service.cameraProvider!!
         val remainingInfo = mockk<androidx.camera.core.CameraInfo>(relaxed = true)
         every { remainingInfo.lensFacing } returns androidx.camera.core.CameraSelector.LENS_FACING_BACK
         every { provider.availableCameraInfos } returns listOf(remainingInfo)
 
-        // Plant a selector that filters everything out (stale camera ID dropped by HAL)
-        // followed by a relaxed bind once re-enumeration selects an available lens.
-        var attempts = 0
-        every { provider.bindToLifecycle(any(), any(), any<SessionConfig>()) } answers {
-            attempts++
-            if (attempts == 1) throw IllegalArgumentException("No available camera can be found")
-            fixture.sessionConfigs += thirdArg<SessionConfig>()
-            fixture.binds += thirdArg<SessionConfig>().useCases
-            fixture.camera
-        }
+        // The first bind reports the stale-selector miss; after the
+        // executor re-enumerates the lenses, the retry bind lands.
+        fixture.binding.failNextBinds(IllegalArgumentException("No available camera can be found"))
 
         fixture.service.acquireKeepAlive()
         val bound = fixture.service.rebindUseCases()
 
         assertTrue(bound)
         assertEquals(CameraState.Ready, fixture.service.cameraState.value)
-        assertTrue(attempts >= 2)
+        assertTrue(fixture.binding.bindAttempts >= 2)
     }
 
     @Test
@@ -298,11 +312,8 @@ class CameraServiceLifecycleTest {
     }
 
     @Test
-    fun `bindLargestCompatible keeps ImageCapture via legacy fallback when SessionConfig rejects full set`() {
-        val provider = fixture.serviceField<ProcessCameraProvider>("cameraProvider")
-        every {
-            provider.bindToLifecycle(any(), any(), any<SessionConfig>())
-        } throws IllegalArgumentException("60fps SessionConfig rejected for 3 use cases")
+    fun `the legacy fallback keeps ImageCapture when SessionConfig rejects the full set`() {
+        fixture.binding.refuseSessionFpsBinds = true
 
         fixture.service.acquireKeepAlive()
         applyOffMain(CameraSettings(frameRate = 60))
@@ -312,7 +323,7 @@ class CameraServiceLifecycleTest {
         assertEquals(1, fixture.binds.size)
         assertTrue(fixture.binds.single().any { it is androidx.camera.core.ImageCapture })
         assertTrue(fixture.sessionConfigs.isEmpty())
-        assertEquals(null, fixture.serviceField<Range<Int>?>("boundFpsRange"))
+        assertEquals(null, fixture.service.boundFpsRange)
         shadowOf(Looper.getMainLooper()).idle()
     }
 }

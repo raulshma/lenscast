@@ -89,3 +89,46 @@ reliability wave — each term names a real module or invariant in the code now.
   (`StreamingFieldCatalogTest`) derive the wire key set from the DTO adapter,
   making drift a structural test failure; secrets decode blank. Sibling of the
   **catalog-carried action**.
+
+- **Live projection** — `SettingsDataStore.live { … }`: a deduplicated
+  projection of one `SettingsDocument` over DataStore's `data` flow. It
+  suspends until the first disk read lands, so its first emission is the
+  persisted truth — the flow every acting rule collects, distinct from the
+  shared StateFlows, which replay the descriptor default until that read and
+  are for rendering only.
+
+- **Camera applier seam** — `settings.CameraApplier`
+  (`AppGraph.cameraApplier`): the automation executor's intent-honored camera
+  apply and the Automation Test's flush/direct apply ride it, so automation
+  depends on the seam, not on the host class that owns the concrete
+  `SettingsApplier` (whose push landing stays host-only).
+
+- **Settings lane** — where a pref lives for a SettingsSource adapter:
+  viewer-local (local store even in companion), streaming (catalog entry),
+  camera document, auth, phone-only.
+
+- **Settings handle** — `SettingsSource.rememberSetting(pref)`: a Compose
+  State over `flow(pref)` with its `set`; one line binds one setting.
+
+- **Bind executor** — the one interpretation of a `SessionBindPlan`
+  (`camera/SessionBindExecutor.kt`): the rung order and the
+  standard-vs-recording differences are data, the executor runs them over
+  `CameraBinding`, and `CameraService` supplies the effects. Sibling of bind
+  choreography; not a lease.
+
+- **Output addressing** — naming a live output by `OutputId` and asking
+  `OutputSet` for its lifecycle (`start`/`stop`), liveness, enabled bit and
+  roster count; transport-typed facts (status type, stats, URLs) stay typed
+  reads on the manager.
+
+- **Wire shape / route table** — `WireShape` samples derive OpenAPI schemas
+  from wire bytes; `ROUTE_TABLE` rows declare dispatch and document once.
+  Regenerate the golden `openapi.json` plus `npm run gen` per field/route.
+
+- **MessageKey** — the literal union of the web console's message keys,
+  derived from the English catalog (`keyof typeof en` in
+  `web/src/i18n/en.ts`, a const object). `t()` takes a `MessageKey` and the
+  six other catalogs are complete `Record<MessageKey, string>`, so a missing
+  or mistyped translation is a compile error; `catalogs.test.ts` mirrors
+  key-set equality and interpolation-placeholder parity at runtime for
+  hand-edited catalogs.

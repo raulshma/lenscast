@@ -1,12 +1,12 @@
 /**
- * Catalogue français — Partial sur l'union MessageKey de en ; les clés
- * manquantes retombent sur l'anglais lors de la recherche. Terminologie
+ * Catalogue français — complet sur l’union MessageKey de en (Record<MessageKey, string>) ;
+ * une clé manquante est une erreur de type. Terminologie
  * alignée sur l'appli Android (values-fr/strings.xml) : enregistrement,
  * détection de mouvement, détection sonore, sabotage, diffusion, galerie.
  */
 import { en, type MessageKey } from './en'
 
-export const fr: Partial<Record<MessageKey, string>> = {
+export const fr: Record<MessageKey, string> = {
   // ── Navbar ──
   'nav.theme.dark': 'Passer au thème sombre',
   'nav.theme.light': 'Passer au thème clair',
@@ -331,6 +331,8 @@ export const fr: Partial<Record<MessageKey, string>> = {
   'zoomframe.title': 'Zoom et cadrage',
   'zoomframe.zoom': 'Zoom',
   'zoomframe.frameRate': "Fréquence d'images",
+  'zoomframe.rotation': 'Rotation de sortie',
+  'zoomframe.orientationLocked': 'Verrouiller l’orientation',
 
   // ── Effects card ──
   'effects.title': 'Effets',
@@ -504,6 +506,15 @@ export const fr: Partial<Record<MessageKey, string>> = {
   'watchdog.state.recovering': 'Récupération…',
   'watchdog.state.failed': 'Échec',
   'watchdog.state.cooldown': 'Temporisation',
+  'watchdog.fsiResume': 'Invite de reprise de la caméra',
+  'watchdog.mjpegReap': 'Fermer les spectateurs MJPEG inactifs',
+  'watchdog.mjpegReap.desc': 'Lorsqu’aucune nouvelle image n’arrive depuis un moment, le serveur met fin aux flux MJPEG de spectateurs en attente au lieu de conserver leurs places indéfiniment. Désactivez cette option pour laisser les spectateurs traverser un long blocage de la caméra.',
+  'watchdog.fsiResume.desc': 'Après un plantage ou un redémarrage laissant le serveur tourner sans la caméra, allume brièvement l’écran une fois pour ramener la caméra et reprendre le flux laissé en marche. Option volontaire : elle allume l’écran.',
+  'watchdog.crashGuard': 'Protection de relance après plantage',
+  'watchdog.heartbeat': 'Battement d’alarme',
+  'watchdog.heartbeat.armed': 'Armé',
+  'watchdog.heartbeat.disarmed': 'Désarmé',
+  'watchdog.heartbeat.misses': 'battements manqués',
 
   // ── Web streaming card ──
   'webstream.title': 'Diffusion web',
@@ -866,6 +877,23 @@ export const fr: Partial<Record<MessageKey, string>> = {
   'system.restartButton': 'Redémarrer',
   'system.restartConfirm': 'Redémarrer l’app LensCast ? Les flux se réarment depuis leurs réglages enregistrés au retour.',
   'system.restarting': 'Redémarrage — le tableau de bord se reconnecte automatiquement à la nouvelle session.',
+  'system.restartDenied.exactAlarm': 'Redémarrage refusé : l’appareil n’a pas accordé « Alarmes et rappels », l’application ne peut donc pas se relancer elle-même. Accordez-la dans Paramètres → Applications → LensCast et réessayez.',
+  'system.restartDenied.generic': 'Le redémarrage a été refusé par l’appareil ; rien n’a été redémarré.',
+  'system.softRestartButton': 'Redémarrage léger',
+  'system.softRestartConfirm': 'Lancer un redémarrage léger ? Le pipeline de diffusion se réarme sur place sans fermer l’application — l’option qui préserve la caméra.',
+  'system.restartConfirmOptions': 'Le redémarrage léger réarme les flux sur place et garde l’application ouverte. Le redémarrage complet ferme l’application et la relance — les flux se réarment depuis leurs réglages enregistrés.',
+  'system.restartDenied.softFailed': 'Le redémarrage léger a échoué sur l’appareil',
+  'system.camera': 'Caméra',
+  'system.resetCamera': 'Réinitialiser la caméra',
+  'system.resetCameraDone': 'Demande de rebind de la caméra envoyée — la caméra s’est réarmée sur place.',
+  'system.resetCameraDenied.rebind': 'Le rebind de la caméra n’a pas pris (par exemple, l’appareil est verrouillé). Déverrouillez l’appareil ou réessayez.',
+  'system.resetCameraDenied.budget': 'Le budget de rebinds de la caméra est épuisé sans récupération. Redémarrez l’appareil si la caméra reste hors service.',
+  'system.resetCameraDenied.reboot': 'Erreur fatale de la caméra — redémarrez l’appareil.',
+  'system.resetCameraDenied.removed': 'Le matériel de la caméra a été retiré (débranché). Rebranchez-le ; LensCast effectuera un rebind à son retour.',
+  'system.resetCameraDenied.generic': 'La réinitialisation de la caméra a été refusée par l’appareil ; rien n’a été réinitialisé.',
+  'system.reliability.exactAlarms': 'Accordez « Alarmes et rappels » à LensCast dans les paramètres de l’appareil — sans cette autorisation, l’application ne peut pas se relancer elle-même après un redémarrage depuis le tableau de bord.',
+  'system.reliability.restricted': 'L’appareil restreint LensCast en arrière-plan — le travail en arrière-plan est bloqué et l’application peut être arrêtée. Définissez-la sur « Sans restriction » dans Paramètres → Batterie.',
+  'system.reliability.optimized': 'L’optimisation de la batterie est activée. Pour un usage continu 24 h/24 sans surveillance, définissez LensCast sur « Sans restriction » dans Paramètres → Batterie.',
   'system.volumeFree': 'Volume libre',
 
   // ── MQTT card ──
@@ -942,6 +970,8 @@ export const fr: Partial<Record<MessageKey, string>> = {
   'clients.slotsInUse': '{used} / {max} places de spectateur MJPEG utilisées',
   'clients.listFailed': 'Impossible de lister les clients',
   'clients.kickFailed': "Échec de l'éjection",
+  'clients.previewStreams': 'Flux d’aperçu',
+  'clients.streamProtocols': 'Protocoles de diffusion',
 
   // ── Access & sessions card ──
   'auth.title': 'Accès et sessions',
@@ -980,6 +1010,8 @@ export const fr: Partial<Record<MessageKey, string>> = {
   'auth.noExpiry': 'n’expire jamais',
   'auth.sessionsExpire': 'Expiration des sessions',
   'auth.sessionsExpireHint': 'Une session dure 24 heures ou, si « Expiration des sessions » est désactivé pour son compte, jusqu’à ce qu’elle soit révoquée ici, que le mot de passe change ou que le navigateur l’oublie. Le réglage s’applique aux nouvelles sessions ouvertes.',
+  'auth.trustForwardedClientIp': 'Faire confiance à l’IP client transmise',
+  'auth.trustForwardedClientIpHint': 'N’activez cette option que si un proxy inverse devant LensCast (proxy NAS/conteneur, nginx, …) transmet la véritable adresse du client dans X-Forwarded-For ou X-Real-IP — les sessions, le journal d’audit et les clients connectés affichent alors l’adresse de chaque appareil au lieu de celle du proxy. Laissez-la désactivée lorsque les navigateurs peuvent joindre LensCast directement : n’importe qui pourrait alors falsifier ces en-têtes, et l’adresse enregistrée par LensCast (et utilisée pour limiter les tentatives de connexion) ne serait plus fiable.',
   'auth.fromIp': 'depuis {ip}',
   'auth.revoke': 'Révoquer',
   'auth.tokenFailed': 'Échec de la mise à jour du jeton',

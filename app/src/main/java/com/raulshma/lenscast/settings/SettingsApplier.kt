@@ -1,14 +1,91 @@
 package com.raulshma.lenscast.settings
 
 import android.util.Log
+import com.raulshma.lenscast.automation.schedule.AutomationSchedulePolicy
 import com.raulshma.lenscast.camera.CameraService
+import com.raulshma.lenscast.camera.LightSensorMonitor
+import com.raulshma.lenscast.camera.model.CameraSettings
+import com.raulshma.lenscast.camera.model.MotionZone
+import com.raulshma.lenscast.camera.model.OverlaySettings
+import com.raulshma.lenscast.camera.model.PhotoAspectRatio
 import com.raulshma.lenscast.camera.model.PhotoCapturePlan
+import com.raulshma.lenscast.camera.model.PhotoResolution
 import com.raulshma.lenscast.camera.model.StreamTarget
+import com.raulshma.lenscast.core.FsiResumeController
 import com.raulshma.lenscast.core.StreamWatchdog
 import com.raulshma.lenscast.core.mqtt.MqttAlertPublisher
 import com.raulshma.lenscast.core.mqtt.MqttTopics
-import com.raulshma.lenscast.camera.model.CameraSettings
 import com.raulshma.lenscast.data.SettingsDataStore
+import com.raulshma.lenscast.data.adaptiveBitrateEnabledPref
+import com.raulshma.lenscast.data.audioDeviceIdPref
+import com.raulshma.lenscast.data.authSettingsPref
+import com.raulshma.lenscast.data.automationEnabledPref
+import com.raulshma.lenscast.data.automationRulesPref
+import com.raulshma.lenscast.data.cameraSettingsPref
+import com.raulshma.lenscast.data.ecoIdleFpsEnabledPref
+import com.raulshma.lenscast.data.encodedAdaptiveBitrateEnabledPref
+import com.raulshma.lenscast.data.fsiCameraResumePref
+import com.raulshma.lenscast.data.hlsDvrSegmentsPref
+import com.raulshma.lenscast.data.httpsEnabledPref
+import com.raulshma.lenscast.data.jpegQualityPref
+import com.raulshma.lenscast.data.mdnsEnabledPref
+import com.raulshma.lenscast.data.mjpegStaleReapEnabledPref
+import com.raulshma.lenscast.data.motionArmDaysMaskPref
+import com.raulshma.lenscast.data.motionArmEndMinutePref
+import com.raulshma.lenscast.data.motionArmScheduleEnabledPref
+import com.raulshma.lenscast.data.motionArmStartMinutePref
+import com.raulshma.lenscast.data.motionDetectionEnabledPref
+import com.raulshma.lenscast.data.motionPreRollSecondsPref
+import com.raulshma.lenscast.data.motionRecordingEnabledPref
+import com.raulshma.lenscast.data.motionSensitivityPref
+import com.raulshma.lenscast.data.motionZonesPref
+import com.raulshma.lenscast.data.mqttBrokerHostPref
+import com.raulshma.lenscast.data.mqttBrokerPortPref
+import com.raulshma.lenscast.data.mqttDiscoveryPrefixPref
+import com.raulshma.lenscast.data.mqttEnabledPref
+import com.raulshma.lenscast.data.mqttPasswordPref
+import com.raulshma.lenscast.data.mqttTelemetryEnabledPref
+import com.raulshma.lenscast.data.mqttTlsPref
+import com.raulshma.lenscast.data.mqttUsernamePref
+import com.raulshma.lenscast.data.onvifEnabledPref
+import com.raulshma.lenscast.data.overlaySettingsPref
+import com.raulshma.lenscast.data.photoAspectRatioPref
+import com.raulshma.lenscast.data.photoJpegQualityPref
+import com.raulshma.lenscast.data.photoMaximizeQualityPref
+import com.raulshma.lenscast.data.photoResolutionPref
+import com.raulshma.lenscast.data.rawCaptureEnabledPref
+import com.raulshma.lenscast.data.recordingAudioEnabledPref
+import com.raulshma.lenscast.data.resumeStreamsOnBootPref
+import com.raulshma.lenscast.data.rtmpEnabledPref
+import com.raulshma.lenscast.data.rtmpUrlPref
+import com.raulshma.lenscast.data.rtspBasicAuthCompatPref
+import com.raulshma.lenscast.data.rtspEnabledPref
+import com.raulshma.lenscast.data.rtspInputFormatPref
+import com.raulshma.lenscast.data.rtspPortPref
+import com.raulshma.lenscast.data.rtspResolutionPref
+import com.raulshma.lenscast.data.rtspSubStreamEnabledPref
+import com.raulshma.lenscast.data.rtspTlsEnabledPref
+import com.raulshma.lenscast.data.rtspVideoCodecPref
+import com.raulshma.lenscast.data.soundAdaptiveNoiseFloorPref
+import com.raulshma.lenscast.data.soundCooldownSecondsPref
+import com.raulshma.lenscast.data.soundDetectionEnabledPref
+import com.raulshma.lenscast.data.soundThresholdPercentPref
+import com.raulshma.lenscast.data.srtEnabledPref
+import com.raulshma.lenscast.data.srtUrlPref
+import com.raulshma.lenscast.data.streamAudioBitrateKbpsPref
+import com.raulshma.lenscast.data.streamAudioChannelsPref
+import com.raulshma.lenscast.data.streamAudioEchoCancellationPref
+import com.raulshma.lenscast.data.streamAudioEnabledPref
+import com.raulshma.lenscast.data.streamingPortPref
+import com.raulshma.lenscast.data.watchdogCheckIntervalSecondsPref
+import com.raulshma.lenscast.data.watchdogEnabledPref
+import com.raulshma.lenscast.data.watchdogMaxRetriesPref
+import com.raulshma.lenscast.data.webStreamingEnabledPref
+import com.raulshma.lenscast.data.whipEnabledPref
+import com.raulshma.lenscast.data.whipStunServerPref
+import com.raulshma.lenscast.data.whipTokenPref
+import com.raulshma.lenscast.data.whipUrlPref
+import com.raulshma.lenscast.streaming.BootReceiverGate
 import com.raulshma.lenscast.streaming.OutputId
 import com.raulshma.lenscast.streaming.StreamingManager
 import com.raulshma.lenscast.streaming.onvif.OnvifServer
@@ -21,14 +98,80 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * The automation side's seam into the camera-apply path: what the
+ * automation executor and the automation test controller drive directly,
+ * typed so they depend on a seam and not on the whole applier — whose push
+ * landing ([SettingsApplier.applyPushSettingsNow]) is the resume re-arm's and
+ * stays host-only. [SettingsApplier] is the only implementation; the host
+ * exposes it as [com.raulshma.lenscast.AppGraph.cameraApplier].
+ */
+interface CameraApplier {
+
+    /**
+     * Waits until the camera snapshot the store holds RIGHT NOW — on disk —
+     * has been fully applied to the [CameraService]: the happens-after edge
+     * for a caller that must drive the live camera itself deterministically
+     * after a persist (the Automation Test's restore). Without it, the
+     * arm-side emission's apply could still be in the collector when the
+     * caller's apply lands, and either could win. The join is on value
+     * equality with the DISK truth ([SettingsDataStore.disk]), never with a
+     * shared flow's `.value`: that can still be the placeholder on a fresh
+     * process, and a join against it returns before the persisted snapshot
+     * reaches the camera. A value persisted just before the flush (not yet
+     * delivered to the collector) is waited for, and an apply of a newer
+     * emission that lands while waiting satisfies it too. Returns
+     * immediately when the applier was never started (nothing can be in
+     * flight). If the collector is torn down mid-apply (scope cancellation,
+     * service shutdown) the record never converges; the caller's
+     * cancellation is the way out, same as joining the collector would
+     * have been.
+     */
+    suspend fun flushCameraApply()
+
+    /**
+     * Applies one camera-settings value to the [CameraService] directly,
+     * serialized with the collector so a direct apply and a store-driven
+     * apply can never interleave mid-applies. This is the documented
+     * idempotent-overlap seam (every persisted write is applied once through
+     * this applier — the camera screens included): callers persist first,
+     * then drive the live session themselves, and the collector's eventual
+     * re-apply of the persisted value is a no-op restatement. The Automation
+     * Test's restore uses it so the live camera rewinds in the restore call,
+     * not whenever the store's next async emission reaches the collector.
+     */
+    suspend fun applyCameraSettingsNow(settings: CameraSettings)
+
+    /**
+     * The automation camera action's seam: apply one camera document with an
+     * explicit torch intent, then persist it — both under ONE mutex hold, so
+     * the store-driven collector cannot run an apply between them. The
+     * intent is what makes the requested LED land: without it, an action
+     * whose requested pair already equals the previously applied snapshot
+     * reads as untouched and the verdict converges the request away toward
+     * the live LED fact (the 0.2.3-beta.1 on-device repro, issue #21), and
+     * persisting alone cannot help because the collector's own apply would
+     * run the same verdict and rewrite the store back.
+     *
+     * Ordering converges in both directions: intent apply FIRST (the
+     * collector's in-flight apply of an older document completes or waits,
+     * then the requested pair lands and [CameraService.activeSettings] holds
+     * it), persist SECOND — the collector's eventual apply of the persisted
+     * value sees a pair equal to the applied snapshot, converges to a live
+     * fact that already matches, and is the documented no-op restatement. A
+     * `null` [torchIntent] degrades to the plain persist path's semantics
+     * (the executor only declares an intent for the `torch` action).
+     */
+    suspend fun applyCameraAction(settings: CameraSettings, torchIntent: Boolean?)
+}
 
 /**
  * Single owner of "persisted settings -> runtime" application.
@@ -38,6 +181,19 @@ import kotlinx.coroutines.withTimeoutOrNull
  * StreamWatchdog. ViewModels and Web API handlers write settings — nobody else
  * applies them, so each persisted change is applied exactly once regardless of
  * how many screens or clients are alive.
+ *
+ * Every rule below reads its settings through the store's placeholder-free
+ * [SettingsDataStore.live] flow, which makes each a day-one rule: the flow's
+ * first value is what the file holds (it suspends until the store's disk read
+ * lands), so a rule's first act is the truth and every later act is a real
+ * change. No rule reads a shared StateFlow's `.value`, and none seeds or
+ * confirms against a disk read of its own — nothing here can act on a
+ * descriptor default that was never persisted. The two whole-document reads,
+ * [flushCameraApply]'s join and [applyPushSettingsNow], anchor on that same
+ * read through [SettingsDataStore.disk] and [SettingsDataStore.read].
+ *
+ * The light sensor's two settings-reading inputs are rules here. Its third
+ * input, the dashboard pulse, is runtime state and stays with the host.
  */
 class SettingsApplier(
     private val settingsDataStore: SettingsDataStore,
@@ -46,8 +202,9 @@ class SettingsApplier(
     private val streamWatchdog: StreamWatchdog,
     private val mqttAlertPublisher: MqttAlertPublisher,
     private val onvifServer: OnvifServer,
-    private val fsiResumeController: com.raulshma.lenscast.core.FsiResumeController,
-    private val bootReceiverGate: com.raulshma.lenscast.streaming.BootReceiverGate,
+    private val fsiResumeController: FsiResumeController,
+    private val bootReceiverGate: BootReceiverGate,
+    private val lightSensorMonitor: LightSensorMonitor,
     // Trailing-edge settle window for the port/TLS restart cycle (issue #14):
     // a slider emits one value per frame, and every emission restarts the
     // transport — dozens of stop/start cycles per drag whose service teardown
@@ -55,7 +212,7 @@ class SettingsApplier(
     // process. The window applies the last value once, after the stream
     // settles. 0 applies immediately (tests).
     private val serverApplyDebounceMs: Long = SERVER_APPLY_DEBOUNCE_MS,
-) {
+) : CameraApplier {
 
     /** Serializes the camera-settings apply against [applyCameraSettingsNow]. */
     private val cameraApplyMutex = Mutex()
@@ -63,8 +220,8 @@ class SettingsApplier(
     // Flush seam. The collector records the snapshot its apply COMPLETED
     // under (inside the mutex, so the record always implies a finished
     // apply), and [flushCameraApply] joins on VALUE equality with the
-    // store's current snapshot — "the latest value on the store reached the
-    // camera". Deliberately not a Job: since kotlinx-coroutines 1.11 a
+    // store's snapshot on disk — "the latest value the store holds reached
+    // the camera". Deliberately not a Job: since kotlinx-coroutines 1.11 a
     // collect block runs inline on the collector coroutine — no per-emission
     // child exists, so a coroutineContext[Job] captured inside the block IS
     // the collector, and joining it waits forever. The started flag guards
@@ -86,12 +243,13 @@ class SettingsApplier(
         cameraService.setTorchFactPersister { fact ->
             settingsDataStore.updateCameraSettings { it.copy(torchEnabled = fact) }
         }
-        // Camera settings. Plain collect (not collectLatest): applies run
-        // serialized under the mutex in delivery order — idempotent by
-        // contract — while StateFlow conflation already collapses a rapid
-        // drag into the latest value.
+
+        // Camera settings. Each snapshot is applied whole under the mutex, in
+        // delivery order — idempotent by contract — and conflation keeps a
+        // rapid drag to the latest value: the collector skips the snapshots
+        // that pile up behind an apply in flight, never the last one.
         scope.launch {
-            settingsDataStore.settings.collect { saved ->
+            settingsDataStore.live { it[cameraSettingsPref] }.conflate().collect { saved ->
                 cameraApplyMutex.withLock {
                     try {
                         cameraService.applySettings(saved)
@@ -109,16 +267,16 @@ class SettingsApplier(
 
         // Port + TLS mode + startup: one ordered sequence per emission. Both
         // settings drive the same stop → recreate → start transport cycle, so
-        // two concurrent collectors could interleave a plain-HTTP start with
+        // two concurrent applies could interleave a plain-HTTP start with
         // the TLS replacement and leave the socket bound to an instance the
         // manager no longer tracks (the EADDRINUSE desync). TLS lands first so
         // the recreated server is already secure when the port apply runs.
+        // The rule's first emission is the persisted pair, so the server is
+        // never started on the default port only to be restarted on the real
+        // one when a slow disk read lands.
         scope.launch {
-            combine(
-                settingsDataStore.streamingPort,
-                settingsDataStore.httpsEnabled,
-            ) { port, https ->
-                ServerSettings(port, https)
+            settingsDataStore.live {
+                ServerSettings(port = it[streamingPortPref], https = it[httpsEnabledPref])
             }.collectLatest { server ->
                 // One transport restart per settled value, not one per frame:
                 // collectLatest cancels this settle on the next emission, so a
@@ -130,31 +288,28 @@ class SettingsApplier(
             }
         }
 
-        // All audio-related settings in one coroutine
+        // All audio-related settings in one rule.
         scope.launch {
-            combine(
-                settingsDataStore.streamAudioEnabled,
-                settingsDataStore.streamAudioBitrateKbps,
-                settingsDataStore.streamAudioChannels,
-                settingsDataStore.streamAudioEchoCancellation,
-            ) { enabled, bitrate, channels, echoCancellation ->
-                AudioSettings(enabled, bitrate, channels, echoCancellation)
+            settingsDataStore.live {
+                AudioSettings(
+                    enabled = it[streamAudioEnabledPref],
+                    bitrateKbps = it[streamAudioBitrateKbpsPref],
+                    channels = it[streamAudioChannelsPref],
+                    echoCancellation = it[streamAudioEchoCancellationPref],
+                )
             }.collectLatest { audio ->
                 // One coalesced write: a single web-capture refresh and a
                 // single RTSP restart decision per emission, and a no-op when
-                // nothing moved — the old four-setter sequence restarted a
-                // live RTSP output up to four times per emission.
+                // nothing moved — four setters would restart a live RTSP
+                // output up to four times per emission.
                 streamingManager.setAudioConfig(audio.enabled, audio.bitrateKbps, audio.channels, audio.echoCancellation)
             }
         }
 
         // JPEG quality + overlay settings
         scope.launch {
-            combine(
-                settingsDataStore.jpegQuality,
-                settingsDataStore.overlaySettings,
-            ) { quality, overlay ->
-                QualityOverlaySettings(quality, overlay)
+            settingsDataStore.live {
+                QualityOverlaySettings(quality = it[jpegQualityPref], overlay = it[overlaySettingsPref])
             }.collectLatest { config ->
                 streamingManager.setJpegQuality(config.quality)
                 streamingManager.setOverlaySettings(config.overlay)
@@ -163,41 +318,42 @@ class SettingsApplier(
 
         // Frame rate (M-JPEG streaming + RTSP + adaptive bitrate fan out
         // inside the Streaming Manager). Derived from the camera-settings
-        // flow — the frame rate persists only through that descriptor. The
-        // distinctUntilChanged keeps unrelated camera-settings changes from
-        // re-firing the runtime apply, matching the old dedicated flow's
-        // conflation; the initial emission is identical too (the flow's
-        // default and CameraSettings' default are both StreamDefaults.STREAM_FPS).
+        // document — the frame rate persists only through that descriptor.
+        // The projection carries the de-duplication: an unrelated
+        // camera-settings change leaves the frame rate equal, so it does not
+        // re-fire the runtime apply.
         scope.launch {
-            settingsDataStore.settings.map { it.frameRate }.distinctUntilChanged()
-                .collectLatest { fps ->
-                    streamingManager.setFrameRate(fps)
-                }
+            settingsDataStore.live { it[cameraSettingsPref].frameRate }.collectLatest { fps ->
+                streamingManager.setFrameRate(fps)
+            }
         }
 
         // Output rotation (issue #6): the mounted-phone correction lands on
         // the manager's volatile pair — frames pick it up per fan-out, no
         // consumer reconfiguration. Stills/recordings ride the camera
-        // service's rebind (the settings flow above re-applies the camera).
+        // service's rebind (the camera-settings rule above re-applies the
+        // camera).
         scope.launch {
-            settingsDataStore.settings
-                .map { RotationSetting(it.outputRotation, it.orientationLocked) }
-                .distinctUntilChanged()
-                .collectLatest { rotation ->
-                    streamingManager.setOutputRotation(rotation.degrees, rotation.locked)
-                }
+            settingsDataStore.live {
+                RotationSetting(
+                    degrees = it[cameraSettingsPref].outputRotation,
+                    locked = it[cameraSettingsPref].orientationLocked,
+                )
+            }.collectLatest { rotation ->
+                streamingManager.setOutputRotation(rotation.degrees, rotation.locked)
+            }
         }
 
         // RTSP settings
         scope.launch {
-            combine(
-                settingsDataStore.rtspEnabled,
-                settingsDataStore.rtspPort,
-                settingsDataStore.rtspInputFormat,
-                settingsDataStore.rtspResolution,
-                settingsDataStore.rtspVideoCodec,
-            ) { enabled, port, format, resolution, codec ->
-                RtspSettings(enabled, port, format, resolution, codec)
+            settingsDataStore.live {
+                RtspSettings(
+                    enabled = it[rtspEnabledPref],
+                    port = it[rtspPortPref],
+                    format = it[rtspInputFormatPref],
+                    resolution = it[rtspResolutionPref],
+                    codec = it[rtspVideoCodecPref],
+                )
             }.collectLatest { rtsp ->
                 streamingManager.setRtspEnabled(rtsp.enabled)
                 streamingManager.setRtspPort(rtsp.port)
@@ -208,12 +364,11 @@ class SettingsApplier(
         }
 
         // RTSP TLS (issue #18: the RTSP scheme's own setting, no longer
-        // riding the HTTPS toggle): a dedicated single-flow rule like the
-        // sub-stream's — the RTSP group above is already at the five-flow
-        // combine limit, and the manager's setter no-ops on an unchanged
-        // value, so re-fires are harmless.
+        // riding the HTTPS toggle): its own rule, so a credentials or port
+        // change never re-fires it. The manager's setter no-ops on an
+        // unchanged value.
         scope.launch {
-            settingsDataStore.rtspTlsEnabled.collectLatest { tls ->
+            settingsDataStore.live { it[rtspTlsEnabledPref] }.collectLatest { tls ->
                 streamingManager.setRtspTlsEnabled(tls)
             }
         }
@@ -222,23 +377,22 @@ class SettingsApplier(
         // window (issue #17, raised to the full tier by issue #23): the
         // window follows the tier's size and aspect, floored at the 720-line
         // baseline and capped by the capture, so a 1080p encode setting
-        // raises MJPEG/WHEP instead of leaving them at the 720p window. A
-        // dedicated single-flow rule like the sub-stream's — the RTSP group
-        // above fires on any of five settings, and the camera seam only
-        // cares when the tier moves.
+        // raises MJPEG/WHEP instead of leaving them at the 720p window. Its
+        // own rule: the RTSP group above fires on any of its five settings,
+        // and the camera seam only cares when the tier moves.
         scope.launch {
-            settingsDataStore.rtspResolution.collectLatest { resolution ->
+            settingsDataStore.live { it[rtspResolutionPref] }.collectLatest { resolution ->
                 cameraService.setStreamTarget(
                     StreamTarget(resolution.width, resolution.height, resolution.aspect)
                 )
             }
         }
 
-        // The RTSP low-res sub-stream: a single-flow rule like ONVIF's — the
-        // toggle lands on the hub (a refresh starts/stops its second encoder)
-        // and /sub serves or 404s on the next request.
+        // The RTSP low-res sub-stream: the toggle lands on the hub (a
+        // refresh starts/stops its second encoder) and /sub serves or 404s
+        // on the next request.
         scope.launch {
-            settingsDataStore.rtspSubStreamEnabled.collectLatest { enabled ->
+            settingsDataStore.live { it[rtspSubStreamEnabledPref] }.collectLatest { enabled ->
                 streamingManager.setRtspSubStreamEnabled(enabled)
             }
         }
@@ -248,11 +402,8 @@ class SettingsApplier(
         // through the output's URL-change path, and on simply arms it (the
         // actual start is a user/API action, exactly like the RTSP gate).
         scope.launch {
-            combine(
-                settingsDataStore.rtmpEnabled,
-                settingsDataStore.rtmpUrl,
-            ) { enabled, url ->
-                RtmpSettings(enabled, url)
+            settingsDataStore.live {
+                RtmpSettings(enabled = it[rtmpEnabledPref], url = it[rtmpUrlPref])
             }.collectLatest { rtmp ->
                 applyRtmp(rtmp)
             }
@@ -263,13 +414,13 @@ class SettingsApplier(
         // output through its own config-change paths (the publisher's
         // connect parameters are per-attempt, so nothing can hot-swap).
         scope.launch {
-            combine(
-                settingsDataStore.whipEnabled,
-                settingsDataStore.whipUrl,
-                settingsDataStore.whipToken,
-                settingsDataStore.whipStunServer,
-            ) { enabled, url, token, stunServer ->
-                WhipSettings(enabled, url, token, stunServer)
+            settingsDataStore.live {
+                WhipSettings(
+                    enabled = it[whipEnabledPref],
+                    url = it[whipUrlPref],
+                    token = it[whipTokenPref],
+                    stunServer = it[whipStunServerPref],
+                )
             }.collectLatest { whip ->
                 applyWhip(whip)
             }
@@ -280,11 +431,8 @@ class SettingsApplier(
         // through the output's own URL-change path (the handshake parameters
         // are per-attempt, so nothing can hot-swap).
         scope.launch {
-            combine(
-                settingsDataStore.srtEnabled,
-                settingsDataStore.srtUrl,
-            ) { enabled, url ->
-                SrtSettings(enabled, url)
+            settingsDataStore.live {
+                SrtSettings(enabled = it[srtEnabledPref], url = it[srtUrlPref])
             }.collectLatest { srt ->
                 applySrt(srt)
             }
@@ -297,19 +445,13 @@ class SettingsApplier(
         // mapping, and the device RAW capability fold; a change that alters
         // the bound builder triggers the service's own RebindIfFree rebind.
         scope.launch {
-            combine(
-                settingsDataStore.photoJpegQuality,
-                settingsDataStore.photoMaximizeQuality,
-                settingsDataStore.rawCaptureEnabled,
-                settingsDataStore.photoAspectRatio,
-                settingsDataStore.photoResolution,
-            ) { jpegQuality, maximizeQuality, rawRequested, aspect, resolution ->
+            settingsDataStore.live {
                 PhotoCapturePlan.PhotoCaptureConfig(
-                    jpegQuality,
-                    maximizeQuality,
-                    rawRequested,
-                    aspect,
-                    resolution,
+                    it[photoJpegQualityPref],
+                    it[photoMaximizeQualityPref],
+                    it[rawCaptureEnabledPref],
+                    it[photoAspectRatioPref],
+                    it[photoResolutionPref],
                 )
             }.collectLatest { config ->
                 // CameraX binds (and PreviewView.getSurfaceProvider) are
@@ -323,14 +465,14 @@ class SettingsApplier(
 
         // Discovery + web streaming + adaptive bitrate
         scope.launch {
-            combine(
-                settingsDataStore.webStreamingEnabled,
-                settingsDataStore.mdnsEnabled,
-                settingsDataStore.adaptiveBitrateEnabled,
-                settingsDataStore.encodedAdaptiveBitrateEnabled,
-                settingsDataStore.hlsDvrSegments,
-            ) { webEnabled, mdns, adaptive, encodedAdaptive, hlsDvr ->
-                DiscoverySettings(webEnabled, mdns, adaptive, encodedAdaptive, hlsDvr)
+            settingsDataStore.live {
+                DiscoverySettings(
+                    webEnabled = it[webStreamingEnabledPref],
+                    mdns = it[mdnsEnabledPref],
+                    adaptive = it[adaptiveBitrateEnabledPref],
+                    encodedAdaptive = it[encodedAdaptiveBitrateEnabledPref],
+                    hlsDvr = it[hlsDvrSegmentsPref],
+                )
             }.collectLatest { discovery ->
                 streamingManager.setWebStreamingEnabled(discovery.webEnabled)
                 streamingManager.setMdnsEnabled(discovery.mdns)
@@ -342,16 +484,16 @@ class SettingsApplier(
 
         // Auth settings
         scope.launch {
-            settingsDataStore.authSettings.collectLatest { auth ->
+            settingsDataStore.live { it[authSettingsPref] }.collectLatest { auth ->
                 streamingManager.updateAuthSettings(auth)
             }
         }
 
         // The RTSP Basic-compat toggle swaps the 401 challenge scheme without
-        // touching credentials, so it needs its own refresh — the auth flow
+        // touching credentials, so it needs its own refresh — the auth rule
         // above only re-fires on an auth save.
         scope.launch {
-            settingsDataStore.rtspBasicAuthCompat.collectLatest {
+            settingsDataStore.live { it[rtspBasicAuthCompatPref] }.collectLatest {
                 streamingManager.refreshRtspAuth()
             }
         }
@@ -362,12 +504,12 @@ class SettingsApplier(
         // narrow detection to their enabled rectangles. The cooldown is not
         // applied here: the coordinator reads it off the store per motion event.
         scope.launch {
-            combine(
-                settingsDataStore.motionDetectionEnabled,
-                settingsDataStore.motionSensitivity,
-                settingsDataStore.motionZones,
-            ) { enabled, sensitivityPercent, zones ->
-                MotionSettings(enabled, sensitivityPercent, zones)
+            settingsDataStore.live {
+                MotionSettings(
+                    enabled = it[motionDetectionEnabledPref],
+                    sensitivityPercent = it[motionSensitivityPref],
+                    zones = it[motionZonesPref],
+                )
             }.collectLatest { motion ->
                 streamingManager.setMotionDetectionEnabled(motion.enabled)
                 streamingManager.setMotionSensitivity(motion.sensitivityPercent / 100f)
@@ -377,34 +519,20 @@ class SettingsApplier(
 
         // Pre-event recording arming: pushes motion-recording + pre-roll +
         // schedule + recording-audio inputs onto StreamingManager so
-        // EncodedStreamHub and the mic capture spin up/down with them.
+        // EncodedStreamHub and the mic capture spin up/down with them. All
+        // eight come off one snapshot, so the manager never sees a schedule
+        // from one save beside a pre-roll from another.
         scope.launch {
-            val motionPreRollFlow = combine(
-                settingsDataStore.motionDetectionEnabled,
-                settingsDataStore.motionRecordingEnabled,
-                settingsDataStore.motionPreRollSeconds,
-                settingsDataStore.recordingAudioEnabled,
-            ) { motionEnabled, recordingEnabled, preRollSeconds, recordingAudioEnabled ->
-                PreRollArmingCore(motionEnabled, recordingEnabled, preRollSeconds, recordingAudioEnabled)
-            }
-            val scheduleFlow = combine(
-                settingsDataStore.motionArmScheduleEnabled,
-                settingsDataStore.motionArmStartMinute,
-                settingsDataStore.motionArmEndMinute,
-                settingsDataStore.motionArmDaysMask,
-            ) { scheduleEnabled, startMinute, endMinute, daysMask ->
-                PreRollSchedule(scheduleEnabled, startMinute, endMinute, daysMask)
-            }
-            combine(motionPreRollFlow, scheduleFlow) { core, schedule ->
+            settingsDataStore.live {
                 PreRecordingConfig(
-                    motionEnabled = core.motionEnabled,
-                    motionRecordingEnabled = core.motionRecordingEnabled,
-                    preRollSeconds = core.preRollSeconds,
-                    recordingAudioEnabled = core.recordingAudioEnabled,
-                    armScheduleEnabled = schedule.scheduleEnabled,
-                    armStartMinute = schedule.startMinute,
-                    armEndMinute = schedule.endMinute,
-                    armDaysMask = schedule.daysMask,
+                    motionEnabled = it[motionDetectionEnabledPref],
+                    motionRecordingEnabled = it[motionRecordingEnabledPref],
+                    preRollSeconds = it[motionPreRollSecondsPref],
+                    recordingAudioEnabled = it[recordingAudioEnabledPref],
+                    armScheduleEnabled = it[motionArmScheduleEnabledPref],
+                    armStartMinute = it[motionArmStartMinutePref],
+                    armEndMinute = it[motionArmEndMinutePref],
+                    armDaysMask = it[motionArmDaysMaskPref],
                 )
             }.collectLatest { preRec ->
                 streamingManager.setPreRecordingConfig(
@@ -422,7 +550,7 @@ class SettingsApplier(
 
         // Preferred microphone: applied live to the capture record.
         scope.launch {
-            settingsDataStore.audioDeviceId.collectLatest { id ->
+            settingsDataStore.live { it[audioDeviceIdPref] }.collectLatest { id ->
                 streamingManager.setAudioDeviceId(id)
             }
         }
@@ -430,13 +558,13 @@ class SettingsApplier(
         // Sound detection: threshold percent and toggle onto the audio-path
         // detector; the events route back through the manager's listener seam.
         scope.launch {
-            combine(
-                settingsDataStore.soundDetectionEnabled,
-                settingsDataStore.soundThresholdPercent,
-                settingsDataStore.soundCooldownSeconds,
-                settingsDataStore.soundAdaptiveNoiseFloor,
-            ) { enabled, threshold, cooldownSeconds, adaptiveFloor ->
-                SoundSettings(enabled, threshold, cooldownSeconds, adaptiveFloor)
+            settingsDataStore.live {
+                SoundSettings(
+                    enabled = it[soundDetectionEnabledPref],
+                    thresholdPercent = it[soundThresholdPercentPref],
+                    cooldownSeconds = it[soundCooldownSecondsPref],
+                    adaptiveFloor = it[soundAdaptiveNoiseFloorPref],
+                )
             }.collectLatest { sound ->
                 streamingManager.setSoundDetection(sound.enabled, sound.thresholdPercent, sound.adaptiveFloor)
                 streamingManager.setSoundCooldownSeconds(sound.cooldownSeconds)
@@ -445,12 +573,12 @@ class SettingsApplier(
 
         // Watchdog settings
         scope.launch {
-            combine(
-                settingsDataStore.watchdogEnabled,
-                settingsDataStore.watchdogMaxRetries,
-                settingsDataStore.watchdogCheckIntervalSeconds,
-            ) { enabled, maxRetries, checkInterval ->
-                WatchdogSettings(enabled, maxRetries, checkInterval)
+            settingsDataStore.live {
+                WatchdogSettings(
+                    enabled = it[watchdogEnabledPref],
+                    maxRetries = it[watchdogMaxRetriesPref],
+                    checkInterval = it[watchdogCheckIntervalSecondsPref],
+                )
             }.collectLatest { watchdog ->
                 streamWatchdog.setEnabled(watchdog.enabled)
                 streamWatchdog.setMaxRetries(watchdog.maxRetries)
@@ -458,11 +586,10 @@ class SettingsApplier(
             }
         }
 
-        // MJPEG stale-client reap (issue #38): its own single-flow collector
-        // (the discovery combine above is already at the typed flow limit);
-        // the pump setter is a plain flag write, safe to re-apply.
+        // MJPEG stale-client reap (issue #38): its own rule; the pump setter
+        // is a plain flag write, safe to re-apply.
         scope.launch {
-            settingsDataStore.mjpegStaleReapEnabled.collectLatest { enabled ->
+            settingsDataStore.live { it[mjpegStaleReapEnabledPref] }.collectLatest { enabled ->
                 streamingManager.setMjpegStaleReapEnabled(enabled)
             }
         }
@@ -473,38 +600,30 @@ class SettingsApplier(
         // under it), disabled closes (a retained `offline` plus discovery
         // clears, so the HA entities never outlive the setting). The
         // per-dispatch config read stays the publisher's own live-read.
-        // The eight flows fold through combines (not a merge) so their
-        // StateFlow subscription replay is ONE lifecycle run: a merge
-        // would replay each flow's current value as its own emission and
-        // re-run the rule once per flow when the collector attaches late.
+        // The eight settings are one projection, so their first delivery is
+        // ONE lifecycle run, straight off the persisted document — the
+        // disabled default never closes a connection the saved config is
+        // about to open.
         scope.launch {
-            combine(
-                combine(
-                    settingsDataStore.mqttEnabled,
-                    settingsDataStore.mqttBrokerHost,
-                    settingsDataStore.mqttBrokerPort,
-                    settingsDataStore.mqttUsername,
-                ) { enabled, brokerHost, brokerPort, username ->
-                    MqttConnection(enabled, brokerHost, brokerPort, username)
-                },
-                combine(
-                    settingsDataStore.mqttPassword,
-                    settingsDataStore.mqttTls,
-                    settingsDataStore.mqttDiscoveryPrefix,
-                    settingsDataStore.mqttTelemetryEnabled,
-                ) { password, tls, discoveryPrefix, telemetryEnabled ->
-                    MqttDelivery(password, tls, discoveryPrefix, telemetryEnabled)
-                },
-            ) { connection, delivery ->
-                connection to delivery
-            }.collect { (connection, _) ->
+            settingsDataStore.live {
+                MqttSettings(
+                    enabled = it[mqttEnabledPref],
+                    brokerHost = it[mqttBrokerHostPref],
+                    brokerPort = it[mqttBrokerPortPref],
+                    username = it[mqttUsernamePref],
+                    password = it[mqttPasswordPref],
+                    tls = it[mqttTlsPref],
+                    discoveryPrefix = it[mqttDiscoveryPrefixPref],
+                    telemetryEnabled = it[mqttTelemetryEnabledPref],
+                )
+            }.collect { mqtt ->
                 // Gate on the emission's enabled flag, not a live
                 // mqttEnabled.value read: the emission already carries the
                 // config that triggered this run, so a mutation landing
                 // between emission and collect can't double-run start (the
                 // old live read turned one close + one start into two
                 // starts on loaded CI runners).
-                if (connection.enabled) {
+                if (mqtt.enabled) {
                     mqttAlertPublisher.start()
                 } else {
                     mqttAlertPublisher.close()
@@ -562,7 +681,7 @@ class SettingsApplier(
         // change cancels the previous poll (collectLatest) or starts a fresh
         // one, so no disabled loop keeps waking every 2 s.
         scope.launch {
-            settingsDataStore.mqttEnabled.collectLatest { enabled ->
+            settingsDataStore.live { it[mqttEnabledPref] }.collectLatest { enabled ->
                 if (!enabled) return@collectLatest
                 var previousIds = emptySet<String>()
                 while (true) {
@@ -586,7 +705,7 @@ class SettingsApplier(
         // audio) is read live per request through the server's providers, so
         // unlike MQTT no config change needs to re-run this rule.
         scope.launch {
-            settingsDataStore.onvifEnabled.collectLatest { enabled ->
+            settingsDataStore.live { it[onvifEnabledPref] }.collectLatest { enabled ->
                 if (enabled) {
                     onvifServer.start()
                 } else {
@@ -599,90 +718,83 @@ class SettingsApplier(
         // evaluation loop owns the client/charging/thermal verdicts (the pure
         // EcoIdlePolicy) and the drop/restore application.
         scope.launch {
-            settingsDataStore.ecoIdleFpsEnabled.collectLatest { enabled ->
+            settingsDataStore.live { it[ecoIdleFpsEnabledPref] }.collectLatest { enabled ->
                 streamingManager.setEcoIdleFpsEnabled(enabled)
             }
         }
 
         // Boot receiver gate (issue #29): the resume-on-boot setting owns the
         // BOOT_COMPLETED receiver's component state — off means Android must
-        // not launch this process at boot at all. A dedicated single-flow
-        // rule like the FSI-resume one below.
-        //
-        // The disk read first, and it is the hydration signal (the Store
-        // Hydration rule): the shared StateFlow's first value is the
-        // descriptor default (off), so applying THAT outright would flip an
-        // opted-in user's receiver off and on again on every cold start.
-        // `resumeStreamsOnBootNow()` suspends until DataStore's first read
-        // lands — the same read that populates the shared flow — so once it
-        // returns, the flow's value is disk truth too and its replay can be
-        // collected plainly, with NOTHING skipped. Neither a positional skip
-        // (`drop(1)`) nor a value skip (`dropWhile`) is correct here: the
-        // first discards a toggle landing between the disk read and the
-        // subscription, the second re-applies the placeholder when the two
-        // reads interleave the other way. Emission position and value are
-        // never hydration signals; the disk read is.
+        // not launch this process at boot at all. One apply per value, and
+        // the first one is the persisted state: the live flow's first value
+        // is disk truth, so an opted-in user's receiver is never flipped off
+        // and on again by a default on every cold start — and an upgrade
+        // lands the explicit state once (the receiver shipped manifest-enabled
+        // before the gate, and a user with the setting off must have the
+        // DISABLED state written).
         scope.launch {
-            val persisted = settingsDataStore.resumeStreamsOnBootNow()
-            bootReceiverGate.apply(persisted)
-            settingsDataStore.resumeStreamsOnBoot.collectLatest { enabled ->
+            settingsDataStore.live { it[resumeStreamsOnBootPref] }.collectLatest { enabled ->
                 bootReceiverGate.apply(enabled)
             }
         }
 
-        // FSI camera resume (blueprint P1 item 11): a dedicated single-flow
-        // rule like the RTSP-TLS one. The prompt controller reads the applied
-        // value at each evaluation instead of the store's flow, so the
-        // service's fresh-process landings (the relaunch is the main trigger)
-        // never race DataStore's first read — the same applied-value
-        // discipline as every runtime flag above.
+        // FSI camera resume (blueprint P1 item 11). The prompt controller
+        // reads the applied value at each evaluation instead of the store's
+        // flow, so the service's fresh-process landings (the relaunch is the
+        // main trigger) never race DataStore's first read — the same
+        // applied-value discipline as every runtime flag above.
         scope.launch {
-            settingsDataStore.fsiCameraResume.collectLatest { enabled ->
+            settingsDataStore.live { it[fsiCameraResumePref] }.collectLatest { enabled ->
                 fsiResumeController.onSettingApplied(enabled)
+            }
+        }
+
+        // Light-sensor demand, the automation input: the monitor registers
+        // the sensor only while the engine is enabled AND a rule reads light
+        // (the pure AutomationSchedulePolicy verdict). The whole rule list is
+        // the projection, so an edit that changes the verdict re-fires this
+        // and any other edit does not.
+        scope.launch {
+            settingsDataStore.live {
+                AutomationSchedulePolicy.lightSensorDemand(it[automationEnabledPref], it[automationRulesPref])
+            }.collectLatest { demanded ->
+                lightSensorMonitor.setAutomationDemand(demanded)
+            }
+        }
+
+        // Light-sensor demand, the overlay input: the illuminance readout
+        // shows only while the overlay is on AND set to show it, and only
+        // while a stream is running (runtime truth, not a setting). The flag
+        // is the settings side of the projection; the stream state arrives
+        // from the manager.
+        scope.launch {
+            combine(
+                settingsDataStore.live { doc ->
+                    doc[overlaySettingsPref].let { it.enabled && it.showIlluminance }
+                },
+                streamingManager.isStreaming,
+            ) { overlayShowsIlluminance, streaming ->
+                overlayShowsIlluminance to streaming
+            }.collectLatest { (overlayShowsIlluminance, streaming) ->
+                lightSensorMonitor.setOverlayEnabled(overlayShowsIlluminance)
+                lightSensorMonitor.setStreamingActive(streaming)
             }
         }
 
         Log.d(TAG, "Settings applier started")
     }
 
-    /**
-     * Waits until the camera snapshot the store holds RIGHT NOW has been
-     * fully applied to the [CameraService] — the happens-after edge for a
-     * caller that must drive the live camera itself deterministically after
-     * a persist (the Automation Test's restore): without it, the arm-side
-     * emission's apply could still be in the collector when the caller's
-     * apply lands, and either could win. The join is on value equality, so
-     * a value persisted just before the flush (not yet delivered to the
-     * collector) is still waited for, and an apply of a newer emission that
-     * lands while waiting satisfies it too. Returns immediately when this
-     * applier was never started (nothing can be in flight). If the
-     * collector is torn down mid-apply (scope cancellation, service
-     * shutdown) the record never converges; the caller's cancellation is
-     * the way out, same as joining the collector would have been.
-     */
-    suspend fun flushCameraApply() {
+    override suspend fun flushCameraApply() {
         if (!cameraCollectorStarted) return
         val converged = withTimeoutOrNull(CAMERA_APPLY_FLUSH_TIMEOUT_MS) {
-            lastAppliedCameraSettings.first { it == settingsDataStore.settings.value }
+            lastAppliedCameraSettings.first { it == settingsDataStore.disk(cameraSettingsPref) }
         }
         if (converged == null) {
             Log.w(TAG, "flushCameraApply: timed out waiting for the latest camera snapshot")
         }
     }
 
-    /**
-     * Applies one camera-settings value to the [CameraService] directly,
-     * serialized with the collector through [cameraApplyMutex] so a direct
-     * apply and a store-driven apply can never interleave mid-applies. This
-     * is the documented idempotent-overlap seam (every persisted write is
-     * applied once through this applier — the camera screens included):
-     * callers persist first, then drive
-     * the live session themselves, and the collector's eventual re-apply of
-     * the persisted value is a no-op restatement. The Automation Test's
-     * restore uses it so the live camera rewinds in the restore call, not
-     * whenever the store's next async emission reaches the collector.
-     */
-    suspend fun applyCameraSettingsNow(settings: CameraSettings) {
+    override suspend fun applyCameraSettingsNow(settings: CameraSettings) {
         cameraApplyMutex.withLock {
             cameraService.applySettings(settings)
         }
@@ -692,38 +804,36 @@ class SettingsApplier(
      * Lands one push output's persisted settings NOW — the resume re-arm's
      * push landing (issue #41), and the same idempotent-overlap seam as
      * [applyCameraSettingsNow]: a push output's start is refused unless its
-     * enable AND its target are already on the manager, and in a fresh
-     * process the collectors above land those asynchronously — a re-arm that
-     * raced them would leave the output dark. Reads each value from disk
-     * (suspending past the store's first read) and runs the very apply the
-     * collector runs, so the collector's own later application of the same
-     * values is a no-op restatement — which is also what keeps RTMP's
-     * resume-on-enable from starting a stopped push behind the re-arm's
-     * back. Web and RTSP are no push output: nothing lands for them.
+     * enable AND its target are already on the manager, and the collector
+     * may not have delivered them yet — a re-arm that raced it would leave
+     * the output dark. Reads the values from the file ([SettingsDataStore.read],
+     * suspending past the store's first read — one pass whatever is asked
+     * for) and runs the very apply the collector runs, so the collector's
+     * own later application of the same values is a no-op restatement —
+     * which is also what keeps RTMP's resume-on-enable from starting a
+     * stopped push behind the re-arm's back. Web and RTSP are no push
+     * output: nothing lands for them. Host-only: the resume controller is
+     * its one caller.
      */
     suspend fun applyPushSettingsNow(id: OutputId) {
         when (id) {
-            OutputId.RTMP -> applyRtmp(
-                RtmpSettings(
-                    enabled = settingsDataStore.rtmpEnabledFromDisk(),
-                    url = settingsDataStore.rtmpUrlFromDisk(),
-                ),
-            )
-            OutputId.WHIP -> applyWhip(
-                WhipSettings(
-                    enabled = settingsDataStore.whipEnabledFromDisk(),
-                    url = settingsDataStore.whipUrlFromDisk(),
-                    token = settingsDataStore.whipTokenFromDisk(),
-                    stunServer = settingsDataStore.whipStunServerFromDisk(),
-                ),
-            )
-            OutputId.SRT -> applySrt(
-                SrtSettings(
-                    enabled = settingsDataStore.srtEnabledFromDisk(),
-                    url = settingsDataStore.srtUrlFromDisk(),
-                ),
-            )
-            OutputId.WEB, OutputId.RTSP -> Unit
+            OutputId.RTMP, OutputId.WHIP, OutputId.SRT -> Unit
+            OutputId.WEB, OutputId.RTSP -> return
+        }
+        settingsDataStore.read { doc ->
+            when (id) {
+                OutputId.RTMP -> applyRtmp(RtmpSettings(enabled = doc[rtmpEnabledPref], url = doc[rtmpUrlPref]))
+                OutputId.WHIP -> applyWhip(
+                    WhipSettings(
+                        enabled = doc[whipEnabledPref],
+                        url = doc[whipUrlPref],
+                        token = doc[whipTokenPref],
+                        stunServer = doc[whipStunServerPref],
+                    ),
+                )
+                OutputId.SRT -> applySrt(SrtSettings(enabled = doc[srtEnabledPref], url = doc[srtUrlPref]))
+                OutputId.WEB, OutputId.RTSP -> Unit
+            }
         }
     }
 
@@ -749,28 +859,7 @@ class SettingsApplier(
         streamingManager.setSrtEnabled(srt.enabled)
     }
 
-    /**
-     * The automation camera action's seam: apply one camera document with an
-     * explicit torch intent, then persist it — both under ONE
-     * [cameraApplyMutex] hold, so the store-driven collector cannot run an
-     * apply between them. The intent is what makes the requested LED land:
-     * without it, an action whose requested pair already equals the
-     * previously applied snapshot reads as untouched and the verdict
-     * converges the request away toward the live LED fact (the
-     * 0.2.3-beta.1 on-device repro, issue #21), and persisting alone cannot
-     * help because the collector's own apply would run the same verdict and
-     * rewrite the store back.
-     *
-     * Ordering converges in both directions: intent apply FIRST (the
-     * collector's in-flight apply of an older document completes or waits,
-     * then the requested pair lands and [CameraService.activeSettings] holds
-     * it), persist SECOND — the collector's eventual apply of the persisted
-     * value sees a pair equal to the applied snapshot, converges to a live
-     * fact that already matches, and is the documented no-op restatement. A
-     * `null` [torchIntent] degrades to the plain persist path's semantics
-     * (the executor only declares an intent for the `torch` action).
-     */
-    suspend fun applyCameraAction(settings: CameraSettings, torchIntent: Boolean?) {
+    override suspend fun applyCameraAction(settings: CameraSettings, torchIntent: Boolean?) {
         cameraApplyMutex.withLock {
             cameraService.applySettings(settings, torchIntent)
             settingsDataStore.saveSettings(settings)
@@ -790,7 +879,7 @@ class SettingsApplier(
 
     private data class QualityOverlaySettings(
         val quality: Int,
-        val overlay: com.raulshma.lenscast.camera.model.OverlaySettings,
+        val overlay: OverlaySettings,
     )
 
     private data class RtspSettings(
@@ -832,14 +921,11 @@ class SettingsApplier(
         val checkInterval: Int,
     )
 
-    private data class MqttConnection(
+    private data class MqttSettings(
         val enabled: Boolean,
         val brokerHost: String,
         val brokerPort: Int,
         val username: String,
-    )
-
-    private data class MqttDelivery(
         val password: String,
         val tls: Boolean,
         val discoveryPrefix: String,
@@ -849,21 +935,7 @@ class SettingsApplier(
     private data class MotionSettings(
         val enabled: Boolean,
         val sensitivityPercent: Int,
-        val zones: List<com.raulshma.lenscast.camera.model.MotionZone>,
-    )
-
-    private data class PreRollArmingCore(
-        val motionEnabled: Boolean,
-        val motionRecordingEnabled: Boolean,
-        val preRollSeconds: Int,
-        val recordingAudioEnabled: Boolean,
-    )
-
-    private data class PreRollSchedule(
-        val scheduleEnabled: Boolean,
-        val startMinute: Int,
-        val endMinute: Int,
-        val daysMask: Int,
+        val zones: List<MotionZone>,
     )
 
     private data class PreRecordingConfig(

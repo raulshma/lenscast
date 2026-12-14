@@ -15,7 +15,7 @@ import {
   type ZonePoint,
   type ZoneRect,
 } from '../../../../../lib/maskingZonePolicy'
-import { t } from '../../../../../lib/i18n'
+import { t, type MessageKey } from '../../../../../lib/i18n'
 import { measurePicture, observePictureMeasure, type ClientBox, type Measurement } from '../pictureMeasure'
 
 /**
@@ -542,7 +542,7 @@ function MaskEditPicture(props: {
  * above — to the corner opposite the selected zone's label, which sits at
  * the other one, so the two chips never meet.
  */
-function MaskReadout(props: { rect: () => ZoneRect; pictureHeight: () => number; dimsKey: string }) {
+function MaskReadout(props: { rect: () => ZoneRect; pictureHeight: () => number; dimsKey: MessageKey }) {
   const above = createMemo(() => {
     const rect = props.rect()
     return props.pictureHeight() * (1 - rect.y - rect.height) < READOUT_ROOM

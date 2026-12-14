@@ -29,7 +29,7 @@
     "recordingAudioEnabled": true,
     "rtspEnabled": false,
     "rtspTlsEnabled": false,
-    "rtspBasicAuthCompat": false,
+    "rtspBasicAuthCompat": true,
     "rtspPort": 8554,
     "rtspInputFormat": "AUTO",
     "rtspResolution": "720p",
@@ -88,8 +88,8 @@
         "color": "#e11d48"
       }
     ],
-    "watchdogEnabled": false,
-    "mjpegStaleReapEnabled": false,
+    "watchdogEnabled": true,
+    "mjpegStaleReapEnabled": true,
     "watchdogMaxRetries": 5,
     "watchdogCheckIntervalSeconds": 5,
     "fsiCameraResumeEnabled": false,

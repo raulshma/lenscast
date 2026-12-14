@@ -1,3 +1,5 @@
+import type { MessageKey } from '../../../../i18n/en'
+
 export const INSPECTOR_CATEGORIES = [
   'live', 'camera', 'capture', 'streaming', 'storage', 'links', 'detection', 'admin',
 ] as const
@@ -7,7 +9,7 @@ export type InspectorCategory = typeof INSPECTOR_CATEGORIES[number]
 export interface InspectorSectionDefinition {
   id: string
   category: InspectorCategory
-  titleKey: string
+  titleKey: MessageKey
   keywords: readonly string[]
   itemIds: readonly string[]
 }
@@ -60,6 +62,12 @@ export function inspectorSection(sectionId: string): InspectorSectionDefinition 
   return SECTION_BY_ID.get(sectionId)
 }
 
-export function inspectorSectionTitle(sectionId: string): string {
-  return inspectorSection(sectionId)?.titleKey ?? sectionId
+/**
+ * The title key of one registered section, or undefined for an id the
+ * registry does not know (a custom section or a stale placement) — callers
+ * fall back to the raw section id, which is what `t()` used to render for
+ * an unknown id.
+ */
+export function inspectorSectionTitle(sectionId: string): MessageKey | undefined {
+  return inspectorSection(sectionId)?.titleKey
 }

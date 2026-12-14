@@ -14,6 +14,8 @@ import type {
 } from '../../../../types'
 import type { MlGate } from '../../../../lib/motionSuggestion'
 import { en } from '../../../../i18n/en'
+/** String-keyed view of the catalog for the dynamic-key lookups below. */
+const enTable: Readonly<Record<string, string>> = en
 import { formatDateTime } from '../../../../lib/i18n'
 import {
   clearSuppressedEpisodes,
@@ -74,7 +76,7 @@ const many = (count: number): SuppressedEpisode[] =>
 
 /** An en string with its placeholders filled, the way t() fills them. */
 const text = (key: string, params: Record<string, string | number> = {}): string =>
-  Object.entries(params).reduce((out, [name, value]) => out.replace(`{${name}}`, String(value)), en[key])
+  Object.entries(params).reduce((out, [name, value]) => out.replace(`{${name}}`, String(value)), enTable[key])
 
 const time = (timestampMs: number): string =>
   formatDateTime(timestampMs, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })

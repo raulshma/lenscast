@@ -4,8 +4,8 @@ import android.app.Activity
 import com.raulshma.lenscast.camera.CameraSettingsEditor
 import com.raulshma.lenscast.camera.model.CameraSettings
 import com.raulshma.lenscast.camera.model.GridStyle
-import com.raulshma.lenscast.camera.model.PhotoCapturePlan
 import com.raulshma.lenscast.camera.model.PhotoAspectRatio
+import com.raulshma.lenscast.camera.model.PhotoCapturePlan
 import com.raulshma.lenscast.camera.model.PhotoResolution
 import com.raulshma.lenscast.camera.model.QuickSettingCatalog
 import com.raulshma.lenscast.camera.model.QuickSettingType
@@ -21,11 +21,20 @@ import com.raulshma.lenscast.companion.client.dto.SettingsUpdate
 import com.raulshma.lenscast.companion.client.dto.StreamingSettings
 import com.raulshma.lenscast.core.SecretUpdate
 import com.raulshma.lenscast.core.parseEnum
+import com.raulshma.lenscast.data.SettingPref
 import com.raulshma.lenscast.data.SettingsDataStore
 import com.raulshma.lenscast.data.StreamAuthSettings
+import com.raulshma.lenscast.data.authSettingsPref
+import com.raulshma.lenscast.data.cameraSettingsPref
 import com.raulshma.lenscast.settings.SettingsCapabilities
+import com.raulshma.lenscast.settings.SettingsLane
+import com.raulshma.lenscast.settings.SettingsLanes
 import com.raulshma.lenscast.settings.SettingsSource
 import com.raulshma.lenscast.streaming.rtsp.RtspInputFormat
+import com.raulshma.lenscast.streaming.web.StreamingFieldCatalog
+import java.io.File
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -42,8 +51,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import java.io.File
-import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * The settings screens' REMOTE backend: [SettingsSource] over the paired
@@ -53,13 +60,15 @@ import java.util.concurrent.CopyOnWriteArrayList
  * [com.raulshma.lenscast.companion.di.CompanionGraph.settingsSource], cached
  * per device beside the other sources.
  *
- * **The lane partition** (the [SettingsSource] KDoc's table, as bound HERE):
+ * **The lane partition** ([SettingsLanes], as bound HERE):
  *
- * - **Device-side** members ride the document: the camera section maps onto
+ * - **Device-side** prefs ride the document: the camera section maps onto
  *   [CameraSettings] through [RemoteSettingsMapper] (the dashboard's existing
- *   pure mapper — same wire, same round-trip discipline), the streaming
- *   section maps field-for-field onto the screen's typed members, and
- *   `authSettings` maps the redacted `/api/auth/config` read. Writes are the
+ *   pure mapper — same wire, same round-trip discipline), every streaming
+ *   pref derives read/write through the `StreamingFieldCatalog` lens over
+ *   the wire value tree (one catalog entry per pref — no per-field ladder
+ *   lives here), and `authSettings` maps the redacted `/api/auth/config`
+ *   read. Writes are the
  *   established whole-section GET-merge-PUT (never a hand-built partial — a
  *   present section persists wholesale server-side), serialized through one
  *   mutex and launched in submission order ([launchWrite]'s chain), so
@@ -78,8 +87,9 @@ import java.util.concurrent.CopyOnWriteArrayList
  *   capability ride a `GET /api/status` fetch on the same beat (mapped
  *   through [DeviceStatusMappers], the shared fallback spans before the first
  *   answer), the battery-optimization state pins false with a no-op request
- *   (the row is capability-hidden), and the local GPS geotag toggle stays
- *   phone-only (gated no-op remotely).
+ *   (the row is capability-hidden), and the phone-only prefs (geotag, the
+ *   VAPID subject, the resume levers) pin their descriptor defaults with
+ *   no-op writes through the [SettingsLane.PhoneOnly] lane.
  * - **The motion counters** ride `GET /api/detection/stats` (`motion`) on
  *   their own WhileSubscribed beat: only the object-detection row subscribes,
  *   so the other settings screens never ask for it.
@@ -126,8 +136,7 @@ class RemoteSettingsSource(
     private val scope: CoroutineScope,
 ) : SettingsSource {
 
-    override val capabilities =
-        MutableStateFlow(SettingsCapabilities.remote(canEdit = canEdit))
+    override val capabilities: SettingsCapabilities = SettingsCapabilities.remote(canEdit = canEdit)
 
     // The device's last CONFIRMED document — a successful read or write
     // answer; never an optimistic guess. The beat refreshes it while a screen
@@ -180,7 +189,7 @@ class RemoteSettingsSource(
      * and every pending-edit change, as the confirmed document overlaid with
      * the optimistic pending edits. SHARED (`stateIn`, the beat's own
      * WhileSubscribed grace — no second stop grace on top of it): the many
-     * per-field projections below consume one computed snapshot instead of
+     * per-pref projections below consume one computed snapshot instead of
      * each subscription independently re-running [publishedDoc] on every
      * upstream emission.
      */
@@ -188,6 +197,23 @@ class RemoteSettingsSource(
         merge(beat, _doc, pendingEditsRevision)
             .map { publishedDoc() }
             .stateIn(scope, WhileSubscribed, null)
+
+    /** The companion adapter for the streaming section (the client's own wire type). */
+    private val streamingAdapter = com.raulshma.lenscast.core.AppJson.moshi.adapter(StreamingSettings::class.java)
+
+    /**
+     * The published streaming section as a wire value tree — converted ONCE
+     * per document emission and shared by every per-pref projection below,
+     * so each flow's read is a lens lookup, not a re-serialization. Null
+     * until the first document lands (the projections hold their pref's
+     * descriptor default until then).
+     */
+    private val streamingTree: StateFlow<Map<String, Any?>?> = doc
+        .map { published ->
+            @Suppress("UNCHECKED_CAST")
+            published?.let { streamingAdapter.toJsonValue(it.streaming) as Map<String, Any?> }
+        }
+        .stateIn(scope, WhileSubscribed, null)
 
     /**
      * The confirmed document with the in-flight optimistic edits folded over
@@ -282,7 +308,7 @@ class RemoteSettingsSource(
 
     // ── Device-side reads (the document, mapped) ──
 
-    override val settings: StateFlow<CameraSettings> = doc
+    private val cameraSettingsFlow: StateFlow<CameraSettings> = doc
         .map { RemoteSettingsMapper.toCameraSettings(it?.camera ?: RemoteCameraSettings()) }
         .stateIn(scope, WhileSubscribed, CameraSettings())
 
@@ -290,170 +316,6 @@ class RemoteSettingsSource(
     override val availableIsoRange: StateFlow<ClosedRange<Int>> = _isoRange
     override val availableExposureRange: StateFlow<ClosedRange<Int>> = _exposureRange
     override val isRawCaptureSupported: StateFlow<Boolean> = _rawCaptureSupported
-
-    // Photo capture knobs: carried over the settings wire (`StreamingSettings`),
-    // except geotagEnabled which requires this phone's location permission.
-    override val photoJpegQuality: StateFlow<Int> =
-        streaming.map { it.photoJpegQuality }
-            .stateIn(scope, WhileSubscribed, PhotoCapturePlan.PHOTO_JPEG_QUALITY_DEFAULT)
-    override val photoMaximizeQuality: StateFlow<Boolean> =
-        streaming.map { it.photoMaximizeQuality }.stateIn(scope, WhileSubscribed, false)
-    override val rawCaptureEnabled: StateFlow<Boolean> =
-        streaming.map { it.rawCaptureEnabled }.stateIn(scope, WhileSubscribed, false)
-    override val photoAspectRatio: StateFlow<PhotoAspectRatio> =
-        streaming.map { parseEnum(it.photoAspectRatio, PhotoAspectRatio.R16_9) }
-            .stateIn(scope, WhileSubscribed, PhotoAspectRatio.R16_9)
-    override val photoResolution: StateFlow<PhotoResolution> =
-        streaming.map { parseEnum(it.photoResolution, PhotoResolution.MAX) }
-            .stateIn(scope, WhileSubscribed, PhotoResolution.MAX)
-    override val geotagEnabled: StateFlow<Boolean> = MutableStateFlow(false)
-
-    override val streamingPort: StateFlow<Int> =
-        streaming.map { it.port }.stateIn(scope, WhileSubscribed, StreamingSettings().port)
-    override val webStreamingEnabled: StateFlow<Boolean> =
-        streaming.map { it.webStreamingEnabled }.stateIn(scope, WhileSubscribed, true)
-    override val jpegQuality: StateFlow<Int> =
-        streaming.map { it.jpegQuality }.stateIn(scope, WhileSubscribed, StreamingSettings().jpegQuality)
-    override val adaptiveBitrateEnabled: StateFlow<Boolean> =
-        streaming.map { it.adaptiveBitrateEnabled }.stateIn(scope, WhileSubscribed, false)
-    override val adaptiveEncodedBitrateEnabled: StateFlow<Boolean> =
-        streaming.map { it.adaptiveEncodedBitrateEnabled }.stateIn(scope, WhileSubscribed, false)
-    override val hlsDvrSegments: StateFlow<Int> =
-        streaming.map { it.hlsDvrSegments }.stateIn(scope, WhileSubscribed, 0)
-    override val ecoIdleFpsEnabled: StateFlow<Boolean> =
-        streaming.map { it.ecoIdleFpsEnabled }.stateIn(scope, WhileSubscribed, false)
-    override val mdnsEnabled: StateFlow<Boolean> =
-        streaming.map { it.mdnsEnabled }.stateIn(scope, WhileSubscribed, true)
-    override val rtspEnabled: StateFlow<Boolean> =
-        streaming.map { it.rtspEnabled }.stateIn(scope, WhileSubscribed, false)
-    override val rtspPort: StateFlow<Int> =
-        streaming.map { it.rtspPort }.stateIn(scope, WhileSubscribed, StreamingSettings().rtspPort)
-    override val rtspBasicAuthCompat: StateFlow<Boolean> =
-        streaming.map { it.rtspBasicAuthCompat }.stateIn(scope, WhileSubscribed, false)
-    override val rtspInputFormat: StateFlow<RtspInputFormat> =
-        streaming.map { parseEnum(it.rtspInputFormat, RtspInputFormat.AUTO) }
-            .stateIn(scope, WhileSubscribed, RtspInputFormat.AUTO)
-    override val rtspSubStreamEnabled: StateFlow<Boolean> =
-        streaming.map { it.rtspSubStreamEnabled }.stateIn(scope, WhileSubscribed, false)
-    override val rtmpEnabled: StateFlow<Boolean> =
-        streaming.map { it.rtmpEnabled }.stateIn(scope, WhileSubscribed, false)
-    override val rtmpUrl: StateFlow<String> =
-        // Write-only on the wire: the GET answer is blank (the embedded
-        // stream key never echoes), and the publication layer keeps a
-        // submitted URL just as invisible — the field renders empty.
-        streaming.map { it.rtmpUrl }.stateIn(scope, WhileSubscribed, "")
-    override val whipEnabled: StateFlow<Boolean> =
-        streaming.map { it.whipEnabled }.stateIn(scope, WhileSubscribed, false)
-    override val whipUrl: StateFlow<String> =
-        streaming.map { it.whipUrl }.stateIn(scope, WhileSubscribed, "")
-    override val whipStunServer: StateFlow<String> =
-        streaming.map { it.whipStunServer }.stateIn(scope, WhileSubscribed, "")
-    override val srtEnabled: StateFlow<Boolean> =
-        streaming.map { it.srtEnabled }.stateIn(scope, WhileSubscribed, false)
-    override val srtUrl: StateFlow<String> =
-        // Write-only on the wire (the RTMP URL's secret semantics — the GET
-        // answer is blank): the publication layer keeps a submitted URL just
-        // as invisible — the field renders empty.
-        streaming.map { it.srtUrl }.stateIn(scope, WhileSubscribed, "")
-
-    override val streamAudioEnabled: StateFlow<Boolean> =
-        streaming.map { it.streamAudioEnabled }.stateIn(scope, WhileSubscribed, true)
-    override val streamAudioBitrateKbps: StateFlow<Int> =
-        streaming.map { it.streamAudioBitrateKbps }
-            .stateIn(scope, WhileSubscribed, StreamingSettings().streamAudioBitrateKbps)
-    override val streamAudioChannels: StateFlow<Int> =
-        streaming.map { it.streamAudioChannels }
-            .stateIn(scope, WhileSubscribed, StreamingSettings().streamAudioChannels)
-    override val streamAudioEchoCancellation: StateFlow<Boolean> =
-        streaming.map { it.streamAudioEchoCancellation }.stateIn(scope, WhileSubscribed, true)
-    override val recordingAudioEnabled: StateFlow<Boolean> =
-        streaming.map { it.recordingAudioEnabled }.stateIn(scope, WhileSubscribed, true)
-    override val audioDeviceId: StateFlow<String> =
-        streaming.map { it.audioDeviceId }.stateIn(scope, WhileSubscribed, "")
-
-    override val motionDetectionEnabled: StateFlow<Boolean> =
-        streaming.map { it.motionDetectionEnabled }.stateIn(scope, WhileSubscribed, false)
-    override val motionSensitivityPercent: StateFlow<Int> =
-        streaming.map { it.motionSensitivityPercent }
-            .stateIn(scope, WhileSubscribed, StreamingSettings().motionSensitivityPercent)
-    override val motionRecordingEnabled: StateFlow<Boolean> =
-        streaming.map { it.motionRecordingEnabled }.stateIn(scope, WhileSubscribed, false)
-    override val motionPostRollSeconds: StateFlow<Int> =
-        streaming.map { it.motionPostRollSeconds }
-            .stateIn(scope, WhileSubscribed, StreamingSettings().motionPostRollSeconds)
-    override val motionPreRollSeconds: StateFlow<Int> =
-        streaming.map { it.motionPreRollSeconds }
-            .stateIn(scope, WhileSubscribed, StreamingSettings().motionPreRollSeconds)
-    override val motionArmScheduleEnabled: StateFlow<Boolean> =
-        streaming.map { it.motionArmScheduleEnabled }.stateIn(scope, WhileSubscribed, false)
-    override val motionArmStartMinute: StateFlow<Int> =
-        streaming.map { it.motionArmStartMinute }
-            .stateIn(scope, WhileSubscribed, StreamingSettings().motionArmStartMinute)
-    override val motionArmEndMinute: StateFlow<Int> =
-        streaming.map { it.motionArmEndMinute }
-            .stateIn(scope, WhileSubscribed, StreamingSettings().motionArmEndMinute)
-    override val motionArmDaysMask: StateFlow<Int> =
-        streaming.map { it.motionArmDaysMask }
-            .stateIn(scope, WhileSubscribed, StreamingSettings().motionArmDaysMask)
-    override val motionCooldownSeconds: StateFlow<Int> =
-        streaming.map { it.motionCooldownSeconds }
-            .stateIn(scope, WhileSubscribed, StreamingSettings().motionCooldownSeconds)
-    override val soundDetectionEnabled: StateFlow<Boolean> =
-        streaming.map { it.soundDetectionEnabled }.stateIn(scope, WhileSubscribed, false)
-    override val soundThresholdPercent: StateFlow<Int> =
-        streaming.map { it.soundThresholdPercent }
-            .stateIn(scope, WhileSubscribed, StreamingSettings().soundThresholdPercent)
-    override val soundAdaptiveNoiseFloor: StateFlow<Boolean> =
-        streaming.map { it.soundAdaptiveNoiseFloor }.stateIn(scope, WhileSubscribed, false)
-    override val soundRecordingEnabled: StateFlow<Boolean> =
-        streaming.map { it.soundRecordingEnabled }.stateIn(scope, WhileSubscribed, false)
-    override val soundCooldownSeconds: StateFlow<Int> =
-        streaming.map { it.soundCooldownSeconds }
-            .stateIn(scope, WhileSubscribed, StreamingSettings().soundCooldownSeconds)
-    override val soundClassificationEnabled: StateFlow<Boolean> =
-        streaming.map { it.soundClassificationEnabled }.stateIn(scope, WhileSubscribed, false)
-    override val soundClassificationConfidencePercent: StateFlow<Int> =
-        streaming.map { it.soundClassificationConfidencePercent }
-            .stateIn(scope, WhileSubscribed, StreamingSettings().soundClassificationConfidencePercent)
-    override val soundClassificationAllowedClasses: StateFlow<Set<String>> =
-        streaming.map { it.soundClassificationAllowedClasses.toSet() }
-            .stateIn(scope, WhileSubscribed, emptySet())
-    override val soundTriggerEnabled: StateFlow<Boolean> =
-        streaming.map { it.soundTriggerEnabled }.stateIn(scope, WhileSubscribed, false)
-    override val soundTriggerClasses: StateFlow<Set<String>> =
-        streaming.map { it.soundTriggerClasses.toSet() }.stateIn(scope, WhileSubscribed, emptySet())
-    override val mlDetectionEnabled: StateFlow<Boolean> =
-        streaming.map { it.mlDetectionEnabled }.stateIn(scope, WhileSubscribed, false)
-    override val mlMinScorePercent: StateFlow<Int> =
-        streaming.map { it.mlMinScorePercent }
-            .stateIn(scope, WhileSubscribed, StreamingSettings().mlMinScorePercent)
-    override val mlIncludePerson: StateFlow<Boolean> =
-        streaming.map { it.mlIncludePerson }.stateIn(scope, WhileSubscribed, true)
-    override val mlIncludePets: StateFlow<Boolean> =
-        streaming.map { it.mlIncludePets }.stateIn(scope, WhileSubscribed, true)
-    override val mlIncludeVehicles: StateFlow<Boolean> =
-        streaming.map { it.mlIncludeVehicles }.stateIn(scope, WhileSubscribed, true)
-    override val tamperDetectionEnabled: StateFlow<Boolean> =
-        streaming.map { it.tamperDetectionEnabled }.stateIn(scope, WhileSubscribed, false)
-    override val detectionNotificationsEnabled: StateFlow<Boolean> =
-        streaming.map { it.detectionNotificationsEnabled }.stateIn(scope, WhileSubscribed, true)
-    override val alertQuietHoursEnabled: StateFlow<Boolean> =
-        streaming.map { it.alertQuietHoursEnabled }.stateIn(scope, WhileSubscribed, false)
-    override val alertQuietHoursStartMinute: StateFlow<Int> =
-        streaming.map { it.alertQuietHoursStartMinute }
-            .stateIn(scope, WhileSubscribed, StreamingSettings().alertQuietHoursStartMinute)
-    override val alertQuietHoursEndMinute: StateFlow<Int> =
-        streaming.map { it.alertQuietHoursEndMinute }
-            .stateIn(scope, WhileSubscribed, StreamingSettings().alertQuietHoursEndMinute)
-    override val pushEnabled: StateFlow<Boolean> =
-        streaming.map { it.pushEnabled }.stateIn(scope, WhileSubscribed, false)
-    override val unifiedPushEnabled: StateFlow<Boolean> =
-        streaming.map { it.unifiedPushEnabled }.stateIn(scope, WhileSubscribed, false)
-
-    // No VAPID-subject carrier on the settings wire: pinned empty (the field
-    // is capability-hidden remotely), the write a no-op.
-    private val _pushVapidSubject = MutableStateFlow("")
-    override val pushVapidSubject: StateFlow<String> = _pushVapidSubject
 
     override val detectionModelState: StateFlow<DownloadedModelStore.State> =
         streaming.map {
@@ -496,68 +358,16 @@ class RemoteSettingsSource(
         return RemoteSettingsMap.toMotionCounters(stats.motion)
     }
 
-    override val storageQuotaMb: StateFlow<Int> =
-        streaming.map { it.storageQuotaMb }
-            .stateIn(scope, WhileSubscribed, StreamingSettings().storageQuotaMb)
-    override val mediaEncryptionEnabled: StateFlow<Boolean> =
-        streaming.map { it.mediaEncryptionEnabled }.stateIn(scope, WhileSubscribed, false)
-    override val continuousRecording: StateFlow<Boolean> =
-        streaming.map { it.continuousRecording }.stateIn(scope, WhileSubscribed, false)
-    override val continuousSegmentMinutes: StateFlow<Int> =
-        streaming.map { it.continuousSegmentMinutes }
-            .stateIn(scope, WhileSubscribed, StreamingSettings().continuousSegmentMinutes)
-    override val watchdogEnabled: StateFlow<Boolean> =
-        streaming.map { it.watchdogEnabled }.stateIn(scope, WhileSubscribed, false)
-    override val mjpegStaleReapEnabled: StateFlow<Boolean> =
-        streaming.map { it.mjpegStaleReapEnabled }.stateIn(scope, WhileSubscribed, false)
-    override val watchdogMaxRetries: StateFlow<Int> =
-        streaming.map { it.watchdogMaxRetries }
-            .stateIn(scope, WhileSubscribed, StreamingSettings().watchdogMaxRetries)
-    override val watchdogCheckIntervalSeconds: StateFlow<Int> =
-        streaming.map { it.watchdogCheckIntervalSeconds }
-            .stateIn(scope, WhileSubscribed, StreamingSettings().watchdogCheckIntervalSeconds)
-    override val backupEnabled: StateFlow<Boolean> =
-        streaming.map { it.backupEnabled }.stateIn(scope, WhileSubscribed, false)
-    override val backupWifiOnly: StateFlow<Boolean> =
-        streaming.map { it.backupWifiOnly }.stateIn(scope, WhileSubscribed, true)
-    override val backupWebdavUrl: StateFlow<String> =
-        streaming.map { it.backupWebdavUrl }.stateIn(scope, WhileSubscribed, "")
-    override val backupWebdavUsername: StateFlow<String> =
-        streaming.map { it.backupWebdavUsername }.stateIn(scope, WhileSubscribed, "")
-    override val httpsEnabled: StateFlow<Boolean> =
-        streaming.map { it.httpsEnabled }.stateIn(scope, WhileSubscribed, false)
-    override val keepAwakeEnabled: StateFlow<Boolean> =
-        streaming.map { it.keepAwakeEnabled }.stateIn(scope, WhileSubscribed, true)
-
-    // No carrier on the settings wire (a phone-local boot intent the device's
-    // own store owns): pinned false, the write a no-op (row capability-hidden).
-    private val _resumeStreamsOnBoot = MutableStateFlow(false)
-    override val resumeStreamsOnBoot: StateFlow<Boolean> = _resumeStreamsOnBoot
-
-    // Same no-carrier family: the phone-local FSI resume lever.
-    override val fsiCameraResume: StateFlow<Boolean> = MutableStateFlow(false)
-
     /**
      * The redacted credential read, derived from the document flow so
      * collecting it drives the beat (the auth fetch rides the same tick) —
      * and so a fresh config read re-emits without an extra channel.
      */
-    override val authSettings: StateFlow<StreamAuthSettings> =
+    private val authSettingsFlow: StateFlow<StreamAuthSettings> =
         merge(doc, _auth)
             .onStart { emit(_auth.value) }
             .map { _auth.value }
             .stateIn(scope, WhileSubscribed, _auth.value)
-
-    // ── Viewer-local lanes (the injected local store — never the document) ──
-
-    override val showPreview: StateFlow<Boolean> = localSettings.showPreview
-    override val dynamicThemingEnabled: StateFlow<Boolean> = localSettings.dynamicThemingEnabled
-    override val gridStyle: StateFlow<GridStyle> = localSettings.gridStyle
-    override val selfTimer: StateFlow<SelfTimerMode> = localSettings.selfTimer
-    override val spiritLevelEnabled: StateFlow<Boolean> = localSettings.spiritLevelEnabled
-    override val histogramEnabled: StateFlow<Boolean> = localSettings.histogramEnabled
-    override val zebrasEnabled: StateFlow<Boolean> = localSettings.zebrasEnabled
-    override val peakingEnabled: StateFlow<Boolean> = localSettings.peakingEnabled
 
     // ── Phone-only facts (honest absence; rows are capability-hidden) ──
 
@@ -584,8 +394,96 @@ class RemoteSettingsSource(
      * Not reentrant (kotlinx Mutex): a caller already inside a write path
      * must never re-enter — the gated block dials the client directly.
      */
-    suspend fun <T> withSettingsWriteLock(block: suspend () -> T): T =
+    override suspend fun <R> withSettingsWrite(block: suspend () -> R): R =
         writeMutex.withLock { block() }
+
+    // ── The descriptor core (lane-dispatched) ──
+
+    /** One memoized projection per pref descriptor (the interface's [flow] contract). */
+    private val prefFlows = ConcurrentHashMap<SettingPref<*>, StateFlow<*>>()
+
+    @Suppress("UNCHECKED_CAST")
+    override fun <T> flow(pref: SettingPref<T>): StateFlow<T> =
+        prefFlows.getOrPut(pref) { createFlow(pref) } as StateFlow<T>
+
+    @Suppress("UNCHECKED_CAST")
+    private fun <T> createFlow(pref: SettingPref<T>): StateFlow<T> = when (SettingsLanes.laneOf(pref)) {
+        SettingsLane.ViewerLocal -> localSettings.shared(pref)
+        SettingsLane.Streaming -> streamingTree
+            .map { tree ->
+                if (tree == null) pref.default
+                else StreamingFieldCatalog.value(pref, tree)
+            }
+            .stateIn(scope, WhileSubscribed, pref.default)
+        SettingsLane.Camera -> cameraSettingsFlow as StateFlow<T>
+        SettingsLane.PhoneOnly -> MutableStateFlow(pref.default)
+        SettingsLane.Auth -> authSettingsFlow as StateFlow<T>
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    override fun <T> set(pref: SettingPref<T>, value: T) {
+        when (SettingsLanes.laneOf(pref)) {
+            SettingsLane.ViewerLocal -> scope.launch { localSettings.set(pref, value) }
+            SettingsLane.Streaming -> putStreaming { streaming -> patchStreaming(streaming, pref, value) }
+            SettingsLane.Camera -> putCamera { value as CameraSettings }
+            SettingsLane.PhoneOnly -> Unit
+            SettingsLane.Auth -> putAuthDocument { value as StreamAuthSettings }
+        }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    override fun <T> edit(pref: SettingPref<T>, transform: (T) -> T) {
+        when (SettingsLanes.laneOf(pref)) {
+            SettingsLane.ViewerLocal -> scope.launch { localSettings.update(pref, transform) }
+            SettingsLane.Streaming -> putStreaming { streaming ->
+                val tree = streamingTreeOf(streaming)
+                patchStreaming(streaming, pref, transform(StreamingFieldCatalog.value(pref, tree)))
+            }
+            SettingsLane.Camera -> putCamera { transform(it as T) as CameraSettings }
+            SettingsLane.PhoneOnly -> Unit
+            SettingsLane.Auth -> putAuthDocument { current ->
+                transform(current as T) as StreamAuthSettings
+            }
+        }
+    }
+
+    /** One companion streaming section as a wire value tree (the lens's input shape). */
+    @Suppress("UNCHECKED_CAST")
+    private fun streamingTreeOf(streaming: StreamingSettings): Map<String, Any?> =
+        streamingAdapter.toJsonValue(streaming) as Map<String, Any?>
+
+    /** [value] patched into [streaming] through the catalog lens (tree in, section out). */
+    private fun <T> patchStreaming(
+        streaming: StreamingSettings,
+        pref: SettingPref<T>,
+        value: T,
+    ): StreamingSettings {
+        val patched = streamingTreeOf(streaming) + StreamingFieldCatalog.wireValue(pref, value)
+        return requireNotNull(streamingAdapter.fromJsonValue(patched)) {
+            "The patched streaming tree produced no section"
+        }
+    }
+
+    /**
+     * One whole-document auth write through the existing config merge: the
+     * transformed document's admin/viewer fields ride the PUT (passwords
+     * stay null = keep the stored hashes; expiry flags are never echoed —
+     * [putAuthConfig]'s contract). The plaintext password rotation stays
+     * the named [updateAuthPassword]'s alone.
+     */
+    private fun putAuthDocument(transform: (StreamAuthSettings) -> StreamAuthSettings) {
+        putAuthConfig { fresh ->
+            val next = transform(toAuthSettings(fresh))
+            // The viewer-enabled flag has no StreamAuthSettings field (the
+            // mapping never carried it): the fresh read's verdict rides the
+            // copy untouched, exactly as the named config transforms leave it.
+            fresh.copy(
+                enabled = next.enabled,
+                username = next.username,
+                viewerUsername = next.viewerUsername,
+            )
+        }
+    }
 
     /**
      * The writes' tail — the last submitted edit's [Job]. kotlinx Mutex
@@ -596,7 +494,7 @@ class RemoteSettingsSource(
      * execution to submission order — the last submitted edit is the last
      * GET-merge-PUT, so the saved setting is its — while [writeMutex] keeps
      * serializing against the poll and the console's own
-     * [withSettingsWriteLock] callers.
+     * [withSettingsWrite] callers.
      */
     @Volatile
     private var writeTail: Job = Job().apply { complete() }
@@ -700,24 +598,7 @@ class RemoteSettingsSource(
         }
     }
 
-    // ── Device-side writes ──
-
-    override fun updateQuickSetting(type: QuickSettingType, value: Any) {
-        val editorValue = QuickSettingCatalog.editorValueFor(type, value) ?: return
-        putCamera { current -> QuickSettingCatalog.descriptorFor(type).write(current, editorValue) }
-    }
-
-    override fun updateFocusDistance(distance: Float?) {
-        putCamera { it.copy(focusDistance = distance) }
-    }
-
-    override fun updateColorTemperature(temp: Int?) {
-        putCamera { it.copy(colorTemperature = temp) }
-    }
-
-    override fun updateSceneMode(mode: String) {
-        putCamera { it.copy(sceneMode = CameraSettingsEditor.parseSceneMode(mode)) }
-    }
+    // ── Kept named writes (per-field writes ride the descriptor core above) ──
 
     override fun resetToDefaults() {
         // The camera section resets to the app defaults wholesale (the same
@@ -736,167 +617,6 @@ class RemoteSettingsSource(
             }
         }
     }
-
-    override fun updateStreamingPort(port: Int) = putStreaming { it.copy(port = port) }
-    override fun updateWebStreamingEnabled(enabled: Boolean) =
-        putStreaming { it.copy(webStreamingEnabled = enabled) }
-
-    override fun updateJpegQuality(quality: Int) = putStreaming { it.copy(jpegQuality = quality) }
-    override fun updateAdaptiveBitrateEnabled(enabled: Boolean) =
-        putStreaming { it.copy(adaptiveBitrateEnabled = enabled) }
-
-    override fun updateAdaptiveEncodedBitrateEnabled(enabled: Boolean) =
-        putStreaming { it.copy(adaptiveEncodedBitrateEnabled = enabled) }
-
-    override fun updateRtspSubStreamEnabled(enabled: Boolean) =
-        putStreaming { it.copy(rtspSubStreamEnabled = enabled) }
-
-    override fun updateHlsDvrSegments(segments: Int) =
-        putStreaming { it.copy(hlsDvrSegments = segments) }
-
-    override fun updateEcoIdleFpsEnabled(enabled: Boolean) =
-        putStreaming { it.copy(ecoIdleFpsEnabled = enabled) }
-
-    override fun updateMdnsEnabled(enabled: Boolean) = putStreaming { it.copy(mdnsEnabled = enabled) }
-    override fun updateRtspEnabled(enabled: Boolean) = putStreaming { it.copy(rtspEnabled = enabled) }
-    override fun updateRtspPort(port: Int) = putStreaming { it.copy(rtspPort = port) }
-
-    override fun updateRtspBasicAuthCompat(enabled: Boolean) =
-        putStreaming { it.copy(rtspBasicAuthCompat = enabled) }
-
-    override fun updateRtspInputFormat(name: String) = putStreaming {
-        it.copy(rtspInputFormat = parseEnum(name, RtspInputFormat.AUTO).name)
-    }
-
-    override fun updateRtmpEnabled(enabled: Boolean) = putStreaming { it.copy(rtmpEnabled = enabled) }
-    override fun updateRtmpUrl(url: String) = putStreaming { it.copy(rtmpUrl = url) }
-    override fun updateWhipEnabled(enabled: Boolean) = putStreaming { it.copy(whipEnabled = enabled) }
-    override fun updateWhipUrl(url: String) = putStreaming { it.copy(whipUrl = url) }
-
-    /** The empty-keeps-stored contract: an empty token simply never PUTs. */
-    override fun updateWhipToken(token: String) {
-        if (SecretUpdate.overwrites(token)) putStreaming { it.copy(whipToken = token) }
-    }
-
-    override fun updateWhipStunServer(server: String) =
-        putStreaming { it.copy(whipStunServer = server) }
-
-    override fun updateSrtEnabled(enabled: Boolean) = putStreaming { it.copy(srtEnabled = enabled) }
-    override fun updateSrtUrl(url: String) = putStreaming { it.copy(srtUrl = url) }
-
-    override fun updateStreamAudioEnabled(enabled: Boolean) =
-        putStreaming { it.copy(streamAudioEnabled = enabled) }
-
-    override fun updateStreamAudioBitrateKbps(bitrateKbps: Int) =
-        putStreaming { it.copy(streamAudioBitrateKbps = bitrateKbps) }
-
-    override fun updateStreamAudioChannels(channels: Int) =
-        putStreaming { it.copy(streamAudioChannels = channels) }
-
-    override fun updateStreamAudioEchoCancellation(enabled: Boolean) =
-        putStreaming { it.copy(streamAudioEchoCancellation = enabled) }
-
-    override fun updateRecordingAudioEnabled(enabled: Boolean) =
-        putStreaming { it.copy(recordingAudioEnabled = enabled) }
-
-    override fun updateAudioDeviceId(id: String) = putStreaming { it.copy(audioDeviceId = id) }
-
-    override fun updateMotionDetectionEnabled(enabled: Boolean) =
-        putStreaming { it.copy(motionDetectionEnabled = enabled) }
-
-    override fun updateMotionSensitivity(percent: Int) =
-        putStreaming { it.copy(motionSensitivityPercent = percent) }
-
-    override fun updateMotionRecordingEnabled(enabled: Boolean) =
-        putStreaming { it.copy(motionRecordingEnabled = enabled) }
-
-    override fun updateMotionPostRollSeconds(seconds: Int) =
-        putStreaming { it.copy(motionPostRollSeconds = seconds) }
-
-    override fun updateMotionPreRollSeconds(seconds: Int) =
-        putStreaming { it.copy(motionPreRollSeconds = seconds) }
-
-    override fun updateMotionArmScheduleEnabled(enabled: Boolean) =
-        putStreaming { it.copy(motionArmScheduleEnabled = enabled) }
-
-    override fun updateMotionArmStartMinute(minute: Int) =
-        putStreaming { it.copy(motionArmStartMinute = minute) }
-
-    override fun updateMotionArmEndMinute(minute: Int) =
-        putStreaming { it.copy(motionArmEndMinute = minute) }
-
-    override fun updateMotionArmDaysMask(mask: Int) =
-        putStreaming { it.copy(motionArmDaysMask = mask) }
-
-    override fun updateMotionCooldownSeconds(seconds: Int) =
-        putStreaming { it.copy(motionCooldownSeconds = seconds) }
-
-    override fun updateSoundDetectionEnabled(enabled: Boolean) =
-        putStreaming { it.copy(soundDetectionEnabled = enabled) }
-
-    override fun updateSoundThresholdPercent(percent: Int) =
-        putStreaming { it.copy(soundThresholdPercent = percent) }
-
-    override fun updateSoundAdaptiveNoiseFloor(enabled: Boolean) =
-        putStreaming { it.copy(soundAdaptiveNoiseFloor = enabled) }
-
-    override fun updateSoundRecordingEnabled(enabled: Boolean) =
-        putStreaming { it.copy(soundRecordingEnabled = enabled) }
-
-    override fun updateSoundCooldownSeconds(seconds: Int) =
-        putStreaming { it.copy(soundCooldownSeconds = seconds) }
-
-    override fun updateSoundClassificationEnabled(enabled: Boolean) =
-        putStreaming { it.copy(soundClassificationEnabled = enabled) }
-
-    override fun updateSoundClassificationConfidencePercent(percent: Int) =
-        putStreaming { it.copy(soundClassificationConfidencePercent = percent) }
-
-    override fun updateSoundClassificationAllowedClasses(classes: Set<String>) =
-        putStreaming { it.copy(soundClassificationAllowedClasses = classes.toList()) }
-
-    override fun updateSoundTriggerEnabled(enabled: Boolean) =
-        putStreaming { it.copy(soundTriggerEnabled = enabled) }
-
-    override fun updateSoundTriggerClasses(classes: Set<String>) =
-        putStreaming { it.copy(soundTriggerClasses = classes.toList()) }
-
-    override fun updateMlDetectionEnabled(enabled: Boolean) =
-        putStreaming { it.copy(mlDetectionEnabled = enabled) }
-
-    override fun updateMlMinScorePercent(percent: Int) =
-        putStreaming { it.copy(mlMinScorePercent = percent) }
-
-    override fun updateMlIncludePerson(enabled: Boolean) =
-        putStreaming { it.copy(mlIncludePerson = enabled) }
-
-    override fun updateMlIncludePets(enabled: Boolean) =
-        putStreaming { it.copy(mlIncludePets = enabled) }
-
-    override fun updateMlIncludeVehicles(enabled: Boolean) =
-        putStreaming { it.copy(mlIncludeVehicles = enabled) }
-
-    override fun updateTamperDetectionEnabled(enabled: Boolean) =
-        putStreaming { it.copy(tamperDetectionEnabled = enabled) }
-
-    override fun updateDetectionNotificationsEnabled(enabled: Boolean) =
-        putStreaming { it.copy(detectionNotificationsEnabled = enabled) }
-
-    override fun updateAlertQuietHoursEnabled(enabled: Boolean) =
-        putStreaming { it.copy(alertQuietHoursEnabled = enabled) }
-
-    override fun updateAlertQuietHoursStartMinute(minute: Int) =
-        putStreaming { it.copy(alertQuietHoursStartMinute = minute) }
-
-    override fun updateAlertQuietHoursEndMinute(minute: Int) =
-        putStreaming { it.copy(alertQuietHoursEndMinute = minute) }
-
-    override fun updatePushEnabled(enabled: Boolean) = putStreaming { it.copy(pushEnabled = enabled) }
-    override fun updateUnifiedPushEnabled(enabled: Boolean) =
-        putStreaming { it.copy(unifiedPushEnabled = enabled) }
-
-    // No wire carrier: a no-op (the field is capability-hidden remotely).
-    override fun updatePushVapidSubject(subject: String) = Unit
 
     override fun downloadDetectionModel() {
         val client = api ?: return
@@ -924,54 +644,6 @@ class RemoteSettingsSource(
             }
         }
     }
-
-    override fun updateStorageQuotaMb(quotaMb: Int) =
-        putStreaming { it.copy(storageQuotaMb = quotaMb) }
-
-    override fun updateMediaEncryptionEnabled(enabled: Boolean) =
-        putStreaming { it.copy(mediaEncryptionEnabled = enabled) }
-
-    override fun updateContinuousRecording(enabled: Boolean) =
-        putStreaming { it.copy(continuousRecording = enabled) }
-
-    override fun updateContinuousSegmentMinutes(minutes: Int) =
-        putStreaming { it.copy(continuousSegmentMinutes = minutes) }
-
-    override fun updateWatchdogEnabled(enabled: Boolean) =
-        putStreaming { it.copy(watchdogEnabled = enabled) }
-
-    override fun updateMjpegStaleReapEnabled(enabled: Boolean) =
-        putStreaming { it.copy(mjpegStaleReapEnabled = enabled) }
-
-    override fun updateWatchdogMaxRetries(retries: Int) =
-        putStreaming { it.copy(watchdogMaxRetries = retries) }
-
-    override fun updateWatchdogCheckIntervalSeconds(seconds: Int) =
-        putStreaming { it.copy(watchdogCheckIntervalSeconds = seconds) }
-
-    override fun updateBackupEnabled(enabled: Boolean) =
-        putStreaming { it.copy(backupEnabled = enabled) }
-
-    override fun updateBackupWifiOnly(wifiOnly: Boolean) =
-        putStreaming { it.copy(backupWifiOnly = wifiOnly) }
-
-    override fun updateBackupWebdavUrl(url: String) =
-        putStreaming { it.copy(backupWebdavUrl = url) }
-
-    override fun updateBackupWebdavUsername(username: String) =
-        putStreaming { it.copy(backupWebdavUsername = username) }
-
-    override fun updateBackupWebdavPassword(password: String) {
-        if (SecretUpdate.overwrites(password)) putStreaming { it.copy(backupWebdavPassword = password) }
-    }
-
-    override fun updateHttpsEnabled(enabled: Boolean) = putStreaming { it.copy(httpsEnabled = enabled) }
-    override fun updateKeepAwakeEnabled(enabled: Boolean) =
-        putStreaming { it.copy(keepAwakeEnabled = enabled) }
-
-    // No wire carrier: no-ops (the rows are capability-hidden remotely).
-    override fun updateResumeStreamsOnBoot(enabled: Boolean) = Unit
-    override fun updateFsiCameraResume(enabled: Boolean) = Unit
 
     // ── The device's web-auth credentials (the /api/auth/config merge) ──
 
@@ -1043,63 +715,6 @@ class RemoteSettingsSource(
             }
         }
     }
-
-    // ── Viewer-local writes (the injected store — never the wire, never gated) ──
-
-    override fun updateShowPreview(show: Boolean) {
-        scope.launch { localSettings.saveShowPreview(show) }
-    }
-
-    override fun updateDynamicThemingEnabled(enabled: Boolean) {
-        scope.launch { localSettings.saveDynamicThemingEnabled(enabled) }
-    }
-
-    override fun updateGridStyle(name: String) {
-        scope.launch {
-            localSettings.saveGridStyle(parseEnum(name, GridStyle.OFF))
-        }
-    }
-
-    override fun updateSelfTimer(name: String) {
-        scope.launch {
-            localSettings.saveSelfTimer(parseEnum(name, SelfTimerMode.OFF))
-        }
-    }
-
-    override fun updateSpiritLevelEnabled(enabled: Boolean) {
-        scope.launch { localSettings.saveSpiritLevelEnabled(enabled) }
-    }
-
-    override fun updateHistogramEnabled(enabled: Boolean) {
-        scope.launch { localSettings.saveHistogramEnabled(enabled) }
-    }
-
-    override fun updateZebrasEnabled(enabled: Boolean) {
-        scope.launch { localSettings.saveZebrasEnabled(enabled) }
-    }
-
-    override fun updatePeakingEnabled(enabled: Boolean) {
-        scope.launch { localSettings.savePeakingEnabled(enabled) }
-    }
-
-    // ── Photo capture writes (carried on StreamingSettings; geotag stays local-only) ──
-
-    override fun updatePhotoJpegQuality(quality: Int) =
-        putStreaming { it.copy(photoJpegQuality = quality) }
-
-    override fun updatePhotoMaximizeQuality(enabled: Boolean) =
-        putStreaming { it.copy(photoMaximizeQuality = enabled) }
-
-    override fun updateRawCaptureEnabled(enabled: Boolean) =
-        putStreaming { it.copy(rawCaptureEnabled = enabled) }
-
-    override fun updatePhotoAspectRatio(aspect: PhotoAspectRatio) =
-        putStreaming { it.copy(photoAspectRatio = aspect.name) }
-
-    override fun updatePhotoResolution(resolution: PhotoResolution) =
-        putStreaming { it.copy(photoResolution = resolution.name) }
-
-    override fun updateGeotagEnabled(enabled: Boolean) = Unit
 
     companion object {
 
