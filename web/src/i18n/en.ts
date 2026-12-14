@@ -1239,7 +1239,7 @@ export const en = {
 
   // ── Keyboard shortcuts overlay ──
   'shortcuts.title': 'Keyboard shortcuts',
-  'shortcuts.closeDialogs': 'Close dialogs',
+  'shortcuts.closeDialogs': 'Close dialogs and the gallery',
   'shortcuts.hint': 'Shortcuts are ignored while typing in a field.',
   'shortcuts.closeAria': 'Close shortcuts',
   'shortcuts.action.capture': 'Capture photo',
@@ -1251,7 +1251,7 @@ export const en = {
   'shortcuts.action.toggle-fullscreen': 'Toggle full screen',
   'shortcuts.action.stats': 'Cycle stream stats overlay',
   'shortcuts.action.gallery': 'Open / close gallery',
-  'shortcuts.action.search': 'Focus gallery search',
+  'shortcuts.action.search': 'Open gallery search',
   'shortcuts.action.toggle-ui': 'Switch classic / default UI',
   'shortcuts.action.help': 'Show this help',
   // Remappable keys (issue #41): the overlay is where a key is changed.

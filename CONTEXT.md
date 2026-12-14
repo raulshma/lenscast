@@ -2447,6 +2447,33 @@ viewer knows nothing of the pager (none exists yet when it closes), and
 the shell that navigates knows nothing of the file. Pinned by
 `MediaViewer.test.tsx` and `useGalleryPager.test.tsx`.
 
+### Gallery Search Focus
+**`web/src/lib/galleryFocus.ts` + `web/src/lib/galleryReturn.ts` +
+`web/src/hooks/useReturnFocus.ts`** — the keyboard rules shared by the
+classic Gallery overlay and the next Media view (issue #41). The two entry
+keys split the jobs: G only opens and closes the gallery for browsing, `/`
+opens it and lands in `#gallery-search-input` (`focusGallerySearch`, after
+App's one-macrotask render wait); the classic navbar gallery icon opens like
+G. Opening never focuses the box by itself: the global shortcut listener
+stands down while a field has focus, so a G that landed in the box would be
+typed as a character and leave the gallery open. Escape is the way out of a
+focused box: the classic overlay already closed on it, and the next Media
+view carries the same chain — a dialog scrim or the shortcuts help above
+owns the key first, then the open lightbox (its own listener closes it),
+then select mode is left, and only then does the route close. Because the
+next gallery is a route and not an overlay, the screen it was opened from is
+remembered on every open (`rememberGalleryOrigin`, limited to the next-route
+space; legacy hashes and deep links fall back to Live), so closing it — G or
+Escape — lands back there instead of always on Live. The media viewer hands
+focus back to the tile that opened it (the `useModalTrap` previousFocus
+rule: capture at mount, restore in cleanup while still connected); when a
+search is under way — the box non-empty — both galleries give the closed
+lightbox's focus to the box instead (`restoreGallerySearchFocus`), so the
+next query can be typed without a click. An empty box keeps the tile, which
+is what keeps G a toggle rather than a keystroke. Pinned by
+`App.test.tsx`, `Gallery.test.tsx`,
+`components/next/views/MediaView.test.tsx` and `MediaViewer.test.tsx`.
+
 ### MJPEG Fetch Reader
 **`web/src/lib/mjpegReader.ts`** — the dashboard MJPEG rung's transport
 (issue #38). A plain multipart `<img>` has no termination signal: Chromium

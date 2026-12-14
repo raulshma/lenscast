@@ -1226,7 +1226,7 @@ export const fr: Record<MessageKey, string> = {
 
   // ── Keyboard shortcuts overlay ──
   'shortcuts.title': 'Raccourcis clavier',
-  'shortcuts.closeDialogs': 'Fermer les boîtes de dialogue',
+  'shortcuts.closeDialogs': 'Fermer les boîtes de dialogue et la galerie',
   'shortcuts.hint': 'Les raccourcis sont ignorés pendant la saisie dans un champ.',
   'shortcuts.closeAria': 'Fermer les raccourcis',
   'shortcuts.action.capture': 'Prendre une photo',
@@ -1238,7 +1238,7 @@ export const fr: Record<MessageKey, string> = {
   'shortcuts.action.toggle-fullscreen': 'Basculer le plein écran',
   'shortcuts.action.stats': 'Basculer les statistiques du flux',
   'shortcuts.action.gallery': 'Ouvrir / fermer la galerie',
-  'shortcuts.action.search': 'Focus sur la recherche de la galerie',
+  'shortcuts.action.search': 'Ouvrir la recherche de la galerie',
   'shortcuts.action.toggle-ui': 'Basculer entre interface classique / par défaut',
   'shortcuts.action.help': 'Afficher cette aide',
   'shortcuts.rebindAria': 'Changer la touche de « {action} »',

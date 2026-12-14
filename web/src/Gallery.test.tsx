@@ -77,3 +77,46 @@ describe('Gallery tile keyboard activation', () => {
     expect(document.querySelector('.gallery-viewer')).toBeNull()
   })
 })
+
+describe('Gallery Escape and focus (issue #41)', () => {
+  it('Escape closes the overlay when nothing above it is open', async () => {
+    const onClose = vi.fn()
+    render(() => <Gallery onClose={onClose} />)
+    await screen.findByText('porch.jpg')
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('a search under way gets the box back when the lightbox closes', async () => {
+    render(() => <Gallery onClose={() => {}} />)
+    await screen.findByText('porch.jpg')
+    const input = document.getElementById('gallery-search-input') as HTMLInputElement
+    input.value = 'porch'
+    fireEvent.input(input)
+
+    const tile = document.querySelector('.gallery-item') as HTMLElement
+    tile.focus()
+    fireEvent.keyDown(tile, { key: 'Enter' })
+    await waitFor(() => expect(document.querySelector('.gallery-viewer')).toBeTruthy())
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => expect(document.querySelector('.gallery-viewer')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(input))
+  })
+
+  it('an empty search box hands focus back to the tile, so G stays a toggle', async () => {
+    render(() => <Gallery onClose={() => {}} />)
+    await screen.findByText('porch.jpg')
+    const input = document.getElementById('gallery-search-input') as HTMLInputElement
+    expect(input.value).toBe('')
+
+    const tile = document.querySelector('.gallery-item') as HTMLElement
+    tile.focus()
+    fireEvent.keyDown(tile, { key: 'Enter' })
+    await waitFor(() => expect(document.querySelector('.gallery-viewer')).toBeTruthy())
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => expect(document.querySelector('.gallery-viewer')).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(tile))
+  })
+})

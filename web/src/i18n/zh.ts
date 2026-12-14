@@ -1226,7 +1226,7 @@ export const zh: Record<MessageKey, string> = {
 
   // ── Keyboard shortcuts overlay ──
   'shortcuts.title': '键盘快捷键',
-  'shortcuts.closeDialogs': '关闭对话框',
+  'shortcuts.closeDialogs': '关闭对话框和相册',
   'shortcuts.hint': '在输入框中打字时快捷键不生效。',
   'shortcuts.closeAria': '关闭快捷键说明',
   'shortcuts.action.capture': '拍摄照片',
@@ -1238,7 +1238,7 @@ export const zh: Record<MessageKey, string> = {
   'shortcuts.action.toggle-fullscreen': '开/关全屏',
   'shortcuts.action.stats': '切换视频流统计叠加层',
   'shortcuts.action.gallery': '打开/关闭相册',
-  'shortcuts.action.search': '聚焦相册搜索',
+  'shortcuts.action.search': '打开相册搜索',
   'shortcuts.action.toggle-ui': '切换经典 / 默认界面',
   'shortcuts.action.help': '显示此帮助',
   'shortcuts.rebindAria': '更改“{action}”的按键',

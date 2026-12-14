@@ -3,6 +3,7 @@ import type { GalleryItem, GalleryFilter } from './types'
 import { toViewerMedia } from './lib/viewerStore'
 import { MediaViewer } from './components/MediaViewer'
 import { createGalleryPager, GALLERY_FILTER_KEYS, galleryTileKeyDown } from './hooks/useGalleryPager'
+import { restoreGallerySearchFocus } from './lib/galleryFocus'
 import { dayGroupLabel, t, tCount } from './lib/i18n'
 import { formatDateLabel, formatFileSize, formatDuration } from './lib/format'
 
@@ -48,6 +49,15 @@ export default function Gallery(props: {
     await pager.confirmBatchDelete()
   }
 
+  // Closing the lightbox hands focus back the way the user came (issue #41):
+  // a search under way gets the search box so the next query can be typed;
+  // otherwise the viewer's own focus return (the tile) stands, keeping G a
+  // toggle rather than a keystroke in the box.
+  function closeViewer() {
+    setViewer(null)
+    restoreGallerySearchFocus(pager.searchInput())
+  }
+
   function handleKeyDown(e: KeyboardEvent) {
     if (e.key === 'Escape') {
       // A higher overlay (shortcuts help, the shared media viewer) owns
@@ -56,7 +66,7 @@ export default function Gallery(props: {
       if (pager.selectMode()) {
         pager.exitSelectMode()
       } else if (viewer()) {
-        setViewer(null)
+        closeViewer()
       } else {
         props.onClose()
       }
@@ -368,7 +378,7 @@ export default function Gallery(props: {
         {(item) => (
           <MediaViewer
             item={toViewerMedia(item())}
-            onClose={() => setViewer(null)}
+            onClose={closeViewer}
             canDelete={pager.canDelete()}
             onDelete={() => handleDelete(item(), new Event('click'))}
             deleting={pager.deleting() === item().id}

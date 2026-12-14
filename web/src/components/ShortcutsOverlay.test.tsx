@@ -44,7 +44,7 @@ describe('ShortcutsOverlay', () => {
       expect(screen.getByText(labelOf(action))).toBeTruthy()
       expect(keyButton(action).textContent, action).toBe(keyLabel(DEFAULT_KEYMAP[action]))
     }
-    expect(screen.getByText('Close dialogs')).toBeTruthy()
+    expect(screen.getByText(en['shortcuts.closeDialogs'])).toBeTruthy()
     expect(document.body.textContent).toContain('Esc')
   })
 

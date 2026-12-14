@@ -116,16 +116,13 @@ export default function Navbar(props: Props) {
           </Show>
         </button>
 
-        {/* Gallery */}
+        {/* Gallery — opens for browsing; '/' is the search entry (issue #41):
+            landing focus in the box here would turn the closing G into a
+            typed character. */}
         <button
           id="gallery-btn"
           class="navbar-icon-btn"
-          onClick={() => {
-            props.setShowGallery(true)
-            // Focus waits one macrotask for the gallery render (App's
-            // SEARCH_FOCUS_WAIT_MS): one click opens and lands in the box.
-            setTimeout(() => document.getElementById('gallery-search-input')?.focus(), 50)
-          }}
+          onClick={() => props.setShowGallery(true)}
           title={t('nav.gallery')}
         >
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">

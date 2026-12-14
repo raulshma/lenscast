@@ -1,8 +1,11 @@
-import { For, Show } from 'solid-js'
+import { createEffect, For, on, onCleanup, Show } from 'solid-js'
 import type { NextState } from '../NextState'
 import type { GalleryFilter } from '../../../types'
 import { createGalleryPager, GALLERY_FILTER_KEYS, galleryTileKeyDown } from '../../../hooks/useGalleryPager'
-import { openMedia } from '../../../lib/viewerStore'
+import { openMedia, viewerTarget } from '../../../lib/viewerStore'
+import { closeGalleryRoute } from '../../../lib/galleryReturn'
+import { restoreGallerySearchFocus } from '../../../lib/galleryFocus'
+import { hashRouter } from '../../../lib/router'
 import { dayGroupLabel, formatTime, t, tCount } from '../../../lib/i18n'
 import { formatFileSize, formatDuration } from '../../../lib/format'
 import { IconPhoto, IconFilm, IconSearch, IconTrash, IconCheck } from '../../icons'
@@ -27,6 +30,39 @@ export default function MediaView(props: { state: NextState }) {
     canDelete: () => !state.isViewer(),
     onOpenItem: (item) => openMedia(item.id, { type: item.type, fileName: item.fileName }),
   })
+
+  // Escape leaves the Media view — the classic overlay's chain carried over
+  // to a route: a surface above owns the key first (a dialog's scrim, the
+  // shortcuts help, the open lightbox — its own listener closes that), then
+  // an active select mode is left, and only then does Escape close the
+  // gallery back to the screen it was opened from (issue #41).
+  createEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      if (document.querySelector('.nx-modal-scrim, .shortcuts-modal')) return
+      if (viewerTarget() != null) return
+      e.preventDefault()
+      if (pager.selectMode()) {
+        pager.exitSelectMode()
+        return
+      }
+      closeGalleryRoute()
+    }
+    document.addEventListener('keydown', onKeyDown)
+    onCleanup(() => document.removeEventListener('keydown', onKeyDown))
+  })
+
+  // The lightbox closed over this view: a search under way takes the box
+  // back so the next query can be typed (the classic gallery's closeViewer
+  // rule). An empty box leaves the viewer's own focus return — the tile —
+  // standing, so G stays a toggle rather than a keystroke in the box.
+  // "Open in Gallery" navigates away as the viewer closes: the route check
+  // keeps this from focusing a view that is leaving.
+  createEffect(on(viewerTarget, (target, previous) => {
+    if (!previous || target) return
+    if (hashRouter().route().name !== 'media') return
+    restoreGallerySearchFocus(pager.searchInput())
+  }, { defer: true }))
 
   return (
     <div class="nx-view">

@@ -16,6 +16,8 @@ import { shortcutStore } from './lib/shortcutStore'
 import { previewFullscreenActive, requestFullscreenToggle } from './lib/fullscreenBridge'
 import { TOGGLE_WAIT_MS, announceStreamToggle, toggleConfirmed, toggleVerdict, type ToggleLane } from './lib/streamToggleNotice'
 import { hashRouter } from './lib/router'
+import { closeGalleryRoute, rememberGalleryOrigin } from './lib/galleryReturn'
+import { focusGallerySearch } from './lib/galleryFocus'
 import { downloadUrl, snapshotUrl } from './lib/download'
 import { t } from './lib/i18n'
 import './App.css'
@@ -36,12 +38,6 @@ import './App.css'
  * macrotask later the input exists.
  */
 const SEARCH_FOCUS_WAIT_MS = 50
-
-/** The gallery's search box, whichever skin keeps it; nothing to focus while it is not on screen. */
-function focusSearchInput(): void {
-  const input = document.getElementById('gallery-search-input') as HTMLInputElement | null
-  input?.focus()
-}
 
 function App() {
   const state = useAppState()
@@ -135,7 +131,7 @@ function App() {
   const focusSearchOnceRendered = () => {
     const wait = setTimeout(() => {
       searchFocusWaits.delete(wait)
-      focusSearchInput()
+      focusGallerySearch()
     }, SEARCH_FOCUS_WAIT_MS)
     searchFocusWaits.add(wait)
   }
@@ -162,31 +158,36 @@ function App() {
       streamStatsOverlayStore().cycle()
     },
     gallery: () => {
-      // Outside the classic UI the gallery is the Media view, not an
-      // overlay (the viewer shell keeps that view). Opening either skin's
-      // gallery focuses its search box once rendered, like the search key:
-      // one press opens and lands in the box (issue #41).
+      // Classic keeps the gallery as an overlay: one press opens, the next
+      // uncovers whatever was underneath. The next UI's gallery is the Media
+      // route, so the screen it was opened from is remembered and handed back
+      // by the closing press. Neither lands in the search box: G browses,
+      // '/' searches (issue #41) — focusing here would turn the second G into
+      // a typed character and leave the gallery open.
       if (shell() !== 'classic') {
         const current = hashRouter().route()
-        const opening = current.name !== 'media'
-        hashRouter().navigate(opening ? { name: 'media' } : { name: 'live' })
-        if (opening) focusSearchOnceRendered()
+        if (current.name === 'media') {
+          closeGalleryRoute()
+        } else {
+          rememberGalleryOrigin(current)
+          hashRouter().navigate({ name: 'media' })
+        }
         return
       }
-      const opening = !state.showGallery()
-      state.setShowGallery(opening)
-      if (opening) focusSearchOnceRendered()
+      state.setShowGallery(!state.showGallery())
     },
     search: () => {
       if (shell() !== 'classic') {
-        if (hashRouter().route().name === 'media') focusSearchInput()
+        const current = hashRouter().route()
+        if (current.name === 'media') focusGallerySearch()
         else {
+          rememberGalleryOrigin(current)
           hashRouter().navigate({ name: 'media' })
           focusSearchOnceRendered()
         }
         return
       }
-      if (state.showGallery()) focusSearchInput()
+      if (state.showGallery()) focusGallerySearch()
       else {
         state.setShowGallery(true)
         focusSearchOnceRendered()

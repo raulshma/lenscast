@@ -10,8 +10,10 @@ import { mediaShareUrl } from '../lib/share'
 import { handGallerySearch } from '../hooks/useGalleryPager'
 import { useCopyText } from '../hooks/useCopyText'
 import { useEscapeToClose } from '../hooks/useEscapeToClose'
+import { useReturnFocus } from '../hooks/useReturnFocus'
 import { useZoomable } from '../hooks/useZoomable'
 import { hashRouter } from '../lib/router'
+import { rememberGalleryOrigin } from '../lib/galleryReturn'
 import * as api from '../api/client'
 import { t } from '../lib/i18n'
 
@@ -64,6 +66,9 @@ export function MediaViewer(props: {
   const zoom = useZoomable({ minScale: 1, maxScale: 8, wheelZoomFactor: 0.15 })
 
   useEscapeToClose(() => props.onClose())
+  // The tile (or the row, or the key) that opened the viewer takes focus back
+  // on close; the gallery's own close can then hand it to its search box.
+  useReturnFocus()
 
   const shareUrl = () => mediaShareUrl(
     { origin: location.origin, pathname: location.pathname },
@@ -200,6 +205,10 @@ export function MediaViewerOverlay(props: { canDelete?: boolean; galleryRoute?: 
     if (!route || !item) return
     closeMedia()
     handGallerySearch(item.fileName)
+    // The gallery this opens is a screen of its own (the next UI's Media
+    // route): remember where the viewer was opened from, so closing the
+    // gallery lands back there like every other way in (lib/galleryReturn).
+    rememberGalleryOrigin(hashRouter().route())
     hashRouter().navigate({ name: route })
   }
 

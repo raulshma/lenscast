@@ -1226,7 +1226,7 @@ export const pt: Record<MessageKey, string> = {
 
   // ── Keyboard shortcuts overlay ──
   'shortcuts.title': 'Atalhos de teclado',
-  'shortcuts.closeDialogs': 'Fechar diálogos',
+  'shortcuts.closeDialogs': 'Fechar diálogos e a galeria',
   'shortcuts.hint': 'Os atalhos são ignorados ao digitar num campo.',
   'shortcuts.closeAria': 'Fechar os atalhos',
   'shortcuts.action.capture': 'Capturar foto',
@@ -1238,7 +1238,7 @@ export const pt: Record<MessageKey, string> = {
   'shortcuts.action.toggle-fullscreen': 'Ligar/desligar tela cheia',
   'shortcuts.action.stats': 'Alternar sobreposição de estatísticas da transmissão',
   'shortcuts.action.gallery': 'Abrir/fechar a galeria',
-  'shortcuts.action.search': 'Focar a pesquisa da galeria',
+  'shortcuts.action.search': 'Abrir a pesquisa da galeria',
   'shortcuts.action.toggle-ui': 'Alternar interface clássica / padrão',
   'shortcuts.action.help': 'Mostrar esta ajuda',
   'shortcuts.rebindAria': 'Alterar a tecla de "{action}"',

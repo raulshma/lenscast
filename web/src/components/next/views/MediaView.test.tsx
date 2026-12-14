@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
+import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import type { GalleryItem } from '../../../types'
 import { en } from '../../../i18n/en'
 import { closeMedia, viewerTarget } from '../../../lib/viewerStore'
+import { hashRouter } from '../../../lib/router'
+import { rememberGalleryOrigin, resetGalleryOriginForTests } from '../../../lib/galleryReturn'
+import { MediaViewerOverlay } from '../../MediaViewer'
 import type { NextState } from '../NextState'
 import MediaView from './MediaView'
 
@@ -93,5 +96,89 @@ describe('MediaView', () => {
     del.dispatchEvent(ev)
     expect(ev.defaultPrevented).toBe(false)
     expect(viewerTarget()).toBeNull()
+  })
+})
+
+describe('MediaView — Escape and focus (issue #41)', () => {
+  beforeEach(() => {
+    resetGalleryOriginForTests()
+    hashRouter().navigate({ name: 'media' })
+  })
+
+  afterEach(() => {
+    hashRouter().navigate({ name: 'live' })
+    resetGalleryOriginForTests()
+  })
+
+  const renderMedia = async () => {
+    render(() => (
+      <>
+        <MediaView state={stateAs(false)} />
+        <MediaViewerOverlay />
+      </>
+    ))
+    await screen.findByText('porch.jpg')
+    const input = document.getElementById('gallery-search-input') as HTMLInputElement
+    const tile = document.querySelector('.nx-tile') as HTMLElement
+    return { input, tile }
+  }
+
+  it('Escape closes the Media view to Live when it has no remembered origin', async () => {
+    await renderMedia()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(hashRouter().route()).toEqual({ name: 'live' })
+  })
+
+  it('Escape returns to the screen the gallery was opened from', async () => {
+    rememberGalleryOrigin({ name: 'system', tab: 'camera' })
+    await renderMedia()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(hashRouter().route()).toEqual({ name: 'system', tab: 'camera' })
+  })
+
+  it('Escape leaves select mode before it leaves the view', async () => {
+    await renderMedia()
+    fireEvent.click(screen.getByRole('button', { name: en['gallery.selectMultiple'] }))
+    expect(document.querySelector('.nx-tile-selectable')).toBeTruthy()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(document.querySelector('.nx-tile-selectable')).toBeNull()
+    expect(hashRouter().route()).toEqual({ name: 'media' })
+  })
+
+  it('Escape with the lightbox open closes only the lightbox, staying on Media', async () => {
+    const { tile } = await renderMedia()
+    tile.focus()
+    fireEvent.keyDown(tile, { key: 'Enter' })
+    await waitFor(() => expect(document.querySelector('.gallery-viewer')).toBeTruthy())
+    expect(viewerTarget()?.id).toBe('m-1')
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => expect(viewerTarget()).toBeNull())
+    expect(hashRouter().route()).toEqual({ name: 'media' })
+  })
+
+  it('a search under way gets the box back when the lightbox closes', async () => {
+    const { input, tile } = await renderMedia()
+    input.value = 'porch'
+    fireEvent.input(input)
+    tile.focus()
+    fireEvent.keyDown(tile, { key: 'Enter' })
+    await waitFor(() => expect(document.querySelector('.gallery-viewer')).toBeTruthy())
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => expect(viewerTarget()).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(input))
+  })
+
+  it('an empty search box hands focus back to the tile, so G stays a toggle', async () => {
+    const { input, tile } = await renderMedia()
+    expect(input.value).toBe('')
+    tile.focus()
+    fireEvent.keyDown(tile, { key: 'Enter' })
+    await waitFor(() => expect(document.querySelector('.gallery-viewer')).toBeTruthy())
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => expect(viewerTarget()).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(tile))
   })
 })

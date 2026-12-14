@@ -9,6 +9,7 @@ import { fullscreenRequests, resetFullscreenBridgeForTests, setPreviewFullscreen
 import { DEFAULT_KEYMAP } from './lib/shortcuts'
 import { resetShortcutStoreForTests, shortcutStore } from './lib/shortcutStore'
 import { TOGGLE_WAIT_MS, resetStreamToggleNoticeForTests } from './lib/streamToggleNotice'
+import { resetGalleryOriginForTests } from './lib/galleryReturn'
 import { hashRouter } from './lib/router'
 import { streamStatsOverlayStore } from './lib/streamStatsOverlay'
 import { uiModeStore } from './lib/uiMode'
@@ -136,6 +137,7 @@ beforeEach(() => {
   resetShortcutStoreForTests()
   resetFullscreenBridgeForTests()
   resetStreamToggleNoticeForTests()
+  resetGalleryOriginForTests()
   vi.mocked(downloadUrl).mockReset()
   const meta = document.createElement('meta')
   meta.name = 'theme-color'
@@ -289,22 +291,71 @@ describe('App — the shortcuts in a viewer session', () => {
     }
   })
 
-  it('the gallery key focuses the box once the Media view has rendered', () => {
+  it('the gallery key opens without landing in the search box — and closes again on the second press', () => {
     const input = document.createElement('input')
     input.id = 'gallery-search-input'
     document.body.appendChild(input)
     try {
       vi.useFakeTimers()
       mount(session({ viewer: true }).state)
+      // G browses; '/' searches (issue #41). Opening must leave focus alone:
+      // were the box focused, the second G would be typed into it instead of
+      // closing the gallery.
       handlers.gallery?.()
       expect(hashRouter().route()).toEqual({ name: 'media' })
-      expect(document.activeElement).not.toBe(input)
       vi.advanceTimersByTime(50)
-      expect(document.activeElement).toBe(input)
+      expect(document.activeElement).not.toBe(input)
+      handlers.gallery?.()
+      expect(hashRouter().route()).toEqual({ name: 'live' })
     } finally {
       vi.useRealTimers()
       input.remove()
     }
+  })
+
+  it('the classic gallery key opens without focusing the box too — the second press closes the overlay', () => {
+    uiModeStore().set('classic')
+    const input = document.createElement('input')
+    input.id = 'gallery-search-input'
+    document.body.appendChild(input)
+    try {
+      vi.useFakeTimers()
+      const s = session()
+      mount(s.state)
+      handlers.gallery?.()
+      expect(s.state.showGallery()).toBe(true)
+      vi.advanceTimersByTime(50)
+      expect(document.activeElement).not.toBe(input)
+      handlers.gallery?.()
+      expect(s.state.showGallery()).toBe(false)
+    } finally {
+      vi.useRealTimers()
+      input.remove()
+    }
+  })
+
+  it('the closing G hands back the screen the gallery was opened from', () => {
+    mount(session({ viewer: true }).state)
+    hashRouter().navigate({ name: 'logs', tab: 'audit' })
+    handlers.gallery?.()
+    expect(hashRouter().route()).toEqual({ name: 'media' })
+    handlers.gallery?.()
+    expect(hashRouter().route()).toEqual({ name: 'logs', tab: 'audit' })
+  })
+
+  it('the search key remembers its origin as well, and a deep-linked Media view closes to Live', () => {
+    mount(session({ viewer: true }).state)
+    hashRouter().navigate({ name: 'detection' })
+    handlers.search?.()
+    expect(hashRouter().route()).toEqual({ name: 'media' })
+    handlers.gallery?.()
+    expect(hashRouter().route()).toEqual({ name: 'detection' })
+
+    // No origin was recorded for a direct #/media arrival.
+    resetGalleryOriginForTests()
+    hashRouter().navigate({ name: 'media' })
+    handlers.gallery?.()
+    expect(hashRouter().route()).toEqual({ name: 'live' })
   })
 
   it('the shortcuts overlay never opens — and never waits for the next operator', () => {

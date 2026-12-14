@@ -1227,7 +1227,7 @@ export const ru: Record<MessageKey, string> = {
 
   // ── Keyboard shortcuts overlay ──
   'shortcuts.title': 'Горячие клавиши',
-  'shortcuts.closeDialogs': 'Закрыть диалоги',
+  'shortcuts.closeDialogs': 'Закрыть диалоги и галерею',
   'shortcuts.hint': 'Сочетания игнорируются во время ввода в поле.',
   'shortcuts.closeAria': 'Закрыть справку',
   'shortcuts.action.capture': 'Сделать фото',
@@ -1239,7 +1239,7 @@ export const ru: Record<MessageKey, string> = {
   'shortcuts.action.toggle-fullscreen': 'Вкл./выкл. полный экран',
   'shortcuts.action.stats': 'Сменить режим статистики потока',
   'shortcuts.action.gallery': 'Открыть/закрыть галерею',
-  'shortcuts.action.search': 'Перейти к поиску по галерее',
+  'shortcuts.action.search': 'Открыть поиск по галерее',
   'shortcuts.action.toggle-ui': 'Переключить классический / обычный интерфейс',
   'shortcuts.action.help': 'Показать эту справку',
   'shortcuts.rebindAria': 'Изменить клавишу для «{action}»',
