@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render } from '@solidjs/testing-library'
-import { createSignal } from 'solid-js'
+import { createEffect, createSignal } from 'solid-js'
 import { createHashRouteSync } from './createHashRouteSync'
-import { createHashRouter, formatHash, type Route } from '../lib/router'
+import {
+  createHashRouter, formatHash, isNextRoute, isViewerRoute, toNextRoute, toViewerRoute,
+  type Route,
+} from '../lib/router'
 import { closeMedia, viewerTarget } from '../lib/viewerStore'
 
 /**
@@ -26,7 +29,10 @@ async function settle(): Promise<void> {
   await Promise.resolve()
 }
 
-function mount(initial: { route?: Route; tab?: Tab; gallery?: boolean } = {}) {
+function mount(
+  initial: { route?: Route; tab?: Tab; gallery?: boolean } = {},
+  normalization?: { shell: 'next' | 'viewer'; order: 'sync-first' | 'norm-first' },
+) {
   let hash = formatHash(initial.route ?? { name: 'dashboard' })
   let externalChange: (() => void) | null = null
   const pushed: string[] = []
@@ -52,7 +58,21 @@ function mount(initial: { route?: Route; tab?: Tab; gallery?: boolean } = {}) {
     })
     const [showGallery, setShowGallery] = createSignal(initial.gallery ?? false)
     const [activeTab, setActiveTab] = createSignal<Tab>(initial.tab ?? 'camera')
+    // The mounted shell's legacy-normalization effect, verbatim from
+    // NextShell/ViewerShell (created after the sync in the app, where
+    // useAppState runs at the root before any shell mounts).
+    const normalize = () => {
+      if (!normalization) return
+      const route = router.route()
+      if (normalization.shell === 'next') {
+        if (!isNextRoute(route.name)) router.navigate(toNextRoute(route))
+      } else if (!isViewerRoute(route.name)) {
+        router.navigate(toViewerRoute(route))
+      }
+    }
+    if (normalization?.order === 'norm-first') createEffect(normalize)
     createHashRouteSync({ showGallery, setShowGallery, activeTab, setActiveTab, router })
+    if (normalization?.order === 'sync-first') createEffect(normalize)
     api = { router, showGallery, setShowGallery, activeTab, setActiveTab }
     return <div data-testid="hash-sync" />
   })
@@ -196,5 +216,107 @@ describe('createHashRouteSync media-viewer prev-tracking', () => {
 
     h.pushRoute({ name: 'media', mediaId: 'clip-2' })
     await vi.waitFor(() => expect(viewerTarget()?.id).toBe('clip-2'))
+  })
+})
+
+/**
+ * The legacy-hash race (device-verified): in the next/viewer shells the
+ * classic sync above shares the route signal with the shell's normalization
+ * effect, which rewrites legacy hashes (#/gallery → #/media, #/settings →
+ * #/system, …) one hop after they arrive. Two independent effects rewriting
+ * the same hash from stale classic state bounce the landing (gallery →
+ * dashboard → live) or loop gallery ↔ media outright, depending on the
+ * effect-observer order Solid happens to flush in — and re-subscription
+ * rotates that order between runs. Cycling legacy hashes in-page (back/
+ * forward, a typed link, notification clicks out of Live) must instead
+ * settle on the mapped next route under EITHER creation order, with the
+ * normalization hop as the only push.
+ */
+describe('createHashRouteSync under a shell normalization effect (legacy-hash race)', () => {
+  it('next shell, sync created first: each legacy hash lands on its mapped route with exactly one push', async () => {
+    const h = mount({ route: { name: 'live' } }, { shell: 'next', order: 'sync-first' })
+    await h.settle()
+    expect(h.pushed).toEqual([])
+
+    h.pushRoute({ name: 'gallery' })
+    await vi.waitFor(() => expect(h.route()).toEqual({ name: 'media' }))
+    await h.settle()
+    expect(h.pushed).toEqual(['#/media'])
+
+    h.pushRoute({ name: 'settings' })
+    await vi.waitFor(() => expect(h.route().name).toBe('system'))
+    await h.settle()
+    expect(h.pushed).toEqual(['#/media', '#/system'])
+
+    h.pushRoute({ name: 'events' })
+    await vi.waitFor(() => expect(h.route()).toEqual({ name: 'logs' }))
+    await h.settle()
+    expect(h.pushed).toEqual(['#/media', '#/system', '#/logs'])
+
+    h.pushRoute({ name: 'dashboard' })
+    await vi.waitFor(() => expect(h.route()).toEqual({ name: 'live' }))
+    await h.settle()
+    // Settled for good: another beat pushes nothing (no loop).
+    expect(h.pushed).toEqual(['#/media', '#/system', '#/logs', '#/live'])
+  })
+
+  it('next shell, normalization created first: the same landings, whatever the flush order', async () => {
+    const h = mount({ route: { name: 'live' } }, { shell: 'next', order: 'norm-first' })
+    await h.settle()
+
+    h.pushRoute({ name: 'gallery' })
+    await vi.waitFor(() => expect(h.route()).toEqual({ name: 'media' }))
+    await h.settle()
+    expect(h.pushed).toEqual(['#/media'])
+
+    h.pushRoute({ name: 'settings' })
+    await vi.waitFor(() => expect(h.route().name).toBe('system'))
+    await h.settle()
+    expect(h.pushed).toEqual(['#/media', '#/system'])
+
+    h.pushRoute({ name: 'events' })
+    await vi.waitFor(() => expect(h.route()).toEqual({ name: 'logs' }))
+    await h.settle()
+    expect(h.pushed).toEqual(['#/media', '#/system', '#/logs'])
+  })
+
+  it('rapid in-page cycling with no settle between hops still settles on the last landing', async () => {
+    const h = mount({ route: { name: 'live' } }, { shell: 'next', order: 'sync-first' })
+    await h.settle()
+
+    h.pushRoute({ name: 'gallery' })
+    h.pushRoute({ name: 'settings' })
+    h.pushRoute({ name: 'events' })
+    h.pushRoute({ name: 'dashboard' })
+    await vi.waitFor(() => expect(h.route()).toEqual({ name: 'live' }))
+    await h.settle()
+    // At most the hops Solid flushed mid-cycle, never a bounce back to a
+    // legacy hash; and once settled, nothing more is pushed.
+    expect(h.pushed.length).toBeLessThanOrEqual(4)
+    expect(h.pushed.every((p) => ['#/live', '#/media', '#/system', '#/logs'].includes(p))).toBe(true)
+    const settledPushes = [...h.pushed]
+    await h.settle()
+    expect(h.pushed).toEqual(settledPushes)
+  })
+
+  it('viewer shell: legacy hashes fold onto viewer tabs and settle', async () => {
+    const h = mount({ route: { name: 'live' } }, { shell: 'viewer', order: 'sync-first' })
+    await h.settle()
+
+    // Settings has no viewer tab: it folds onto Live through the next mapping.
+    h.pushRoute({ name: 'settings' })
+    await vi.waitFor(() => expect(h.route()).toEqual({ name: 'live' }))
+    await h.settle()
+    expect(h.pushed).toEqual(['#/live'])
+
+    h.pushRoute({ name: 'gallery' })
+    await vi.waitFor(() => expect(h.route()).toEqual({ name: 'media' }))
+    await h.settle()
+    expect(h.pushed).toEqual(['#/live', '#/media'])
+
+    h.pushRoute({ name: 'events' })
+    await vi.waitFor(() => expect(h.route()).toEqual({ name: 'logs' }))
+    await h.settle()
+    expect(h.pushed).toEqual(['#/live', '#/media', '#/logs'])
   })
 })

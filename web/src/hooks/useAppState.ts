@@ -572,8 +572,9 @@ export function useAppState() {
   createEffect(() => { checkAuth() })
 
   // ── Hash router sync (bidirectional, loop-free) ──
-  // hooks/createHashRouteSync owns the two effects (hash → state and
-  // state → hash); called here, at their original position.
+  // hooks/createHashRouteSync owns the single prev-snapshot effect
+  // arbitrating hash → state vs state → hash; called here, at the position
+  // the pair it replaced always occupied.
   createHashRouteSync({ showGallery, setShowGallery, activeTab, setActiveTab })
 
   createEffect(() => {

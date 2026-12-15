@@ -2326,12 +2326,15 @@ mirror, `fetchStatus` (a 401 is handed to the composition root's
 EventSource, the transport-switch reload timer and the `sseLaneHealthy`
 checker the poll lane's gate consults — the authenticated effect still
 calls `startTransport()`/`transportCleanup()` at its original points;
-`web/src/hooks/createHashRouteSync.ts` owns the two hash-router effects
-(subscription discipline: hash→state tracks only the route and reads the
-state side untracked, so the pair settles deterministically instead of by
-effect-observer order; `createHashRouteSync.test.tsx` pins tab→gallery,
-gallery→tab restore, deep links, the media-viewer prev-tracking and the
-no-loop settle against an injected router).
+`web/src/hooks/createHashRouteSync.ts` owns the one hash-router sync effect
+(prev-snapshot arbitration: whichever of hash/state moved since the last run
+wins, so the pair settles deterministically instead of by effect-observer
+order — the two-effect split it replaced raced the next/viewer shells'
+legacy-hash normalization hop into a gallery↔media loop on rapid in-page
+hash cycling; `createHashRouteSync.test.tsx` pins tab→gallery,
+gallery→tab restore, deep links, the media-viewer prev-tracking, the
+no-loop settle and that normalization race under both effect orders,
+against an injected router).
 Panels still consume the flat `NextState`; the earlier staged narrow slice
 types exported from `useAppState.ts` (`AppState`, `SettingsWriter`,
 `RecordingControls`, `PreviewState`) had zero consumers (grep-verified) and
