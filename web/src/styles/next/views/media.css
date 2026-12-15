@@ -272,8 +272,8 @@
    never a red fill; it appears only when the hand is on the tile. */
 [data-ui='next'] .nx-tile-delete {
   position: absolute;
-  left: 6px;
-  bottom: 6px;
+  right: 6px;
+  top: 6px;
   display: none;
   align-items: center;
   justify-content: center;
@@ -392,4 +392,183 @@
 
 [data-ui='next'] .nx-media-more .nx-btn {
   width: 100%;
+}
+
+/* ── Keep-alive mount, density, and the fully-featured chrome ──────────
+   The hidden Media mount (shell keep-alive after first visit) leaves
+   layout entirely; density tracks ride after the breakpoint counts so
+   S/L win at equal specificity while M keeps the stepped counts. */
+
+/* The keep-alive wrapper is the flex child .nx-view scrolls inside: it
+   must carry the bounded flex sizing itself or .nx-view grows with its
+   content and nothing scrolls (device-verified). */
+[data-ui='next'] .nx-media-keepalive {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+
+[data-ui='next'] .nx-media-hidden {
+  display: none !important;
+}
+
+[data-ui='next'] .nx-media-grid-density-s {
+  grid-template-columns: repeat(auto-fill, minmax(108px, 1fr));
+}
+
+[data-ui='next'] .nx-media-grid-density-l {
+  grid-template-columns: repeat(auto-fill, minmax(236px, 1fr));
+}
+
+/* Search clear — the classic gallery's ×, kept inside the field well. */
+[data-ui='next'] .nx-media-search-clear {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-muted);
+  cursor: pointer;
+}
+
+[data-ui='next'] .nx-media-search-clear:hover {
+  color: var(--color-ink-2);
+}
+
+/* Select-mode bar — curation verbs on their own plate under the toolbar. */
+[data-ui='next'] .nx-media-selectbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2xs);
+  padding: var(--space-xs);
+  background: var(--color-paper-2);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-pill);
+}
+
+/* Freshness pill — docks sticky at the grid's top edge without pushing
+   tiles; only the button itself takes clicks. */
+[data-ui='next'] .nx-media-newpill {
+  position: sticky;
+  top: 8px;
+  z-index: var(--z-sticky);
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+[data-ui='next'] .nx-media-newpill .nx-btn {
+  pointer-events: auto;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+}
+
+/* The sentinel is a hairline of scroll height at the list end — the
+   observer's cue, never a visible row. */
+[data-ui='next'] .nx-media-sentinel {
+  height: 1px;
+}
+
+/* Favorite star — top-left corner of the plate. Favorited always reads;
+   the empty star answers hover/focus (and touch, where hover is a lie). */
+[data-ui='next'] .nx-tile-star {
+  position: absolute;
+  left: 6px;
+  top: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: var(--radius-pill);
+  background: var(--color-scrim);
+  color: #fff;
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity var(--dur-micro) var(--ease-out), color var(--dur-micro) var(--ease-out);
+}
+
+[data-ui='next'] .nx-tile-star::before {
+  content: '';
+  position: absolute;
+  inset: -9px;
+}
+
+[data-ui='next'] .nx-tile:hover .nx-tile-star,
+[data-ui='next'] .nx-tile:focus-within .nx-tile-star,
+[data-ui='next'] .nx-tile-star-active {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  [data-ui='next'] .nx-tile-star {
+    opacity: 1;
+  }
+}
+
+[data-ui='next'] .nx-tile-star svg {
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+}
+
+[data-ui='next'] .nx-tile-star-active {
+  color: var(--color-accent);
+  cursor: default;
+}
+
+[data-ui='next'] .nx-tile-star-active svg {
+  fill: currentColor;
+}
+
+[data-ui='next'] button.nx-tile-star-active {
+  cursor: pointer;
+}
+
+/* Unselected-in-select-mode: the empty square the classic grid draws. */
+[data-ui='next'] .nx-tile-check-empty {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid var(--color-muted);
+  background: var(--color-paper-3);
+  opacity: 0.75;
+}
+
+/* Name row + per-tile download, right-aligned in the footer. */
+[data-ui='next'] .nx-tile-name-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2xs);
+  min-width: 0;
+}
+
+[data-ui='next'] .nx-tile-name-row .nx-tile-name {
+  flex: 1;
+}
+
+[data-ui='next'] .nx-tile-download {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-pill);
+  color: var(--color-muted);
+}
+
+[data-ui='next'] .nx-tile-download:hover {
+  color: var(--color-ink-2);
+  background: var(--color-paper-3);
 }

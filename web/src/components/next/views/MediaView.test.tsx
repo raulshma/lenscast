@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
+import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import type { GalleryItem } from '../../../types'
 import { en } from '../../../i18n/en'
-import { closeMedia, viewerTarget } from '../../../lib/viewerStore'
+import { closeMedia, registerViewerChangeHandler, viewerTarget } from '../../../lib/viewerStore'
+import { handGallerySearch } from '../../../hooks/useGalleryPager'
+import { resetGalleryDensityStoreForTests } from '../../../lib/galleryDensity'
 import { hashRouter } from '../../../lib/router'
 import { rememberGalleryOrigin, resetGalleryOriginForTests } from '../../../lib/galleryReturn'
 import { MediaViewerOverlay } from '../../MediaViewer'
@@ -35,19 +38,28 @@ const ITEM: GalleryItem = {
   downloadUrl: '/download/m-1',
 }
 
-const stateAs = (viewer: boolean) => ({ isViewer: () => viewer }) as unknown as NextState
+const stateAs = (viewer: boolean, status: unknown = null) => ({
+  isViewer: () => viewer,
+  status: () => status,
+}) as unknown as NextState
 
 beforeEach(() => {
   closeMedia()
+  registerViewerChangeHandler(null)
+  resetGalleryDensityStoreForTests()
+  localStorage.removeItem('lenscast.galleryDensity')
   apiMock.getGallery.mockResolvedValue({ items: [ITEM], total: 1, page: 0, pageSize: 50, hasMore: false })
   apiMock.deleteMedia.mockResolvedValue({ success: true })
   apiMock.deleteMediaBatch.mockResolvedValue({ success: true })
+  apiMock.setMediaFavorites.mockResolvedValue({ success: true, favorited: [] })
 })
 
 afterEach(() => {
   cleanup()
   closeMedia()
+  registerViewerChangeHandler(null)
   vi.clearAllMocks()
+  vi.unstubAllGlobals()
 })
 
 describe('MediaView', () => {
@@ -58,11 +70,16 @@ describe('MediaView', () => {
     expect(screen.getByText(en['gallery.selectMultiple'])).toBeTruthy()
   })
 
-  it('a viewer session browses but gets no delete or select controls', async () => {
+  it('a viewer session browses and selects/downloads but gets no delete or favorite-write controls', async () => {
     render(() => <MediaView state={stateAs(true)} />)
     expect(await screen.findByText('porch.jpg')).toBeTruthy()
     expect(screen.queryByRole('button', { name: en['common.delete'] })).toBeNull()
-    expect(screen.queryByText(en['gallery.selectMultiple'])).toBeNull()
+    expect(screen.queryByRole('button', { name: en['viewer.favorite'] })).toBeNull()
+    // Select mode is a read path (bulk download) and stays available.
+    fireEvent.click(screen.getByRole('button', { name: en['gallery.selectMultiple'] }))
+    expect(screen.getByRole('button', { name: new RegExp(en['gallery.download']) })).toBeTruthy()
+    expect(screen.queryByText(en['viewer.favorite'])).toBeNull()
+    expect(document.querySelector('.nx-tile-delete')).toBeNull()
   })
 
   // div role=button keyboard parity with the classic tile: Enter/Space on
@@ -233,5 +250,237 @@ describe('MediaView — Escape and focus (issue #41)', () => {
     } finally {
       shortcuts.remove()
     }
+  })
+
+  it('a hidden keep-alive mount does not answer Escape on other routes', async () => {
+    rememberGalleryOrigin({ name: 'system', tab: 'camera' })
+    await renderMedia()
+    // The shell hides the mounted view and routes elsewhere: its Escape
+    // listener must stand down (there, Escape is the other view's key).
+    hashRouter().navigate({ name: 'logs', tab: 'events' })
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(hashRouter().route()).toEqual({ name: 'logs', tab: 'events' })
+  })
+})
+
+describe('MediaView — keep-alive activation', () => {
+  beforeEach(() => {
+    resetGalleryOriginForTests()
+    hashRouter().navigate({ name: 'live' })
+  })
+  afterEach(() => {
+    hashRouter().navigate({ name: 'live' })
+    resetGalleryOriginForTests()
+  })
+
+  it('a handed-over search lands when the route becomes Media (not only at mount)', async () => {
+    render(() => <MediaView state={stateAs(false)} />)
+    await screen.findByText('porch.jpg')
+
+    handGallerySearch('porch.jpg')
+    hashRouter().navigate({ name: 'media' })
+
+    await vi.waitFor(() => {
+      const input = document.getElementById('gallery-search-input') as HTMLInputElement
+      expect(input.value).toBe('porch.jpg')
+    })
+    await vi.waitFor(() =>
+      expect(apiMock.getGallery.mock.calls.some((c) => c[3] === 'porch.jpg')).toBe(true))
+  })
+})
+
+describe('MediaView — fully featured controls', () => {
+  it('the favorites toggle rides the fetch as the favorite param', async () => {
+    apiMock.getGallery.mockImplementation(async (
+      _t?: string, _p = 0, _s = 50, _q?: string, _o?: string, fav?: boolean,
+    ) => ({
+      items: fav ? [] : [ITEM], total: fav ? 0 : 1, page: 0, pageSize: 50, hasMore: false,
+    }))
+    render(() => <MediaView state={stateAs(false)} />)
+    await screen.findByText('porch.jpg')
+
+    fireEvent.click(screen.getByRole('button', { name: en['gallery.favoritesOnly'] }))
+    await vi.waitFor(() => expect(apiMock.getGallery.mock.calls.at(-1)?.[5]).toBe(true))
+    await screen.findByText(en['gallery.favoritesEmptyTitle'])
+  })
+
+  it('the order segmented rides the fetch as the order param', async () => {
+    render(() => <MediaView state={stateAs(false)} />)
+    await screen.findByText('porch.jpg')
+
+    fireEvent.click(screen.getByRole('button', { name: en['gallery.orderOldest'] }))
+    await vi.waitFor(() => expect(apiMock.getGallery.mock.calls.at(-1)?.[4]).toBe('oldest'))
+  })
+
+  it('the day-jump select narrows the groups to one capture day', async () => {
+    const now = Date.now()
+    const today = { ...ITEM, id: 'today-1', fileName: 'today.jpg', timestamp: now }
+    const older = { ...ITEM, id: 'older-1', fileName: 'older.jpg', timestamp: now - 3 * 86_400_000 }
+    apiMock.getGallery.mockResolvedValue({ items: [today, older], total: 2, page: 0, pageSize: 50, hasMore: false })
+    render(() => <MediaView state={stateAs(false)} />)
+    await screen.findByText('today.jpg')
+
+    const select = await screen.findByLabelText(en['gallery.jumpDay']) as HTMLSelectElement
+    const olderKey = [...select.options].at(-1)?.value as string
+    fireEvent.change(select, { target: { value: olderKey } })
+    await waitFor(() => expect(screen.queryByText('today.jpg')).toBeNull())
+    expect(screen.getByText('older.jpg')).toBeTruthy()
+  })
+
+  it('density segmented switches the grid class and persists the choice', async () => {
+    render(() => <MediaView state={stateAs(false)} />)
+    await screen.findByText('porch.jpg')
+
+    fireEvent.click(screen.getByRole('button', { name: en['gallery.densityLarge'] }))
+    await vi.waitFor(() =>
+      expect(document.querySelector('.nx-media-grid-density-l')).toBeTruthy())
+    expect(localStorage.getItem('lenscast.galleryDensity')).toBe('l')
+  })
+
+  it('the tile star toggles favorite through the pager, and the download anchor rides the row', async () => {
+    apiMock.setMediaFavorites.mockResolvedValue({ success: true, favorited: ['m-1'] })
+    render(() => <MediaView state={stateAs(false)} />)
+    await screen.findByText('porch.jpg')
+
+    const star = screen.getByRole('button', { name: en['viewer.favorite'] })
+    fireEvent.click(star)
+    await vi.waitFor(() => expect(apiMock.setMediaFavorites).toHaveBeenCalledWith(['m-1'], true))
+    await vi.waitFor(() =>
+      expect(screen.getByRole('button', { name: en['viewer.unfavorite'] }).getAttribute('aria-pressed')).toBe('true'))
+
+    const download = screen.getByRole('link', { name: en['gallery.download'] }) as HTMLAnchorElement
+    expect(download.getAttribute('href')).toBe('/download/m-1')
+  })
+
+  it('select mode swaps the toolbar for the select bar: filters hide, tile trash hides, bulk verbs act', async () => {
+    const second: GalleryItem = { ...ITEM, id: 'm-2', fileName: 'second.jpg' }
+    apiMock.getGallery.mockResolvedValue({ items: [ITEM, second], total: 2, page: 0, pageSize: 50, hasMore: false })
+    apiMock.setMediaFavorites.mockResolvedValue({ success: true, favorited: ['m-1', 'm-2'] })
+    render(() => <MediaView state={stateAs(false)} />)
+    await screen.findByText('porch.jpg')
+
+    fireEvent.click(screen.getByRole('button', { name: en['gallery.selectMultiple'] }))
+    // Browse controls hide; the search box (classic precedent) stays.
+    expect(screen.queryByRole('button', { name: en['gallery.filter.photos'] })).toBeNull()
+    expect(document.getElementById('gallery-search-input')).toBeTruthy()
+    expect(document.querySelector('.nx-tile-delete')).toBeNull()
+    expect(document.querySelectorAll('.nx-tile-check-empty').length).toBe(2)
+
+    fireEvent.click(screen.getByRole('button', { name: en['gallery.selectAll'] }))
+    expect(screen.getByText(/2 selected/)).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(en['viewer.favorite']) }))
+    await vi.waitFor(() =>
+      expect(apiMock.setMediaFavorites).toHaveBeenCalledWith(['m-1', 'm-2'], true))
+  })
+
+  it('search-no-match shows the no-matches empty state, not the empty-gallery one', async () => {
+    apiMock.getGallery.mockImplementation(async (_t?: string, _p = 0, _s = 50, q?: string) =>
+      q
+        ? { items: [], total: 0, page: 0, pageSize: 50, hasMore: false }
+        : { items: [ITEM], total: 1, page: 0, pageSize: 50, hasMore: false })
+    render(() => <MediaView state={stateAs(false)} />)
+    await screen.findByText('porch.jpg')
+
+    const input = document.getElementById('gallery-search-input') as HTMLInputElement
+    input.value = 'nope'
+    fireEvent.input(input)
+    await screen.findByText(new RegExp(en['gallery.noMatchesHint']))
+    expect(screen.queryByText(en['gallery.emptyTitle'])).toBeNull()
+  })
+
+  it('the sentinel loads the next page when the list end approaches', async () => {
+    const instances: { cb: (e: { isIntersecting: boolean }[]) => void }[] = []
+    class FakeObserver {
+      constructor(cb: (e: { isIntersecting: boolean }[]) => void) { instances.push({ cb }) }
+      observe() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('IntersectionObserver', FakeObserver)
+    const second: GalleryItem = { ...ITEM, id: 'm-2', fileName: 'second.jpg' }
+    apiMock.getGallery.mockImplementation(async (_t?: string, page = 0) =>
+      page === 0
+        ? { items: [ITEM], total: 2, page: 0, pageSize: 50, hasMore: true }
+        : { items: [second], total: 2, page: 1, pageSize: 50, hasMore: false })
+    render(() => <MediaView state={stateAs(false)} />)
+    await screen.findByText('porch.jpg')
+
+    await vi.waitFor(() => expect(instances.length).toBeGreaterThan(0))
+    instances.at(-1)!.cb([{ isIntersecting: true }])
+    await screen.findByText('second.jpg')
+    expect(apiMock.getGallery.mock.calls.some((c) => c[1] === 1)).toBe(true)
+  })
+
+  const statusObj = (mediaCount: number, latestMediaTimestamp: number) => ({ mediaCount, latestMediaTimestamp })
+
+  function renderWithStatus(initial: unknown) {
+    let setStatus!: (v: unknown) => void
+    const view = render(() => {
+      const [st, setSt] = createSignal<unknown>(initial)
+      setStatus = setSt as (v: unknown) => void
+      const state = { isViewer: () => false, status: st } as unknown as NextState
+      return <MediaView state={state} />
+    })
+    return { setStatus: (v: unknown) => setStatus(v), view }
+  }
+
+  it('a freshness signal auto-merges when safe (at top, nothing in flight)', async () => {
+    const { setStatus } = renderWithStatus(statusObj(1, 1000))
+    await screen.findByText('porch.jpg')
+    const callsBefore = apiMock.getGallery.mock.calls.length
+
+    setStatus(statusObj(2, 2000))
+    await vi.waitFor(() => expect(apiMock.getGallery.mock.calls.length).toBeGreaterThan(callsBefore))
+    expect(screen.queryByText(/new capture/)).toBeNull()
+  })
+
+  it('a freshness signal while selecting counts up a pill instead of merging', async () => {
+    const { setStatus } = renderWithStatus(statusObj(1, 1000))
+    await screen.findByText('porch.jpg')
+    fireEvent.click(screen.getByRole('button', { name: en['gallery.selectMultiple'] }))
+    const callsBefore = apiMock.getGallery.mock.calls.length
+
+    setStatus(statusObj(3, 2000))
+    await screen.findByText(/2 new captures/)
+    expect(apiMock.getGallery.mock.calls.length).toBe(callsBefore)
+
+    fireEvent.click(screen.getByText(/2 new captures/))
+    await vi.waitFor(() => expect(apiMock.getGallery.mock.calls.length).toBeGreaterThan(callsBefore))
+    await vi.waitFor(() => expect(screen.queryByText(/new captures/)).toBeNull())
+  })
+
+  it('a viewer delete through the overlay confirm removes the tile from the grid', async () => {
+    render(() => (
+      <>
+        <MediaView state={stateAs(false)} />
+        <MediaViewerOverlay canDelete confirmDelete canFavorite />
+      </>
+    ))
+    await screen.findByText('porch.jpg')
+    const tile = document.querySelector('.nx-tile') as HTMLElement
+    fireEvent.keyDown(tile, { key: 'Enter' })
+    // The viewer's delete opens the confirm; confirm it.
+    await screen.findByText('Delete')
+    fireEvent.click(screen.getByText('Delete'))
+    await screen.findByText('Delete "porch.jpg"?')
+    fireEvent.click(screen.getByText('Confirm'))
+    await vi.waitFor(() => expect(apiMock.deleteMedia).toHaveBeenCalledWith('m-1'))
+    await vi.waitFor(() => expect(screen.queryByText('porch.jpg')).toBeNull())
+    expect(viewerTarget()).toBeNull()
+  })
+
+  it('opening a tile hands the viewer the loaded list as its navigation snapshot', async () => {
+    const second: GalleryItem = { ...ITEM, id: 'm-2', fileName: 'second.jpg' }
+    apiMock.getGallery.mockResolvedValue({ items: [ITEM, second], total: 2, page: 0, pageSize: 50, hasMore: false })
+    render(() => (
+      <>
+        <MediaView state={stateAs(false)} />
+        <MediaViewerOverlay />
+      </>
+    ))
+    await screen.findByText('porch.jpg')
+    fireEvent.keyDown(document.querySelector('.nx-tile') as HTMLElement, { key: 'Enter' })
+    await screen.findByText('1 / 2')
+    expect(screen.getByLabelText(en['viewer.nextMedia'])).toBeTruthy()
   })
 })

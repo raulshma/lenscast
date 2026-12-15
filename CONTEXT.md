@@ -2472,14 +2472,34 @@ gallery is not already the screen underneath. The press closes the
 viewer, hands the media's file name to the gallery's search
 (`handGallerySearch`, a module-level slot in
 `web/src/hooks/useGalleryPager.ts`), and navigates to the route. The
-gallery mounts a fresh pager there, and `createGalleryPager` takes the
-handed search on its way up — seeding the search box and the mount
-fetch's `q=`, once. It lands on that one tile whatever page it sits on,
+gallery takes the handed search on arrival — at pager creation
+(`createGalleryPager` seeds the box and the mount fetch's `q=`, once) or,
+for the next shell's keep-alive Media view, on every activation
+(`consumeHandedSearch` in its route effect; see Gallery Search Focus). It lands on that one tile whatever page it sits on,
 because the search is the server's own (`GalleryPage` filters on `q=`
 before it pages). The slot is the only thing the two sides share: the
 viewer knows nothing of the pager (none exists yet when it closes), and
 the shell that navigates knows nothing of the file. Pinned by
 `MediaViewer.test.tsx` and `useGalleryPager.test.tsx`.
+
+The viewer also carries the gallery's snapshot navigation and writes. A
+grid tile opens via `openMediaList` (full rows, ordered; the store's
+context), and the overlay renders chevrons, a clamped "n of m" pill, and
+←/→/j/k/Home/End keys over that snapshot (keys yield to form fields and
+native video seeking; singleton opens draw no chevrons). `ViewerMedia`
+carries the row's timestamp/size/duration/favorite for the metadata line
+and star. The star writes through `POST /api/media/batch-favorite`
+(overlay: API + context patch + a registered change handler the owning
+pager listens to; classic local viewer: the pager's optimistic
+`setFavorite`). Delete differs by mounting: classic's local viewer keeps
+its immediate pager delete; the overlay arms its own kit confirm only
+where the shell passes `confirmDelete` (next shell), then advances the
+snapshot (`removeViewerContextItem`) and notifies the grid handler — the
+kit dialog's z-tier sits under the viewer's, so the confirm cannot live in
+the grid underneath. Bare deep links resolve by walking gallery pages
+until the id turns up (the old first-100 lookup mis-typed the rest as
+videos). Pinned by `MediaViewer.test.tsx`, `viewerStore.test.ts`, and
+`MediaView.test.tsx`.
 
 ### Gallery Search Focus
 **`web/src/lib/galleryFocus.ts` + `web/src/lib/galleryReturn.ts` +
@@ -2930,9 +2950,17 @@ wins, with two recorded exceptions:
   The delete dialogs stay skin presentation over one confirm pair:
   classic gates on native `confirm()` then arms `confirmDeleteOne`,
   MediaView arms the same verb from its `ConfirmDialog` snapshot;
-  classic's local viewer closes via the pager's `onItemDeleted`. The
-  classic-only extras (day jump, select-all, batch download) live in
-  the factory too; MediaView simply never reads them.
+  classic's local viewer closes via the pager's `onItemDeleted`, while the
+  next shell's shared-overlay viewer confirms in the overlay itself and
+  syncs the grid through the viewer store's change handler (see Shared
+  Media Viewer). The former classic-only extras (day jump, select-all,
+  batch download) are now read by MediaView too, joined by favorites,
+  order, density, and sentinel paging in the factory; the next skin's
+  remaining divergences are presentation (kit controls, skeleton loading,
+  keep-alive mount) over the same verbs. The Media view is keep-alive in
+  both next shells after its first visit (hidden, route-gated listeners,
+  handed search consumed on activation), and the sidebar/tab entries
+  remember the origin screen like G/`/` always did.
   Tile keyboard activation converged the same way: both skins route a
   tile's keydown through the shared `galleryTileKeyDown` helper beside
   the factory (Enter/Space press the tile itself, the
@@ -3376,15 +3404,25 @@ on screen. Clear is behind a confirm and closed to a viewer.
 
 ### Gallery Page
 **`streaming/web/GalleryPage.kt`** — the pure `/api/gallery` pagination:
-`of(items, type, page, pageSize, query)` narrows by type and then by the
-file-name search (`query`: a case-insensitive contains through
-`GallerySearchPolicy`, blank matching everything) before it pages, so a
-searched-for file is found whatever page it sits on — which the dashboard
-viewer's "Open in Gallery" relies on (see Shared Media Viewer). It returns
-the items, the filtered total, and the
-hasMore verdict with the handler's exact math. `GalleryWebHandler` parses
-query params, delegates, and serializes; it serves the store's current
-snapshot honestly (no token fire-and-forget refresh inside the request).
+`of(items, type, page, pageSize, query, favoriteOnly, order)` narrows by
+type, then favorites, then by the file-name search (`query`: a
+case-insensitive contains through `GallerySearchPolicy`, blank matching
+everything) before it pages, so a searched-for file is found whatever page
+it sits on — which the dashboard viewer's "Open in Gallery" relies on
+(see Shared Media Viewer). `order` is lenient like `type`: anything but
+`oldest` serves the snapshot as-is (the store's newest-first invariant);
+`oldest` sorts ascending by timestamp with an id tie-break, before the
+window — a client-side sort could only order loaded pages. `total` always
+reflects the filtered count. `GalleryWebHandler` parses query params,
+delegates, and serializes; it serves the store's current snapshot honestly
+(no token fire-and-forget refresh inside the request). The favorites write
+is `POST /api/media/batch-favorite {ids, favorite}` (explicit value,
+partial-tolerant, reports only changed ids via
+`CaptureHistoryStore.setFavorites`; admin-only like every media write).
+Freshness for the web gallery rides the status lane: `StatusResponseDto`'s
+`mediaCount`/`latestMediaTimestamp` pair (one store read per snapshot in
+`StatusWebHandler`) lets the Media view pill/auto-merge new captures
+without a second streaming surface.
 
 ### Web Auth Gate
 **`streaming/WebAuthGate.kt`** — the auth policy for the web client: session

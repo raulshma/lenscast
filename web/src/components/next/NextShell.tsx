@@ -7,6 +7,7 @@ import { cachedByKey } from '../../lib/cachedByKey'
 import { useInspectorLayout } from '../../hooks/useInspectorLayout'
 import { pickStreamStatsChips, streamStatsOverlayStore } from '../../lib/streamStatsOverlay'
 import { hashRouter, isNextRoute, toNextRoute, type RouteName } from '../../lib/router'
+import { rememberGalleryOrigin } from '../../lib/galleryReturn'
 import { LOCALES, LOCALE_DISPLAY_NAMES, locale, setLocale, t, type Locale } from '../../lib/i18n'
 import {
   IconLive,
@@ -110,6 +111,15 @@ export default function NextShell(props: Props) {
     const name = router.route().name
     return isNextRoute(name) ? name : 'live'
   }
+
+  // The Media view is keep-alive after its first visit: mounted hidden
+  // rather than unmounted, so its pager, scroll, and selection survive a
+  // trip to Live and back (its own listeners gate on the route). Mounting
+  // stays lazy — a console that never opens Media never pays its fetch.
+  const [mediaSeen, setMediaSeen] = createSignal(view() === 'media')
+  createEffect(() => {
+    if (view() === 'media') setMediaSeen(true)
+  })
 
   const viewLabel = (name: RouteName): string => {
     switch (name) {
@@ -241,7 +251,13 @@ export default function NextShell(props: Props) {
                   type="button"
                   class="nx-side-item"
                   classList={{ 'nx-side-item-active': view() === name }}
-                  onClick={() => router.navigate({ name })}
+                  onClick={() => {
+                    // Sidebar is a way into the gallery too: remember the
+                    // screen being left so Escape from Media returns here
+                    // (the G// entries already did; the rail did not).
+                    if (name === 'media') rememberGalleryOrigin(router.route())
+                    router.navigate({ name })
+                  }}
                   aria-label={
                     name === 'logs' && unreadCount() > 0
                       ? `${viewLabel(name)} — ${t('events.unreadBadge', { count: unreadCount() })}`
@@ -469,20 +485,22 @@ export default function NextShell(props: Props) {
           </div>
         </Show>
 
-        <Show when={view() === 'live'} fallback={
-          <Show when={view() === 'media'} fallback={
-            <Show when={view() === 'detection'} fallback={
-              <Show when={view() === 'logs'} fallback={<SystemView state={state} />}>
-                <LogsView state={state} />
-              </Show>
-            }>
-              <DetectionView state={state} />
-            </Show>
-          }>
-            <MediaView state={state} />
-          </Show>
-        }>
+        <Show when={view() === 'live'}>
           <LiveView state={state} inspectorLayout={inspectorLayout} />
+        </Show>
+        <Show when={view() === 'media' || mediaSeen()}>
+          <div class="nx-media-keepalive" classList={{ 'nx-media-hidden': view() !== 'media' }}>
+            <MediaView state={state} />
+          </div>
+        </Show>
+        <Show when={view() === 'detection'}>
+          <DetectionView state={state} />
+        </Show>
+        <Show when={view() === 'logs'}>
+          <LogsView state={state} />
+        </Show>
+        <Show when={view() === 'system'}>
+          <SystemView state={state} />
         </Show>
       </div>
 
@@ -495,6 +513,8 @@ export default function NextShell(props: Props) {
           only while that view is not the one underneath. */}
       <MediaViewerOverlay
         canDelete={!state.isViewer()}
+        canFavorite={!state.isViewer()}
+        confirmDelete
         galleryRoute={view() === 'media' ? undefined : 'media'}
       />
 

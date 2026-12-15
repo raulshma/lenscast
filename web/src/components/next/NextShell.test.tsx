@@ -6,6 +6,9 @@ import type { DeviceStatus } from '../../types'
 import type { PlayerMode } from '../../video/playerLadder'
 import { streamStatsOverlayStore } from '../../lib/streamStatsOverlay'
 import { clearToasts, toastList } from './ui/toast'
+import { hashRouter } from '../../lib/router'
+import { closeGalleryRoute } from '../../lib/galleryReturn'
+import { fireEvent, screen } from '@solidjs/testing-library'
 import type { NextState } from './NextState'
 import NextShell from './NextShell'
 
@@ -16,7 +19,13 @@ import NextShell from './NextShell'
 // accessors it reads itself.
 
 vi.mock('./views/LiveView', () => ({ default: () => null }))
-vi.mock('./views/MediaView', () => ({ default: () => null }))
+vi.mock('./views/MediaView', () => ({
+  default: () => {
+    const g = globalThis as { __mediaMounts?: number }
+    g.__mediaMounts = (g.__mediaMounts ?? 0) + 1
+    return <div data-testid="media-stub">MEDIA-STUB</div>
+  },
+}))
 vi.mock('./views/DetectionView', () => ({ default: () => null }))
 vi.mock('./views/LogsView', () => ({ default: () => null }))
 vi.mock('./views/SystemView', () => ({ default: () => null }))
@@ -172,5 +181,51 @@ describe('NextShell — action failures', () => {
     report('The device did not allow the recording to start.')
     await vi.waitFor(() => expect(messages()).toEqual(['The device did not allow the recording to start.']))
     expect(error()).toBe('The device did not allow the recording to start.')
+  })
+})
+
+describe('NextShell — Media keep-alive and sidebar origin', () => {
+  beforeEach(() => {
+    ;(globalThis as { __mediaMounts?: number }).__mediaMounts = 0
+    hashRouter().navigate({ name: 'live' })
+  })
+  afterEach(() => {
+    cleanup()
+    hashRouter().navigate({ name: 'live' })
+  })
+
+  const mounts = () => (globalThis as { __mediaMounts?: number }).__mediaMounts ?? 0
+
+  it('mounts Media lazily on first visit, then keeps it mounted (hidden) across view switches', async () => {
+    renderShell({})
+    expect(screen.queryByTestId('media-stub')).toBeNull()
+    expect(mounts()).toBe(0)
+
+    hashRouter().navigate({ name: 'media' })
+    await vi.waitFor(() => expect(screen.getByTestId('media-stub')).toBeTruthy())
+    expect(mounts()).toBe(1)
+
+    hashRouter().navigate({ name: 'logs', tab: 'events' })
+    // Still mounted, just hidden — the same instance survives the switch.
+    const stub = await screen.findByTestId('media-stub')
+    expect(stub.closest('.nx-media-hidden')).toBeTruthy()
+
+    hashRouter().navigate({ name: 'media' })
+    await vi.waitFor(() => expect(stub.closest('.nx-media-hidden')).toBeNull())
+    expect(mounts()).toBe(1)
+  })
+
+  it('the sidebar remembers the origin screen when opening Media, so closing the gallery returns there', async () => {
+    // A non-default tab survives the hash round-trip (bare #/logs parses
+    // tab-less); 'audit' pins that the full origin shape is remembered.
+    hashRouter().navigate({ name: 'logs', tab: 'audit' })
+    renderShell({})
+
+    fireEvent.click(screen.getByText('Media'))
+    expect(hashRouter().route().name).toBe('media')
+    await screen.findByTestId('media-stub')
+
+    closeGalleryRoute()
+    expect(hashRouter().route()).toEqual({ name: 'logs', tab: 'audit' })
   })
 })

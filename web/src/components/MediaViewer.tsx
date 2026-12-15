@@ -248,6 +248,13 @@ export function MediaViewer(props: {
               <span>{t(isFavorite() ? 'viewer.unfavorite' : 'viewer.favorite')}</span>
             </button>
           </Show>
+          <Show when={!props.canFavorite && props.item.favorite}>
+            <span class="action-btn action-btn-ghost viewer-star-active" role="img" aria-label={t('viewer.favorite')} title={t('viewer.favorite')}>
+              <svg class="w-4 h-4" fill="currentColor" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26" />
+              </svg>
+            </span>
+          </Show>
           <Show when={props.onOpenInGallery}>
             <button type="button" class="action-btn action-btn-ghost" onClick={() => props.onOpenInGallery!()}>
               <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
@@ -444,6 +451,7 @@ export function MediaViewerOverlay(props: {
         />
       </Show>
       <Show when={props.confirmDelete}>
+        <div class="gallery-viewer-confirm">
         <ConfirmDialog
           open={pendingDelete() !== null}
           title={t('common.delete')}
@@ -460,6 +468,7 @@ export function MediaViewerOverlay(props: {
           onConfirm={() => void confirmViewerDelete()}
           onClose={() => { if (!deleteBusy()) { setPendingDelete(null); setDeleteError('') } }}
         />
+        </div>
       </Show>
     </>
   )

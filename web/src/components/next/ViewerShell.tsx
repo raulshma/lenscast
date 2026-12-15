@@ -1,6 +1,7 @@
-import { For, Show, createEffect, onCleanup } from 'solid-js'
+import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js'
 import type { NextState } from './NextState'
 import { VIEWER_ROUTE_NAMES, hashRouter, isViewerRoute, toViewerRoute, type RouteName, type ViewerRouteName } from '../../lib/router'
+import { rememberGalleryOrigin } from '../../lib/galleryReturn'
 import { registerStageSlot } from '../../lib/pipStore'
 import { t, type MessageKey } from '../../lib/i18n'
 import { IconLive, IconMedia, IconShield, IconLogs, IconLogout, IconWarning } from '../icons'
@@ -50,6 +51,13 @@ export default function ViewerShell(props: { state: NextState }) {
     return isViewerRoute(name) ? name : 'live'
   }
 
+  // Media is keep-alive after its first visit (the console shell's rule):
+  // hidden rather than unmounted, so its pager/scroll survive tab switches.
+  const [mediaSeen, setMediaSeen] = createSignal(view() === 'media')
+  createEffect(() => {
+    if (view() === 'media') setMediaSeen(true)
+  })
+
   // Action failures surface as toasts, as in the console: the shell never
   // fails silently.
   toastFailures(state.errorReport)
@@ -74,7 +82,10 @@ export default function ViewerShell(props: { state: NextState }) {
                   class="nx-side-item"
                   classList={{ 'nx-side-item-active': view() === name }}
                   aria-current={view() === name ? 'page' : undefined}
-                  onClick={() => router.navigate({ name })}
+                  onClick={() => {
+                    if (name === 'media') rememberGalleryOrigin(router.route())
+                    router.navigate({ name })
+                  }}
                 >
                   <Icon size={18} />
                   <span class="nx-side-item-label">{t(label)}</span>
@@ -110,8 +121,10 @@ export default function ViewerShell(props: { state: NextState }) {
       </Show>
 
       <div class="nx-monitor-body">
-        <Show when={view() === 'media'}>
-          <MediaView state={state} />
+        <Show when={view() === 'media' || mediaSeen()}>
+          <div class="nx-media-keepalive" classList={{ 'nx-media-hidden': view() !== 'media' }}>
+            <MediaView state={state} />
+          </div>
         </Show>
         <Show when={view() === 'detection'}>
           <DetectionView state={state} />

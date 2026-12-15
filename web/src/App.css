@@ -2864,6 +2864,22 @@ html, body {
   pointer-events: none;
 }
 
+/* The overlay viewer's delete confirm: the kit dialog's modal tier sits
+   UNDER the next viewer's z (cards.css deliberately raises the viewer
+   above --z-modal), so the confirm would render — and hit-test — beneath
+   the picture it deletes. This wrapper lifts only that dialog into its
+   own stacking context above the viewer; clicks pass through elsewhere. */
+.gallery-viewer-confirm {
+  position: fixed;
+  inset: 0;
+  z-index: 650;
+  pointer-events: none;
+}
+
+.gallery-viewer-confirm .nx-modal-scrim {
+  pointer-events: auto;
+}
+
 /* ═══════════════════════════════════════════════
    ANIMATIONS
    ═══════════════════════════════════════════════ */
