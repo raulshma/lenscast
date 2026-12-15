@@ -119,4 +119,59 @@ describe('Gallery Escape and focus (issue #41)', () => {
     await waitFor(() => expect(document.querySelector('.gallery-viewer')).toBeNull())
     await waitFor(() => expect(document.activeElement).toBe(tile))
   })
+
+  it('first Escape clears a non-empty search (even with zero matches) and keeps focus; second Escape closes', async () => {
+    apiMock.getGallery.mockImplementation(async (_type?: string, _page = 0, _size = 50, q?: string) =>
+      q
+        ? { items: [], total: 0, page: 0, pageSize: 50, hasMore: false }
+        : { items: [ITEM], total: 1, page: 0, pageSize: 50, hasMore: false },
+    )
+    const onClose = vi.fn()
+    render(() => <Gallery onClose={onClose} />)
+    await screen.findByText('porch.jpg')
+
+    const input = document.getElementById('gallery-search-input') as HTMLInputElement
+    input.focus()
+    input.value = 'no-match'
+    fireEvent.input(input)
+    await screen.findByText(/no-match/)
+
+    const first = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    document.dispatchEvent(first)
+    expect(first.defaultPrevented).toBe(true)
+    expect(onClose).not.toHaveBeenCalled()
+    expect(input.value).toBe('')
+    expect(document.activeElement).toBe(input)
+    await screen.findByText('porch.jpg')
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('Escape with an open lightbox or higher overlay preserves the search query', async () => {
+    let overlay = false
+    const onClose = vi.fn()
+    render(() => <Gallery onClose={onClose} overlayActive={() => overlay} />)
+    await screen.findByText('porch.jpg')
+
+    const input = document.getElementById('gallery-search-input') as HTMLInputElement
+    input.value = 'porch'
+    fireEvent.input(input)
+
+    // Higher overlay (shortcuts help, shared viewer): Gallery leaves Escape to it.
+    overlay = true
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(input.value).toBe('porch')
+    expect(onClose).not.toHaveBeenCalled()
+    overlay = false
+
+    // Local lightbox: Escape closes only the photo and keeps the search query.
+    const tile = document.querySelector('.gallery-item') as HTMLElement
+    fireEvent.keyDown(tile, { key: 'Enter' })
+    await waitFor(() => expect(document.querySelector('.gallery-viewer')).toBeTruthy())
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => expect(document.querySelector('.gallery-viewer')).toBeNull())
+    expect(input.value).toBe('porch')
+    expect(onClose).not.toHaveBeenCalled()
+  })
 })

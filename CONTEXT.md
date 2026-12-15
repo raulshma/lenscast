@@ -2494,7 +2494,10 @@ typed as a character and leave the gallery open. Escape is the way out of a
 focused box: the classic overlay already closed on it, and the next Media
 view carries the same chain — a dialog scrim or the shortcuts help above
 owns the key first, then the open lightbox (its own listener closes it),
-then select mode is left, and only then does the route close. Because the
+then select mode is left, then a non-empty search box is cleared immediately
+(`pager.clearSearch()`, restoring the full list and keeping focus in the
+box for a new query), and only when the search box is empty does the gallery
+close. Because the
 next gallery is a route and not an overlay, the screen it was opened from is
 remembered on every open (`rememberGalleryOrigin`, limited to the next-route
 space; legacy hashes and deep links fall back to Live), so closing it — G or

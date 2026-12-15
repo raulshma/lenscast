@@ -3,7 +3,7 @@ import type { GalleryItem, GalleryFilter } from './types'
 import { toViewerMedia } from './lib/viewerStore'
 import { MediaViewer } from './components/MediaViewer'
 import { createGalleryPager, GALLERY_FILTER_KEYS, galleryTileKeyDown } from './hooks/useGalleryPager'
-import { restoreGallerySearchFocus } from './lib/galleryFocus'
+import { focusGallerySearch, restoreGallerySearchFocus } from './lib/galleryFocus'
 import { dayGroupLabel, t, tCount } from './lib/i18n'
 import { formatDateLabel, formatFileSize, formatDuration } from './lib/format'
 
@@ -59,17 +59,20 @@ export default function Gallery(props: {
   }
 
   function handleKeyDown(e: KeyboardEvent) {
-    if (e.key === 'Escape') {
-      // A higher overlay (shortcuts help, the shared media viewer) owns
-      // Escape first — the gallery only handles it when none is up.
-      if (props.overlayActive?.() === true) return
-      if (pager.selectMode()) {
-        pager.exitSelectMode()
-      } else if (viewer()) {
-        closeViewer()
-      } else {
-        props.onClose()
-      }
+    if (e.key !== 'Escape') return
+    // A higher overlay (shortcuts help, the shared media viewer) owns
+    // Escape first — the gallery only handles it when none is up.
+    if (props.overlayActive?.() === true) return
+    e.preventDefault()
+    if (pager.selectMode()) {
+      pager.exitSelectMode()
+    } else if (viewer()) {
+      closeViewer()
+    } else if (pager.searchInput()) {
+      pager.clearSearch()
+      focusGallerySearch()
+    } else {
+      props.onClose()
     }
   }
 
@@ -217,7 +220,7 @@ export default function Gallery(props: {
           onInput={(e) => pager.onSearchInput(e.currentTarget.value)}
         />
         <Show when={pager.searchInput()}>
-          <button type="button" class="navbar-icon-btn" title={t('gallery.clearSearch')} onClick={() => pager.onSearchInput('')}>
+          <button type="button" class="navbar-icon-btn" title={t('gallery.clearSearch')} onClick={() => { pager.clearSearch(); focusGallerySearch() }}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M18 6L6 18M6 6l12 12" />
             </svg>

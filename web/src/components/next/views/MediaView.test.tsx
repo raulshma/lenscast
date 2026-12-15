@@ -181,4 +181,56 @@ describe('MediaView — Escape and focus (issue #41)', () => {
     await waitFor(() => expect(viewerTarget()).toBeNull())
     await waitFor(() => expect(document.activeElement).toBe(tile))
   })
+
+  it('first Escape clears a non-empty search (even with zero matches) and keeps focus; second Escape exits', async () => {
+    apiMock.getGallery.mockImplementation(async (_type?: string, _page = 0, _size = 50, q?: string) =>
+      q
+        ? { items: [], total: 0, page: 0, pageSize: 50, hasMore: false }
+        : { items: [ITEM], total: 1, page: 0, pageSize: 50, hasMore: false },
+    )
+    rememberGalleryOrigin({ name: 'logs', tab: 'events' })
+    const { input } = await renderMedia()
+
+    input.focus()
+    input.value = 'no-match'
+    fireEvent.input(input)
+    await waitFor(() => expect(screen.queryByText('porch.jpg')).toBeNull())
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(hashRouter().route()).toEqual({ name: 'media' })
+    expect(input.value).toBe('')
+    expect(document.activeElement).toBe(input)
+    await screen.findByText('porch.jpg')
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(hashRouter().route()).toEqual({ name: 'logs', tab: 'events' })
+  })
+
+  it('Escape with a dialog or shortcuts help open preserves a non-empty search query', async () => {
+    const { input } = await renderMedia()
+    input.value = 'porch'
+    fireEvent.input(input)
+
+    const scrim = document.createElement('div')
+    scrim.className = 'nx-modal-scrim'
+    document.body.appendChild(scrim)
+    try {
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(input.value).toBe('porch')
+      expect(hashRouter().route()).toEqual({ name: 'media' })
+    } finally {
+      scrim.remove()
+    }
+
+    const shortcuts = document.createElement('div')
+    shortcuts.className = 'shortcuts-modal'
+    document.body.appendChild(shortcuts)
+    try {
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(input.value).toBe('porch')
+      expect(hashRouter().route()).toEqual({ name: 'media' })
+    } finally {
+      shortcuts.remove()
+    }
+  })
 })

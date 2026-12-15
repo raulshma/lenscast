@@ -280,4 +280,42 @@ describe('createGalleryPager search hand-off', () => {
     expect(pager().searchInput()).toBe('photo-1.jpg')
     expect(ids(pager().filteredItems())).toEqual(['photo-1'])
   })
+
+  it('clearSearch resets input and query immediately and cancels a pending debounce', async () => {
+    vi.useFakeTimers()
+    try {
+      const all = [makeItem('a'), makeItem('b')]
+      const getGallery = vi.fn(async (_type?: string, _page = 0, _size = 50, q?: string) =>
+        page0(q ? [] : all))
+      const { pager } = mountPager({ getGallery, searchDebounceMs: 300 })
+
+      await vi.waitFor(() => expect(ids(pager().items())).toEqual(['a', 'b']))
+      expect(getGallery).toHaveBeenCalledTimes(1)
+
+      // Typing before the debounce fires: clearSearch cancels the pending query.
+      pager().onSearchInput('missing')
+      expect(pager().searchInput()).toBe('missing')
+      pager().clearSearch()
+      expect(pager().searchInput()).toBe('')
+      expect(pager().query()).toBe('')
+      await vi.advanceTimersByTimeAsync(400)
+      expect(getGallery).toHaveBeenCalledTimes(1)
+
+      // Active query (0 matches): clearSearch restores the full list without waiting.
+      pager().onSearchInput('missing')
+      await vi.advanceTimersByTimeAsync(300)
+      await vi.waitFor(() => expect(getGallery).toHaveBeenCalledTimes(2))
+      expect(getGallery.mock.calls[1]).toEqual([undefined, 0, 50, 'missing'])
+      expect(pager().items()).toEqual([])
+
+      pager().clearSearch()
+      expect(pager().searchInput()).toBe('')
+      expect(pager().query()).toBe('')
+      await vi.waitFor(() => expect(getGallery).toHaveBeenCalledTimes(3))
+      expect(getGallery.mock.calls[2]).toEqual([undefined, 0, 50, undefined])
+      await vi.waitFor(() => expect(ids(pager().items())).toEqual(['a', 'b']))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

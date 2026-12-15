@@ -4,7 +4,7 @@ import type { GalleryFilter } from '../../../types'
 import { createGalleryPager, GALLERY_FILTER_KEYS, galleryTileKeyDown } from '../../../hooks/useGalleryPager'
 import { openMedia, viewerTarget } from '../../../lib/viewerStore'
 import { closeGalleryRoute } from '../../../lib/galleryReturn'
-import { restoreGallerySearchFocus } from '../../../lib/galleryFocus'
+import { focusGallerySearch, restoreGallerySearchFocus } from '../../../lib/galleryFocus'
 import { hashRouter } from '../../../lib/router'
 import { dayGroupLabel, formatTime, t, tCount } from '../../../lib/i18n'
 import { formatFileSize, formatDuration } from '../../../lib/format'
@@ -34,8 +34,9 @@ export default function MediaView(props: { state: NextState }) {
   // Escape leaves the Media view — the classic overlay's chain carried over
   // to a route: a surface above owns the key first (a dialog's scrim, the
   // shortcuts help, the open lightbox — its own listener closes that), then
-  // an active select mode is left, and only then does Escape close the
-  // gallery back to the screen it was opened from (issue #41).
+  // an active select mode is left, then an active search is cleared with
+  // focus kept in the box, and only then does Escape close the gallery back
+  // to the screen it was opened from (issue #41).
   createEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
@@ -44,6 +45,11 @@ export default function MediaView(props: { state: NextState }) {
       e.preventDefault()
       if (pager.selectMode()) {
         pager.exitSelectMode()
+        return
+      }
+      if (pager.searchInput()) {
+        pager.clearSearch()
+        focusGallerySearch()
         return
       }
       closeGalleryRoute()

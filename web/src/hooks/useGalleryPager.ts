@@ -117,6 +117,8 @@ export interface GalleryPager {
   searchInput: Accessor<string>
   setSearchInput: Setter<string>
   onSearchInput: (value: string) => void
+  /** Reset the search immediately (no debounce) — used by Escape and the clear button. */
+  clearSearch: () => void
   page: Accessor<number>
   setPage: Setter<number>
   hasMore: Accessor<boolean>
@@ -215,6 +217,15 @@ export function createGalleryPager(deps: GalleryPagerDeps = {}): GalleryPager {
     setSearchInput(value)
     if (searchTimer) clearTimeout(searchTimer)
     searchTimer = setTimeout(() => setQuery(value), debounceMs)
+  }
+
+  function clearSearch() {
+    if (searchTimer) {
+      clearTimeout(searchTimer)
+      searchTimer = null
+    }
+    setSearchInput('')
+    setQuery('')
   }
 
   onCleanup(() => { if (searchTimer) clearTimeout(searchTimer) })
@@ -418,7 +429,7 @@ export function createGalleryPager(deps: GalleryPagerDeps = {}): GalleryPager {
     error, setError,
     filter, setFilter,
     query, setQuery,
-    searchInput, setSearchInput, onSearchInput,
+    searchInput, setSearchInput, onSearchInput, clearSearch,
     page, setPage,
     hasMore,
     total,
