@@ -473,6 +473,7 @@
     <string name="settings_resume_on_boot_description">Starts LensCast and its web interface in the background after the device restarts, and resumes the streams that were running before. Off: the app only starts when you open it.</string>
     <string name="settings_fsi_camera_resume">Camera Resume Prompt</string>
     <string name="settings_fsi_camera_resume_description">After a crash or reboot leaves the server running without the camera, briefly lights the screen once to bring the camera back and resume the stream you left running. Opt-in: it turns the display on.</string>
+    <string name="settings_fsi_camera_resume_warning">Needs the notification permission and Android\'s full-screen intent permission for this app. Without them the prompt cannot appear after a crash or reboot.</string>
 
     <string name="settings_keep_awake">Keep Device Awake</string>
     <string name="settings_keep_awake_description">Holds the CPU awake while the app runs, so automation rules fire on schedule even with the screen locked. Uses more battery; released when you quit the app. Deep doze (unplugged and stationary) can still suspend it — pair it with the battery-optimization exemption above.</string>

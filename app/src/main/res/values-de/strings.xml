@@ -473,6 +473,7 @@
     <string name="settings_resume_on_boot_description">Startet LensCast und seine Weboberfläche im Hintergrund, nachdem das Gerät neu gestartet wurde, und setzt die zuvor laufenden Streams fort. Aus: Die App wird nur gestartet, wenn Sie sie öffnen.</string>
     <string name="settings_fsi_camera_resume">Hinweis zum Fortsetzen der Kamera</string>
     <string name="settings_fsi_camera_resume_description">Wenn ein Absturz oder Neustart den Server ohne Kamera weiterlaufen lässt, leuchtet der Bildschirm einmal kurz auf, um die Kamera wieder zu aktivieren und den Stream fortzusetzen, den Sie laufen ließen. Opt-in: Schaltet das Display ein.</string>
+    <string name="settings_fsi_camera_resume_warning">Benötigt die Benachrichtigungsberechtigung und die Android-Berechtigung für Vollbildabsichten für diese App. Ohne sie kann der Hinweis nach einem Absturz oder Neustart nicht erscheinen.</string>
 
     <string name="settings_keep_awake">Gerät wach halten</string>
     <string name="settings_keep_awake_description">Hält die CPU wach, solange die App läuft, sodass Automatisierungsregeln auch bei gesperrtem Bildschirm pünktlich auslösen. Verbraucht mehr Akku; beim Beenden der App wird die Sperre freigegeben. Tiefes Doze (nicht am Strom und unbewegt) kann sie trotzdem aussetzen — kombiniere sie mit der Ausnahme von der Akkuoptimierung oben.</string>

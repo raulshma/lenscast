@@ -43,12 +43,18 @@ import java.io.File
  * [State.fsiResumePrompted] is the same family of intent flag for the FSI
  * camera-resume prompt (blueprint P1 item 11): [core.FsiResumeController]
  * sets it once per death event the prompt fired for, so the heartbeat's
- * server-only landings cannot re-prompt every 15 minutes, and
- * [recordLiveOutputs] clears it the moment an output goes live again (the
- * camera promotion succeeded — the death event is over and the NEXT death
- * may prompt again). Persisted rather than in-memory on purpose: the prompt
- * must survive the process living long enough to see repeated evaluations,
- * but never outlive the recovery it announced.
+ * server-only landings cannot re-prompt every 15 minutes, and the journal
+ * writer clears it only when the camera is OBSERVED open again
+ * ([clearFsiResumePrompted], driven by the writer's camera-access
+ * collector — the death event is over and the NEXT death may prompt
+ * again). It deliberately does NOT clear on [recordLiveOutputs]: a
+ * relaunched output goes "live" the moment its session starts, but its
+ * camera bind can be policy-denied in that state — clearing on liveness
+ * spent the once-per-death debounce on exactly the denied bind the prompt
+ * exists to recover, and left later evaluations reading a held camera
+ * that was never open. Persisted rather than in-memory on purpose: the
+ * prompt must survive the process living long enough to see repeated
+ * evaluations, but never outlive the recovery it announced.
  */
 class StreamStateJournal(private val file: File) {
 
@@ -182,15 +188,32 @@ class StreamStateJournal(private val file: File) {
     }
 
     /**
+     * Clears the FSI-resume prompted marker — the recovery half of
+     * [markFsiResumePrompted]. Called by the journal writer when the camera
+     * is observed open again (actual access recovered, not merely a session
+     * live): the death event the prompt announced is over, and the NEXT
+     * death may prompt again. A no-op write when the marker is already
+     * clear, so the writer's recovery collector can call it on every
+     * observed-open transition without a read of its own.
+     */
+    fun clearFsiResumePrompted() {
+        val state = load()
+        if (state.fsiResumePrompted) save(state.copy(fsiResumePrompted = false))
+    }
+
+    /**
      * The journal writer's save path: persist the observed outputs, clearing
-     * the user-stopped flag and the FSI-resume prompted marker when any
-     * output is live (an explicit start supersedes the kill intent, and a
-     * live camera means the death event the prompt announced is over) and
-     * preserving both otherwise — a stop transition must neither resurrect a
-     * spent flag nor erase a fresh one (the OEM kill's own outputs-dying
-     * transition races this write). The camera-bearing witness rides the
-     * liveness equivalence: every output kind binds the camera through the
-     * session today — see [State.cameraBearing].
+     * the user-stopped flag when any output is live (an explicit start
+     * supersedes the kill intent) and preserving it otherwise — a stop
+     * transition must neither resurrect a spent flag nor erase a fresh one
+     * (the OEM kill's own outputs-dying transition races this write). The
+     * FSI-resume prompted marker is preserved unconditionally here: it
+     * clears only on observed camera recovery ([clearFsiResumePrompted]) —
+     * an output can be live with its camera bind policy-denied, and that
+     * denied state is exactly what the prompt must stay spent for. The
+     * camera-bearing witness rides the liveness equivalence: every output
+     * kind binds the camera through the session today — see
+     * [State.cameraBearing].
      *
      * The record IS the observation: an output the caller leaves at its
      * default (false) is recorded as not live, exactly as an output the
@@ -213,7 +236,7 @@ class StreamStateJournal(private val file: File) {
                 whip = whip,
                 srt = srt,
                 userStopped = previous.userStopped && !anyLive,
-                fsiResumePrompted = previous.fsiResumePrompted && !anyLive,
+                fsiResumePrompted = previous.fsiResumePrompted,
                 cameraBearing = anyLive,
             )
         )

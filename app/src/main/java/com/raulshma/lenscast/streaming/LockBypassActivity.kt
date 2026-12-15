@@ -28,7 +28,6 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
 import com.raulshma.lenscast.AppGraph
 import com.raulshma.lenscast.R
-import com.raulshma.lenscast.camera.model.CameraState
 import com.raulshma.lenscast.ui.theme.LensCastTheme
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -179,9 +178,7 @@ class LockBypassActivity : ComponentActivity() {
             }
             withTimeoutOrNull(READY_TIMEOUT_MS) {
                 while (true) {
-                    val ready = app.cameraService.cameraState.value is CameraState.Ready
-                    val open = app.cameraService.cameraOpenObserved.value
-                    if (ready && open) break
+                    if (app.cameraService.cameraAccessObservedOpen.value) break
                     if (!app.streamingManager.isLiveStreaming()) break
                     delay(READY_POLL_MS)
                 }

@@ -408,14 +408,16 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
     // The post-death camera bring-up prompt (blueprint P1 item 11): the
     // journal is the trigger's input source (the same pre-death record
     // BootResumePolicy reads) and its once-per-death-event marker lives
-    // there; the held-camera read is the same live flag the resume shim's
-    // readiness watch uses. The opt-in setting rides the Settings Applier
-    // (onSettingApplied) like every streaming flag.
+    // there; the held-camera read is ACTUAL camera access (Ready AND
+    // observed open) — a relaunched session is live while its bind is
+    // policy-denied, and keying the prompt on liveness suppressed it for
+    // exactly the deaths it exists to recover. The opt-in setting rides
+    // the Settings Applier (onSettingApplied) like every streaming flag.
     override val fsiResumeController: FsiResumeController by lazy {
         FsiResumeController(
             context = this,
             journal = streamStateJournal,
-            cameraAccessHeld = { streamingManager.isLiveStreaming() },
+            cameraAccessHeld = { cameraService.cameraAccessObservedOpen.value },
         )
     }
     // Server state -> runtime service server mode. The session still owns the
@@ -1104,6 +1106,7 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
             journal = streamStateJournal,
             outputStates = streamingManager.outputActiveStates,
             scope = appScope,
+            cameraAccessObservedOpen = cameraService.cameraAccessObservedOpen,
         )
     }
 
@@ -1380,7 +1383,11 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
     }
 
     override fun onDeathRecoveryLanded(rearmPersistedOutputs: Boolean) {
-        runCatching { fsiResumeController.onServerOnlyLanded() }
+        // rearmPersistedOutputs marks the restart-recovery landings
+        // (relaunch alarm / sticky restart) — a new death event for the
+        // FSI prompt's once-per-death debounce; heartbeat and server-start
+        // landings continue the current episode.
+        runCatching { fsiResumeController.onServerOnlyLanded(newDeathEvent = rearmPersistedOutputs) }
             .onFailure { Log.w(TAG, "FSI resume evaluation failed: ${it.javaClass.simpleName}") }
         if (rearmPersistedOutputs) rearmPersistedOutputs()
     }

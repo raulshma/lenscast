@@ -1,7 +1,18 @@
 package com.raulshma.lenscast.settings
 
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import android.text.format.DateUtils
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -180,12 +191,29 @@ fun AppSettingsScreen(
         )
     )
 
+    // Camera Resume Prompt prerequisites, probed live: the prompt cannot
+    // post without POST_NOTIFICATIONS (API 33+) and cannot auto-launch
+    // without the full-screen intent permission — a toggle enabled without
+    // either silently does nothing after a death. The onCheckedChange below
+    // asks for them at enable time; these probes only drive the warning.
+    var postNotificationsGranted by remember {
+        mutableStateOf(probePostNotificationsGranted(context))
+    }
+    var fullScreenIntentAllowed by remember {
+        mutableStateOf(NotificationManagerCompat.from(context).canUseFullScreenIntent())
+    }
+
     // Re-read on every resume: returning from the system battery-optimization
-    // dialog changes the switch's truth without recomposing this screen.
+    // dialog changes the switch's truth without recomposing this screen —
+    // the same for the permission ask and the full-screen intent settings.
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) source.refreshBatteryOptimizationStatus()
+            if (event == Lifecycle.Event.ON_RESUME) {
+                source.refreshBatteryOptimizationStatus()
+                postNotificationsGranted = probePostNotificationsGranted(context)
+                fullScreenIntentAllowed = NotificationManagerCompat.from(context).canUseFullScreenIntent()
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -251,6 +279,21 @@ fun AppSettingsScreen(
     val resumeStreamsOnBoot = source.rememberSetting(resumeStreamsOnBootPref)
     val keepAwakeEnabled = source.rememberSetting(keepAwakeEnabledPref)
     val fsiCameraResume = source.rememberSetting(fsiCameraResumePref)
+    // Enabling the prompt asks for notifications first (the geotag switch's
+    // point-of-need pattern): without the grant nothing can post after a
+    // death, so the setting persists only once the grant lands — a denial
+    // leaves it off instead of silently dead. Once granted, a missing
+    // full-screen intent permission opens its system settings page;
+    // declining there still leaves the notification tap fallback working.
+    val fsiNotificationsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        postNotificationsGranted = granted
+        if (granted) {
+            fsiCameraResume.set(true)
+            if (!fullScreenIntentAllowed) openFullScreenIntentSettings(context)
+        }
+    }
     val continuousRecording = source.rememberSetting(continuousRecordingPref)
     val continuousSegmentMinutes = source.rememberSetting(continuousSegmentMinutesPref)
     val ecoIdleFpsEnabled = source.rememberSetting(ecoIdleFpsEnabledPref)
@@ -790,9 +833,24 @@ fun AppSettingsScreen(
                     if (capabilities.fsiResumeRow) {
                         SwitchSetting(
                             title = stringResource(R.string.settings_fsi_camera_resume),
-                            description = stringResource(R.string.settings_fsi_camera_resume_description),
+                            description = stringResource(
+                                if (fsiCameraResume.value && (!postNotificationsGranted || !fullScreenIntentAllowed)) {
+                                    R.string.settings_fsi_camera_resume_warning
+                                } else {
+                                    R.string.settings_fsi_camera_resume_description
+                                }
+                            ),
                             checked = fsiCameraResume.value,
-                            onCheckedChange = { fsiCameraResume.set(it) }
+                            onCheckedChange = { enabled ->
+                                if (!enabled) {
+                                    fsiCameraResume.set(false)
+                                } else if (postNotificationsGranted) {
+                                    fsiCameraResume.set(true)
+                                    if (!fullScreenIntentAllowed) openFullScreenIntentSettings(context)
+                                } else {
+                                    fsiNotificationsLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                            }
                         )
                     }
                 }
@@ -1215,5 +1273,26 @@ fun AppSettingsScreen(
                 }
             }
         }
+    }
+}
+
+/** POST_NOTIFICATIONS is a runtime permission only from API 33; below it, posting needs no grant. */
+private fun probePostNotificationsGranted(context: Context): Boolean =
+    Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+        PackageManager.PERMISSION_GRANTED
+
+/**
+ * The system page where the user grants this app's full-screen intent
+ * permission (special app access; revoked by default for Play installs on
+ * Android 14+). Declining there is survivable — the camera-resume prompt
+ * falls back to a tappable notification — so this only ever opens the
+ * page; it never gates the setting.
+ */
+private fun openFullScreenIntentSettings(context: Context) {
+    runCatching {
+        context.startActivity(
+            Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:${context.packageName}"))
+        )
     }
 }

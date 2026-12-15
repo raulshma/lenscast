@@ -54,10 +54,12 @@ object FsiResumePolicy {
         SUPPRESS_USER_STOPPED,
 
         /**
-         * Camera access is already held (an output is live — the boot resume
-         * or a surviving session owns the camera): nothing to bring up, and
-         * a locked-mount denial belongs to [LockBypassController]'s wake, not
-         * this prompt.
+         * Camera access is already held (the camera is actually open — the
+         * boot resume or a surviving session owns it): nothing to bring up,
+         * and a locked-mount denial belongs to [LockBypassController]'s
+         * wake, not this prompt. The input is observed access, not session
+         * liveness: a live session whose bind was denied is NOT held, and
+         * must not suppress the prompt that recovers it.
          */
         SUPPRESS_CAMERA_HELD,
 

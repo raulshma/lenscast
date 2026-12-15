@@ -176,13 +176,33 @@ class StreamStateJournalTest {
     }
 
     @Test
-    fun `recordLiveOutputs spends the marker when an output goes live again`() {
-        // A live output means the camera promotion succeeded — the death
-        // event the prompt announced is over, and the NEXT death may prompt
-        // again (the once-per-death-event debounce).
+    fun `recordLiveOutputs preserves the marker when an output goes live again`() {
+        // A relaunched output goes live the moment its session starts, but
+        // its camera bind can be policy-denied in that state — clearing the
+        // marker on liveness spent the once-per-death debounce on exactly
+        // the denied bind the prompt exists to recover. The marker clears
+        // only on observed camera recovery (clearFsiResumePrompted).
         val target = journal()
         target.markFsiResumePrompted()
         target.recordLiveOutputs(web = true, rtsp = false)
+        assertEquals(
+            StreamStateJournal.State(web = true, rtsp = false, fsiResumePrompted = true, cameraBearing = true),
+            target.load(),
+        )
+    }
+
+    @Test
+    fun `clearFsiResumePrompted clears only the marker, beside the recorded outputs`() {
+        val target = journal()
+        target.save(StreamStateJournal.State(web = true, rtsp = false, fsiResumePrompted = true, cameraBearing = true))
+        target.clearFsiResumePrompted()
+        assertEquals(
+            StreamStateJournal.State(web = true, rtsp = false, fsiResumePrompted = false, cameraBearing = true),
+            target.load(),
+        )
+        // Idempotent: a recovery collector firing with no marker standing
+        // changes nothing.
+        target.clearFsiResumePrompted()
         assertEquals(
             StreamStateJournal.State(web = true, rtsp = false, fsiResumePrompted = false, cameraBearing = true),
             target.load(),
@@ -273,12 +293,13 @@ class StreamStateJournalTest {
     fun `recordLiveOutputs records a push output alone as live and camera-bearing`() {
         // A push output binds the camera through the session too, and an
         // explicit push start supersedes the swipe-kill intent like any
-        // other.
+        // other. The prompted marker stands, though: it clears only on
+        // observed camera recovery, never on liveness.
         val target = journal()
         target.markUserStopped()
         target.markFsiResumePrompted()
         target.recordLiveOutputs(web = false, rtsp = false, rtmp = true)
-        assertEquals(StreamStateJournal.State(rtmp = true, cameraBearing = true), target.load())
+        assertEquals(StreamStateJournal.State(rtmp = true, fsiResumePrompted = true, cameraBearing = true), target.load())
     }
 
     @Test

@@ -79,6 +79,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.guava.await
@@ -359,6 +360,22 @@ class CameraService internal constructor(
      */
     private val _cameraOpenObserved = MutableStateFlow(false)
     val cameraOpenObserved: StateFlow<Boolean> = _cameraOpenObserved.asStateFlow()
+
+    /**
+     * Actual camera ACCESS, as one fact: the bind claims [CameraState.Ready]
+     * AND the open observer has seen OPEN on the bound camera. This is the
+     * pair every recovery decision must key on — a live streaming session is
+     * NOT this (its bind can be policy-denied while the session runs), and a
+     * claimed Ready is NOT this (the while-in-use denial lands after the
+     * claim, as the observed state then corrects). Consumers: the FSI
+     * camera-resume prompt's held-camera witness, the stream-state journal
+     * writer's prompted-marker recovery clearing, and the lock-bypass shim's
+     * readiness watch — one definition, so the three cannot drift apart on
+     * what "the camera came back" means.
+     */
+    val cameraAccessObservedOpen: StateFlow<Boolean> =
+        combine(cameraState, _cameraOpenObserved) { state, open -> state is CameraState.Ready && open }
+            .stateIn(derivedFlowsScope, SharingStarted.Eagerly, false)
 
     // The facing flag is no longer its own store: a projection of the one
     // selected-lens fact above, so it can never disagree with the selector.

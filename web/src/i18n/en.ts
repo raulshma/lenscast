@@ -516,7 +516,7 @@ export const en = {
   'watchdog.fsiResume': 'Camera Resume Prompt',
   'watchdog.mjpegReap': 'Reap Stale MJPEG Viewers',
   'watchdog.mjpegReap.desc': 'When no new frame arrives for a while, the server ends parked MJPEG viewer streams instead of holding their slots forever. Turn off to let viewers sit through a long camera stall.',
-  'watchdog.fsiResume.desc': 'After a crash or reboot leaves the server running without the camera, briefly lights the screen once to bring the camera back and resume the stream you left running. Opt-in: it turns the display on.',
+  'watchdog.fsiResume.desc': 'After a crash or reboot leaves the server running without the camera, briefly lights the screen once to bring the camera back and resume the stream you left running. Opt-in: it turns the display on. Needs the notification permission and Android\'s full-screen intent permission on the phone; without them the prompt cannot appear.',
   // Spec item 7's deferred half (fix D): the crash-relaunch guard's and the
   // heartbeat's live states ride GET /api/system — one compact status line
   // each on the reliability card. The state/tier values (ARM/BACKOFF/GIVE_UP,
@@ -953,7 +953,7 @@ export const en = {
   'system.capturesOnDisk': 'Captures on disk',
   'system.restart': 'App restart',
   'system.restartButton': 'Restart',
-  'system.restartConfirm': 'Restart the LensCast app? Streams re-arm from their persisted settings when it comes back.',
+  'system.restartConfirm': 'Restart the LensCast app? Streams re-arm from their persisted settings when it comes back. After a full restart the camera may stay off until LensCast is opened on the phone, unless the Camera Resume Prompt is enabled.',
   'system.restarting': 'Restarting — the dashboard reconnects to the fresh session automatically.',
   'system.restartDenied.exactAlarm': 'Restart refused: the device has not granted “Alarms & reminders”, so the app cannot relaunch itself. Grant it in Settings → Apps → LensCast and try again.',
   'system.restartDenied.generic': 'Restart was refused by the device; nothing was restarted.',
@@ -961,7 +961,7 @@ export const en = {
   // keeps the app alive, preserving the camera's foreground-service standing.
   'system.softRestartButton': 'Soft restart',
   'system.softRestartConfirm': 'Run a soft restart? The streaming pipeline re-arms in place without killing the app — the camera-preserving option.',
-  'system.restartConfirmOptions': 'Soft restart re-arms the streams in place and keeps the app alive. Full restart quits the app and relaunches it — streams re-arm from their persisted settings.',
+  'system.restartConfirmOptions': 'Soft restart re-arms the streams in place and keeps the app alive. Full restart quits the app and relaunches it — streams re-arm from their persisted settings. A full restart relaunches the app in the background, where Android can keep the camera off until LensCast is opened on the phone — the Camera Resume Prompt (System → Watchdog) recovers it unattended.',
   'system.restartDenied.softFailed': 'The soft restart failed on the device',
   // Wave 4 (blueprint item 10): the reset-camera lever — the bounded camera
   // recovery that never stops the server.

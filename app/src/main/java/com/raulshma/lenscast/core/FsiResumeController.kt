@@ -45,18 +45,21 @@ import com.raulshma.lenscast.streaming.StreamStateJournal
  * through it, so the heartbeat's 15-minute cadence re-evaluates the same
  * death event repeatedly. The decision is the pure [FsiResumePolicy]; the
  * once-per-death-event debounce is the journal's `fsiResumePrompted` marker
- * (never re-prompt until the marker clears, which `recordLiveOutputs` does
- * when an output actually goes live — the camera came back and the next
- * death may prompt again). A swipe-kill stands down the whole prompt
+ * (never re-prompt within the episode: the marker clears when the camera is
+ * observed open again — actual access recovered — or at the NEXT death
+ * event's landing ([onServerOnlyLanded]'s `newDeathEvent`, the relaunch /
+ * sticky-restart branch), which is a new episode by definition; an output
+ * merely going live does NOT clear it, since a relaunched session is live
+ * while its bind is policy-denied). A swipe-kill stands down the whole prompt
  * (nothing may nag about a stream the user deliberately killed), and a held
- * camera (an output already live — the boot-resume case) suppresses here so
+ * camera (actually open — the boot-resume case) suppresses here so
  * this prompt and [LockBypassController]'s locked-mount wake never double
  * fire for the same state.
  *
  * **Teardown.** The notification auto-cancels on tap and is canceled by
  * [LockBypassActivity]'s dismissal epilogue and by MainActivity's resume
  * (any visible app is the recovery this prompt exists to reach); the marker
- * itself only clears through the journal's live-output path, so a prompt
+ * itself only clears through the journal's camera-recovery path, so a prompt
  * whose recovery failed stays spent — honest silence beats re-nagging.
  *
  * Like [LockBypassController], this class owns the Android reads
@@ -67,10 +70,13 @@ class FsiResumeController(
     private val context: Context,
     private val journal: StreamStateJournal,
     /**
-     * Whether camera access is currently held — wired to
-     * `StreamingManager.isLiveStreaming()` in production (a live output owns
-     * the camera). A lambda, not a flow: the verdict is read per evaluation,
-     * exactly like the heartbeat's health seam.
+     * Whether camera access is currently held — wired to the camera
+     * service's observed-access fact (claimed Ready AND observed open) in
+     * production. NOT session liveness: a relaunched output is live while
+     * its bind is policy-denied, and reading that as "held" suppressed this
+     * prompt for exactly the deaths it exists to recover. A lambda, not a
+     * flow: the verdict is read per evaluation, exactly like the heartbeat's
+     * health seam.
      */
     private val cameraAccessHeld: () -> Boolean,
 ) {
@@ -98,7 +104,17 @@ class FsiResumeController(
      * main-thread landing calls it directly, the same class of work
      * `onTaskRemoved`'s journal write already does on main.
      */
-    fun onServerOnlyLanded() {
+    fun onServerOnlyLanded(newDeathEvent: Boolean) {
+        if (newDeathEvent) {
+            // The episode boundary: this landing IS a new death event
+            // (relaunch alarm / sticky restart), so a marker spent by the
+            // PREVIOUS death — whose recovery may never have come — must
+            // not mute this one's prompt. Clear before the read below;
+            // heartbeat and server-start landings (newDeathEvent=false)
+            // keep the marker, which is the within-episode debounce.
+            runCatching { journal.clearFsiResumePrompted() }
+                .onFailure { Log.w(TAG, "Failed to clear the prompted marker at the death boundary: ${it.javaClass.simpleName}") }
+        }
         val state = try {
             journal.load()
         } catch (e: Exception) {

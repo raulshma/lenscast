@@ -473,6 +473,7 @@
     <string name="settings_resume_on_boot_description">Inicia LensCast y su interfaz web en segundo plano tras reiniciar el dispositivo y reanuda las transmisiones que estaban activas. Desactivado: la app solo se inicia cuando la abres.</string>
     <string name="settings_fsi_camera_resume">Aviso de reanudación de cámara</string>
     <string name="settings_fsi_camera_resume_description">Cuando un fallo o un reinicio deja el servidor en marcha sin la cámara, ilumina la pantalla brevemente una vez para recuperar la cámara y reanudar la transmisión que dejaste activa. Opcional: enciende la pantalla.</string>
+    <string name="settings_fsi_camera_resume_warning">Necesita el permiso de notificaciones y el permiso de intención de pantalla completa de Android para esta app. Sin ellos, el aviso no puede aparecer tras un fallo o reinicio.</string>
 
     <string name="settings_keep_awake">Mantener el dispositivo despierto</string>
     <string name="settings_keep_awake_description">Mantiene la CPU despierta mientras la app esté en ejecución, para que las reglas de automatización se activen puntualmente aun con la pantalla bloqueada. Consume más batería; al salir de la app se libera. El Doze profundo (sin cargar y en reposo) puede suspenderla igualmente: combínala con la excepción de optimización de batería de arriba.</string>

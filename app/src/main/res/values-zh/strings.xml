@@ -469,6 +469,7 @@
     <string name="settings_resume_on_boot_description">设备重启后在后台启动 LensCast 及其网页界面，并恢复之前正在运行的直播。关闭时：只有在你打开应用时它才会启动。</string>
     <string name="settings_fsi_camera_resume">相机恢复提示</string>
     <string name="settings_fsi_camera_resume_description">当崩溃或重启导致服务器在没有相机的情况下继续运行时，短暂点亮屏幕一次，以恢复相机并继续您留下的推流。需手动开启：它会点亮显示屏。</string>
+    <string name="settings_fsi_camera_resume_warning">需要通知权限和 Android 的全屏 intent 权限。没有它们，崩溃或重启后提示将无法出现。</string>
 
     <string name="settings_keep_awake">保持设备唤醒</string>
     <string name="settings_keep_awake_description">应用运行期间保持 CPU 唤醒，即使屏幕锁定，自动化规则也会准时触发。耗电较多；退出应用后即释放。深度休眠（未充电且静止）仍可能将其挂起——请配合上方的电池优化豁免一起使用。</string>

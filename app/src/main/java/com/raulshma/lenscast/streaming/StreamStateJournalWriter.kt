@@ -36,12 +36,27 @@ import java.util.concurrent.atomic.AtomicInteger
  * transition. The process is meant to survive it, so that hold is scoped —
  * [holdAcross] stands over the ladder alone and is released however the
  * ladder ends — since the user's later stops must go on being recorded.
+ *
+ * **The prompted-marker recovery clear.** The FSI camera-resume prompt's
+ * once-per-death marker ([StreamStateJournal.State.fsiResumePrompted])
+ * clears here, on the camera-access fact ([cameraAccessObservedOpen] —
+ * Ready AND observed open), NOT on an output going live: a relaunched
+ * session is live while its bind is policy-denied, and clearing there
+ * would spend the death event's one prompt on a camera that never came
+ * back. The clear is not gated by [frozen]: recovery is a fact about the
+ * camera, not a recorded transition — a hold spans a restart ladder (the
+ * camera standing survives a soft restart by construction, and a deep
+ * restart's process is about to be replaced), so gating it could strand
+ * the marker set past a recovery that happened inside the hold, muting
+ * the NEXT death's prompt.
  */
 class StreamStateJournalWriter(
     private val journal: StreamStateJournal,
     /** The per-output liveness inventory, keyed by [OutputId] — the manager's `outputActiveStates`. */
     private val outputStates: StateFlow<Map<OutputId, Boolean>>,
     private val scope: CoroutineScope,
+    /** Actual camera access (Ready AND observed open) — the prompt marker's recovery trigger. */
+    private val cameraAccessObservedOpen: StateFlow<Boolean>,
 ) {
     @Volatile
     private var held = false
@@ -93,6 +108,11 @@ class StreamStateJournalWriter(
                         srt = states[OutputId.SRT] == true,
                     )
                 }
+        }
+        scope.launch {
+            cameraAccessObservedOpen.collect { accessOpen ->
+                if (accessOpen) journal.clearFsiResumePrompted()
+            }
         }
     }
 }

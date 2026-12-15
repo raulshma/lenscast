@@ -39,6 +39,14 @@ class StreamStateJournalWriterTest {
     private fun states(vararg live: OutputId): Map<OutputId, Boolean> =
         OutputId.entries.associateWith { it in live }
 
+    /** A writer whose camera-access fact stays shut unless the test drives it open. */
+    private fun newWriter(
+        journal: StreamStateJournal,
+        outputStates: MutableStateFlow<Map<OutputId, Boolean>>,
+        scope: TestScope,
+        cameraAccess: MutableStateFlow<Boolean> = MutableStateFlow(false),
+    ): StreamStateJournalWriter = StreamStateJournalWriter(journal, outputStates, scope, cameraAccess)
+
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun `writer records each output in its own journal field and drops the first emission`() {
@@ -55,7 +63,7 @@ class StreamStateJournalWriterTest {
         // assignment caused — no scheduler drain to race.
         val scope = TestScope(UnconfinedTestDispatcher())
         try {
-            StreamStateJournalWriter(journal, outputStates, scope).start()
+            newWriter(journal, outputStates, scope).start()
 
             // First emission dropped: the all-off startup snapshot did not
             // overwrite the previous run's record.
@@ -110,7 +118,7 @@ class StreamStateJournalWriterTest {
         val outputStates = MutableStateFlow(states(OutputId.WEB, OutputId.RTMP, OutputId.WHIP))
         val scope = TestScope(UnconfinedTestDispatcher())
         try {
-            val writer = StreamStateJournalWriter(journal, outputStates, scope)
+            val writer = newWriter(journal, outputStates, scope)
             writer.start()
 
             // Before the hold, transitions record as always.
@@ -141,7 +149,7 @@ class StreamStateJournalWriterTest {
         try {
             val asLeftLive = StreamStateJournal.State(web = true, rtsp = true, rtmp = true, cameraBearing = true)
             journal.save(asLeftLive)
-            val writer = StreamStateJournalWriter(journal, outputStates, scope)
+            val writer = newWriter(journal, outputStates, scope)
             writer.start()
 
             runBlocking {
@@ -175,7 +183,7 @@ class StreamStateJournalWriterTest {
         try {
             val rtmpLive = StreamStateJournal.State(rtmp = true, cameraBearing = true)
             journal.save(rtmpLive)
-            val writer = StreamStateJournalWriter(journal, outputStates, scope)
+            val writer = newWriter(journal, outputStates, scope)
             writer.start()
 
             runBlocking {
@@ -203,6 +211,48 @@ class StreamStateJournalWriterTest {
             runBlocking { writer.holdAcross { writer.hold() } }
             outputStates.value = states()
             assertEquals(whipLive, journal.load())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `the writer clears the prompted marker only when camera access is observed open`() {
+        val journal = journal()
+        journal.save(StreamStateJournal.State(fsiResumePrompted = true))
+        val outputStates = MutableStateFlow(states())
+        val cameraAccess = MutableStateFlow(false)
+        val scope = TestScope(UnconfinedTestDispatcher())
+        try {
+            newWriter(journal, outputStates, scope, cameraAccess).start()
+
+            // The relaunched output goes live (its session started) while
+            // the camera access stays shut — the policy-denied bind. The
+            // marker must STAND: clearing on liveness would spend the death
+            // event's one prompt on a camera that never came back.
+            outputStates.value = states(OutputId.WEB)
+            assertEquals(
+                StreamStateJournal.State(web = true, fsiResumePrompted = true, cameraBearing = true),
+                journal.load(),
+            )
+
+            // Camera access observed open: the recovery clears the marker
+            // (and only the marker) — the NEXT death may prompt again.
+            cameraAccess.value = true
+            assertEquals(
+                StreamStateJournal.State(web = true, fsiResumePrompted = false, cameraBearing = true),
+                journal.load(),
+            )
+
+            // Access closing again does not resurrect the marker, and a
+            // second recovery with nothing standing changes nothing.
+            cameraAccess.value = false
+            cameraAccess.value = true
+            assertEquals(
+                StreamStateJournal.State(web = true, fsiResumePrompted = false, cameraBearing = true),
+                journal.load(),
+            )
         } finally {
             scope.cancel()
         }

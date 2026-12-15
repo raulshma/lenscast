@@ -5191,13 +5191,18 @@ transition preserves rather than erases it). It can never block resume
 forever and never gates a manual request (the tile's `tileStart` ignores
 it). Wave 2's WatchdogAlarmPolicy reads the same flag for its
 stand-down decision. `State.fsiResumePrompted` is the same flag family for
-the FSI Resume Prompt: set when that prompt posts, cleared by
-`recordLiveOutputs` when an output goes live again — the same
-"cleared-by-the-next-live-output, preserved-through-stop-transitions"
-lifetime rule. The writer (`StreamStateJournalWriter`) observes the Output
-Set's per-output liveness inventory (`StreamingManager.outputActiveStates`,
-keyed by `OutputId`) and persists through `recordLiveOutputs` so the
-flags' clearing lives in exactly one method.
+the FSI Resume Prompt but deliberately NOT the same lifetime rule: set when
+that prompt posts, it is preserved through every `recordLiveOutputs`
+transition and cleared only when the camera is observed open again
+(`clearFsiResumePrompted`, driven by the writer's camera-access collector)
+— a relaunched output goes live while its camera bind is policy-denied, and
+the marker clearing on that liveness spent the once-per-death debounce on
+exactly the denied bind the prompt exists to recover. The writer
+(`StreamStateJournalWriter`) observes the Output Set's per-output liveness
+inventory (`StreamingManager.outputActiveStates`, keyed by `OutputId`) and
+persists through `recordLiveOutputs` so the user-stopped flag's clearing
+lives in exactly one method; the prompted marker's clearing lives in the
+writer's observed-access collector, beside it.
 
 **The push outputs (issue #41).** `State` carries RTMP, WHIP and SRT beside
 web/RTSP (`rtmp`/`whip`/`srt`), because the journal is the one record that
@@ -5427,10 +5432,20 @@ POST_FULL_SCREEN (FSI granted — the off-Play default on 14+),
 POST_TAP_FALLBACK (Play-revoked: the same notification as a high-priority
 heads-up whose content tap still lands the visible start — a notification
 interaction is a documented while-in-use exemption), or a SUPPRESS reason.
-The debounce is the Stream State Journal's `fsiResumePrompted` marker: set
-when the prompt posts, cleared only when an output actually goes live again
-(`recordLiveOutputs`), so the heartbeat's 15-minute landings can never
-re-prompt the same death event and a failed recovery stays honestly silent.
+The camera-held input is ACTUAL camera access (`CameraService`'s
+`cameraAccessObservedOpen` — claimed Ready AND observed open), never
+session liveness: a relaunched output is live while its bind is
+policy-denied, and keying on liveness suppressed the prompt for exactly
+the deaths in progress. The debounce is the Stream State Journal's
+`fsiResumePrompted` marker: set when the prompt posts, cleared only when
+the camera is observed open again (the journal writer's camera-access
+collector, `clearFsiResumePrompted` — not `recordLiveOutputs`) or at the
+next death event's own landing (the relaunch/sticky branch clears it
+before evaluating, so a previous death whose recovery never came cannot
+mute the new death's prompt), so the heartbeat's 15-minute landings can
+never re-prompt the same death event, a failed recovery stays honestly
+silent within its episode, and a recovery that lands without any later
+evaluation still resets the marker.
 The notification targets LockBypassActivity with `EXTRA_FSI_RESUME`: the shim
 starts the journal-recorded outputs through the Stream Toggle ladder
 (`BootResumePolicy.execute` over `tileStart` — a prompt tap is a manual
