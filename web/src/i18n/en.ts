@@ -1115,6 +1115,7 @@ export const en = {
   'audit.clear': 'Clear',
   'audit.clearConfirm': 'Clear the audit log?',
   'audit.empty': 'No audited activity yet — config changes and logins will appear here.',
+  'audit.noMatch': 'No audit entries match the current filters.',
   'audit.showing': 'Showing {shown} of {total} entries',
   'audit.loadFailed': 'Failed to load audit log',
   'audit.clearFailed': 'Failed to clear audit log',

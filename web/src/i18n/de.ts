@@ -1102,6 +1102,7 @@ export const de: Record<MessageKey, string> = {
   'audit.clear': 'Löschen',
   'audit.clearConfirm': 'Audit-Protokoll löschen?',
   'audit.empty': 'Noch keine protokollierten Aktivität — Konfigurationsänderungen und Anmeldungen erscheinen hier.',
+  'audit.noMatch': 'Keine Audit-Einträge entsprechen den aktuellen Filtern.',
   'audit.showing': '{shown} von {total} Einträgen angezeigt',
   'audit.loadFailed': 'Audit-Protokoll konnte nicht geladen werden',
   'audit.clearFailed': 'Audit-Protokoll konnte nicht gelöscht werden',

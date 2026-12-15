@@ -1102,6 +1102,7 @@ export const es: Record<MessageKey, string> = {
   'audit.clear': 'Borrar',
   'audit.clearConfirm': '¿Borrar el registro de auditoría?',
   'audit.empty': 'Aún no hay actividad auditada — los cambios de configuración y los inicios de sesión aparecerán aquí.',
+  'audit.noMatch': 'Ninguna entrada de auditoría coincide con los filtros actuales.',
   'audit.showing': 'Mostrando {shown} de {total} entradas',
   'audit.loadFailed': 'No se pudo cargar el registro de auditoría',
   'audit.clearFailed': 'No se pudo borrar el registro de auditoría',

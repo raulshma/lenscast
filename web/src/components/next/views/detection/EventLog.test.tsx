@@ -118,6 +118,30 @@ describe('EventLog (next) interactions', () => {
     expect(screen.queryByText(en['events.loading'])).toBeTruthy()
   })
 
+  it('keeps the filter bar and the showing footer at zero results (empty log)', async () => {
+    mountLog([])
+    // The filter bar is the only way out of a zero-match filter, so it and
+    // the footer must survive total = 0; the empty text says the log itself
+    // is empty when no filter is active.
+    expect(await screen.findByPlaceholderText(en['events.searchPlaceholder'])).toBeTruthy()
+    expect(screen.getByText(en['events.empty'])).toBeTruthy()
+    expect(screen.getByText(en['events.showing'].replace('{shown}', '0').replace('{total}', '0'))).toBeTruthy()
+  })
+
+  it('filtering to zero matches keeps the filters, says no-match, and keeps the footer', async () => {
+    const { stream, setStream } = mountLog([event()])
+    const search = (await screen.findByPlaceholderText(en['events.searchPlaceholder'])) as HTMLInputElement
+
+    fireEvent.input(search, { target: { value: 'nothing-matches-this' } })
+    expect(stream.setFilters).toHaveBeenCalledWith({ q: 'nothing-matches-this' })
+    setStream([])
+
+    await vi.waitFor(() => expect(screen.queryByText(en['events.noMatch'])).toBeTruthy())
+    expect((screen.getByPlaceholderText(en['events.searchPlaceholder']) as HTMLInputElement).value)
+      .toBe('nothing-matches-this')
+    expect(screen.getByText(en['events.showing'].replace('{shown}', '0').replace('{total}', '0'))).toBeTruthy()
+  })
+
   it('label and zone chips drive the persisted filter state', async () => {
     const { stream } = mountLog([event()])
     const labelChip = await screen.findByRole('button', { name: 'person' })

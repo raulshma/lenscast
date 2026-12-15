@@ -1102,6 +1102,7 @@ export const fr: Record<MessageKey, string> = {
   'audit.clear': 'Effacer',
   'audit.clearConfirm': "Effacer le journal d'audit ?",
   'audit.empty': "Aucune activité auditée pour l'instant — les changements de configuration et les connexions apparaîtront ici.",
+  'audit.noMatch': 'Aucune entrée d’audit ne correspond aux filtres actuels.',
   'audit.showing': 'Affichage de {shown} entrée(s) sur {total}',
   'audit.loadFailed': "Impossible de charger le journal d'audit",
   'audit.clearFailed': "Impossible d'effacer le journal d'audit",

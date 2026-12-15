@@ -4990,7 +4990,13 @@ chrome docks while a list scrolls: panel headers under the chapter
 bar, filter bars under the headers, and each panel's footer (its
 showing count and way to more) at the scrollport's bottom edge
 (`.nx-logs-view` in `web/src/styles/next/layout.css`; the on-screen
-header's height is measured into `--nx-logs-header-h`). Every asset a
+header's height is measured into `--nx-logs-header-h`). The filter bar
+and footer persist at zero matches: the Events bar gates on the first
+page having landed, never the filtered total (a zero-match filter
+otherwise strands the user with no way to clear it), both footers sit
+outside their panels' non-empty branch ("Showing 0 of 0"), and the
+empty state reads no-match — not empty-log — while any filter is
+active (`hasActiveFilters` in `EventLog.tsx`/`AuditPanel.tsx`). Every asset a
 row carries opens in place: event clips and photos in the shared
 media viewer (whose bar goes to the gallery), the event detail
 drawer's snapshot likewise when a saved photo stands behind it, and a

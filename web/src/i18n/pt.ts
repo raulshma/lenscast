@@ -1102,6 +1102,7 @@ export const pt: Record<MessageKey, string> = {
   'audit.clear': 'Limpar',
   'audit.clearConfirm': 'Limpar o registro de auditoria?',
   'audit.empty': 'Ainda não há atividade auditada — alterações de configuração e logins aparecerão aqui.',
+  'audit.noMatch': 'Nenhuma entrada de auditoria corresponde aos filtros atuais.',
   'audit.showing': 'Mostrando {shown} de {total} entradas',
   'audit.loadFailed': 'Não foi possível carregar o registro de auditoria',
   'audit.clearFailed': 'Não foi possível limpar o registro de auditoria',

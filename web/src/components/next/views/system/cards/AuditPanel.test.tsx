@@ -80,6 +80,34 @@ describe('AuditPanel (next)', () => {
     )
   })
 
+  it('keeps the filter bar and the showing footer at zero results (empty trail)', async () => {
+    vi.mocked(api.getAuditLog).mockResolvedValue({
+      entries: [], total: 0, nextBeforeId: null,
+    } as AuditLogResponse)
+    mountPanel()
+    expect(await screen.findByPlaceholderText(en['audit.searchPlaceholder'])).toBeTruthy()
+    expect(screen.getByText(en['audit.empty'])).toBeTruthy()
+    expect(screen.getByText(en['audit.showing'].replace('{shown}', '0').replace('{total}', '0'))).toBeTruthy()
+  })
+
+  it('filtering to zero matches keeps the filters and the footer, and says no-match', async () => {
+    vi.mocked(api.getAuditLog).mockImplementation(async (_limit?: number, params?: { outcome?: string }) =>
+      params?.outcome === 'error'
+        ? ({ entries: [], total: 0, nextBeforeId: null } as AuditLogResponse)
+        : ({ entries: [entry()], total: 2, nextBeforeId: 'a1' } as AuditLogResponse),
+    )
+    mountPanel()
+    expect(await screen.findByText('PUT /api/settings')).toBeTruthy()
+
+    fireEvent.change(screen.getByLabelText(en['audit.filterOutcomeAria']), { target: { value: 'error' } })
+
+    await vi.waitFor(() =>
+      expect(screen.getByText(en['audit.showing'].replace('{shown}', '0').replace('{total}', '0'))).toBeTruthy(),
+    )
+    expect(screen.getByPlaceholderText(en['audit.searchPlaceholder'])).toBeTruthy()
+    expect(screen.getByText(en['audit.noMatch'])).toBeTruthy()
+  })
+
   it('load-more appends the cursor page', async () => {
     vi.mocked(api.getAuditLog).mockImplementation(async (_limit?: number, params?: { beforeId?: string }) =>
       params?.beforeId === 'a1'

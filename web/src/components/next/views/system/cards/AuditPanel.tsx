@@ -50,6 +50,14 @@ export default function AuditPanel() {
   const secondLine = (entry: AuditEntry) =>
     [actorLabel(entry), entry.remoteIp, entry.detail].filter(Boolean).join(' · ')
 
+  // Whether any narrowing filter is set: a zero-match filter must not
+  // read as an empty trail (the filtered total is 0 while entries exist).
+  const hasActiveFilters = () => {
+    const current = filters()
+    return current.q.trim() !== '' || current.outcome != null || current.actorKind != null ||
+      current.role != null || current.fromDay !== '' || current.toDay !== ''
+  }
+
   const toggleExpanded = (entry: AuditEntry) => {
     const key = entry.id ?? `${entry.timestampMs}:${entry.action}`
     setExpandedId(expandedId() === key ? null : key)
@@ -132,7 +140,10 @@ export default function AuditPanel() {
             {error()}
           </span>
         </Show>
-        <Show when={audit() && audit()!.entries.length > 0} fallback={<Empty title={t('audit.empty')} />}>
+        <Show
+          when={audit() && audit()!.entries.length > 0}
+          fallback={<Empty title={hasActiveFilters() ? t('audit.noMatch') : t('audit.empty')} />}
+        >
           <ul
             class="nx-clients"
             ref={(el: HTMLUListElement) => {
@@ -210,12 +221,16 @@ export default function AuditPanel() {
               )}
             </For>
           </ul>
+        </Show>
+
+        {/* The footer lives outside the non-empty branch: at zero matches
+            it still stands below the empty state (Showing 0 of 0) instead
+            of vanishing with the rows. */}
+        <Show when={audit()}>
           <div class="nx-log-line nx-log-foot nx-audit-foot">
-            <Show when={audit() && audit()!.total > audit()!.entries.length}>
-              <span class="nx-field-hint">
-                {t('audit.showing', { shown: audit()!.entries.length, total: audit()!.total })}
-              </span>
-            </Show>
+            <span class="nx-field-hint">
+              {t('audit.showing', { shown: audit()!.entries.length, total: audit()!.total })}
+            </span>
             <Show when={hasMore()}>
               <Button size="sm" variant="ghost" disabled={loadingMore() || busy()} onClick={() => void loadOlder()}>
                 {t('audit.loadMore')}

@@ -1103,6 +1103,7 @@ export const ru: Record<MessageKey, string> = {
   'audit.clear': 'Очистить',
   'audit.clearConfirm': 'Очистить журнал аудита?',
   'audit.empty': 'Записей пока нет — изменения конфигурации и входы появятся здесь.',
+  'audit.noMatch': 'Нет записей аудита, соответствующих текущим фильтрам.',
   'audit.showing': 'Показано {shown} из {total} записей',
   'audit.loadFailed': 'Не удалось загрузить журнал аудита',
   'audit.clearFailed': 'Не удалось очистить журнал аудита',

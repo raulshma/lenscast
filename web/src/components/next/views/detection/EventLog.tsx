@@ -68,6 +68,18 @@ export default function EventLog(props: { readOnly?: () => boolean } = {}) {
   const knownLabels = () => collectLabels(events())
   const knownZones = () => collectZones(events())
 
+  // Whether any narrowing filter is set (order excluded: it sorts, never
+  // filters). A zero-match filter must not read as an empty log — the
+  // filtered server total is 0 while events exist, so emptiness is read
+  // off the filter state, not the result count.
+  const hasActiveFilters = () => {
+    const current = filters()
+    return current.type !== 'all' || current.readState !== 'all' ||
+      current.labels.length > 0 || current.zones.length > 0 ||
+      current.gateOutcome != null || current.hasClip || current.hasPhoto ||
+      current.q.trim() !== '' || current.fromDay !== '' || current.toDay !== ''
+  }
+
   const selectedEvent: Accessor<DetectionEvent | undefined> = () =>
     events().find((event) => event.id === selectedId())
   const selectedIndex = createMemo(() => {
@@ -195,7 +207,11 @@ export default function EventLog(props: { readOnly?: () => boolean } = {}) {
           </span>
         </Show>
 
-        <Show when={total() != null && total()! > 0}>
+        {/* Once the first page has landed the filters stay mounted whatever
+            the filtered total — gating on total > 0 hid the whole bar at
+            zero matches, stranding the user with no way to clear the
+            filter that produced them. */}
+        <Show when={total() != null}>
           <div class="nx-log-filters">
             <div class="nx-log-line">
               <Segmented
@@ -345,14 +361,7 @@ export default function EventLog(props: { readOnly?: () => boolean } = {}) {
         >
           <Show
             when={filteredEvents().length > 0}
-            fallback={
-              <Show
-                when={events().length > 0}
-                fallback={<Empty title={t('events.empty')} />}
-              >
-                <Empty title={t('events.noMatch')} />
-              </Show>
-            }
+            fallback={<Empty title={hasActiveFilters() ? t('events.noMatch') : t('events.empty')} />}
           >
             <div
               class="nx-log"
@@ -499,20 +508,23 @@ export default function EventLog(props: { readOnly?: () => boolean } = {}) {
                 }}
               </For>
             </div>
-
-            <Show when={total() != null}>
-              <div class="nx-log-line nx-log-foot">
-                <span class="nx-field-hint">
-                  {t('events.showing', { shown: filteredEvents().length, total: total()! })}
-                </span>
-                <Show when={stream.hasMore()}>
-                  <Button size="sm" variant="ghost" disabled={loadingMore()} onClick={() => void stream.loadOlder()}>
-                    {t('events.loadOlder')}
-                  </Button>
-                </Show>
-              </div>
-            </Show>
           </Show>
+        </Show>
+
+        {/* The footer lives outside the non-empty branch: at zero matches
+            it still stands below the empty state with its count (Showing
+            0 of 0) instead of vanishing with the rows. */}
+        <Show when={total() != null}>
+          <div class="nx-log-line nx-log-foot">
+            <span class="nx-field-hint">
+              {t('events.showing', { shown: filteredEvents().length, total: total()! })}
+            </span>
+            <Show when={stream.hasMore()}>
+              <Button size="sm" variant="ghost" disabled={loadingMore()} onClick={() => void stream.loadOlder()}>
+                {t('events.loadOlder')}
+              </Button>
+            </Show>
+          </div>
         </Show>
 
         <EventDetail

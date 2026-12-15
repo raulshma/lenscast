@@ -1102,6 +1102,7 @@ export const zh: Record<MessageKey, string> = {
   'audit.clear': '清除',
   'audit.clearConfirm': '清除审计日志？',
   'audit.empty': '暂无审计记录——配置更改和登录将显示在这里。',
+  'audit.noMatch': '没有与当前筛选条件匹配的审计记录。',
   'audit.showing': '显示 {total} 条中的 {shown} 条',
   'audit.loadFailed': '加载审计日志失败',
   'audit.clearFailed': '清除审计日志失败',
