@@ -190,4 +190,31 @@ describe('useEventStream filters', () => {
     expect(lastParams).toEqual(expect.objectContaining({ zone: ['Door'], acknowledged: false, q: 'person' }))
     expect(JSON.parse(localStorage.getItem('lenscast.eventFilters.v1')!)).toMatchObject({ zones: ['Door'] })
   })
+
+  it('a filter refetch keeps the previous page on screen until the new one lands, then replaces it', async () => {
+    vi.mocked(api.getDetectionEvents).mockResolvedValue(page([ev('a', 300)], 1, 1))
+    const { stream } = mountStream()
+    await vi.waitFor(() => expect(stream().events().map((e) => e.id)).toEqual(['a']))
+    expect(stream().total()).toBe(1)
+
+    let land!: (result: DetectionEventsResponse) => void
+    vi.mocked(api.getDetectionEvents).mockImplementationOnce(
+      () => new Promise<DetectionEventsResponse>((resolve) => { land = resolve }),
+    )
+    stream().setFilters({ q: 'person' })
+
+    // While the refetch is in flight the previous page stays put — the
+    // skins' filter bar, footer and rows key off events/total, so wiping
+    // them up front blanked the whole journal into its loading state.
+    await vi.waitFor(() => expect(stream().loading()).toBe(true))
+    await vi.waitFor(() => expect(land).toBeTypeOf('function'))
+    expect(stream().events().map((e) => e.id)).toEqual(['a'])
+    expect(stream().total()).toBe(1)
+
+    land(page([ev('c', 200), ev('d', 100)], 7, 0))
+    await vi.waitFor(() => expect(stream().loading()).toBe(false))
+    // Replaced, not merged: the old filter's rows do not linger.
+    expect(stream().events().map((e) => e.id)).toEqual(['c', 'd'])
+    expect(stream().total()).toBe(7)
+  })
 })

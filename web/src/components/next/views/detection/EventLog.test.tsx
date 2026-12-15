@@ -118,6 +118,13 @@ describe('EventLog (next) interactions', () => {
     expect(screen.queryByText(en['events.loading'])).toBeTruthy()
   })
 
+  it('a loading refetch with rows present keeps the rows, filter bar and footer (loading shows only in the empty slot)', async () => {
+    mountLog([event()], true)
+    expect(await screen.findByPlaceholderText(en['events.searchPlaceholder'])).toBeTruthy()
+    expect(screen.queryByText(en['events.loading'])).toBeNull()
+    expect(screen.getByText(en['events.showing'].replace('{shown}', '1').replace('{total}', '1'))).toBeTruthy()
+  })
+
   it('keeps the filter bar and the showing footer at zero results (empty log)', async () => {
     mountLog([])
     // The filter bar is the only way out of a zero-match filter, so it and

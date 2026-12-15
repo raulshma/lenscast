@@ -204,7 +204,7 @@ export function useEventStream(): EventStream {
     }
   }
 
-  async function fetchPage(beforeId: string | null): Promise<boolean> {
+  async function fetchPage(beforeId: string | null, replace = false): Promise<boolean> {
     const current = filters()
     try {
       const result = await getDetectionEvents(
@@ -213,7 +213,9 @@ export function useEventStream(): EventStream {
         undefined,
         serverParams(beforeId ? { beforeId } : {}),
       )
-      setEvents((prev) => mergeEvents(prev, result.events ?? [], MAX_EVENTS))
+      // A filter-reset fetch replaces the buffer wholesale on landing; the
+      // previous page stays on screen until then (see refetchFromFirstPage).
+      setEvents((prev) => (replace ? (result.events ?? []) : mergeEvents(prev, result.events ?? [], MAX_EVENTS)))
       setTotal(result.total ?? null)
       if (result.unread != null) {
         setUnread(result.unread)
@@ -334,12 +336,15 @@ export function useEventStream(): EventStream {
   }
 
   function refetchFromFirstPage() {
-    setEvents([])
-    setTotal(null)
+    // The previous page (events + total) stays mounted while the new first
+    // page is in flight — the skins key their filter bar, footer and rows
+    // off them, so wiping here blanked the whole journal into its loading
+    // state on every filter change. The fetch replaces them atomically on
+    // landing; a failed refetch leaves the last good page under the error.
     setNextBeforeId(null)
     pagesLoaded = 0
     setLoading(true)
-    void fetchPage(null)
+    void fetchPage(null, true)
   }
 
   const setFilters = (patch: Partial<EventFeedFilters>) => {
@@ -351,6 +356,12 @@ export function useEventStream(): EventStream {
       // Persistence is a convenience; a full/blocked store never breaks the feed.
     }
     if (refetchTimer !== null) clearTimeout(refetchTimer)
+    // Loading from the keystroke, not from the debounce fire: the empty
+    // slot then reads Loading for the whole pending window instead of
+    // flashing the settled empty/no-match text for 250 ms first. Rows on
+    // screen are unaffected — the skins only swap to the loading slot
+    // when nothing is displayed.
+    setLoading(true)
     refetchTimer = setTimeout(refetchFromFirstPage, FILTER_REFETCH_DEBOUNCE_MS)
   }
 

@@ -207,127 +207,127 @@ export default function EventLog(props: { readOnly?: () => boolean } = {}) {
           </span>
         </Show>
 
-        {/* Once the first page has landed the filters stay mounted whatever
-            the filtered total — gating on total > 0 hid the whole bar at
-            zero matches, stranding the user with no way to clear the
-            filter that produced them. */}
-        <Show when={total() != null}>
-          <div class="nx-log-filters">
-            <div class="nx-log-line">
-              <Segmented
-                options={TYPE_FILTERS.map(({ value, label }) => ({ value, label: label() }))}
-                value={filters().type}
-                onChange={(v) => setFilters({ type: v as EventFeedFilters['type'] })}
-                ariaLabel={t('events.filterTypeAria')}
-              />
-              <Segmented
-                options={[
-                  { value: 'all', label: t('events.read.all') },
-                  { value: 'unread', label: t('events.read.unread') },
-                  { value: 'read', label: t('events.read.read') },
-                ]}
-                value={filters().readState}
-                onChange={(v) => setFilters({ readState: v as EventFeedFilters['readState'] })}
-                ariaLabel={t('events.filterReadAria')}
-              />
-              <Segmented
-                options={[
-                  { value: 'newest', label: t('events.sort.newest') },
-                  { value: 'oldest', label: t('events.sort.oldest') },
-                ]}
-                value={filters().order}
-                onChange={(v) => setFilters({ order: v as EventFeedFilters['order'] })}
-                ariaLabel={t('events.filterSortAria')}
-              />
-            </div>
-            <TextInput
-              value={filters().q}
-              onInput={(v) => setFilters({ q: v })}
-              placeholder={t('events.searchPlaceholder')}
-              ariaLabel={t('events.searchPlaceholder')}
+        {/* The filters stay mounted whatever the filtered total or the
+            load state — gating on total hid the whole bar at zero matches
+            (no way to clear the filter) and during every refetch (the
+            whole header entering its loading state). Loading shows only
+            in the empty slot below; the hook keeps the previous page
+            mounted until the new first page lands. */}
+        <div class="nx-log-filters">
+          <div class="nx-log-line">
+            <Segmented
+              options={TYPE_FILTERS.map(({ value, label }) => ({ value, label: label() }))}
+              value={filters().type}
+              onChange={(v) => setFilters({ type: v as EventFeedFilters['type'] })}
+              ariaLabel={t('events.filterTypeAria')}
             />
-            <Show when={knownLabels().length > 0}>
-              <div class="nx-log-labels" role="group" aria-label={t('events.filterLabelAria')}>
-                <For each={knownLabels()}>
-                  {(label) => (
-                    <button
-                      type="button"
-                      class="nx-chip"
-                      classList={{ 'nx-chip-active': filters().labels.includes(label) }}
-                      aria-pressed={filters().labels.includes(label)}
-                      onClick={() => setFilters({ labels: toggleListValue(filters().labels, label) })}
-                    >
-                      {label}
-                    </button>
-                  )}
-                </For>
-              </div>
-            </Show>
-            <Show when={knownZones().length > 0}>
-              <div class="nx-log-labels" role="group" aria-label={t('events.filterZoneAria')}>
-                <For each={knownZones()}>
-                  {(zone) => (
-                    <button
-                      type="button"
-                      class="nx-chip"
-                      classList={{ 'nx-chip-active': filters().zones.includes(zone) }}
-                      aria-pressed={filters().zones.includes(zone)}
-                      onClick={() => setFilters({ zones: toggleListValue(filters().zones, zone) })}
-                    >
-                      {zone}
-                    </button>
-                  )}
-                </For>
-              </div>
-            </Show>
-            <div class="nx-log-line">
-              <Select
-                small
-                ariaLabel={t('events.filterGateAria')}
-                value={filters().gateOutcome ?? ''}
-                options={[
-                  { value: '', label: t('events.gate.all') },
-                  { value: 'passed', label: t('events.gate.passed') },
-                  { value: 'no_verdict', label: t('events.gate.noVerdict') },
-                  { value: 'off', label: t('events.gate.off') },
-                ]}
-                onChange={(v) => setFilters({ gateOutcome: v === '' ? null : v })}
-              />
-              <button
-                type="button"
-                class="nx-chip"
-                classList={{ 'nx-chip-active': filters().hasClip }}
-                aria-pressed={filters().hasClip}
-                onClick={() => setFilters({ hasClip: !filters().hasClip })}
-              >
-                {t('events.hasClip')}
-              </button>
-              <button
-                type="button"
-                class="nx-chip"
-                classList={{ 'nx-chip-active': filters().hasPhoto }}
-                aria-pressed={filters().hasPhoto}
-                onClick={() => setFilters({ hasPhoto: !filters().hasPhoto })}
-              >
-                {t('events.hasPhoto')}
-              </button>
-              <TextInput
-                type="date"
-                small
-                value={filters().fromDay}
-                ariaLabel={t('events.dateFrom')}
-                onInput={(v) => setFilters({ fromDay: v })}
-              />
-              <TextInput
-                type="date"
-                small
-                value={filters().toDay}
-                ariaLabel={t('events.dateTo')}
-                onInput={(v) => setFilters({ toDay: v })}
-              />
-            </div>
+            <Segmented
+              options={[
+                { value: 'all', label: t('events.read.all') },
+                { value: 'unread', label: t('events.read.unread') },
+                { value: 'read', label: t('events.read.read') },
+              ]}
+              value={filters().readState}
+              onChange={(v) => setFilters({ readState: v as EventFeedFilters['readState'] })}
+              ariaLabel={t('events.filterReadAria')}
+            />
+            <Segmented
+              options={[
+                { value: 'newest', label: t('events.sort.newest') },
+                { value: 'oldest', label: t('events.sort.oldest') },
+              ]}
+              value={filters().order}
+              onChange={(v) => setFilters({ order: v as EventFeedFilters['order'] })}
+              ariaLabel={t('events.filterSortAria')}
+            />
           </div>
-        </Show>
+          <TextInput
+            value={filters().q}
+            onInput={(v) => setFilters({ q: v })}
+            placeholder={t('events.searchPlaceholder')}
+            ariaLabel={t('events.searchPlaceholder')}
+          />
+          <Show when={knownLabels().length > 0}>
+            <div class="nx-log-labels" role="group" aria-label={t('events.filterLabelAria')}>
+              <For each={knownLabels()}>
+                {(label) => (
+                  <button
+                    type="button"
+                    class="nx-chip"
+                    classList={{ 'nx-chip-active': filters().labels.includes(label) }}
+                    aria-pressed={filters().labels.includes(label)}
+                    onClick={() => setFilters({ labels: toggleListValue(filters().labels, label) })}
+                  >
+                    {label}
+                  </button>
+                )}
+              </For>
+            </div>
+          </Show>
+          <Show when={knownZones().length > 0}>
+            <div class="nx-log-labels" role="group" aria-label={t('events.filterZoneAria')}>
+              <For each={knownZones()}>
+                {(zone) => (
+                  <button
+                    type="button"
+                    class="nx-chip"
+                    classList={{ 'nx-chip-active': filters().zones.includes(zone) }}
+                    aria-pressed={filters().zones.includes(zone)}
+                    onClick={() => setFilters({ zones: toggleListValue(filters().zones, zone) })}
+                  >
+                    {zone}
+                  </button>
+                )}
+              </For>
+            </div>
+          </Show>
+          <div class="nx-log-line">
+            <Select
+              small
+              ariaLabel={t('events.filterGateAria')}
+              value={filters().gateOutcome ?? ''}
+              options={[
+                { value: '', label: t('events.gate.all') },
+                { value: 'passed', label: t('events.gate.passed') },
+                { value: 'no_verdict', label: t('events.gate.noVerdict') },
+                { value: 'off', label: t('events.gate.off') },
+              ]}
+              onChange={(v) => setFilters({ gateOutcome: v === '' ? null : v })}
+            />
+            <button
+              type="button"
+              class="nx-chip"
+              classList={{ 'nx-chip-active': filters().hasClip }}
+              aria-pressed={filters().hasClip}
+              onClick={() => setFilters({ hasClip: !filters().hasClip })}
+            >
+              {t('events.hasClip')}
+            </button>
+            <button
+              type="button"
+              class="nx-chip"
+              classList={{ 'nx-chip-active': filters().hasPhoto }}
+              aria-pressed={filters().hasPhoto}
+              onClick={() => setFilters({ hasPhoto: !filters().hasPhoto })}
+            >
+              {t('events.hasPhoto')}
+            </button>
+            <TextInput
+              type="date"
+              small
+              value={filters().fromDay}
+              ariaLabel={t('events.dateFrom')}
+              onInput={(v) => setFilters({ fromDay: v })}
+            />
+            <TextInput
+              type="date"
+              small
+              value={filters().toDay}
+              ariaLabel={t('events.dateTo')}
+              onInput={(v) => setFilters({ toDay: v })}
+            />
+          </div>
+        </div>
 
         <Show when={selectMode()}>
           <div class="nx-log-line nx-log-bulk" role="group" aria-label={t('events.selectedCount', { count: selected().size })}>
