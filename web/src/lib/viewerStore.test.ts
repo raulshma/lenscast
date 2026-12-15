@@ -1,5 +1,21 @@
-import { describe, expect, it } from 'vitest'
-import { fallbackViewerMedia, resolveViewerMedia, toViewerMedia, type ViewerTarget } from './viewerStore'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  closeMedia,
+  fallbackViewerMedia,
+  notifyViewerDeleted,
+  notifyViewerFavorite,
+  openMedia,
+  openMediaList,
+  registerViewerChangeHandler,
+  removeViewerContextItem,
+  resolveViewerMedia,
+  toViewerMedia,
+  updateViewerContextItem,
+  viewerContextItems,
+  viewerTarget,
+  type ViewerMedia,
+  type ViewerTarget,
+} from './viewerStore'
 
 const GALLERY_ROW = {
   id: 'clip-1',
@@ -86,5 +102,100 @@ describe('toViewerMedia', () => {
   it('an unexpected type value reads as a video rather than crashing', () => {
     expect(toViewerMedia({ ...GALLERY_ROW, type: 'weird' }).type).toBe('VIDEO')
     expect(toViewerMedia({ ...GALLERY_ROW, type: 'PHOTO' }).type).toBe('PHOTO')
+  })
+
+  it('row facts ride along when present and stay absent when not', () => {
+    const rich = toViewerMedia({ ...GALLERY_ROW, timestamp: 42, fileSizeBytes: 7, durationMs: 9, favorite: true })
+    expect(rich).toMatchObject({ timestamp: 42, fileSizeBytes: 7, durationMs: 9, favorite: true })
+    // The old fixture shape (no facts) maps to the old object exactly.
+    expect(toViewerMedia(GALLERY_ROW)).toEqual({
+      id: 'clip-1',
+      type: 'VIDEO',
+      fileName: 'motion_20260909.mp4',
+      url: '/api/media/clip-1',
+      thumbnailUrl: '/api/media/clip-1/thumbnail',
+      downloadUrl: '/api/media/clip-1?download=1',
+    })
+  })
+})
+
+describe('viewer navigation context', () => {
+  afterEach(() => {
+    closeMedia()
+    registerViewerChangeHandler(null)
+  })
+
+  const row = (id: string): ViewerMedia => ({
+    id,
+    type: 'PHOTO',
+    fileName: `${id}.jpg`,
+    url: `/api/media/${id}`,
+    thumbnailUrl: `/api/media/${id}/thumbnail`,
+    downloadUrl: `/api/media/${id}?download=1`,
+    favorite: false,
+  })
+
+  it('openMediaList targets the indexed row and keeps the snapshot', () => {
+    openMediaList([row('a'), row('b'), row('c')], 1)
+    expect(viewerTarget()?.id).toBe('b')
+    expect(viewerContextItems().map((i) => i.id)).toEqual(['a', 'b', 'c'])
+  })
+
+  it('a singleton open clears any previous context', () => {
+    openMediaList([row('a'), row('b')], 0)
+    openMedia('x', { type: 'VIDEO' })
+    expect(viewerContextItems()).toEqual([])
+    expect(viewerTarget()?.id).toBe('x')
+  })
+
+  it('closeMedia clears target and context together', () => {
+    openMediaList([row('a'), row('b')], 0)
+    closeMedia()
+    expect(viewerTarget()).toBeNull()
+    expect(viewerContextItems()).toEqual([])
+  })
+
+  it('removing the open row advances to the item that slid into its place', () => {
+    openMediaList([row('a'), row('b'), row('c')], 1)
+    removeViewerContextItem('b')
+    expect(viewerTarget()?.id).toBe('c')
+    expect(viewerContextItems().map((i) => i.id)).toEqual(['a', 'c'])
+  })
+
+  it('removing the last open row falls back to the new last item; removing the only row closes', () => {
+    openMediaList([row('a'), row('b')], 1)
+    removeViewerContextItem('b')
+    expect(viewerTarget()?.id).toBe('a')
+    removeViewerContextItem('a')
+    expect(viewerTarget()).toBeNull()
+    expect(viewerContextItems()).toEqual([])
+  })
+
+  it('removing a non-open row leaves the target standing', () => {
+    openMediaList([row('a'), row('b'), row('c')], 0)
+    removeViewerContextItem('c')
+    expect(viewerTarget()?.id).toBe('a')
+    expect(viewerContextItems().map((i) => i.id)).toEqual(['a', 'b'])
+  })
+
+  it('updateViewerContextItem patches one snapshot row', () => {
+    openMediaList([row('a'), row('b')], 0)
+    updateViewerContextItem('b', { favorite: true })
+    expect(viewerContextItems()[1].favorite).toBe(true)
+    expect(viewerContextItems()[0].favorite).toBe(false)
+  })
+
+  it('the change handler receives deleted and favorite notifications, and unregisters', () => {
+    const handler = vi.fn()
+    registerViewerChangeHandler(handler)
+    notifyViewerDeleted('a')
+    notifyViewerFavorite('b', true)
+    expect(handler).toHaveBeenCalledWith({ kind: 'deleted', id: 'a' })
+    expect(handler).toHaveBeenCalledWith({ kind: 'favorite', id: 'b', favorite: true })
+
+    registerViewerChangeHandler(null)
+    handler.mockClear()
+    notifyViewerDeleted('a')
+    expect(handler).not.toHaveBeenCalled()
   })
 })

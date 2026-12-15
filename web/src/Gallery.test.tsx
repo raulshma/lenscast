@@ -12,6 +12,7 @@ const apiMock = vi.hoisted(() => ({
   getGallery: vi.fn(),
   deleteMedia: vi.fn(),
   deleteMediaBatch: vi.fn(),
+  setMediaFavorites: vi.fn(),
 }))
 
 vi.mock('./api/client', () => apiMock)
@@ -33,6 +34,7 @@ beforeEach(() => {
   apiMock.getGallery.mockResolvedValue({ items: [ITEM], total: 1, page: 0, pageSize: 50, hasMore: false })
   apiMock.deleteMedia.mockResolvedValue({ success: true })
   apiMock.deleteMediaBatch.mockResolvedValue({ success: true })
+  apiMock.setMediaFavorites.mockResolvedValue({ success: true, favorited: [] })
 })
 
 afterEach(() => {

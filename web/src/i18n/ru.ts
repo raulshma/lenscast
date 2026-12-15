@@ -1212,6 +1212,7 @@ export const ru: Record<MessageKey, string> = {
   'gallery.clearSearch': 'Очистить поиск',
   'gallery.loadFailed': 'Не удалось загрузить галерею',
   'gallery.deleteFailed': 'Не удалось удалить',
+  'gallery.favoriteFailed': 'Не удалось обновить избранное',
   'gallery.deleteOneConfirm': 'Удалить «{name}»?',
   'gallery.deleteConfirm_one': 'Удалить {count} элемент?',
   'gallery.deleteConfirm_few': 'Удалить {count} элемента?',
@@ -1233,6 +1234,10 @@ export const ru: Record<MessageKey, string> = {
   'viewer.deleting': 'Удаление…',
   'viewer.closeAria': 'Закрыть просмотрщик',
   'viewer.openInGallery': 'Открыть в галерее',
+  'viewer.favorite': 'Добавить в избранное',
+  'viewer.unfavorite': 'Убрать из избранного',
+  'viewer.previousMedia': 'Предыдущий медиафайл',
+  'viewer.nextMedia': 'Следующий медиафайл',
 
   // ── Keyboard shortcuts overlay ──
   'shortcuts.title': 'Горячие клавиши',

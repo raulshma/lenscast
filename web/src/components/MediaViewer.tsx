@@ -3,7 +3,13 @@ import type { ViewerMedia } from '../lib/viewerStore'
 import {
   closeMedia,
   fallbackViewerMedia,
+  notifyViewerDeleted,
+  notifyViewerFavorite,
+  openMediaList,
+  removeViewerContextItem,
   resolveViewerMedia,
+  updateViewerContextItem,
+  viewerContextItems,
   viewerTarget,
 } from '../lib/viewerStore'
 import { mediaShareUrl } from '../lib/share'
@@ -14,6 +20,8 @@ import { useReturnFocus } from '../hooks/useReturnFocus'
 import { useZoomable } from '../hooks/useZoomable'
 import { hashRouter } from '../lib/router'
 import { rememberGalleryOrigin } from '../lib/galleryReturn'
+import { formatDateLabel, formatDuration, formatFileSize } from '../lib/format'
+import ConfirmDialog from './next/ui/ConfirmDialog'
 import * as api from '../api/client'
 import { t } from '../lib/i18n'
 
@@ -53,6 +61,12 @@ function CopyLinkButton(props: { url: () => string }) {
  * "Open in Gallery" is offered only where a shell hands in the way to its
  * gallery — the gallery's own viewer already is the gallery.
  */
+export interface ViewerNavState {
+  index: number
+  total: number
+  onSelect: (index: number) => void
+}
+
 export function MediaViewer(props: {
   item: ViewerMedia
   onClose: () => void
@@ -61,11 +75,77 @@ export function MediaViewer(props: {
   deleting?: boolean
   /** The shell's way to its gallery; absent, the "Open in Gallery" key is not drawn. */
   onOpenInGallery?: () => void
+  /** Show the star toggle (operator sessions); its writes ride onToggleFavorite. */
+  canFavorite?: boolean
+  /** Apply a favorite value; resolves whether the write landed (the star flips only then). */
+  onToggleFavorite?: (favorite: boolean) => Promise<boolean> | boolean
+  /** Prev/next snapshot navigation; absent for singleton opens (no chevrons). */
+  nav?: ViewerNavState
+  /** Suspends nav keys and Escape-to-close (the confirm dialog owns the keyboard). */
+  escapeBlocked?: boolean
 }) {
   const [videoLoading, setVideoLoading] = createSignal(false)
   const zoom = useZoomable({ minScale: 1, maxScale: 8, wheelZoomFactor: 0.15 })
 
-  useEscapeToClose(() => props.onClose())
+  // The star's displayed state: seeded from the row, flipped only on a
+  // landed write. A parent that syncs its row (the overlay context) drives
+  // the same signal through the effect — one source either way.
+  const [isFavorite, setIsFavorite] = createSignal(props.item.favorite === true)
+  const [favBusy, setFavBusy] = createSignal(false)
+  createEffect(() => { setIsFavorite(props.item.favorite === true) })
+  createEffect(() => { props.item.id; setVideoLoading(false) })
+
+  async function toggleFavorite() {
+    if (favBusy() || !props.onToggleFavorite) return
+    const next = !isFavorite()
+    setFavBusy(true)
+    try {
+      if (await props.onToggleFavorite(next)) setIsFavorite(next)
+    } finally {
+      setFavBusy(false)
+    }
+  }
+
+  // Snapshot navigation keys. Arrows yield while focus sits in a form field
+  // or inside the native video controls (where they seek); j/k move the
+  // same way down/up the list (k back, j forward), Home/End jump the ends.
+  // Read through props at event time so the listener registers once.
+  const onNavKeyDown = (e: KeyboardEvent) => {
+    const nav = props.nav
+    if (!nav || props.escapeBlocked) return
+    const el = e.target as HTMLElement | null
+    if (typeof el?.closest === 'function' && el.closest('input, textarea, select, [contenteditable]')) return
+    if (typeof el?.closest === 'function' && el.closest('video')) return
+    switch (e.key) {
+      case 'ArrowLeft':
+      case 'k':
+        if (nav.index > 0) { e.preventDefault(); nav.onSelect(nav.index - 1) }
+        break
+      case 'ArrowRight':
+      case 'j':
+        if (nav.index < nav.total - 1) { e.preventDefault(); nav.onSelect(nav.index + 1) }
+        break
+      case 'Home':
+        if (nav.index !== 0) { e.preventDefault(); nav.onSelect(0) }
+        break
+      case 'End':
+        if (nav.index !== nav.total - 1) { e.preventDefault(); nav.onSelect(nav.total - 1) }
+        break
+    }
+  }
+  document.addEventListener('keydown', onNavKeyDown)
+  onCleanup(() => document.removeEventListener('keydown', onNavKeyDown))
+
+  const metaLine = () => {
+    const item = props.item
+    const parts: string[] = []
+    if (item.timestamp) parts.push(formatDateLabel(item.timestamp))
+    if (item.type === 'VIDEO' && item.durationMs) parts.push(formatDuration(item.durationMs))
+    if (item.fileSizeBytes) parts.push(formatFileSize(item.fileSizeBytes))
+    return parts.join(' · ')
+  }
+
+  useEscapeToClose(() => { if (!props.escapeBlocked) props.onClose() })
   // The tile (or the row, or the key) that opened the viewer takes focus back
   // on close; the gallery's own close can then hand it to its search box.
   useReturnFocus()
@@ -112,11 +192,62 @@ export function MediaViewer(props: {
           />
         </Show>
       </div>
+      <Show when={props.nav}>
+        {(nav) => (
+          <>
+            <button
+              type="button"
+              class="gallery-viewer-nav gallery-viewer-nav-prev"
+              title={t('viewer.previousMedia')}
+              aria-label={t('viewer.previousMedia')}
+              disabled={nav().index <= 0}
+              onClick={(e) => { e.stopPropagation(); nav().onSelect(nav().index - 1) }}
+            >
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                <polyline points="15 18 9 12 15 6" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              class="gallery-viewer-nav gallery-viewer-nav-next"
+              title={t('viewer.nextMedia')}
+              aria-label={t('viewer.nextMedia')}
+              disabled={nav().index >= nav().total - 1}
+              onClick={(e) => { e.stopPropagation(); nav().onSelect(nav().index + 1) }}
+            >
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                <polyline points="9 18 15 12 9 6" />
+              </svg>
+            </button>
+            <div class="gallery-viewer-position nx-mono">{nav().index + 1} / {nav().total}</div>
+          </>
+        )}
+      </Show>
       <div class="gallery-viewer-bar" onClick={(e) => e.stopPropagation()}>
         <div class="viewer-info">
           <span class="viewer-name">{props.item.fileName}</span>
+          <Show when={metaLine()}>
+            <span class="viewer-date">{metaLine()}</span>
+          </Show>
         </div>
         <div class="viewer-actions flex items-center gap-2">
+          <Show when={props.canFavorite && props.onToggleFavorite}>
+            <button
+              type="button"
+              class="action-btn action-btn-ghost"
+              classList={{ 'viewer-star-active': isFavorite() }}
+              title={t(isFavorite() ? 'viewer.unfavorite' : 'viewer.favorite')}
+              aria-label={t(isFavorite() ? 'viewer.unfavorite' : 'viewer.favorite')}
+              aria-pressed={isFavorite()}
+              disabled={favBusy()}
+              onClick={() => void toggleFavorite()}
+            >
+              <svg class="w-4 h-4" fill={isFavorite() ? 'currentColor' : 'none'} stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26" />
+              </svg>
+              <span>{t(isFavorite() ? 'viewer.unfavorite' : 'viewer.favorite')}</span>
+            </button>
+          </Show>
           <Show when={props.onOpenInGallery}>
             <button type="button" class="action-btn action-btn-ghost" onClick={() => props.onOpenInGallery!()}>
               <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
@@ -170,14 +301,40 @@ export function MediaViewer(props: {
  * viewer offers "Open in Gallery": the viewer closes, the media's file name is
  * handed to the gallery's search (handGallerySearch), and the route opens.
  */
-export function MediaViewerOverlay(props: { canDelete?: boolean; galleryRoute?: 'gallery' | 'media' }) {
+export function MediaViewerOverlay(props: {
+  canDelete?: boolean
+  /** Show the star (operator write); absent, no star is drawn. */
+  canFavorite?: boolean
+  /**
+   * Arm the viewer's own delete: the button opens this overlay's confirm
+   * (kit dialog, next shell), the delete rides the API, the registered
+   * grid handler syncs, and the snapshot advances. Without it the overlay
+   * draws no delete button at all — the classic shell's local viewer owns
+   * its delete path, and its shared-overlay twin stays read-only here.
+   */
+  confirmDelete?: boolean
+  galleryRoute?: 'gallery' | 'media'
+}) {
   const target = viewerTarget
   const [resolved, setResolved] = createSignal<ViewerMedia | null>(null)
+  const [pendingDelete, setPendingDelete] = createSignal<ViewerMedia | null>(null)
+  const [deleteBusy, setDeleteBusy] = createSignal(false)
+  const [deleteError, setDeleteError] = createSignal('')
 
   createEffect(() => {
     const t = target()
     if (!t) {
       setResolved(null)
+      setPendingDelete(null)
+      setDeleteError('')
+      return
+    }
+    // A list-open carries full rows: the snapshot row IS the resolution (no
+    // round-trip, no synthesized URLs, poster intact) — and reading the
+    // context here keeps favorite patches flowing into the resolved item.
+    const fromContext = viewerContextItems().find((item) => item.id === t.id)
+    if (fromContext) {
+      setResolved(fromContext)
       return
     }
     if (t.type) {
@@ -185,17 +342,26 @@ export function MediaViewerOverlay(props: { canDelete?: boolean; galleryRoute?: 
       setResolved(fallbackViewerMedia(t))
       return
     }
+    // Bare deep link: walk the gallery pages until the id turns up. The old
+    // first-100 lookup mis-typed anything beyond it as a video; the walk is
+    // bounded by the library itself and only deep links pay it.
     let cancelled = false
     setResolved(null)
-    void api.getGallery(undefined, 0, 100)
-      .then((res) => {
+    void (async () => {
+      for (let page = 0; ; page++) {
+        const res = await api.getGallery(undefined, page, 100)
         if (cancelled || target()?.id !== t.id) return
-        setResolved(resolveViewerMedia(t, res.items) ?? fallbackViewerMedia(t))
-      })
-      .catch(() => {
-        if (cancelled) return
-        setResolved(fallbackViewerMedia(t))
-      })
+        const hit = resolveViewerMedia(t, res.items)
+        if (hit) {
+          setResolved(hit)
+          return
+        }
+        if (!res.hasMore) break
+      }
+      if (!cancelled && target()?.id === t.id) setResolved(fallbackViewerMedia(t))
+    })().catch(() => {
+      if (!cancelled && target()?.id === t.id) setResolved(fallbackViewerMedia(t))
+    })
     onCleanup(() => { cancelled = true })
   })
 
@@ -212,14 +378,89 @@ export function MediaViewerOverlay(props: { canDelete?: boolean; galleryRoute?: 
     hashRouter().navigate({ name: route })
   }
 
+  const navState = (): ViewerNavState | undefined => {
+    const items = viewerContextItems()
+    const t = target()
+    if (!t || items.length < 2) return undefined
+    const index = items.findIndex((item) => item.id === t.id)
+    if (index < 0) return undefined
+    return {
+      index,
+      total: items.length,
+      onSelect: (i) => openMediaList(items, i),
+    }
+  }
+
+  async function toggleFavorite(next: boolean): Promise<boolean> {
+    const item = resolved()
+    if (!item) return false
+    try {
+      const res = await api.setMediaFavorites([item.id], next)
+      if (!res.success) return false
+      updateViewerContextItem(item.id, { favorite: next })
+      setResolved((prev) => (prev?.id === item.id ? { ...prev, favorite: next } : prev))
+      notifyViewerFavorite(item.id, next)
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  async function confirmViewerDelete() {
+    const item = pendingDelete()
+    if (!item || deleteBusy()) return
+    setDeleteBusy(true)
+    setDeleteError('')
+    try {
+      const res = await api.deleteMedia(item.id)
+      if (!res.success) throw new Error(res.error || t('gallery.deleteFailed'))
+      setPendingDelete(null)
+      const inContext = viewerContextItems().some((entry) => entry.id === item.id)
+      removeViewerContextItem(item.id)
+      // A singleton open has no context row to advance from: the deleted
+      // item was the viewer, so the viewer closes with it.
+      if (!inContext) closeMedia()
+      notifyViewerDeleted(item.id)
+    } catch (e: any) {
+      setDeleteError(e?.message || t('gallery.deleteFailed'))
+    } finally {
+      setDeleteBusy(false)
+    }
+  }
+
   return (
-    <Show when={target() && resolved()}>
-      <MediaViewer
-        item={resolved()!}
-        onClose={closeMedia}
-        canDelete={props.canDelete}
-        onOpenInGallery={props.galleryRoute ? openInGallery : undefined}
-      />
-    </Show>
+    <>
+      <Show when={target() && resolved()}>
+        <MediaViewer
+          item={resolved()!}
+          onClose={closeMedia}
+          canDelete={props.canDelete}
+          onDelete={props.confirmDelete ? () => setPendingDelete(resolved()) : undefined}
+          onOpenInGallery={props.galleryRoute ? openInGallery : undefined}
+          canFavorite={props.canFavorite}
+          onToggleFavorite={props.canFavorite ? toggleFavorite : undefined}
+          nav={navState()}
+          escapeBlocked={pendingDelete() !== null}
+        />
+      </Show>
+      <Show when={props.confirmDelete}>
+        <ConfirmDialog
+          open={pendingDelete() !== null}
+          title={t('common.delete')}
+          message={(
+            <>
+              {t('gallery.deleteOneConfirm', { name: pendingDelete()?.fileName ?? '' })}
+              <Show when={deleteError()}>
+                <div role="alert" style={{ color: 'var(--lc-danger, #f43f5e)' }}>{deleteError()}</div>
+              </Show>
+            </>
+          )}
+          danger
+          busy={deleteBusy()}
+          onConfirm={() => void confirmViewerDelete()}
+          onClose={() => { if (!deleteBusy()) { setPendingDelete(null); setDeleteError('') } }}
+        />
+      </Show>
+    </>
   )
 }

@@ -58,6 +58,20 @@ export function handGallerySearch(query: string): void {
 }
 
 /**
+ * Take (and clear) a handed-over search, if one waits. Pager creation
+ * consumes it once; the next skin's keep-alive Media view consumes it on
+ * every activation instead, since its pager outlives one mount.
+ */
+export function consumeHandedSearch(): string | null {
+  const handed = handedSearch
+  handedSearch = null
+  return handed
+}
+
+/** Chronological direction the server pages in (`order` param). */
+export type GalleryOrder = 'newest' | 'oldest'
+
+/**
  * Wire value → i18n key for the gallery filter chips, homed beside the
  * factory that owns the filter state (both skins enumerate this Record
  * with Object.keys and call t() at render; the render-time t() timing
@@ -99,6 +113,7 @@ export interface GalleryPagerDeps {
   getGallery?: typeof api.getGallery
   deleteMedia?: typeof api.deleteMedia
   deleteMediaBatch?: typeof api.deleteMediaBatch
+  setMediaFavorites?: typeof api.setMediaFavorites
   pageSize?: number
   searchDebounceMs?: number
 }
@@ -112,6 +127,12 @@ export interface GalleryPager {
   setError: Setter<string>
   filter: Accessor<GalleryFilter>
   setFilter: Setter<GalleryFilter>
+  /** Chronological direction (default newest-first, the store order). */
+  order: Accessor<GalleryOrder>
+  setOrder: Setter<GalleryOrder>
+  /** Favorites-only narrowing, composable with filter/search/day/order. */
+  favoritesOnly: Accessor<boolean>
+  setFavoritesOnly: Setter<boolean>
   query: Accessor<string>
   setQuery: Setter<string>
   searchInput: Accessor<string>
@@ -172,12 +193,23 @@ export interface GalleryPager {
   /** Download every loaded selected item (the classic select bar's verb). */
   downloadSelected: () => void
   handleBatchDownload: () => void
+  /**
+   * Set the favorite flag over ids (tile star, viewer star, bulk): optimistic
+   * over the loaded rows, reverted with an error banner when the write
+   * fails. Resolves whether the write landed.
+   */
+  setFavorite: (ids: string[], favorite: boolean) => Promise<boolean>
+  /** Drop one row locally (a delete that happened in the shell-level viewer). */
+  removeItemById: (id: string) => void
+  /** Refetch page 0 under the current params, keeping the grid on screen. */
+  refresh: () => void
 }
 
 export function createGalleryPager(deps: GalleryPagerDeps = {}): GalleryPager {
   const fetchGalleryApi = deps.getGallery ?? api.getGallery
   const deleteMediaApi = deps.deleteMedia ?? api.deleteMedia
   const deleteMediaBatchApi = deps.deleteMediaBatch ?? api.deleteMediaBatch
+  const setMediaFavoritesApi = deps.setMediaFavorites ?? api.setMediaFavorites
   const PAGE_SIZE = deps.pageSize ?? GALLERY_PAGE_SIZE
   const debounceMs = deps.searchDebounceMs ?? SEARCH_DEBOUNCE_MS
 
@@ -188,6 +220,8 @@ export function createGalleryPager(deps: GalleryPagerDeps = {}): GalleryPager {
   const [loadingMore, setLoadingMore] = createSignal(false)
   const [error, setError] = createSignal('')
   const [filter, setFilter] = createSignal<GalleryFilter>('ALL')
+  const [order, setOrder] = createSignal<GalleryOrder>('newest')
+  const [favoritesOnly, setFavoritesOnly] = createSignal(false)
   const [total, setTotal] = createSignal(0)
   const [hasMore, setHasMore] = createSignal(false)
   const [page, setPage] = createSignal(0)
@@ -207,8 +241,7 @@ export function createGalleryPager(deps: GalleryPagerDeps = {}): GalleryPager {
   // keeping a page honest that came back unfiltered) key off.
   // A handed-over search (the viewer's "Open in Gallery") seeds both, so the
   // mount fetch already asks for that one file; taken here, once.
-  const handed = handedSearch
-  handedSearch = null
+  const handed = consumeHandedSearch()
   const [searchInput, setSearchInput] = createSignal(handed ?? '')
   const [query, setQuery] = createSignal(handed ?? '')
   let searchTimer: ReturnType<typeof setTimeout> | null = null
@@ -238,16 +271,20 @@ export function createGalleryPager(deps: GalleryPagerDeps = {}): GalleryPager {
   // could render under the new filter (the header count disagreeing with
   // the query badge). Same shape as RecordingTimeline's day-guard.
   let fetchGeneration = 0
-  async function fetchPage(nextPage: number, append: boolean) {
+  async function fetchPage(nextPage: number, append: boolean, keepVisible = false) {
     const generation = ++fetchGeneration
     if (append) setLoadingMore(true)
-    else setLoading(true)
+    else if (!keepVisible) setLoading(true)
     setError('')
     try {
       // Untracked reads: the trigger effects below own when fetches fire;
-      // the fetch itself only snapshots the current filter/query.
-      const { f, q } = untrack(() => ({ f: filter(), q: query().trim() }))
-      const res = await fetchGalleryApi(f === 'ALL' ? undefined : f, nextPage, PAGE_SIZE, q || undefined)
+      // the fetch itself only snapshots the current params.
+      const { f, q, ord, fav } = untrack(() => ({
+        f: filter(), q: query().trim(), ord: order(), fav: favoritesOnly(),
+      }))
+      const res = await fetchGalleryApi(
+        f === 'ALL' ? undefined : f, nextPage, PAGE_SIZE, q || undefined, ord, fav || undefined,
+      )
       if (generation !== fetchGeneration) return
       setItems((prev) => (append ? [...prev, ...res.items] : res.items))
       setTotal(res.total)
@@ -269,11 +306,18 @@ export function createGalleryPager(deps: GalleryPagerDeps = {}): GalleryPager {
     void fetchPage(page() + 1, true)
   }
 
-  // Filter flips restart from page 0 (and clear the day jump). This effect
-  // also performs the mount fetch — the query effect below deliberately
-  // skips its first run, so mounting fetches exactly once.
+  /** Page-0 refetch under the current params without blanking the grid (manual refresh, push merge). */
+  function refresh() {
+    void fetchPage(0, false, true)
+  }
+
+  // Filter/order/favorites flips restart from page 0 (and clear the day
+  // jump). This effect also performs the mount fetch — the query effect
+  // below deliberately skips its first run, so mounting fetches exactly once.
   createEffect(() => {
     filter()
+    order()
+    favoritesOnly()
     setSelectedDay('')
     void fetchPage(0, false)
   })
@@ -294,7 +338,13 @@ export function createGalleryPager(deps: GalleryPagerDeps = {}): GalleryPager {
   // half of the q= search), then grouped into capture days, optionally
   // narrowed to the date-jump selection (classic only — the next skin
   // never picks a day, so its groups are the unfiltered set).
-  const filteredItems = createMemo(() => filterByQuery(items(), query()))
+  const filteredItems = createMemo(() => {
+    const searched = filterByQuery(items(), query())
+    // The client mirror of the server `favorite` param: honest even against
+    // a server too old to filter (the Android remote gallery's precedent),
+    // a no-op duplicate against one that does.
+    return favoritesOnly() ? searched.filter((i) => i.favorite) : searched
+  })
 
   const dayGroups = createMemo(() => {
     const groups = groupGalleryByDay(filteredItems(), Date.now(), localeTag())
@@ -423,11 +473,45 @@ export function createGalleryPager(deps: GalleryPagerDeps = {}): GalleryPager {
     }
   }
 
+  async function setFavorite(ids: string[], favorite: boolean): Promise<boolean> {
+    if (!canDelete()) return false
+    const idList = [...new Set(ids)]
+    if (idList.length === 0) return false
+    const snapshot = items()
+    // Optimistic over the loaded rows: the star answers the tap instantly;
+    // a failed write (throw or HTTP-200 success:false payload) reverts the
+    // snapshot and reports through the same error banner as deletes.
+    setItems((prev) => prev.map((i) => (idList.includes(i.id) ? { ...i, favorite } : i)))
+    try {
+      const res = await setMediaFavoritesApi(idList, favorite)
+      if (!res.success) throw new Error(res.error || t('gallery.favoriteFailed'))
+      return true
+    } catch (e: any) {
+      setItems(snapshot)
+      setError(e?.message || t('gallery.favoriteFailed'))
+      return false
+    }
+  }
+
+  function removeItemById(id: string) {
+    if (!untrack(() => items()).some((i) => i.id === id)) return
+    setItems((prev) => prev.filter((i) => i.id !== id))
+    setTotal((n) => Math.max(0, n - 1))
+    setSelectedIds((prev) => {
+      if (!prev.has(id)) return prev
+      const next = new Set(prev)
+      next.delete(id)
+      return next
+    })
+  }
+
   return {
     items, setItems,
     loading, loadingMore,
     error, setError,
     filter, setFilter,
+    order, setOrder,
+    favoritesOnly, setFavoritesOnly,
     query, setQuery,
     searchInput, setSearchInput, onSearchInput, clearSearch,
     page, setPage,
@@ -463,5 +547,8 @@ export function createGalleryPager(deps: GalleryPagerDeps = {}): GalleryPager {
     confirmBatchDelete,
     downloadSelected,
     handleBatchDownload: downloadSelected,
+    setFavorite,
+    removeItemById,
+    refresh,
   }
 }

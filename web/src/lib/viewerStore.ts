@@ -33,6 +33,15 @@ export interface ViewerMedia {
   url: string
   thumbnailUrl: string
   downloadUrl: string
+  /**
+   * The gallery row's facts the viewer bar reads (metadata line, star).
+   * Optional because the no-metadata fallback (event-feed opens) cannot
+   * supply them; mapped rows always carry them.
+   */
+  timestamp?: number
+  fileSizeBytes?: number
+  durationMs?: number
+  favorite?: boolean
 }
 
 const [target, setTarget] = createSignal<ViewerTarget | null>(null)
@@ -40,9 +49,23 @@ const [target, setTarget] = createSignal<ViewerTarget | null>(null)
 /** The currently requested media, or null when the viewer is closed. */
 export const viewerTarget = target
 
+/**
+ * The ordered snapshot a list-open carries for prev/next navigation (the
+ * gallery grid's loaded, filtered rows). Empty for singleton opens (event
+ * feed, deep links), which render without chevrons. The snapshot is taken
+ * at open time on purpose: the viewer stays decoupled from pager lifecycle
+ * (pages appending, deletes landing) — the store advances it explicitly
+ * when the viewer itself deletes the open item.
+ */
+const [contextItems, setContextItems] = createSignal<ViewerMedia[]>([])
+
+/** The navigation snapshot, or [] for a singleton open. */
+export const viewerContextItems = contextItems
+
 /** Open the overlay viewer on a media id, with whatever metadata is known. */
 export function openMedia(id: string, hint: { type?: ViewerMediaType; fileName?: string | null } = {}) {
   if (!id) return
+  setContextItems([])
   setTarget({
     id,
     type: hint.type,
@@ -50,9 +73,74 @@ export function openMedia(id: string, hint: { type?: ViewerMediaType; fileName?:
   })
 }
 
+/**
+ * Open the viewer on `items[index]` with the whole ordered list as its
+ * navigation context (the gallery grid's tile press). Out-of-range indexes
+ * clamp to the ends.
+ */
+export function openMediaList(items: ViewerMedia[], index: number) {
+  if (items.length === 0) return
+  const clamped = Math.max(0, Math.min(index, items.length - 1))
+  setContextItems([...items])
+  const item = items[clamped]
+  setTarget({ id: item.id, type: item.type, fileName: item.fileName })
+}
+
 /** Close the overlay viewer (no-op when already closed). */
 export function closeMedia() {
   setTarget(null)
+  setContextItems([])
+}
+
+/** Patch one snapshot row (the viewer's own favorite toggle writes through here). */
+export function updateViewerContextItem(id: string, patch: Partial<ViewerMedia>) {
+  setContextItems((prev) => prev.map((item) => (item.id === id ? { ...item, ...patch } : item)))
+}
+
+/**
+ * Drop one snapshot row after the viewer deleted it: the target advances to
+ * the item that slid into its place (or the new last item), and an emptied
+ * context closes the viewer. A row other than the open one leaves the
+ * target untouched.
+ */
+export function removeViewerContextItem(id: string) {
+  const prev = contextItems()
+  const index = prev.findIndex((item) => item.id === id)
+  if (index < 0) return
+  const next = prev.filter((item) => item.id !== id)
+  setContextItems(next)
+  if (target()?.id !== id) return
+  if (next.length === 0) {
+    setTarget(null)
+    return
+  }
+  const item = next[Math.min(index, next.length - 1)]
+  setTarget({ id: item.id, type: item.type, fileName: item.fileName })
+}
+
+/**
+ * The grid-side sync for viewer-originated mutations: the overlay viewer
+ * lives in the shell while the pager lives in the gallery view, so the
+ * view registers one handler (deleted/favorite) to keep its rows truthful
+ * when the viewer deletes or stars an item underneath it. Module-level
+ * single slot, same shape as the handed-search hand-off.
+ */
+export type ViewerChange =
+  | { kind: 'deleted'; id: string }
+  | { kind: 'favorite'; id: string; favorite: boolean }
+
+let viewerChangeHandler: ((change: ViewerChange) => void) | null = null
+
+export function registerViewerChangeHandler(handler: ((change: ViewerChange) => void) | null): void {
+  viewerChangeHandler = handler
+}
+
+export function notifyViewerDeleted(id: string): void {
+  viewerChangeHandler?.({ kind: 'deleted', id })
+}
+
+export function notifyViewerFavorite(id: string, favorite: boolean): void {
+  viewerChangeHandler?.({ kind: 'favorite', id, favorite })
 }
 
 // ── Pure resolution helpers ──
@@ -68,7 +156,7 @@ function isViewerType(value: unknown): value is ViewerMediaType {
  */
 export function resolveViewerMedia(
   target: ViewerTarget,
-  items: ReadonlyArray<{ id: string; type: unknown; fileName: unknown; url: unknown; thumbnailUrl: unknown; downloadUrl: unknown }>,
+  items: ReadonlyArray<{ id: string; type: unknown; fileName: unknown; url: unknown; thumbnailUrl: unknown; downloadUrl: unknown; timestamp?: unknown; fileSizeBytes?: unknown; durationMs?: unknown; favorite?: unknown }>,
 ): ViewerMedia | null {
   const row = items.find((item) => item.id === target.id)
   if (!row) return null
@@ -82,6 +170,12 @@ export function resolveViewerMedia(
     downloadUrl: typeof row.downloadUrl === 'string'
       ? row.downloadUrl
       : `/api/media/${encodeURIComponent(target.id)}?download=1`,
+    // Row facts ride only when the row actually carried them (a malformed
+    // row degrades to the no-metadata view instead of NaN).
+    ...(typeof row.timestamp === 'number' ? { timestamp: row.timestamp } : {}),
+    ...(typeof row.fileSizeBytes === 'number' ? { fileSizeBytes: row.fileSizeBytes } : {}),
+    ...(typeof row.durationMs === 'number' ? { durationMs: row.durationMs } : {}),
+    ...(typeof row.favorite === 'boolean' ? { favorite: row.favorite } : {}),
   }
 }
 
@@ -97,6 +191,10 @@ export function toViewerMedia(item: {
   url: string
   thumbnailUrl: string
   downloadUrl: string
+  timestamp?: number
+  fileSizeBytes?: number
+  durationMs?: number
+  favorite?: boolean
 }): ViewerMedia {
   return {
     id: item.id,
@@ -105,6 +203,10 @@ export function toViewerMedia(item: {
     url: item.url,
     thumbnailUrl: item.thumbnailUrl,
     downloadUrl: item.downloadUrl,
+    ...(item.timestamp !== undefined ? { timestamp: item.timestamp } : {}),
+    ...(item.fileSizeBytes !== undefined ? { fileSizeBytes: item.fileSizeBytes } : {}),
+    ...(item.durationMs !== undefined ? { durationMs: item.durationMs } : {}),
+    ...(item.favorite !== undefined ? { favorite: item.favorite } : {}),
   }
 }
 

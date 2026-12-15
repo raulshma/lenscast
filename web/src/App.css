@@ -2819,6 +2819,51 @@ html, body {
   color: var(--lc-text-muted);
 }
 
+/* Snapshot navigation: chevrons ride the media edges, the position pill
+   floats just above the bar. Dark scrims in both themes — the media area
+   behind them is the viewer's near-black room in classic and next alike. */
+.gallery-viewer-nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 5;
+  width: 44px;
+  height: 44px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  background: rgba(0, 0, 0, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  color: #fff;
+  cursor: pointer;
+}
+
+.gallery-viewer-nav:hover:not(:disabled) {
+  background: rgba(0, 0, 0, 0.72);
+}
+
+.gallery-viewer-nav:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.gallery-viewer-nav-prev { left: 12px; }
+.gallery-viewer-nav-next { right: 12px; }
+
+.gallery-viewer-position {
+  position: absolute;
+  left: 50%;
+  bottom: 76px;
+  transform: translateX(-50%);
+  z-index: 5;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 12px;
+  pointer-events: none;
+}
+
 /* ═══════════════════════════════════════════════
    ANIMATIONS
    ═══════════════════════════════════════════════ */

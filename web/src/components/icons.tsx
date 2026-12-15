@@ -259,3 +259,27 @@ export const IconTorch = icon(
 
 /** Collapse chevron (the strip rotates it 180° when collapsed). */
 export const IconChevronDown = icon(<polyline points="6 9 12 15 18 9" />)
+
+/** Favorite star — outline by default; favorited tiles fill it via CSS (`fill` on the svg). */
+export const IconStar = icon(
+  <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26" />,
+)
+
+/** Download (per-tile action; the viewer keeps its classic inline glyph). */
+export const IconDownload = icon(
+  <>
+    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+    <polyline points="7 10 12 15 17 10" />
+    <line x1="12" y1="15" x2="12" y2="3" />
+  </>,
+)
+
+/** Manual gallery refresh (the toolbar's refetch affordance beside push freshness). */
+export const IconRefresh = icon(
+  <>
+    <path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" />
+    <path d="M21 3v5h-5" />
+    <path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" />
+    <path d="M8 16H3v5" />
+  </>,
+)

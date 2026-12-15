@@ -385,6 +385,8 @@ export default function Gallery(props: {
             canDelete={pager.canDelete()}
             onDelete={() => handleDelete(item(), new Event('click'))}
             deleting={pager.deleting() === item().id}
+            canFavorite={pager.canDelete()}
+            onToggleFavorite={(favorite) => pager.setFavorite([item().id], favorite)}
           />
         )}
       </Show>

@@ -73,7 +73,7 @@ describe('createGalleryPager generation guard', () => {
     await vi.waitFor(() => expect(getGallery).toHaveBeenCalledTimes(1))
     pager().setFilter('PHOTO' as GalleryFilter)
     await vi.waitFor(() => expect(getGallery).toHaveBeenCalledTimes(2))
-    expect(getGallery.mock.calls[1]).toEqual(['PHOTO', 0, 50, undefined])
+    expect(getGallery.mock.calls[1]).toEqual(['PHOTO', 0, 50, undefined, 'newest', undefined])
 
     const freshItems = [makeItem('fresh-1')]
     fresh.resolve(page0(freshItems, 7))
@@ -258,7 +258,7 @@ describe('createGalleryPager search hand-off', () => {
     expect(pager().query()).toBe('photo-1.jpg')
     await vi.waitFor(() => expect(ids(pager().items())).toEqual(['photo-1']))
     expect(getGallery).toHaveBeenCalledTimes(1)
-    expect(getGallery.mock.calls[0]).toEqual([undefined, 0, 50, 'photo-1.jpg'])
+    expect(getGallery.mock.calls[0]).toEqual([undefined, 0, 50, 'photo-1.jpg', 'newest', undefined])
     expect(ids(pager().filteredItems())).toEqual(['photo-1'])
 
     // Taken once: the gallery that mounts next opens unsearched.
@@ -266,7 +266,7 @@ describe('createGalleryPager search hand-off', () => {
     const again = mountPager({ getGallery })
     expect(again.pager().searchInput()).toBe('')
     await vi.waitFor(() => expect(ids(again.pager().items())).toEqual(['a', 'photo-1']))
-    expect(getGallery.mock.calls[1]).toEqual([undefined, 0, 50, undefined])
+    expect(getGallery.mock.calls[1]).toEqual([undefined, 0, 50, undefined, 'newest', undefined])
   })
 
   it('still finds the tile when a server ignored the search param', async () => {
@@ -305,17 +305,128 @@ describe('createGalleryPager search hand-off', () => {
       pager().onSearchInput('missing')
       await vi.advanceTimersByTimeAsync(300)
       await vi.waitFor(() => expect(getGallery).toHaveBeenCalledTimes(2))
-      expect(getGallery.mock.calls[1]).toEqual([undefined, 0, 50, 'missing'])
+      expect(getGallery.mock.calls[1]).toEqual([undefined, 0, 50, 'missing', 'newest', undefined])
       expect(pager().items()).toEqual([])
 
       pager().clearSearch()
       expect(pager().searchInput()).toBe('')
       expect(pager().query()).toBe('')
       await vi.waitFor(() => expect(getGallery).toHaveBeenCalledTimes(3))
-      expect(getGallery.mock.calls[2]).toEqual([undefined, 0, 50, undefined])
+      expect(getGallery.mock.calls[2]).toEqual([undefined, 0, 50, undefined, 'newest', undefined])
       await vi.waitFor(() => expect(ids(pager().items())).toEqual(['a', 'b']))
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+describe('createGalleryPager order, favorites, and refresh', () => {
+  it('order and favoritesOnly ride the fetch and restart from page 0', async () => {
+    const all = [makeItem('a', { favorite: true }), makeItem('b')]
+    const getGallery = vi.fn(async (
+      _type?: string, _page = 0, _size = 50, _q?: string, order?: string, fav?: boolean,
+    ) => page0(fav ? all.filter((i) => i.favorite) : all))
+    const { pager } = mountPager({ getGallery })
+    await vi.waitFor(() => expect(ids(pager().items())).toEqual(['a', 'b']))
+
+    pager().setOrder('oldest')
+    await vi.waitFor(() => expect(getGallery.mock.calls.at(-1)).toEqual([undefined, 0, 50, undefined, 'oldest', undefined]))
+
+    pager().setFavoritesOnly(true)
+    await vi.waitFor(() => expect(getGallery.mock.calls.at(-1)).toEqual([undefined, 0, 50, undefined, 'oldest', true]))
+    await vi.waitFor(() => expect(ids(pager().filteredItems())).toEqual(['a']))
+  })
+
+  it('favoritesOnly also narrows client-side when a page comes back unfiltered', async () => {
+    // Older-server honesty: the client mirror keeps the toggle truthful even
+    // if the server ignored the param (the Android remote precedent).
+    const all = [makeItem('a', { favorite: true }), makeItem('b')]
+    const getGallery = vi.fn(async () => page0(all))
+    const { pager } = mountPager({ getGallery })
+    await vi.waitFor(() => expect(ids(pager().items())).toEqual(['a', 'b']))
+
+    pager().setFavoritesOnly(true)
+    await vi.waitFor(() => expect(ids(pager().filteredItems())).toEqual(['a']))
+  })
+
+  it('setFavorite flips loaded rows optimistically and reports the write', async () => {
+    const setMediaFavorites = vi.fn(async () => ({ success: true, favorited: ['a'] }))
+    const getGallery = vi.fn(async () => page0([makeItem('a'), makeItem('b')]))
+    const { pager } = mountPager({ getGallery, setMediaFavorites })
+    await vi.waitFor(() => expect(ids(pager().items())).toEqual(['a', 'b']))
+
+    await expect(pager().setFavorite(['a'], true)).resolves.toBe(true)
+    expect(setMediaFavorites).toHaveBeenCalledWith(['a'], true)
+    expect(pager().items().find((i) => i.id === 'a')?.favorite).toBe(true)
+    expect(pager().items().find((i) => i.id === 'b')?.favorite).toBe(false)
+  })
+
+  it('setFavorite reverts the snapshot and banners when the write fails', async () => {
+    const setMediaFavorites = vi.fn(async () => { throw new Error('boom') })
+    const getGallery = vi.fn(async () => page0([makeItem('a')]))
+    const { pager } = mountPager({ getGallery, setMediaFavorites })
+    await vi.waitFor(() => expect(ids(pager().items())).toEqual(['a']))
+
+    await expect(pager().setFavorite(['a'], true)).resolves.toBe(false)
+    expect(pager().items()[0].favorite).toBe(false)
+    expect(pager().error()).toBe('boom')
+  })
+
+  it('setFavorite treats an HTTP-200 success:false payload as a failure', async () => {
+    const setMediaFavorites = vi.fn(async () => ({ success: false, error: 'Admin access required' }))
+    const getGallery = vi.fn(async () => page0([makeItem('a')]))
+    const { pager } = mountPager({ getGallery, setMediaFavorites })
+    await vi.waitFor(() => expect(ids(pager().items())).toEqual(['a']))
+
+    await expect(pager().setFavorite(['a'], true)).resolves.toBe(false)
+    expect(pager().items()[0].favorite).toBe(false)
+    expect(pager().error()).toBe('Admin access required')
+  })
+
+  it('setFavorite is gated off entirely for a viewer-role pager', async () => {
+    const setMediaFavorites = vi.fn(async () => ({ success: true, favorited: ['a'] }))
+    const getGallery = vi.fn(async () => page0([makeItem('a')]))
+    const { pager } = mountPager({ getGallery, setMediaFavorites, canDelete: () => false })
+    await vi.waitFor(() => expect(ids(pager().items())).toEqual(['a']))
+
+    await expect(pager().setFavorite(['a'], true)).resolves.toBe(false)
+    expect(setMediaFavorites).not.toHaveBeenCalled()
+  })
+
+  it('removeItemById drops the row, decrements total, and clears its selection', async () => {
+    const getGallery = vi.fn(async () => page0([makeItem('a'), makeItem('b')], 5))
+    const { pager } = mountPager({ getGallery })
+    await vi.waitFor(() => expect(ids(pager().items())).toEqual(['a', 'b']))
+    pager().setSelectMode(true)
+    pager().toggleSelect('a')
+
+    pager().removeItemById('a')
+    expect(ids(pager().items())).toEqual(['b'])
+    expect(pager().total()).toBe(4)
+    expect(pager().selectedIds().has('a')).toBe(false)
+
+    // Unknown ids are a no-op (total stays honest for filtered views).
+    pager().removeItemById('missing')
+    expect(pager().total()).toBe(4)
+  })
+
+  it('refresh refetches page 0 without blanking the grid', async () => {
+    const pending = deferred<GalleryResponse>()
+    let calls = 0
+    const getGallery = vi.fn(async () => {
+      calls++
+      return calls === 1 ? page0([makeItem('a')]) : pending.promise
+    })
+    const { pager } = mountPager({ getGallery })
+    await vi.waitFor(() => expect(ids(pager().items())).toEqual(['a']))
+
+    pager().refresh()
+    // The grid never enters the initial-loading state: rows stay up while
+    // the refetch is in flight (the push/auto-merge path depends on this).
+    expect(pager().loading()).toBe(false)
+    expect(ids(pager().items())).toEqual(['a'])
+
+    pending.resolve(page0([makeItem('a'), makeItem('new')]))
+    await vi.waitFor(() => expect(ids(pager().items())).toEqual(['a', 'new']))
   })
 })

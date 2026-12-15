@@ -1224,6 +1224,7 @@ export const en = {
   'gallery.clearSearch': 'Clear search',
   'gallery.loadFailed': 'Failed to load gallery',
   'gallery.deleteFailed': 'Failed to delete',
+  'gallery.favoriteFailed': 'Failed to update favorite',
   'gallery.deleteOneConfirm': 'Delete "{name}"?',
   'gallery.deleteConfirm_one': 'Delete {count} item?',
   'gallery.deleteConfirm_few': 'Delete {count} items?',
@@ -1245,6 +1246,10 @@ export const en = {
   'viewer.deleting': 'Deleting…',
   'viewer.closeAria': 'Close viewer',
   'viewer.openInGallery': 'Open in Gallery',
+  'viewer.favorite': 'Favorite',
+  'viewer.unfavorite': 'Remove favorite',
+  'viewer.previousMedia': 'Previous media',
+  'viewer.nextMedia': 'Next media',
 
   // ── Keyboard shortcuts overlay ──
   'shortcuts.title': 'Keyboard shortcuts',

@@ -321,12 +321,18 @@ export async function getGallery(
   pageSize: number = 0,
   /** Filename substring — newer servers filter server-side; callers keep a client-side filter as fallback. */
   q?: string,
+  /** `newest` (default, store order) or `oldest` — sorted server-side before paging; absent/`newest` sends nothing. */
+  order?: string,
+  /** Favorites only — server-side param; the pager keeps a client-side mirror for older servers. */
+  favoriteOnly?: boolean,
 ): Promise<import('../types').GalleryResponse> {
   const params = new URLSearchParams()
   if (type) params.set('type', encodeURIComponent(type))
   if (page > 0) params.set('page', String(page))
   if (pageSize > 0) params.set('pageSize', String(pageSize))
   if (q && q.trim()) params.set('q', q.trim())
+  if (order && order !== 'newest') params.set('order', order)
+  if (favoriteOnly) params.set('favorite', 'true')
   const url = params.toString() ? `/api/gallery?${params.toString()}` : '/api/gallery'
   return requestJson(url)
 }
@@ -340,6 +346,20 @@ export async function deleteMediaBatch(ids: string[]): Promise<{ success: boolea
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ids }),
+  })
+}
+
+/**
+ * POST /api/media/batch-favorite — set one explicit favorite value over many
+ * ids (tile star, viewer star, bulk). Resolves with the server's changed-id
+ * list; HTTP-200 `success:false` payloads resolve normally like the delete
+ * calls, so callers that care check `success` (the pager does).
+ */
+export async function setMediaFavorites(ids: string[], favorite: boolean): Promise<{ success: boolean; error?: string; favorited?: string[] }> {
+  return requestJson('/api/media/batch-favorite', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ids, favorite }),
   })
 }
 

@@ -1211,6 +1211,7 @@ export const zh: Record<MessageKey, string> = {
   'gallery.clearSearch': '清除搜索',
   'gallery.loadFailed': '加载相册失败',
   'gallery.deleteFailed': '删除失败',
+  'gallery.favoriteFailed': '更新收藏失败',
   'gallery.deleteOneConfirm': '删除“{name}”？',
   'gallery.deleteConfirm_one': '删除 {count} 项？',
   'gallery.deleteConfirm_few': '删除 {count} 项？',
@@ -1232,6 +1233,10 @@ export const zh: Record<MessageKey, string> = {
   'viewer.deleting': '删除中…',
   'viewer.closeAria': '关闭查看器',
   'viewer.openInGallery': '在相册中打开',
+  'viewer.favorite': '收藏',
+  'viewer.unfavorite': '取消收藏',
+  'viewer.previousMedia': '上一个媒体',
+  'viewer.nextMedia': '下一个媒体',
 
   // ── Keyboard shortcuts overlay ──
   'shortcuts.title': '键盘快捷键',

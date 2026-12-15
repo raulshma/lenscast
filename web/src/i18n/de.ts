@@ -1211,6 +1211,7 @@ export const de: Record<MessageKey, string> = {
   'gallery.clearSearch': 'Suche löschen',
   'gallery.loadFailed': 'Galerie konnte nicht geladen werden',
   'gallery.deleteFailed': 'Löschen fehlgeschlagen',
+  'gallery.favoriteFailed': 'Favorit konnte nicht aktualisiert werden',
   'gallery.deleteOneConfirm': '„{name}“ löschen?',
   'gallery.deleteConfirm_one': '{count} Element löschen?',
   'gallery.deleteConfirm_few': '{count} Elemente löschen?',
@@ -1232,6 +1233,10 @@ export const de: Record<MessageKey, string> = {
   'viewer.deleting': 'Wird gelöscht…',
   'viewer.closeAria': 'Betrachter schließen',
   'viewer.openInGallery': 'In der Galerie öffnen',
+  'viewer.favorite': 'Als Favorit markieren',
+  'viewer.unfavorite': 'Favorit entfernen',
+  'viewer.previousMedia': 'Vorheriges Medium',
+  'viewer.nextMedia': 'Nächstes Medium',
 
   // ── Keyboard shortcuts overlay ──
   'shortcuts.title': 'Tastenkürzel',

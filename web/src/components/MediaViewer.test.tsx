@@ -2,7 +2,15 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { MediaViewerOverlay } from './MediaViewer'
-import { closeMedia, openMedia, viewerTarget } from '../lib/viewerStore'
+import {
+  closeMedia,
+  openMedia,
+  openMediaList,
+  registerViewerChangeHandler,
+  viewerContextItems,
+  viewerTarget,
+  type ViewerMedia,
+} from '../lib/viewerStore'
 import { createGalleryPager, type GalleryPager } from '../hooks/useGalleryPager'
 import { hashRouter } from '../lib/router'
 import { resetGalleryOriginForTests, closeGalleryRoute } from '../lib/galleryReturn'
@@ -10,7 +18,22 @@ import { resetGalleryOriginForTests, closeGalleryRoute } from '../lib/galleryRet
 // Light integration test for the shared viewer store: any component can
 // openMedia(id) and the single App-mounted overlay renders it. The type
 // hint keeps this fetch-free (a hinted target renders via fallback media).
-beforeEach(() => closeMedia())
+const apiMock = vi.hoisted(() => ({
+  getGallery: vi.fn(),
+  deleteMedia: vi.fn(),
+  deleteMediaBatch: vi.fn(),
+  setMediaFavorites: vi.fn(),
+}))
+
+vi.mock('../api/client', () => apiMock)
+
+beforeEach(() => {
+  closeMedia()
+  registerViewerChangeHandler(null)
+  apiMock.getGallery.mockResolvedValue({ items: [], total: 0, page: 0, pageSize: 100, hasMore: false })
+  apiMock.deleteMedia.mockResolvedValue({ success: true })
+  apiMock.setMediaFavorites.mockResolvedValue({ success: true, favorited: [] })
+})
 afterEach(() => {
   cleanup()
   closeMedia()
@@ -104,7 +127,7 @@ describe('MediaViewerOverlay "Open in Gallery"', () => {
     })
     expect(pager.searchInput()).toBe('photo-1.jpg')
     await vi.waitFor(() => expect(getGallery).toHaveBeenCalledTimes(1))
-    expect(getGallery).toHaveBeenCalledWith(undefined, 0, 50, 'photo-1.jpg')
+    expect(getGallery).toHaveBeenCalledWith(undefined, 0, 50, 'photo-1.jpg', 'newest', undefined)
   })
 
   it('remembers where the viewer was opened from, so closing the gallery lands back there', async () => {
@@ -127,5 +150,164 @@ describe('MediaViewerOverlay "Open in Gallery"', () => {
     fireEvent.click(screen.getByText('Open in Gallery'))
     expect(viewerTarget()).toBeNull()
     expect(hashRouter().route().name).toBe('gallery')
+  })
+})
+
+const mediaRow = (id: string, overrides: Partial<ViewerMedia> = {}): ViewerMedia => ({
+  id,
+  type: 'PHOTO',
+  fileName: `${id}.jpg`,
+  url: `/api/media/${id}`,
+  thumbnailUrl: `/api/media/${id}/thumbnail`,
+  downloadUrl: `/api/media/${id}?download=1`,
+  timestamp: 1788826333333,
+  fileSizeBytes: 2048,
+  durationMs: 0,
+  favorite: false,
+  ...overrides,
+})
+
+describe('MediaViewerOverlay list navigation', () => {
+  it('chevrons and keys walk the snapshot, clamped at the ends, with a position pill', async () => {
+    render(() => <MediaViewerOverlay />)
+    openMediaList([mediaRow('a'), mediaRow('b'), mediaRow('c')], 1)
+    await screen.findByText('b.jpg')
+    expect(screen.getByText('2 / 3')).toBeTruthy()
+
+    fireEvent.click(screen.getByLabelText('Next media'))
+    expect(viewerTarget()?.id).toBe('c')
+    await screen.findByText('c.jpg')
+    expect(screen.getByText('3 / 3')).toBeTruthy()
+    expect((screen.getByLabelText('Next media') as HTMLButtonElement).disabled).toBe(true)
+
+    // Arrow keys move back; at the start they clamp instead of wrapping.
+    fireEvent.keyDown(document, { key: 'ArrowLeft' })
+    expect(viewerTarget()?.id).toBe('b')
+    fireEvent.keyDown(document, { key: 'k' })
+    expect(viewerTarget()?.id).toBe('a')
+    fireEvent.keyDown(document, { key: 'ArrowLeft' })
+    expect(viewerTarget()?.id).toBe('a')
+    expect((screen.getByLabelText('Previous media') as HTMLButtonElement).disabled).toBe(true)
+
+    fireEvent.keyDown(document, { key: 'j' })
+    expect(viewerTarget()?.id).toBe('b')
+    fireEvent.keyDown(document, { key: 'End' })
+    expect(viewerTarget()?.id).toBe('c')
+    fireEvent.keyDown(document, { key: 'Home' })
+    expect(viewerTarget()?.id).toBe('a')
+  })
+
+  it('a singleton open draws no chevrons and no position pill', async () => {
+    render(() => <MediaViewerOverlay />)
+    openMedia('solo', { type: 'PHOTO', fileName: 'solo.jpg' })
+    await screen.findByText('solo.jpg')
+    expect(screen.queryByLabelText('Next media')).toBeNull()
+    expect(screen.queryByLabelText('Previous media')).toBeNull()
+  })
+
+  it('the bar metadata line carries date and size from the row', async () => {
+    render(() => <MediaViewerOverlay />)
+    openMediaList([mediaRow('a', { fileSizeBytes: 2048 })], 0)
+    await screen.findByText('a.jpg')
+    expect(document.querySelector('.viewer-date')?.textContent).toContain('KB')
+  })
+})
+
+describe('MediaViewerOverlay favorite star', () => {
+  it('a landed write flips the star and syncs the snapshot and the grid handler', async () => {
+    const handler = vi.fn()
+    registerViewerChangeHandler(handler)
+    apiMock.setMediaFavorites.mockResolvedValue({ success: true, favorited: ['a'] })
+    render(() => <MediaViewerOverlay canFavorite />)
+    openMediaList([mediaRow('a'), mediaRow('b')], 0)
+    await screen.findByText('a.jpg')
+
+    fireEvent.click(screen.getByText('Favorite'))
+    await vi.waitFor(() => expect(screen.queryByText('Remove favorite')).toBeTruthy())
+    expect(apiMock.setMediaFavorites).toHaveBeenCalledWith(['a'], true)
+    expect(viewerContextItems()[0].favorite).toBe(true)
+    expect(handler).toHaveBeenCalledWith({ kind: 'favorite', id: 'a', favorite: true })
+  })
+
+  it('a failed write leaves the star unflipped', async () => {
+    apiMock.setMediaFavorites.mockResolvedValue({ success: false, error: 'Admin access required' })
+    render(() => <MediaViewerOverlay canFavorite />)
+    openMediaList([mediaRow('a')], 0)
+    await screen.findByText('a.jpg')
+
+    fireEvent.click(screen.getByText('Favorite'))
+    await vi.waitFor(() => expect(apiMock.setMediaFavorites).toHaveBeenCalled())
+    expect(screen.getByText('Favorite')).toBeTruthy()
+    expect(screen.queryByText('Remove favorite')).toBeNull()
+  })
+
+  it('no star is drawn without canFavorite', async () => {
+    render(() => <MediaViewerOverlay />)
+    openMediaList([mediaRow('a')], 0)
+    await screen.findByText('a.jpg')
+    expect(screen.queryByText('Favorite')).toBeNull()
+  })
+})
+
+describe('MediaViewerOverlay confirm-delete', () => {
+  it('asks first, deletes through the API, syncs the grid, and advances the snapshot', async () => {
+    const handler = vi.fn()
+    registerViewerChangeHandler(handler)
+    render(() => <MediaViewerOverlay canDelete confirmDelete />)
+    openMediaList([mediaRow('a'), mediaRow('b'), mediaRow('c')], 0)
+    await screen.findByText('a.jpg')
+
+    fireEvent.click(screen.getByText('Delete'))
+    await screen.findByText('Delete "a.jpg"?')
+    // Cancel first: nothing is deleted, the viewer stays on the item.
+    fireEvent.click(screen.getByText('Cancel'))
+    expect(apiMock.deleteMedia).not.toHaveBeenCalled()
+    expect(viewerTarget()?.id).toBe('a')
+
+    fireEvent.click(screen.getByText('Delete'))
+    await screen.findByText('Delete "a.jpg"?')
+    fireEvent.click(screen.getByText('Confirm'))
+    await vi.waitFor(() => expect(apiMock.deleteMedia).toHaveBeenCalledWith('a'))
+    expect(handler).toHaveBeenCalledWith({ kind: 'deleted', id: 'a' })
+    await vi.waitFor(() => expect(viewerTarget()?.id).toBe('b'))
+    expect(viewerContextItems().map((i) => i.id)).toEqual(['b', 'c'])
+  })
+
+  it('deleting the only snapshot item closes the viewer', async () => {
+    render(() => <MediaViewerOverlay canDelete confirmDelete />)
+    openMediaList([mediaRow('a')], 0)
+    await screen.findByText('a.jpg')
+
+    fireEvent.click(screen.getByText('Delete'))
+    await screen.findByText('Delete "a.jpg"?')
+    fireEvent.click(screen.getByText('Confirm'))
+    await vi.waitFor(() => expect(apiMock.deleteMedia).toHaveBeenCalledWith('a'))
+    await vi.waitFor(() => expect(viewerTarget()).toBeNull())
+  })
+
+  it('no delete button without confirmDelete (the classic overlay twin stays read-only)', async () => {
+    render(() => <MediaViewerOverlay canDelete />)
+    openMedia('v1', { type: 'VIDEO', fileName: 'motion.mp4' })
+    await screen.findByText('motion.mp4')
+    expect(screen.queryByText('Delete')).toBeNull()
+  })
+})
+
+describe('MediaViewerOverlay bare-id resolution', () => {
+  it('walks gallery pages until the id turns up, keeping its real type', async () => {
+    const deep = mediaRow('deep-1')
+    apiMock.getGallery.mockImplementation(async (_type?: string, page = 0) =>
+      page === 0
+        ? { items: [mediaRow('other')], total: 2, page: 0, pageSize: 100, hasMore: true }
+        : { items: [deep], total: 2, page: 1, pageSize: 100, hasMore: false })
+    render(() => <MediaViewerOverlay />)
+    openMedia('deep-1')
+
+    await screen.findByText('deep-1.jpg')
+    expect(apiMock.getGallery).toHaveBeenCalledWith(undefined, 0, 100)
+    expect(apiMock.getGallery).toHaveBeenCalledWith(undefined, 1, 100)
+    // A photo past the first page renders as a photo, not the old VIDEO guess.
+    expect(document.querySelector('video')).toBeNull()
+    expect(document.querySelector('img.gallery-viewer-media')).toBeTruthy()
   })
 })

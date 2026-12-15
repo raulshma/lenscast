@@ -17,6 +17,7 @@ const apiMock = vi.hoisted(() => ({
   getGallery: vi.fn(),
   deleteMedia: vi.fn(),
   deleteMediaBatch: vi.fn(),
+  setMediaFavorites: vi.fn(),
 }))
 
 vi.mock('../../../api/client', () => apiMock)
