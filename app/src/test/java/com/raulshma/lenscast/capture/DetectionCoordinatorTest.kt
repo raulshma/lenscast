@@ -340,6 +340,7 @@ class DetectionCoordinatorTest {
         awaitUntil { eventStore.count() == 1 } // classified event, labeled
         assertEquals(1, classifier.classifyCalls.get())
 
+        awaitSessionCloseBooked()
         fireSessionTimer() // a zero quiet time: the session it opened closes at once
 
         nowMsValue += 500 // < the 1s ML throttle window
@@ -2152,6 +2153,17 @@ class DetectionCoordinatorTest {
     }
 
     /**
+     * Waits until the session's close deadline is booked. It is booked after
+     * the opening alert's dispatch, where the episode ticker is booked inside
+     * the lock before it — a fire that does not wait can take the ticker (due
+     * a second out) instead, leaving the session open. A just-opened session's
+     * deadline is the only booking due by the fake clock.
+     */
+    private fun awaitSessionCloseBooked() {
+        awaitUntil("the session booked no close timer") { sessionTimers.snapshot().any { it <= nowMsValue } }
+    }
+
+    /**
      * Fires the session's next timer once there is one — the one due soonest.
      * The clock first runs to that timer's due time, as real time would have.
      */
@@ -2210,6 +2222,8 @@ class DetectionCoordinatorTest {
         fun poll(): Booked? = booked.poll()
 
         fun isNotEmpty(): Boolean = !booked.isEmpty()
+
+        fun snapshot(): List<Long> = booked.map { it.dueAtMs }.sorted()
     }
 
     /**
