@@ -24,7 +24,8 @@ interface Props {
 }
 
 /**
- * The automation engine — the deepest config layer, last on the surface —
+ * The automation engine — the deepest config layer, sharing the Detection
+ * view's news row beside the stats ≥1100px (last in the stack under it) —
  * ported from the classic AutomationCard onto the kit where it pays
  * (chrome, master toggle, banners, rule buttons). The rule rows keep
  * their DOM but read as quiet journal rows on the panel, separated by

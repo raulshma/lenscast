@@ -704,14 +704,21 @@
   margin: 0 0 var(--space-md);
 }
 
-/* Detection view: the arming card is a tall single column; stats, feed
-   and automation pack into a side column ≥1100px instead of stretching
-   every toggle row across the full content width. */
-.nx-detection-grid {
+/* Detection view: the armed strip opens the surface, then stats beside
+   automation in one column each, then the Security & Detection form
+   below — two columns ≥1100px throughout, one stacked column under it
+   (the narrow order is the DOM order: stats, automation, security).
+   The view-inner already caps the measure at 1200px, so larger screens
+   widen the columns instead of adding more of them. */
+.nx-detection-top {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-md);
   align-items: start;
+}
+
+.nx-detection-top > * {
+  min-width: 0;
 }
 
 .nx-detection-side {
@@ -729,8 +736,26 @@
 }
 
 @media (min-width: 1100px) {
-  .nx-detection-grid {
-    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  .nx-detection-top {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* Security & Detection's hairline sections flow in two balanced
+     columns in this view only — scoped to the view root so the Live
+     inspector's copy of the panel (a narrow drawer at the same viewport
+     widths) keeps its single column. Sections stay whole; the column
+     rule is the plate seam between them. DOM order is preserved, so
+     keyboard and screen-reader order never changes with width. */
+  .nx-detection-view .nx-security-panel > .nx-panel-body {
+    display: block;
+    columns: 2;
+    column-gap: var(--space-lg);
+    column-rule: 1px solid var(--color-rule);
+  }
+
+  .nx-detection-view .nx-security-section {
+    break-inside: avoid;
+    margin-bottom: var(--space-md);
   }
 }
 

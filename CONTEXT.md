@@ -4973,9 +4973,15 @@ for records (`#/logs[/<tab>]` in `web/src/lib/router.ts`): Detection
 Events, Audit Log, and Suppressed Episodes as three tabs mirroring the
 System view's sub-tabs, over three separate stores, queries, and
 permissions — Logs is the container, never a merged stream (see GLOSSARY
-"Logs"). The Detection view is configure-only (stats, security,
-automation; its journal moved here), the audit trail left System →
-Admin, the Live inspector's journal/audit sections deep-link here
+"Logs"). The Detection view is configure-only (its journal moved
+here): armed strip, then stats beside automation in one column each
+≥1100px (`.nx-detection-top` in `layout.css`; stacked stats →
+automation → security under it), then Security & Detection below with
+its sections in two balanced columns in that view only (scoped by the
+view root class — the Live inspector's copy keeps one column). The
+audit trail left System → Admin, whose Backup rack is `single` so it
+pairs with Access in the right column the audit rack vacated. The
+Live inspector's journal/audit sections deep-link here
 instead of mounting second copies, and `MotionDiagnostics` kept only
 the gate counters — the episode record is `SuppressedPanel` in the
 third tab, read against the saved ML gate settings. The audit tab is

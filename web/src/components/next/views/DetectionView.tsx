@@ -21,9 +21,13 @@ function minuteOfDay(now: Date): number {
  * armed-state line opens the surface (the amber tick strip + spoken verdict
  * while armed motion detection is inside its live window; schedule-aware:
  * motion on, and when the arm schedule gates it, today armed between the
- * hours). The aggregate stats lead; configuration follows: the security
- * form, then automation as the deepest layer in the side column ≥1100px.
- * The records themselves — the event journal above all — live in Logs.
+ * hours). The aggregate stats lead in one column with automation — the
+ * deepest config layer — beside them ≥1100px; the Security & Detection
+ * form follows below, its sections in two columns at the same widths
+ * (layout.css, scoped to this view's root class so the Live inspector's
+ * copy of the panel keeps its single column). Under 1100px everything
+ * stacks in DOM order: stats, automation, security. The records
+ * themselves — the event journal above all — live in Logs.
  */
 export default function DetectionView(props: { state: NextState }) {
   const state = props.state
@@ -58,7 +62,7 @@ export default function DetectionView(props: { state: NextState }) {
   }
 
   return (
-    <div class="nx-view">
+    <div class="nx-view nx-detection-view">
       <div class="nx-view-inner">
         {/* The one-glance verdict: the strip is pure decoration; the status
             line beside it speaks for assistive tech and sighted operators
@@ -71,43 +75,45 @@ export default function DetectionView(props: { state: NextState }) {
           </span>
         </div>
 
-        {/* The news: the aggregate stats read on their own cut surface. */}
-        <div class="nx-cut nx-detect-news">
-          <StatsPanel readOnly={state.isViewer} />
-        </div>
-
-        {/* The config: the security form in the main column, automation —
-            the deepest layer — in the side column ≥1100px. */}
-        <div class="nx-detection-grid">
-          <Show
-            when={state.settings()?.streaming}
-            fallback={
-              <div class="nx-detect-loading" aria-hidden="true">
-                <Skeleton h="40px" />
-                <Skeleton h="52px" />
-                <Skeleton h="52px" />
-                <Skeleton h="52px" />
-              </div>
-            }
-          >
-            {/* The panel reads its read-only verdict off the inspector
-                context, as it does in the Live inspector. Standalone here it
-                had none, so a viewer could flip every control — and arm the
-                zone editor for an edit they could not finish. Nothing hides
-                items in this surface: the empty list. */}
-            <InspectorSectionContext.Provider value={{ hiddenItems: () => [], readOnly: state.isViewer }}>
-              <SecurityPanel
-                settings={state.settings}
-                status={state.status}
-                updateStreamingAndSave={state.updateStreamingAndSave}
-                updateStreamingDebounced={state.updateStreamingDebounced}
-              />
-            </InspectorSectionContext.Provider>
-          </Show>
+        {/* The news row: the aggregate stats on their own cut surface in
+            one column, automation — the deepest config layer — beside
+            them ≥1100px; stacked in this order under it. */}
+        <div class="nx-detection-top">
+          <div class="nx-cut nx-detect-news">
+            <StatsPanel readOnly={state.isViewer} />
+          </div>
           <div class="nx-detection-side">
             <AutomationPanel readOnly={state.isViewer} />
           </div>
         </div>
+
+        {/* The config below: Security & Detection, its hairline sections
+            in two columns ≥1100px in this view only (layout.css). */}
+        <Show
+          when={state.settings()?.streaming}
+          fallback={
+            <div class="nx-detect-loading" aria-hidden="true">
+              <Skeleton h="40px" />
+              <Skeleton h="52px" />
+              <Skeleton h="52px" />
+              <Skeleton h="52px" />
+            </div>
+          }
+        >
+          {/* The panel reads its read-only verdict off the inspector
+              context, as it does in the Live inspector. Standalone here it
+              had none, so a viewer could flip every control — and arm the
+              zone editor for an edit they could not finish. Nothing hides
+              items in this surface: the empty list. */}
+          <InspectorSectionContext.Provider value={{ hiddenItems: () => [], readOnly: state.isViewer }}>
+            <SecurityPanel
+              settings={state.settings}
+              status={state.status}
+              updateStreamingAndSave={state.updateStreamingAndSave}
+              updateStreamingDebounced={state.updateStreamingDebounced}
+            />
+          </InspectorSectionContext.Provider>
+        </Show>
       </div>
     </div>
   )

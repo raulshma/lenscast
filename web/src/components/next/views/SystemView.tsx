@@ -325,7 +325,11 @@ export default function SystemView(props: { state: NextState }) {
             <Rack id={sectionId('access')} title={t('system.section.access')} single>
               <AuthPanel />
             </Rack>
-            <Rack id={sectionId('backup')} title={t('system.section.backup')}>
+            {/* `single` pairs Backup beside Access in the right column
+                ≥1100px: as a plain rack it spanned both columns underneath
+                and left that cell empty since the audit trail moved to
+                Logs. Backup + Config Backup stack inside the one plate. */}
+            <Rack id={sectionId('backup')} title={t('system.section.backup')} single>
               <BackupPanel
                 settings={state.settings}
                 updateStreamingAndSave={state.updateStreamingAndSave}

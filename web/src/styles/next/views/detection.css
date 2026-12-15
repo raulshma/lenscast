@@ -441,9 +441,9 @@
    The reading is the headline: mono (the markup's .nx-num) at 22px,
    28px for the lead metric; the label is the caption — Golos, muted,
    12px. Counts are measurements: the instrument's cool voice. The
-   single-column grid holds in the inspector's 320px column and stacked
-   on phones; in Detection's full-width band ≥1100px the metrics take
-   the wide column and the seven-day trace reads beside them. */
+   single-column grid holds in the inspector's 320px column, stacked
+   on phones, and in the Detection view's half-width cell beside
+   automation at every width. */
 
 [data-ui='next'] .nx-stats-rows {
   display: grid;
@@ -616,20 +616,11 @@
   min-width: 0;
 }
 
-/* Detection's single full-width band: at desktop the metrics column
-   and the seven-day trace share the row, with the top zones/labels
-   pairing underneath instead of stacking in the old 320px side rail. */
-@media (min-width: 1100px) {
-  [data-ui='next'] .nx-detect-news .nx-stats-rows {
-    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
-    gap: var(--space-lg);
-  }
-
-  [data-ui='next'] .nx-detect-news .nx-stats-top {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--space-md) var(--space-lg);
-  }
-}
+/* The stats panel keeps its single-column stack at every width: in the
+   Detection view it now holds one column beside automation (layout.css
+   .nx-detection-top), so the old full-width split — metrics beside the
+   seven-day trace, zones/labels paired — is gone; the trace reads under
+   the metrics and the top lists stack, as in the inspector's column. */
 
 /* ── Security form — one surface, hairline sections ─────────────────
    Unlabelled 1px rules divide the long form into its groups; every

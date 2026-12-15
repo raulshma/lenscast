@@ -58,6 +58,17 @@ afterEach(() => {
   resetMaskEditStoreForTests()
 })
 
+describe('DetectionView — the stacked order is stats, automation, security', () => {
+  it('DOM order is stats → automation → security (the narrow layout reads in this order)', () => {
+    const { state } = fixtureState()
+    render(() => <DetectionView state={state} />)
+    const stats = screen.getByTestId('stats')
+    const automation = screen.getByTestId('automation')
+    expect(stats.compareDocumentPosition(automation) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(automation.compareDocumentPosition(motionSwitch()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+})
+
 describe('DetectionView — the Security panel takes its verdict from the view', () => {
   it('an operator: the motion switch flips and saves, and "Edit zones" is on offer', () => {
     const { state, updateStreamingAndSave } = fixtureState()

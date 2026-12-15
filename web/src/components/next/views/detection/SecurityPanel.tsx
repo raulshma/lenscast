@@ -109,7 +109,10 @@ export default function SecurityPanel(props: Props) {
   }
 
   return (
-    <Panel title={t('security.title')}>
+    // The class scopes the Detection view's two-column section flow
+    // (layout.css) to this panel in that view; the Live inspector's copy
+    // keeps the single column.
+    <Panel title={t('security.title')} class="nx-security-panel">
       {/* Motion */}
       <div class="nx-security-section">
         <SettingItem id="security.motion">
