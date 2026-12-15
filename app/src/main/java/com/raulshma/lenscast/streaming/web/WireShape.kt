@@ -58,6 +58,8 @@ import com.raulshma.lenscast.streaming.model.AutomationTestResponseDto
 import com.raulshma.lenscast.streaming.model.AutomationUpdateRequestDto
 import com.raulshma.lenscast.streaming.model.BatchDeleteRequest
 import com.raulshma.lenscast.streaming.model.BatchDeleteResponse
+import com.raulshma.lenscast.streaming.model.BatchFavoriteRequest
+import com.raulshma.lenscast.streaming.model.BatchFavoriteResponse
 import com.raulshma.lenscast.streaming.model.BatteryDetailDto
 import com.raulshma.lenscast.streaming.model.BatteryStatusDto
 import com.raulshma.lenscast.streaming.model.CameraResetResponse
@@ -520,6 +522,12 @@ internal object WireShape {
             "BatchDeleteResponse",
             { BatchDeleteResponse(deleted = listOf("IMG_20260908_10153042.jpg", "VID_20260908_10201518.mp4")) },
             "batch-delete-response.json",
+        ),
+        Sample("BatchFavoriteRequest", { BatchFavoriteRequest(ids = listOf("a", "b"), favorite = true) }),
+        Sample(
+            "BatchFavoriteResponse",
+            { BatchFavoriteResponse(favorited = listOf("IMG_20260908_10153042.jpg", "VID_20260908_10201518.mp4")) },
+            "batch-favorite-response.json",
         ),
 
         // ── detection ──
@@ -2366,6 +2374,8 @@ internal object WireShape {
             isPowerSaveMode = false,
         ),
         torchOn = false,
+        mediaCount = 19,
+        latestMediaTimestamp = 1788826333333L,
         illuminanceLux = 320,
         lightSensorAvailable = true,
         rawCaptureSupported = true,

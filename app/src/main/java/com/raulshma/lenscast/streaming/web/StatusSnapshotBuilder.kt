@@ -226,6 +226,8 @@ object StatusSnapshotBuilder {
         cameraBlockedByLock: Boolean = false,
         illuminanceLux: Int? = null,
         lightSensorAvailable: Boolean = false,
+        mediaCount: Int = 0,
+        latestMediaTimestamp: Long = 0,
     ): StatusResponseDto {
         val adaptiveBitrateDto = if (adaptive.enabled) {
             AdaptiveBitrateStatusDto(
@@ -313,6 +315,8 @@ object StatusSnapshotBuilder {
             illuminanceLux = illuminanceLux,
             lightSensorAvailable = lightSensorAvailable,
             rawCaptureSupported = camera?.rawCaptureSupported ?: false,
+            mediaCount = mediaCount,
+            latestMediaTimestamp = latestMediaTimestamp,
             zoomRatio = camera?.zoomRatio ?: 1.0,
             lensId = camera?.lensId,
             lensLabel = camera?.lensLabel,

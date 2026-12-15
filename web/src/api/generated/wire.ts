@@ -703,6 +703,8 @@ export interface StatusResponseDto {
   lightSensorAvailable?: boolean | null
 /** Whether the bound camera supports RAW+JPEG still capture */
   rawCaptureSupported?: boolean | null
+  mediaCount: number
+  latestMediaTimestamp: number
 }
 
 export interface AdaptiveBitrateStatusDto {
@@ -991,6 +993,16 @@ export interface BatchDeleteRequest {
 export interface BatchDeleteResponse {
   success: boolean
   deleted: string[]
+}
+
+export interface BatchFavoriteRequest {
+  ids: string[]
+  favorite: boolean
+}
+
+export interface BatchFavoriteResponse {
+  success: boolean
+  favorited: string[]
 }
 
 export interface DetectionEventsResponseDto {
@@ -1644,6 +1656,8 @@ export const WIRE = {
   "StatusResponseDto.cameraBlockedByLock": false,
   "StatusResponseDto.zoomRatio": 1,
   "StatusResponseDto.encodedVideoBitrate": 0,
+  "StatusResponseDto.mediaCount": 0,
+  "StatusResponseDto.latestMediaTimestamp": 0,
   "StreamingStatusDto.webStreamingEnabled": true,
   "StreamingStatusDto.webStreamingActive": false,
   "StreamingStatusDto.rtspEnabled": false,
@@ -1687,6 +1701,7 @@ export const WIRE = {
   "GalleryResponseDto.hasMore": false,
   "GalleryItemDto.favorite": false,
   "BatchDeleteResponse.success": true,
+  "BatchFavoriteResponse.success": true,
   "DetectionEventsResponseDto.unread": 0,
   "DetectionEventDto.dispatchedActions": [],
   "DetectionEventDto.zones": [],
@@ -1835,6 +1850,7 @@ export const PATHS = [
   "/api/gallery",
   "/api/media/{mediaId}",
   "/api/media/batch-delete",
+  "/api/media/batch-favorite",
   "/api/detection/events",
   "/api/detection/events/export",
   "/api/detection/events/{id}",

@@ -77,6 +77,10 @@ internal fun buildWebApiStack(
         settingsDataStore = app.settingsDataStore,
         lightSensorMonitor = app.lightSensorMonitor,
         onStatusServed = { app.onLightSensorStatusServed() },
+        mediaSignal = {
+            val history = app.captureHistoryStore.history.value
+            history.size to (history.maxOfOrNull { it.timestamp } ?: 0L)
+        },
     )
     val systemHandler = SystemWebHandler(
         context = context,

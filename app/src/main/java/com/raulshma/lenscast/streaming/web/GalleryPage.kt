@@ -35,13 +35,27 @@ data class GalleryPage(
             page: Int,
             pageSize: Int,
             query: String? = null,
+            favoriteOnly: Boolean = false,
+            order: String? = null,
         ): GalleryPage {
             val typeFiltered = when (type?.uppercase()) {
                 "PHOTO" -> items.filter { it.type == CaptureType.PHOTO }
                 "VIDEO" -> items.filter { it.type == CaptureType.VIDEO }
                 else -> items
             }
-            val filtered = GallerySearchPolicy.filter(typeFiltered, query ?: "") { it.fileName }
+            val favoriteFiltered = if (favoriteOnly) typeFiltered.filter { it.favorite } else typeFiltered
+            val searched = GallerySearchPolicy.filter(favoriteFiltered, query ?: "") { it.fileName }
+            // `order` is lenient like `type` (anything but "oldest" is the
+            // default): newest-first is the store's own invariant (every
+            // writer sorts descending), so the default serves the snapshot
+            // order untouched; oldest walks a capture timeline forward for
+            // incident review, tie-broken by id so equal timestamps page
+            // deterministically. Sort runs before the window, never after —
+            // a client-side sort could only order the loaded pages.
+            val filtered = when (order?.lowercase()) {
+                "oldest" -> searched.sortedWith(compareBy({ it.timestamp }, { it.id }))
+                else -> searched
+            }
 
             val effectivePageSize = if (pageSize > 0) pageSize else DEFAULT_PAGE_SIZE
             val dropCount = page.toLong() * effectivePageSize

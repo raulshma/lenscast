@@ -25,6 +25,13 @@ class StatusWebHandler(
     private val lightSensorMonitor: LightSensorMonitor,
     /** Invoked per served status — the light-sensor demand pulse for plain pollers. */
     private val onStatusServed: () -> Unit = {},
+    /**
+     * The gallery freshness pair (capture count, newest capture timestamp)
+     * read off the capture-history snapshot — a lambda so the handler test's
+     * construction keeps answering zeros without a store fixture, while the
+     * stack passes the real store read.
+     */
+    private val mediaSignal: () -> Pair<Int, Long> = { 0 to 0L },
 ) {
 
     private val responseAdapter by lazy { AppJson.moshi.adapter(StatusResponseDto::class.java) }
@@ -48,6 +55,10 @@ class StatusWebHandler(
             0.0
         }
         val wdState = streamWatchdog.state.value
+        // One read: the pair is a freshness signal, and a capture landing
+        // between the two halves would report a count from one snapshot
+        // against a timestamp from the next.
+        val media = mediaSignal()
         val response = StatusSnapshotBuilder.build(
             streaming = StatusSnapshotBuilder.StreamingInputs(
                 isActive = streamingManager.isLiveStreaming(),
@@ -162,6 +173,8 @@ class StatusWebHandler(
             cameraBlockedByLock = streamingManager.isCameraBlockedByLock(),
             illuminanceLux = lightSensorMonitor.illuminanceLux.value,
             lightSensorAvailable = lightSensorMonitor.sensorAvailable,
+            mediaCount = media.first,
+            latestMediaTimestamp = media.second,
         )
         return responseAdapter.toJson(response)
     }

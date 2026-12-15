@@ -32,6 +32,8 @@ const BASE_STATUS: DeviceStatus = {
   torchOn: false,
   sirenActive: false,
   zoomRatio: 1,
+  mediaCount: 0,
+  latestMediaTimestamp: 0,
 }
 
 function baseSettings(): AllSettings {

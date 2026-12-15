@@ -14,6 +14,8 @@ import com.raulshma.lenscast.core.StreamDefaults
 import com.raulshma.lenscast.data.CaptureHistoryStore
 import com.raulshma.lenscast.streaming.model.BatchDeleteRequest
 import com.raulshma.lenscast.streaming.model.BatchDeleteResponse
+import com.raulshma.lenscast.streaming.model.BatchFavoriteRequest
+import com.raulshma.lenscast.streaming.model.BatchFavoriteResponse
 import com.raulshma.lenscast.streaming.model.GalleryItemDto
 import com.raulshma.lenscast.streaming.model.GalleryResponseDto
 import com.raulshma.lenscast.streaming.model.SuccessResponse
@@ -35,6 +37,8 @@ class GalleryWebHandler(
     private val galleryAdapter by lazy { AppJson.moshi.adapter(GalleryResponseDto::class.java) }
     private val batchDeleteRequestAdapter by lazy { AppJson.moshi.adapter(BatchDeleteRequest::class.java) }
     private val batchDeleteResponseAdapter by lazy { AppJson.moshi.adapter(BatchDeleteResponse::class.java) }
+    private val batchFavoriteRequestAdapter by lazy { AppJson.moshi.adapter(BatchFavoriteRequest::class.java) }
+    private val batchFavoriteResponseAdapter by lazy { AppJson.moshi.adapter(BatchFavoriteResponse::class.java) }
     private val successAdapter by lazy { AppJson.moshi.adapter(SuccessResponse::class.java) }
 
     // Keyed with the app's media key so /api/media serves encrypted captures
@@ -47,8 +51,17 @@ class GalleryWebHandler(
     @Volatile
     private var placeholderThumbnail: ByteArray? = null
 
-    fun getGallery(type: String?, page: Int = 0, pageSize: Int = 0, query: String? = null): String {
-        val galleryPage = GalleryPage.of(captureHistoryStore.history.value, type, page, pageSize, query)
+    fun getGallery(
+        type: String?,
+        page: Int = 0,
+        pageSize: Int = 0,
+        query: String? = null,
+        favoriteOnly: Boolean = false,
+        order: String? = null,
+    ): String {
+        val galleryPage = GalleryPage.of(
+            captureHistoryStore.history.value, type, page, pageSize, query, favoriteOnly, order,
+        )
 
         val items = galleryPage.items.map { entry ->
             GalleryItemDto(
@@ -94,6 +107,21 @@ class GalleryWebHandler(
             ?: throw IllegalArgumentException("Invalid batch delete JSON")
         val deleted = captureHistoryStore.deleteAll(request.ids)
         return batchDeleteResponseAdapter.toJson(BatchDeleteResponse(deleted = deleted))
+    }
+
+    /**
+     * The favorite write: one explicit flag value over many ids (the tile
+     * star, the viewer star, and the select bar's bulk favorite all land
+     * here). Like batch delete it is partial-tolerant — unknown ids are
+     * skipped and the response names only the ids whose flag changed — but
+     * unlike delete it rides the admin-only non-GET gate like every media
+     * write (no token allow-list entry, no viewer-session exception).
+     */
+    fun batchFavorite(body: String): String {
+        val request = batchFavoriteRequestAdapter.fromJson(body)
+            ?: throw IllegalArgumentException("Invalid batch favorite JSON")
+        val favorited = captureHistoryStore.setFavorites(request.ids, request.favorite)
+        return batchFavoriteResponseAdapter.toJson(BatchFavoriteResponse(favorited = favorited))
     }
 
     class ResolvedMedia(

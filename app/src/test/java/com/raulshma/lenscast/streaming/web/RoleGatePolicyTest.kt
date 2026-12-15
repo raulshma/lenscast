@@ -48,7 +48,7 @@ class RoleGatePolicyTest {
         "recording control" to listOf("/api/recording/start", "/api/recording/stop", "/api/recording/cancel-schedule"),
         "deterrence" to listOf("/api/deterrence/siren", "/api/detection/test"),
         "motion capture" to listOf("/api/detection/capture", "/api/detection/capture/stop"),
-        "media write" to listOf("/api/media/batch-delete", "/api/media/IMG_1.jpg"),
+        "media write" to listOf("/api/media/batch-delete", "/api/media/batch-favorite", "/api/media/IMG_1.jpg"),
         "session revoke" to listOf("/api/auth/sessions/tok12345"),
         "client kick" to listOf("/api/stream/clients/1.2.3.4:5000"),
         "audit clear" to listOf("/api/audit"),

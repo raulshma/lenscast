@@ -9,12 +9,17 @@ import org.junit.Test
 
 class GalleryPageTest {
 
-    private fun item(id: String, type: CaptureType = CaptureType.VIDEO) = CaptureHistory(
+    private fun item(
+        id: String,
+        type: CaptureType = CaptureType.VIDEO,
+        favorite: Boolean = false,
+    ) = CaptureHistory(
         id = id,
         type = type,
         fileName = "$id.mp4",
         filePath = "/m/$id.mp4",
         timestamp = id.toLongOrNull()?.toLong() ?: 0L,
+        favorite = favorite,
     )
 
     private fun items(count: Int) = (1..count).map { item(it.toString()) }
@@ -137,5 +142,65 @@ class GalleryPageTest {
         val page = GalleryPage.of(all, type = "PHOTO", page = 0, pageSize = 50, query = "_a")
         assertEquals(1, page.total)
         assertEquals(CaptureType.PHOTO, page.items.single().type)
+    }
+
+    // ── favorite filter ──
+
+    @Test
+    fun `favoriteOnly keeps starred entries and total reflects them`() {
+        val all = (1..10).map { item(it.toString(), favorite = it % 3 == 0) }
+        val page = GalleryPage.of(all, null, page = 0, pageSize = 2, favoriteOnly = true)
+        assertEquals(3, page.total)
+        assertEquals(2, page.items.size)
+        assertTrue(page.items.all { it.favorite })
+        assertTrue(page.hasMore)
+    }
+
+    @Test
+    fun `favoriteOnly composes with the type filter`() {
+        val all = listOf(
+            item("1", CaptureType.PHOTO, favorite = true),
+            item("2", CaptureType.VIDEO, favorite = true),
+            item("3", CaptureType.PHOTO, favorite = false),
+        )
+        val page = GalleryPage.of(all, "PHOTO", 0, 50, favoriteOnly = true)
+        assertEquals(1, page.total)
+        assertEquals("1", page.items.single().id)
+    }
+
+    // ── order ──
+
+    @Test
+    fun `oldest orders ascending by timestamp with the id tie-break`() {
+        fun timed(id: String, ts: Long) = CaptureHistory(
+            id = id, type = CaptureType.VIDEO, fileName = "$id.mp4", filePath = "/m/$id.mp4", timestamp = ts,
+        )
+        // Deliberately unordered input with an equal-timestamp pair: newest
+        // would serve this order as-is (the store's invariant), oldest must
+        // sort ascending and fall back to id order within the tie.
+        val all = listOf(timed("b", 100L), timed("a", 100L), timed("c", 50L), timed("d", 200L))
+        val page = GalleryPage.of(all, null, 0, 50, order = "oldest")
+        assertEquals(listOf("c", "a", "b", "d"), page.items.map { it.id })
+    }
+
+    @Test
+    fun `unknown order serves the snapshot order like an unknown type`() {
+        val all = listOf(item("30"), item("10"), item("20"))
+        assertEquals(
+            listOf("30", "10", "20"),
+            GalleryPage.of(all, null, 0, 50, order = "bogus").items.map { it.id },
+        )
+        assertEquals(
+            listOf("30", "10", "20"),
+            GalleryPage.of(all, null, 0, 50).items.map { it.id },
+        )
+    }
+
+    @Test
+    fun `order applies before pagination`() {
+        val page = GalleryPage.of(items(120), null, page = 0, pageSize = 3, order = "oldest")
+        assertEquals(listOf("1", "2", "3"), page.items.map { it.id })
+        assertEquals(120, page.total)
+        assertTrue(page.hasMore)
     }
 }

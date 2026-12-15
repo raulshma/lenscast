@@ -13,6 +13,8 @@ import com.raulshma.lenscast.core.MediaCrypto
 import com.raulshma.lenscast.data.CaptureHistoryStore
 import com.raulshma.lenscast.streaming.model.BatchDeleteRequest
 import com.raulshma.lenscast.streaming.model.BatchDeleteResponse
+import com.raulshma.lenscast.streaming.model.BatchFavoriteRequest
+import com.raulshma.lenscast.streaming.model.BatchFavoriteResponse
 import com.raulshma.lenscast.streaming.model.ErrorResponse
 import com.raulshma.lenscast.streaming.model.GalleryItemDto
 import com.raulshma.lenscast.streaming.model.GalleryResponseDto
@@ -296,6 +298,75 @@ class GalleryWebHandlerTest {
         assertEquals(BatchDeleteResponse(success = true, deleted = listOf(photo.id)), response)
         assertEquals(listOf(photo.id), response.deleted)
         assertEquals(listOf(videoTwo.id), store.history.value.map { it.id })
+    }
+
+    @Test
+    fun `getGallery with favoriteOnly returns only the starred entries`() {
+        val handler = handlerWith(photo, videoTwo, videoThree)
+
+        val response = decode<GalleryResponseDto>(
+            handler.getGallery(type = null, page = 0, pageSize = 50, favoriteOnly = true),
+        )
+
+        assertEquals(2, response.total)
+        assertEquals(listOf(photo.id, videoThree.id), response.items.map { it.id })
+        assertTrue(response.items.all { it.favorite })
+    }
+
+    @Test
+    fun `getGallery with order oldest walks the timeline forward`() {
+        val handler = handlerWith(photo, videoTwo, videoThree)
+
+        val response = decode<GalleryResponseDto>(
+            handler.getGallery(type = null, page = 0, pageSize = 50, order = "oldest"),
+        )
+
+        assertEquals(listOf(videoThree.id, videoTwo.id, photo.id), response.items.map { it.id })
+        assertEquals(3, response.total)
+    }
+
+    @Test
+    fun `batchFavorite reports only ids whose flag actually changed`() {
+        val (handler, store) = seeded({}, photo, videoTwo, videoThree)
+        fun favBody(ids: List<String>, favorite: Boolean): String =
+            AppJson.moshi.adapter(BatchFavoriteRequest::class.java)
+                .toJson(BatchFavoriteRequest(ids = ids, favorite = favorite))
+
+        // videoTwo flips on; photo is already starred (reported as no
+        // change); the unknown id is skipped; the duplicate collapses.
+        val response = decode<BatchFavoriteResponse>(
+            handler.batchFavorite(favBody(listOf(videoTwo.id, photo.id, "gal-missing-999", videoTwo.id), favorite = true)),
+        )
+        assertEquals(BatchFavoriteResponse(success = true, favorited = listOf(videoTwo.id)), response)
+        assertEquals(
+            mapOf(photo.id to true, videoTwo.id to true, videoThree.id to true),
+            store.history.value.associate { it.id to it.favorite },
+        )
+
+        // Un-starring reports both currently-starred ids in request order.
+        val cleared = decode<BatchFavoriteResponse>(
+            handler.batchFavorite(favBody(listOf(videoThree.id, photo.id), favorite = false)),
+        )
+        assertEquals(listOf(videoThree.id, photo.id), cleared.favorited)
+        assertEquals(
+            mapOf(photo.id to false, videoTwo.id to true, videoThree.id to false),
+            store.history.value.associate { it.id to it.favorite },
+        )
+    }
+
+    @Test
+    fun `batchFavorite with empty ids changes nothing`() {
+        val (handler, store) = seeded({}, photo, videoTwo)
+        val body = AppJson.moshi.adapter(BatchFavoriteRequest::class.java)
+            .toJson(BatchFavoriteRequest(ids = emptyList(), favorite = true))
+
+        val response = decode<BatchFavoriteResponse>(handler.batchFavorite(body))
+
+        assertEquals(BatchFavoriteResponse(success = true, favorited = emptyList()), response)
+        assertEquals(
+            mapOf(photo.id to true, videoTwo.id to false),
+            store.history.value.associate { it.id to it.favorite },
+        )
     }
 
     @Test

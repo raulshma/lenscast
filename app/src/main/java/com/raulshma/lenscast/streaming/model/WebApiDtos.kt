@@ -667,6 +667,17 @@ data class StatusResponseDto(
     val lightSensorAvailable: Boolean? = null,
     /** Whether the bound camera supports RAW+JPEG still capture (`OUTPUT_FORMAT_RAW_JPEG`); null as above on a pre-key payload. */
     val rawCaptureSupported: Boolean? = null,
+    /**
+     * Gallery freshness signal for the web gallery's "N new" affordance: the
+     * capture-history size and its newest timestamp, read off the same store
+     * snapshot /api/gallery serves. The pair (not either alone) distinguishes
+     * a fresh capture (latest rises) from a delete elsewhere (count falls) —
+     * and because the status lane pushes every second, the gallery learns of
+     * new captures without a second streaming surface. Zero on both until the
+     * store wires a signal (older firmware simply never carries the keys).
+     */
+    val mediaCount: Int = 0,
+    val latestMediaTimestamp: Long = 0,
 )
 
 /** A device control range, min inclusive / max inclusive. */
@@ -986,6 +997,20 @@ data class BatchDeleteRequest(val ids: List<String>)
 data class BatchDeleteResponse(
     val success: Boolean = true,
     val deleted: List<String>,
+)
+
+@JsonClass(generateAdapter = true)
+data class BatchFavoriteRequest(
+    val ids: List<String>,
+    /** The flag to set (explicit value, never a toggle verb — the detection-ack precedent). */
+    val favorite: Boolean,
+)
+
+@JsonClass(generateAdapter = true)
+data class BatchFavoriteResponse(
+    val success: Boolean = true,
+    /** Ids whose flag actually changed (unknown ids skipped, re-setting the current value is a no-op). */
+    val favorited: List<String>,
 )
 
 @JsonClass(generateAdapter = true)

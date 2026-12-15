@@ -109,5 +109,7 @@
   },
   "illuminanceLux": 320,
   "lightSensorAvailable": true,
-  "rawCaptureSupported": true
+  "rawCaptureSupported": true,
+  "mediaCount": 19,
+  "latestMediaTimestamp": 1788826333333
 }

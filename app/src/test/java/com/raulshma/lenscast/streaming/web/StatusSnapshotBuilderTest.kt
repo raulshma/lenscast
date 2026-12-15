@@ -197,6 +197,35 @@ class StatusSnapshotBuilderTest {
     }
 
     @Test
+    fun `gallery freshness pair passes through and defaults to zero`() {
+        val response = StatusSnapshotBuilder.build(
+            streaming = streaming(active = false),
+            thermal = thermal(),
+            battery = battery(),
+            watchdog = watchdog(),
+            adaptive = adaptive(enabled = false),
+            network = network(),
+            mediaCount = 19,
+            latestMediaTimestamp = 1788826333333L,
+        )
+        assertEquals(19, response.mediaCount)
+        assertEquals(1788826333333L, response.latestMediaTimestamp)
+
+        // Unwired builders (older call sites, handler tests) answer zeros —
+        // the gallery reads that as "no signal yet", never as new captures.
+        val bare = StatusSnapshotBuilder.build(
+            streaming = streaming(active = false),
+            thermal = thermal(),
+            battery = battery(),
+            watchdog = watchdog(),
+            adaptive = adaptive(enabled = false),
+            network = network(),
+        )
+        assertEquals(0, bare.mediaCount)
+        assertEquals(0L, bare.latestMediaTimestamp)
+    }
+
+    @Test
     fun `ambient light preserves zero and unknown readings`() {
         val zero = StatusSnapshotBuilder.build(
             streaming = streaming(active = false),

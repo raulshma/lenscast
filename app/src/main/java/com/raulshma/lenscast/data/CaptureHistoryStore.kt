@@ -262,6 +262,28 @@ class CaptureHistoryStore(
         save()
     }
 
+    /**
+     * The batch favorite write behind the web gallery's bulk star: sets one
+     * flag value over many ids in a single persist. Returns the ids whose
+     * flag actually changed, in request order (duplicates collapse) —
+     * unknown ids are skipped and re-setting the current value changes
+     * nothing, so the changed list is the honest report a client can sync
+     * its grid from. No change, no save.
+     */
+    fun setFavorites(ids: List<String>, favorite: Boolean): List<String> {
+        val current = _history.value
+        val changed = ids.distinct().filter { id ->
+            current.firstOrNull { it.id == id }?.let { it.favorite != favorite } == true
+        }
+        if (changed.isEmpty()) return emptyList()
+        val changedSet = changed.toSet()
+        _history.value = current.map { entry ->
+            if (entry.id in changedSet) entry.copy(favorite = favorite) else entry
+        }
+        save()
+        return changed
+    }
+
     companion object {
         private const val TAG = "CaptureHistoryStore"
 

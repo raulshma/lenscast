@@ -105,6 +105,7 @@ class TokenWritePolicyTest {
     fun `routes outside the allow-list stay read-only for tokens`() {
         // Destructive and session-class routes stay off the token ladder.
         assertFalse(TokenWritePolicy.allowsPost("/api/media/batch-delete"))
+        assertFalse(TokenWritePolicy.allowsPost("/api/media/batch-favorite"))
         assertFalse(TokenWritePolicy.allowsPost("/api/audio/uplink"))
         assertFalse(TokenWritePolicy.allowsPost("/api/detection/events"))
     }
@@ -135,8 +136,9 @@ class TokenWritePolicyTest {
             .map { it.specPath }
             .toSet()
         // The list's negative space, deliberately: persisted configuration,
-        // credential control, destructive media/event actions, and the
-        // browser's own push subscription never ride a token.
+        // credential control, destructive or library-mutating media/event
+        // actions (batch-favorite included), and the browser's own push
+        // subscription never ride a token.
         assertEquals(
             setOf(
                 "/api/settings",
@@ -144,6 +146,7 @@ class TokenWritePolicyTest {
                 "/api/settings/import",
                 "/api/auth/config",
                 "/api/media/batch-delete",
+                "/api/media/batch-favorite",
                 "/api/detection/events/batch-delete",
                 "/api/push/subscriptions",
             ),

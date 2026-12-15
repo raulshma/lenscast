@@ -595,6 +595,8 @@ class ApiRouter(
                     RouteParameter("page", "Zero-based page", mapOf("type" to "integer")),
                     RouteParameter("pageSize", "Items per page", mapOf("type" to "integer")),
                     RouteParameter("q", "File-name substring filter"),
+                    RouteParameter("favorite", "Only favorites when `true`", mapOf("type" to "boolean")),
+                    RouteParameter("order", "`newest` (default) | `oldest`"),
                 ),
                 result = "GalleryResponseDto",
                 handle = { r ->
@@ -604,6 +606,8 @@ class ApiRouter(
                             page = r.query["page"]?.toIntOrNull() ?: 0,
                             pageSize = r.query["pageSize"]?.toIntOrNull() ?: 0,
                             query = r.query["q"],
+                            favoriteOnly = r.query["favorite"] == "true",
+                            order = r.query["order"],
                         ),
                     )
                 },
@@ -623,6 +627,14 @@ class ApiRouter(
                 body = "BatchDeleteRequest",
                 result = "BatchDeleteResponse",
                 handle = { r -> ApiResponse.ok(gallery.batchDelete(r.body)) },
+            ),
+            Route(
+                method = ApiMethod.POST, path = "/api/media/batch-favorite",
+                summary = "Set the favorite flag on many media items",
+                tags = listOf("gallery"),
+                body = "BatchFavoriteRequest",
+                result = "BatchFavoriteResponse",
+                handle = { r -> ApiResponse.ok(gallery.batchFavorite(r.body)) },
             ),
 
             // ── detection ──
