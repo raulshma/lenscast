@@ -8,19 +8,27 @@ package com.raulshma.lenscast.streaming.srt
  * (draft-sharabayko-srt / RFC draft form); every build/parse pair is pinned
  * by JVM tests including known-good recorded byte patterns and fuzz.
  *
- * Layouts implemented here:
- *  - every packet opens with a 16-byte SRT header: bit 15 of the first word
- *    selects control (1) vs data (0); control packets carry
- *    [SrtControlHeader] with type, subtype, type-specific info, timestamp
- *    (µs) and destination socket id; data packets carry sequence number,
- *    message position/order/crypto flags, message number, timestamp, dst.
- *  - the handshake body is the 52-byte UDT structure: version, encryption +
- *    extension fields, initial sequence number, MTU, flow window, handshake
- *    type (1 = induction/WAVEAHAND, 2 = conclusion), socket id, syn cookie,
- *    16-byte peer address. SRT extension blocks (HSREQ/HSRESP) trail the
- *    body on the conclusion handshakes of version-4 peers.
+ * Layouts implemented here, byte-checked against libsrt's own headers
+ * (`packet.h`/`handshake.h`, the implementation every ffmpeg/GStreamer/
+ * OBS-style listener runs — an interop failure here once shipped silently
+ * because builder and parser agreed on a wrong layout while no real
+ * listener could parse either):
+ *  - every packet opens with a 16-byte header of four words: word 0 selects
+ *    control (bit 31) vs data (0) and carries the control type (bits 30–16)
+ *    + control flags (bits 15–0) or the 31-bit data sequence number; word 1
+ *    is the data msgno flags or 0 on control packets; word 2 is the µs
+ *    timestamp; word 3 is the destination socket id — 0 on handshake
+ *    requests (induction and conclusion alike: libsrt's caller sends both
+ *    with id 0, and a nonzero id routes the packet away from handshake
+ *    processing), the peer's socket id on established-session packets.
+ *  - the handshake body is the 48-byte CHandShake structure: version, the
+ *    type/flags word, initial sequence number, MTU, flow window, request
+ *    type (1 = induction, −1 = conclusion — libsrt's `UDTRequestType`
+ *    `URQ_INDUCTION`/`URQ_CONCLUSION`), socket id, syn cookie, 16-byte peer
+ *    address. SRT extension blocks (HSREQ/HSRESP) trail the body.
  *  - MPEG-TS rides data packets whose payload is a multiple of 188 bytes,
- *    conventionally 7 TS packets (1316) per UDP datagram.
+ *    conventionally 7 TS packets (1316) per UDP datagram; each datagram is
+ *    a solo-message packet (boundary bits `11`).
  */
 object SrtPacket {
 
@@ -38,16 +46,36 @@ object SrtPacket {
 
     const val HEADER_BYTES = 16
 
-    /** Handshake types: induction (WAVEAHAND) then conclusion. */
+    /**
+     * Handshake request types — libsrt's `UDTRequestType` values verbatim
+     * (`URQ_INDUCTION = 1`, `URQ_CONCLUSION = -1`): a conclusion typed 2 is
+     * silently dropped by every libsrt listener.
+     */
     const val HS_INDUCTION = 1
-    const val HS_CONCLUSION = 2
+    const val HS_CONCLUSION = -1
+
+    /** The serialized handshake body's size (`CHandShake::m_iContentSize`). */
+    const val HANDSHAKE_BODY_BYTES = 48
 
     /** SRT handshake extension block types. */
     const val EXT_HSREQ = 1
     const val EXT_HSRESP = 2
 
-    /** Extension Field bit announcing "the trailing blocks carry HSREQ/HSRESP". */
-    const val HS_EXT_HSREQ = 0x8000
+    /**
+     * The HSREQ extension flag in the handshake type/flags word's low 16
+     * bits (`HS_EXT_HSREQ = BIT(0)` in libsrt's `handshake.h`): set on the
+     * conclusion to announce the trailing HSREQ block. (The draft-era
+     * `0x8000` bit belongs to a superseded extension-field reading no
+     * libsrt release checks.)
+     */
+    const val HS_EXT_HSREQ = 0x0001
+
+    /**
+     * The v4 induction's type/flags word: the UDT socket type `UDT_DGRAM`
+     * (the only value a v4 induction carries there) — *not* an extension
+     * flag; v5 conclusions switch the same word to extension flags.
+     */
+    const val HS_UDT_DGRAM = 2
 
     /** The SRT magic the induction response's Extension Field must carry (version-5 peers). */
     const val HS_MAGIC = 0x4A17
@@ -60,14 +88,36 @@ object SrtPacket {
     const val SRT_VERSION = 0x010403
 
     /**
-     * The SRT config flags this publisher advertises (low bits, Table 6 of
-     * the SRT draft): TSBPDSND (we stamp valid µs timestamps) and CRYPT
-     * (mandatory legacy flag — we understand the data packet's KK field;
-     * the stream itself is unencrypted, kk = 0).
+     * The SRT config flags this publisher advertises (libsrt `SRT_OPT_*`
+     * bits): TSBPDSND + TSBPDRCV (valid µs timestamps both ways, both
+     * latencies carried in HSREQ) and CRYPT (legacy capability bit — we
+     * understand the data packet's KK field; the stream itself is
+     * unencrypted, kk = 0). The API-mode bit ([SRT_FLAG_STREAM]) is *not*
+     * part of the base set: libsrt hard-rejects API-mismatched peers
+     * (`SRT_REJ_MESSAGEAPI`), ingest listeners run both modes (ffmpeg
+     * and GStreamer defaults are message mode — each MPEG-TS datagram is
+     * one SRT message, which is exactly how the muxer frames them), and
+     * the publisher declares MESSAGE first, flipping to STREAM only when
+     * a listener rejects with MESSAGEAPI (see `SrtPublisher`).
      */
     const val SRT_FLAG_TSBPDSND = 0x00000001
+    const val SRT_FLAG_TSBPDRCV = 0x00000002
     const val SRT_FLAG_CRYPT = 0x00000004
-    const val SRT_ADVERTISED_FLAGS = SRT_FLAG_TSBPDSND or SRT_FLAG_CRYPT
+    const val SRT_FLAG_STREAM = 0x00000040
+    const val SRT_ADVERTISED_FLAGS =
+        SRT_FLAG_TSBPDSND or SRT_FLAG_TSBPDRCV or SRT_FLAG_CRYPT
+
+    /** Request-type floor for listener rejections (`URQ_FAILURE_TYPES`): the low bits carry the reason. */
+    const val HS_FAILURE_TYPES = 1000
+
+    /** The reject reason for an API-mode mismatch (`SRT_REJ_MESSAGEAPI`). */
+    const val REJECT_MESSAGEAPI = 12
+
+    /** The stream-id extension block type (`SRT_CMD_SID`). */
+    const val EXT_STREAMID = 5
+
+    /** libsrt's `CSrtConfig::MAX_SID_LENGTH`: longer stream ids are protocol errors. */
+    const val MAX_STREAM_ID_BYTES = 512
 
     /** The latency advertised in HSREQ/HSRESP, in milliseconds (both delay halves). */
     const val LATENCY_MS = 120
@@ -81,10 +131,10 @@ object SrtPacket {
     // ── builders ──
 
     /**
-     * The caller's induction request, exactly as the SRT draft's §4.3.1.1
-     * pins it: Version 4, Extension Field 2, dst socket id 0, zero cookie.
-     * Randomness (ISN, socket id) arrives from the caller so tests can pin
-     * the bytes.
+     * The caller's induction request, as libsrt's caller sends it: Version 4
+     * (listeners answer SRT only to a v4 induction), type word
+     * [HS_UDT_DGRAM], dst socket id 0, zero cookie. Randomness (ISN, socket
+     * id) arrives from the caller so tests can pin the bytes.
      */
     fun inductionRequest(
         timestampUs: Long,
@@ -95,7 +145,7 @@ object SrtPacket {
             timestampUs = timestampUs,
             dstSocketId = 0,
             version = HS_VERSION_UDT,
-            extensionField = 2,
+            extensionField = HS_UDT_DGRAM,
             initialSequence = initialSequence,
             handshakeType = HS_INDUCTION,
             socketId = socketId,
@@ -104,40 +154,73 @@ object SrtPacket {
         )
 
     /**
-     * The caller's conclusion request: Version 5, the listener's cookie, the
-     * listener's socket id as destination, and the HSREQ extension block
-     * announcing this side's version/flags/latency.
+     * The caller's conclusion request: Version 5, the listener's cookie,
+     * the HSREQ extension block announcing this side's version/flags/
+     * latency, and — when the URL carries one — the stream-id extension
+     * block (servers route/filter on it; libsrt callers always send it).
+     *
+     * The header id word stays 0 on handshake *requests* (libsrt's caller
+     * does the same: the mux routes handshake requests by destination
+     * address, and a nonzero id here is read as "for an established
+     * socket" and dropped). The peer's socket id travels in the response
+     * header and the handshake body, not in our request header.
      */
     fun conclusionRequest(
         timestampUs: Long,
         socketId: Int,
-        peerSocketId: Int,
         cookie: Int,
         initialSequence: Int,
+        streamId: String? = null,
+        streamMode: Boolean = false,
     ): ByteArray =
         handshakePacket(
             timestampUs = timestampUs,
-            dstSocketId = peerSocketId,
+            dstSocketId = 0,
             version = HS_VERSION_SRT,
             extensionField = HS_EXT_HSREQ,
             initialSequence = initialSequence,
             handshakeType = HS_CONCLUSION,
             socketId = socketId,
             cookie = cookie,
-            extensions = listOf(hsReqBlock()),
+            extensions = listOf(hsReqBlock(streamMode)) + listOfNotNull(streamId?.let { streamIdBlock(it) }),
         )
+
+    /**
+     * The stream-id extension block: type 5, the id's bytes zero-padded to
+     * a 4-byte multiple with each 4-byte chunk byte-reversed — libsrt
+     * copies the string through `uint32_t` words in host order and sends
+     * network order, so receivers un-swap per word (`ItoHLA`); a verbatim
+     * copy would arrive scrambled on every real listener.
+     */
+    private fun streamIdBlock(streamId: String): ByteArray {
+        val raw = streamId.toByteArray(Charsets.UTF_8)
+        require(raw.isNotEmpty() && raw.size <= MAX_STREAM_ID_BYTES) {
+            "SRT stream id must be 1..$MAX_STREAM_ID_BYTES bytes (got ${raw.size})"
+        }
+        val words = (raw.size + 3) / 4
+        val block = ByteArray(4 + words * 4)
+        putU16(block, 0, EXT_STREAMID)
+        putU16(block, 2, words)
+        for (word in 0 until words) {
+            for (i in 0 until 4) {
+                val src = word * 4 + (3 - i)
+                block[4 + word * 4 + i] = if (src < raw.size) raw[src] else 0
+            }
+        }
+        return block
+    }
 
     /**
      * The HSREQ extension block: type 1, four 32-bit words — SRT version,
      * config flags, then the receiver and sender TSBPD delays as two u16s in
      * milliseconds (both halves the same value).
      */
-    private fun hsReqBlock(): ByteArray {
+    private fun hsReqBlock(streamMode: Boolean): ByteArray {
         val block = ByteArray(20)
         putU16(block, 0, EXT_HSREQ)
         putU16(block, 2, 4) // four 32-bit words follow
         putU32(block, 4, SRT_VERSION)
-        putU32(block, 8, SRT_ADVERTISED_FLAGS)
+        putU32(block, 8, if (streamMode) SRT_ADVERTISED_FLAGS or SRT_FLAG_STREAM else SRT_ADVERTISED_FLAGS)
         putU16(block, 12, LATENCY_MS)
         putU16(block, 14, LATENCY_MS)
         return block
@@ -154,7 +237,7 @@ object SrtPacket {
         cookie: Int,
         extensions: List<ByteArray>,
     ): ByteArray {
-        val body = ByteArray(52)
+        val body = ByteArray(HANDSHAKE_BODY_BYTES)
         putU32(body, 0, version)
         putU16(body, 4, 0) // encryption field: no encryption
         putU16(body, 6, extensionField)
@@ -170,7 +253,7 @@ object SrtPacket {
         return controlPacket(TYPE_HANDSHAKE, 0, 0, timestampUs, dstSocketId, payload)
     }
 
-    /** A 16-byte keepalive control packet (header only). */
+    /** A 16-byte keepalive control packet (header only); [dstSocketId] is the peer's socket id. */
     fun keepalive(timestampUs: Long, dstSocketId: Int): ByteArray =
         controlPacket(TYPE_KEEPALIVE, 0, 0, timestampUs, dstSocketId, ByteArray(0))
 
@@ -180,7 +263,10 @@ object SrtPacket {
 
     /**
      * One data packet header + payload: MPEG-TS bytes as a single, ordered,
-     * unencrypted message. Sequence numbers are u31 and wrap naturally.
+     * unencrypted message. Sequence numbers are u31 and wrap naturally;
+     * [dstSocketId] is the destination (peer's) socket id — the header id
+     * word names the destination on every packet, handshake requests
+     * excepted (id 0 there).
      */
     fun dataPacket(
         sequence: Int,
@@ -194,8 +280,11 @@ object SrtPacket {
         }
         val out = ByteArray(HEADER_BYTES + payload.size)
         putU32(out, 0, sequence and 0x7FFFFFFF)
-        // FF=10 (single), O=1 (ordered), kk=00 (unencrypted), R=0 (not a rexmit).
-        out[4] = (0b10 shl 6 or (1 shl 5) or (messageNumber shr 24 and 0b11)).toByte()
+        // FF=11 (solo message: this datagram is the whole message), O=1
+        // (ordered), kk=00 (unencrypted), R=0 (not a rexmit), msgno top bits.
+        // FF=10 (first-of-message) would leave every message unterminated at
+        // the listener — libsrt delivers only on LAST/SOLO.
+        out[4] = (0b11 shl 6 or (1 shl 5) or (messageNumber shr 24 and 0b11)).toByte()
         putU24(out, 5, messageNumber)
         putU32(out, 8, timestampUs.toInt())
         putU32(out, 12, dstSocketId)
@@ -203,7 +292,12 @@ object SrtPacket {
         return out
     }
 
-    /** The generic 16-byte control header + payload frame. */
+    /**
+     * The generic 16-byte control header + payload frame. [dstSocketId]
+     * fills the header's destination-id word (offset 12): 0 on handshake
+     * requests, the peer's socket id everywhere else — libsrt's mux routes
+     * packets to sockets by this word.
+     */
     fun controlPacket(
         type: Int,
         subtype: Int,
@@ -237,6 +331,7 @@ object SrtPacket {
             val subtype: Int,
             val typeSpecific: Int,
             val timestampUs: Long,
+            /** The header's destination socket id word (offset 12). */
             val dstSocketId: Int,
             val payload: ByteArray,
         ) : Incoming
@@ -259,7 +354,7 @@ object SrtPacket {
                 payload = bytes.copyOfRange(HEADER_BYTES, length),
             )
         } else {
-            Incoming.Data(sequence = u32(bytes, 0), timestampUs = timestamp)
+            Incoming.Data(sequence = u32(bytes, 0) and 0x7FFFFFFF, timestampUs = timestamp)
         }
     }
 
@@ -277,7 +372,7 @@ object SrtPacket {
      * socket id parse the same either way. Null for anything else.
      */
     fun handshakeFrom(payload: ByteArray): Handshake? {
-        if (payload.size < 52) return null
+        if (payload.size < HANDSHAKE_BODY_BYTES) return null
         val version = u32(payload, 0)
         if (version != HS_VERSION_UDT && version != HS_VERSION_SRT) return null
         return Handshake(
@@ -307,7 +402,7 @@ object SrtPacket {
      * without extensions.
      */
     fun hsRespFrom(payload: ByteArray): PeerConfig? {
-        var offset = 52
+        var offset = HANDSHAKE_BODY_BYTES
         while (offset + 4 <= payload.size) {
             val type = u16(payload, offset)
             val words = u16(payload, offset + 2)

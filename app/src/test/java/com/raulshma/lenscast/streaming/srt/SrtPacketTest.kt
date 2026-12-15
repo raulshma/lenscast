@@ -28,8 +28,9 @@ class SrtPacketTest {
         assertEquals(16 + payload.size, packet.size)
         // Sequence: bit 15 (of the first word) = 0 → data; value = 12345.
         assertEquals(12345, readU32(packet, 0))
-        // Flags byte: FF=10 (single), O=1 (ordered), kk=00, R=0, msgno top bits.
-        assertEquals(0b10 shl 6 or (1 shl 5), packet[4].toInt() and 0b11100000)
+        // Flags byte: FF=11 (solo message — each datagram IS the message;
+        // libsrt delivers only on LAST/SOLO), O=1, kk=00, R=0, msgno top bits.
+        assertEquals(0b11 shl 6 or (1 shl 5), packet[4].toInt() and 0b11100000)
         assertEquals(1, (packet[4].toInt() and 0x03) shl 24 or readU24(packet, 5))
         assertEquals(0x01020304, readU32(packet, 8))
         assertEquals(77, readU32(packet, 12))

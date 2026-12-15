@@ -120,6 +120,14 @@ internal class SrtPublisher(
     private var socketId = 0
     private var peerSocketId = 0
 
+    /**
+     * The declared API mode for the next handshake: message mode first
+     * (each MPEG-TS datagram is one SRT message — the ffmpeg/GStreamer
+     * ingest default), flipped on a listener `SRT_REJ_MESSAGEAPI` reject
+     * and kept there for later attempts against the same listener.
+     */
+    @Volatile private var streamMode = false
+
     // ── lifecycle: the shared wanted/started + reconnect/backoff machine ──
 
     private val session = PublisherSession(
@@ -201,19 +209,41 @@ internal class SrtPublisher(
                 hs.handshakeType == SrtPacket.HS_INDUCTION && hs.cookie != 0 &&
                     (hs.version != SrtPacket.HS_VERSION_SRT || hs.extensionField == SrtPacket.HS_MAGIC)
             }
-            peerSocketId = induction.socketId
+            // NOTE: the induction response's body socket id is an echo of OUR
+            // id (libsrt copies the request struct) — the listener's real
+            // socket id only arrives in its conclusion response below.
 
-            // Conclusion: echo the cookie, announce our SRT config (HSREQ).
+            // Conclusion: echo the cookie, announce our SRT config (HSREQ)
+            // and the URL's stream id, when it carries one.
             send(
                 SrtPacket.conclusionRequest(
                     timestampUs(),
                     socketId = socketId,
-                    peerSocketId = peerSocketId,
                     cookie = induction.cookie,
                     initialSequence = sequence,
+                    streamId = url.streamId,
+                    streamMode = streamMode,
                 ),
             )
-            val conclusion = awaitHandshake(sock, handshakeDeadline) { it.handshakeType == SrtPacket.HS_CONCLUSION }
+            val conclusion = try {
+                awaitHandshake(sock, handshakeDeadline) { it.handshakeType == SrtPacket.HS_CONCLUSION }
+            } catch (reject: SrtRejectException) {
+                // A mode-mismatched listener says so explicitly (the reject
+                // packet carries the reason) — flip the declaration for the
+                // retry instead of timing out on every attempt.
+                if (reject.reason == SrtPacket.REJECT_MESSAGEAPI) {
+                    streamMode = !streamMode
+                    Log.i(
+                        TAG,
+                        "SRT listener rejected the ${if (streamMode) "message" else "stream"} API mode; " +
+                            "retrying with the ${if (streamMode) "stream" else "message"} API declaration",
+                    )
+                }
+                throw java.io.IOException("SRT handshake rejected by listener (reason ${reject.reason})")
+            }
+            // The listener's socket id — the destination every established-
+            // session packet must carry — is the conclusion response's.
+            peerSocketId = conclusion.socketId
             // The conclusion response's HSRESP carries the peer's live
             // latency — surfaced as context in the stats, not negotiated.
             SrtPacket.hsRespFrom(conclusionPayload ?: ByteArray(0))?.let { peer ->
@@ -267,6 +297,12 @@ internal class SrtPublisher(
             val incoming = SrtPacket.parseIncoming(packet.data, packet.length)
             if (incoming !is SrtPacket.Incoming.Control || incoming.type != SrtPacket.TYPE_HANDSHAKE) continue
             val handshake = SrtPacket.handshakeFrom(incoming.payload) ?: continue
+            // A listener rejection rides a handshake packet whose request
+            // type is 1000 + the reason — surface it now instead of
+            // waiting out the deadline for a match that will never come.
+            if (handshake.handshakeType >= SrtPacket.HS_FAILURE_TYPES) {
+                throw SrtRejectException(handshake.handshakeType - SrtPacket.HS_FAILURE_TYPES)
+            }
             if (matches(handshake)) {
                 if (handshake.handshakeType == SrtPacket.HS_CONCLUSION) {
                     conclusionPayload = incoming.payload
@@ -404,3 +440,6 @@ internal class SrtPublisher(
 
 /** The default transport: a plain (unencrypted) UDP datagram socket. */
 private fun defaultSocket(): DatagramSocket = DatagramSocket()
+
+/** A listener handshake rejection, carrying libsrt's reject reason (the request type minus 1000). */
+private class SrtRejectException(val reason: Int) : java.io.IOException("SRT handshake rejected (reason $reason)")

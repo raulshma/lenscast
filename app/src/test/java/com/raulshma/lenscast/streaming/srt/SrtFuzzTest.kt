@@ -106,13 +106,13 @@ class SrtFuzzTest {
             }
 
             // The conclusion carries the HSREQ block: header + struct + block.
-            val conclusion = SrtPacket.conclusionRequest(ts, socketId, random.nextInt(), random.nextInt(), seq)
+            val conclusion = SrtPacket.conclusionRequest(ts, socketId, random.nextInt(), seq)
             val parsedConclusion = SrtPacket.parseIncoming(conclusion) as SrtPacket.Incoming.Control
             assertEquals(SrtPacket.TYPE_HANDSHAKE, parsedConclusion.type)
-            assertEquals(52 + 20, parsedConclusion.payload.size)
+            assertEquals(48 + 20, parsedConclusion.payload.size)
             val conclusionStruct = SrtPacket.handshakeFrom(parsedConclusion.payload)
             if (conclusionStruct != null) {
-                assertEquals(2, conclusionStruct.handshakeType)
+                assertEquals(-1, conclusionStruct.handshakeType) // URQ_CONCLUSION, libsrt verbatim
                 assertEquals(socketId, conclusionStruct.socketId)
             }
         }

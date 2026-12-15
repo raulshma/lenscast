@@ -3819,7 +3819,22 @@ module, the RTMP twin over MPEG-TS/UDP: `SrtOutput` supplies the retained
 same H.264 codec gate (the shared TS muxing is H.264-pinned even though
 MPEG-TS itself carries HEVC), and the publisher lifecycle with
 restart-on-URL-change; `SrtPublisher` handshakes and streams with a
-capped-backoff auto-reconnect. The URL is a write-only credential over the
+capped-backoff auto-reconnect. The wire layouts in `SrtPacket` follow
+libsrt's own headers (`packet.h`/`handshake.h` — the stack every
+ffmpeg/GStreamer listener runs), validated on-device against libsrt 1.5.3
+listeners: 48-byte handshake body, request types `URQ_INDUCTION = 1` /
+`URQ_CONCLUSION = -1`, `HS_EXT_HSREQ` as `BIT(0)` of the type word's low
+half, solo (`11`) packet-boundary bits on single-datagram messages, the
+header destination-id word 0 on handshake requests and the peer's socket
+id once established, the URL's stream id carried in its extension block (libsrt's
+per-word byte-swap), and API-mode negotiation: the publisher declares
+message API first (the ffmpeg/GStreamer ingest default) and flips to
+stream API only when a listener answers `SRT_REJ_MESSAGEAPI` — libsrt
+hard-rejects mode mismatches in either direction, and both modes exist
+in the wild. (An earlier draft-derived layout —
+type 2, flag `0x8000`, 52-byte body — was self-consistent between builder
+and parser, passed its JVM pins, and was silently dropped by every real
+listener; the golden tests now pin the libsrt literals.) The URL is a write-only credential over the
 Web API — userinfo and streamid never echo; `SrtUrl.redacted` is the only
 rendering that reaches a log, handed to the deep module as its
 `describeTarget` redaction seam. `SrtOutput.stats()` is the wire-stats

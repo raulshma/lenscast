@@ -6,16 +6,20 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 /**
- * The SRT caller handshake, pinned byte-for-byte against the SRT
- * specification (draft-sharabayko-srt §4.3.1) and round-tripped through the
- * parsers: the induction request's exact field values, a recorded-form
- * induction response (Version 5, magic 0x4A17, cookie), the conclusion
- * request with its HSREQ extension block, and the HSRESP parse.
+ * The SRT caller handshake, pinned byte-for-byte against libsrt's own
+ * layout (`handshake.h`/`packet.h` — the implementation real listeners
+ * run) and round-tripped through the parsers: the induction request's
+ * exact field values, a libsrt-shaped induction response (Version 5,
+ * magic 0x4A17, cookie), the conclusion request with its HSREQ extension
+ * block, and the HSRESP parse.
  *
- * The "known-good byte patterns" below are the spec's own field tables
- * (Version 4/5, Handshake Type 1/2, Extension Field 2 → 0x4A17 → 0x8000,
- * cookie echo), hand-assembled here — the builder's output must match them
- * byte for byte, so a spec-compliant listener accepts what we send.
+ * The pinned values are libsrt's, not the draft's: request types are
+ * `URQ_INDUCTION = 1` / `URQ_CONCLUSION = -1`, the HSREQ flag is `BIT(0)`
+ * of the type word's low half, and the handshake body is 48 bytes
+ * (`m_iContentSize`) — the earlier draft-derived pins (type 2, flag
+ * 0x8000, 52-byte body) described packets no libsrt listener accepts,
+ * which is how the publisher shipped handshake-broken while these tests
+ * stayed green. The literals below are the regression pin.
  */
 class SrtHandshakeTest {
 
@@ -34,14 +38,14 @@ class SrtHandshakeTest {
         assertEquals(0x11223344L, readU32(packet, 8).toLong() and 0xFFFFFFFFL)
         assertEquals(0, readU32(packet, 12)) // dst socket id 0 = connection request
 
-        // Handshake struct (52 bytes): Version 4, Encryption 0, Extension 2.
+        // Handshake struct (48 bytes): Version 4, Encryption 0, type word = UDT_DGRAM (2).
         assertEquals(4, readU32(packet, 16))
         assertEquals(0, readU16(packet, 20))
         assertEquals(2, readU16(packet, 22))
         assertEquals(0x55667788, readU32(packet, 24)) // ISN
         assertEquals(1500, readU32(packet, 28)) // MTU
         assertEquals(8192, readU32(packet, 32)) // flow window
-        assertEquals(1, readU32(packet, 36)) // handshake type = INDUCTION (WAVEAHAND)
+        assertEquals(1, readU32(packet, 36)) // request type = URQ_INDUCTION
         assertEquals(0x0A0B0C0D, readU32(packet, 40)) // our socket id
         assertEquals(0, readU32(packet, 44)) // cookie 0
         // Peer IP: 16 zero bytes.
@@ -49,10 +53,10 @@ class SrtHandshakeTest {
             assertEquals(0, packet[offset].toInt())
         }
         // No extension blocks on induction.
-        assertEquals(16 + 52, packet.size)
+        assertEquals(16 + 48, packet.size)
     }
 
-    /** The 52-byte handshake struct out of the control frame's payload. */
+    /** The 48-byte handshake struct out of the control frame's payload. */
     private fun payloadOf(packet: ByteArray): ByteArray = packet.copyOfRange(16, packet.size)
 
     @Test
@@ -74,26 +78,73 @@ class SrtHandshakeTest {
         val packet = SrtPacket.conclusionRequest(
             timestampUs = 0x000000FFL,
             socketId = 0x0A0B0C0D.toInt(),
-            peerSocketId = 0x1D2E3F40,
             cookie = 0x05FA0C31,
             initialSequence = 0x55667788,
         )
 
-        assertEquals(0x1D2E3F40, readU32(packet, 12)) // dst = the listener's socket id
+        // Header id word on a handshake REQUEST is 0 (libsrt's caller does
+        // the same): the listener mux routes requests by address, and a
+        // nonzero id reads as "for an established socket" and is dropped.
+        assertEquals(0, readU32(packet, 12))
         assertEquals(5, readU32(packet, 16)) // Version 5 on the conclusion
-        assertEquals(SrtPacket.HS_EXT_HSREQ, readU16(packet, 22)) // HSREQ extension flag
-        assertEquals(2, readU32(packet, 36)) // handshake type = CONCLUSION
+        // HSREQ extension flag: BIT(0) of the type word's low half (libsrt
+        // HS_EXT_HSREQ) — pinned as the literal 1, not just via the constant.
+        assertEquals(1, SrtPacket.HS_EXT_HSREQ)
+        assertEquals(1, readU16(packet, 22))
+        assertEquals(-1, readU32(packet, 36)) // request type = URQ_CONCLUSION (-1, libsrt verbatim)
         assertEquals(0x05FA0C31, readU32(packet, 44)) // the echoed cookie
 
         // The HSREQ extension block: type 1, four words.
-        val ext = 16 + 52
+        val ext = 16 + 48
         assertEquals(1, readU16(packet, ext))
         assertEquals(4, readU16(packet, ext + 2))
         assertEquals(SrtPacket.SRT_VERSION, readU32(packet, ext + 4))
+        // TSBPDSND | TSBPDRCV | CRYPT — message-API declaration (the
+        // ffmpeg/GStreamer ingest default); STREAM joins only after a
+        // listener MESSAGEAPI-rejects this declaration (publisher flip).
+        assertEquals(0x07, SrtPacket.SRT_ADVERTISED_FLAGS)
         assertEquals(SrtPacket.SRT_ADVERTISED_FLAGS, readU32(packet, ext + 8))
         assertEquals(SrtPacket.LATENCY_MS, readU16(packet, ext + 12))
         assertEquals(SrtPacket.LATENCY_MS, readU16(packet, ext + 14))
         assertEquals(ext + 20, packet.size)
+    }
+
+    @Test
+    fun `stream mode adds the STREAM bit to the HSREQ flags`() {
+        val packet = SrtPacket.conclusionRequest(
+            timestampUs = 0x000000FFL,
+            socketId = 0x0A0B0C0D.toInt(),
+            cookie = 0x05FA0C31,
+            initialSequence = 0x55667788,
+            streamMode = true,
+        )
+        val ext = 16 + 48
+        assertEquals(0x47, readU32(packet, ext + 8)) // base flags | SRT_FLAG_STREAM
+    }
+
+    @Test
+    fun `a configured stream id rides the conclusion in libsrt word-swap form`() {
+        val packet = SrtPacket.conclusionRequest(
+            timestampUs = 0x000000FFL,
+            socketId = 0x0A0B0C0D.toInt(),
+            cookie = 0x05FA0C31,
+            initialSequence = 0x55667788,
+            streamId = "abcdefghij",
+        )
+
+        // After the HSREQ block: type 5, three words, each 4-byte chunk of
+        // the zero-padded id byte-reversed (libsrt's ItoHLA convention):
+        // "abcd"→"dcba", "efgh"→"hgfe", "ij\0\0"→"\0\0ji".
+        val ext = 16 + 48 + 20
+        assertEquals(5, readU16(packet, ext))
+        assertEquals(3, readU16(packet, ext + 2))
+        val expected = byteArrayOf(
+            0x64, 0x63, 0x62, 0x61,
+            0x68, 0x67, 0x66, 0x65,
+            0x00, 0x00, 0x6A, 0x69,
+        )
+        expected.forEachIndexed { i, byte -> assertEquals(byte, packet[ext + 4 + i]) }
+        assertEquals(ext + 4 + 12, packet.size)
     }
 
     @Test
@@ -126,9 +177,9 @@ class SrtHandshakeTest {
 
     @Test
     fun `junk or truncated handshakes are rejected, never crash`() {
-        assertNull(SrtPacket.handshakeFrom(ByteArray(51)))
+        assertNull(SrtPacket.handshakeFrom(ByteArray(47)))
         assertNull(SrtPacket.handshakeFrom(ByteArray(0)))
-        val junk = ByteArray(52) { it.toByte() }
+        val junk = ByteArray(48) { it.toByte() }
         assertNull(SrtPacket.handshakeFrom(junk)) // version 0x03020100 is neither 4 nor 5
         // The HSRESP scan tolerates truncation inside the extension area.
         assertNull(SrtPacket.hsRespFrom(payloadOf(knownInductionResponse())))
@@ -136,9 +187,9 @@ class SrtHandshakeTest {
 
     // ── recorded-form fixtures (spec-assembled, libsrt-shaped) ──
 
-    /** An induction response the way a spec-compliant listener sends it. */
+    /** An induction response the way a libsrt listener sends it (48-byte body). */
     private fun knownInductionResponse(): ByteArray {
-        val out = ByteArray(16 + 52)
+        val out = ByteArray(16 + 48)
         writeU16(out, 0, 0x8000 or SrtPacket.TYPE_HANDSHAKE)
         writeU32(out, 8, 0x00000100) // timestamp
         writeU32(out, 12, 0x0A0B0C0D) // dst = the caller's socket id
@@ -159,7 +210,7 @@ class SrtHandshakeTest {
         writeU32(out, 36, SrtPacket.HS_CONCLUSION)
         writeU32(out, 44, 0) // no cookie on the conclusion response
         val extended = out + ByteArray(20)
-        val ext = 16 + 52
+        val ext = 16 + 48
         writeU16(extended, ext, SrtPacket.EXT_HSRESP)
         writeU16(extended, ext + 2, 4)
         writeU32(extended, ext + 4, SrtPacket.SRT_VERSION)

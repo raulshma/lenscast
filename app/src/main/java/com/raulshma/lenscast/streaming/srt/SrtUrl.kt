@@ -89,6 +89,13 @@ data class SrtUrl(
                 if (pathPart.isNotEmpty()) streamId = pathPart
             }
 
+            // libsrt rejects stream ids longer than its cap as a protocol
+            // error at handshake time; fail the URL here instead, where the
+            // readable "invalid SRT URL" surfaces.
+            if (streamId != null && streamId.toByteArray(Charsets.UTF_8).size > SrtPacket.MAX_STREAM_ID_BYTES) {
+                return null
+            }
+
             return SrtUrl(
                 host = authority.host,
                 port = authority.port,
