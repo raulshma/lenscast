@@ -9,6 +9,7 @@ import { flashLater } from '../lib/flashLater'
 import ConnectionQualityIndicator from './ConnectionQualityIndicator'
 import StreamToggleNotice from './StreamToggleNotice'
 import { fullscreenRequests, previewFullscreenActive, setPreviewFullscreenActive } from '../lib/fullscreenBridge'
+import { higherOverlayOpen } from '../lib/viewerStore'
 import { previewAdjustStore } from '../lib/previewAdjustStore'
 import { GAMMA_FILTER_ID, gammaCssFilter, gammaExponent } from '../lib/previewAdjust'
 import { gammaForSwipe, volumeForSwipe } from '../lib/previewSwipe'
@@ -430,6 +431,7 @@ export default function StreamPreview(props: Props) {
   const fullscreen = useFullscreen({
     container: previewContainer,
     streamActive: () => webActive() && props.previewVisible(),
+    higherOverlayActive: higherOverlayOpen,
     onActiveChange: (active) => {
       // The bridge's other half: the app asks for a toggle from the F key
       // (lib/fullscreenBridge), and reads the state back here.

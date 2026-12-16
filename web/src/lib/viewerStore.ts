@@ -45,9 +45,38 @@ export interface ViewerMedia {
 }
 
 const [target, setTarget] = createSignal<ViewerTarget | null>(null)
+const [mountedCount, setMountedCount] = createSignal(0)
 
 /** The currently requested media, or null when the viewer is closed. */
 export const viewerTarget = target
+
+/**
+ * Register a mounted MediaViewer instance so callers that mount the viewer
+ * directly (classic Gallery's local viewer) are tracked alongside the shared
+ * overlay store. Returns an idempotent cleanup callback.
+ */
+export function trackMediaViewerMount(): () => void {
+  setMountedCount((n) => n + 1)
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    setMountedCount((n) => Math.max(0, n - 1))
+  }
+}
+
+/** True while any media viewer (shared overlay or classic gallery local viewer) is open. */
+export function mediaViewerOpen(): boolean {
+  return target() !== null || mountedCount() > 0
+}
+
+/** Selector for modal overlays whose Escape/keyboard ownership outranks the dashboard. */
+const MODAL_OVERLAY_SELECTOR = '.shortcuts-modal, .nx-modal-scrim, .nx-drawer-scrim, .automation-editor-overlay'
+
+/** True while a media viewer or another modal overlay owns the keyboard above the dashboard. */
+export function higherOverlayOpen(): boolean {
+  return mediaViewerOpen() || (typeof document !== 'undefined' && document.querySelector(MODAL_OVERLAY_SELECTOR) !== null)
+}
 
 /**
  * The ordered snapshot a list-open carries for prev/next navigation (the

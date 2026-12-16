@@ -8,6 +8,7 @@ import {
   openMediaList,
   removeViewerContextItem,
   resolveViewerMedia,
+  trackMediaViewerMount,
   updateViewerContextItem,
   viewerContextItems,
   viewerTarget,
@@ -86,6 +87,7 @@ export function MediaViewer(props: {
 }) {
   const [videoLoading, setVideoLoading] = createSignal(false)
   const zoom = useZoomable({ minScale: 1, maxScale: 8, wheelZoomFactor: 0.15 })
+  onCleanup(trackMediaViewerMount())
 
   // The star's displayed state: seeded from the row, flipped only on a
   // landed write. A parent that syncs its row (the overlay context) drives

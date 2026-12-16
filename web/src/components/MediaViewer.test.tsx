@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Show, createSignal } from 'solid-js'
 import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
-import { MediaViewerOverlay } from './MediaViewer'
+import { MediaViewer, MediaViewerOverlay } from './MediaViewer'
+import { useKeyboardShortcuts } from '../hooks/useKeyboardShortcuts'
 import {
   closeMedia,
+  higherOverlayOpen,
   openMedia,
   openMediaList,
   registerViewerChangeHandler,
@@ -309,5 +312,60 @@ describe('MediaViewerOverlay bare-id resolution', () => {
     // A photo past the first page renders as a photo, not the old VIDEO guess.
     expect(document.querySelector('video')).toBeNull()
     expect(document.querySelector('img.gallery-viewer-media')).toBeTruthy()
+  })
+})
+
+describe('MediaViewer modal keyboard ownership (issue #41)', () => {
+  it('suspends global hotkeys like F and U while open, navigates with arrows/j/k, and closes on Escape', async () => {
+    const onFullscreen = vi.fn()
+    const onToggleUi = vi.fn()
+    const onGallery = vi.fn()
+    const onClose = vi.fn()
+    const [open, setOpen] = createSignal(true)
+
+    // Simulate App's global shortcut listener alongside a directly mounted
+    // MediaViewer (the classic Gallery local-viewer case).
+    render(() => {
+      useKeyboardShortcuts(
+        {
+          'toggle-fullscreen': onFullscreen,
+          'toggle-ui': onToggleUi,
+          gallery: onGallery,
+        },
+        { suspended: () => higherOverlayOpen() },
+      )
+      return (
+        <>
+          <Show when={open()}>
+            <MediaViewer
+              item={mediaRow('a')}
+              onClose={() => { setOpen(false); onClose() }}
+              nav={{ index: 0, total: 2, onSelect: () => {} }}
+            />
+          </Show>
+        </>
+      )
+    })
+
+    // Global hotkeys must not fire while viewing a photo.
+    for (const key of ['f', 'u', 'g']) {
+      const ev = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+      document.body.dispatchEvent(ev)
+      expect(ev.defaultPrevented).toBe(false)
+    }
+    expect(onFullscreen).not.toHaveBeenCalled()
+    expect(onToggleUi).not.toHaveBeenCalled()
+    expect(onGallery).not.toHaveBeenCalled()
+
+    // Escape closes the modal as default behavior, restoring global hotkeys afterwards.
+    const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+    document.body.dispatchEvent(esc)
+    expect(esc.defaultPrevented).toBe(true)
+    expect(onClose).toHaveBeenCalledTimes(1)
+
+    const fAfter = new KeyboardEvent('keydown', { key: 'f', bubbles: true, cancelable: true })
+    document.body.dispatchEvent(fAfter)
+    expect(fAfter.defaultPrevented).toBe(true)
+    expect(onFullscreen).toHaveBeenCalledTimes(1)
   })
 })

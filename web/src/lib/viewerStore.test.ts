@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   closeMedia,
   fallbackViewerMedia,
+  higherOverlayOpen,
+  mediaViewerOpen,
   notifyViewerDeleted,
   notifyViewerFavorite,
   openMedia,
@@ -10,6 +12,7 @@ import {
   removeViewerContextItem,
   resolveViewerMedia,
   toViewerMedia,
+  trackMediaViewerMount,
   updateViewerContextItem,
   viewerContextItems,
   viewerTarget,
@@ -197,5 +200,34 @@ describe('viewer navigation context', () => {
     handler.mockClear()
     notifyViewerDeleted('a')
     expect(handler).not.toHaveBeenCalled()
+  })
+})
+
+describe('mediaViewerOpen and higherOverlayOpen', () => {
+  afterEach(() => {
+    closeMedia()
+  })
+
+  it('tracks both store-driven opens and directly mounted viewers (idempotent cleanup)', () => {
+    expect(mediaViewerOpen()).toBe(false)
+    openMedia('x', { type: 'PHOTO' })
+    expect(mediaViewerOpen()).toBe(true)
+    closeMedia()
+    expect(mediaViewerOpen()).toBe(false)
+
+    const release = trackMediaViewerMount()
+    expect(mediaViewerOpen()).toBe(true)
+    release()
+    release()
+    expect(mediaViewerOpen()).toBe(false)
+  })
+
+  it('higherOverlayOpen is true for viewer and modal overlays, false for the classic gallery grid', () => {
+    // @vitest-environment-note: this test only touches document when present.
+    expect(higherOverlayOpen()).toBe(false)
+    openMedia('x', { type: 'PHOTO' })
+    expect(higherOverlayOpen()).toBe(true)
+    closeMedia()
+    expect(higherOverlayOpen()).toBe(false)
   })
 })

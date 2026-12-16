@@ -9,7 +9,7 @@ import { fullscreenRequests, resetFullscreenBridgeForTests, setPreviewFullscreen
 import { DEFAULT_KEYMAP } from './lib/shortcuts'
 import { resetShortcutStoreForTests, shortcutStore } from './lib/shortcutStore'
 import { previewAdjustStore, resetPreviewAdjustStoreForTests } from './lib/previewAdjustStore'
-import { closeMedia, openMedia } from './lib/viewerStore'
+import { closeMedia, openMedia, trackMediaViewerMount } from './lib/viewerStore'
 import { TOGGLE_WAIT_MS, resetStreamToggleNoticeForTests } from './lib/streamToggleNotice'
 import { resetGalleryOriginForTests } from './lib/galleryReturn'
 import { hashRouter } from './lib/router'
@@ -565,5 +565,49 @@ describe('App — the keys issue #41 asks for', () => {
 
     shortcuts.reset()
     expect(hookOptions.keymap?.()).toEqual(DEFAULT_KEYMAP)
+  })
+
+  it('suspends global shortcuts while a media viewer or modal overlay is open (issue #41)', () => {
+    const s = session()
+    mount(s.state)
+    expect(hookOptions.suspended?.()).toBe(false)
+
+    // Shared media viewer (next UI Media view / deep links / event feed).
+    openMedia('photo-1', { type: 'PHOTO' })
+    expect(hookOptions.suspended?.()).toBe(true)
+    closeMedia()
+    expect(hookOptions.suspended?.()).toBe(false)
+
+    // Directly mounted MediaViewer (classic Gallery local viewer).
+    const releaseMount = trackMediaViewerMount()
+    expect(hookOptions.suspended?.()).toBe(true)
+    releaseMount()
+    expect(hookOptions.suspended?.()).toBe(false)
+
+    // Shortcuts modal.
+    s.state.setShowShortcuts(true)
+    expect(hookOptions.suspended?.()).toBe(true)
+    s.state.setShowShortcuts(false)
+    expect(hookOptions.suspended?.()).toBe(false)
+
+    // Modal scrims suspend global keys, while the classic gallery grid itself does not.
+    const galleryGrid = document.createElement('div')
+    galleryGrid.className = 'gallery-overlay'
+    document.body.appendChild(galleryGrid)
+    try {
+      expect(hookOptions.suspended?.()).toBe(false)
+    } finally {
+      galleryGrid.remove()
+    }
+
+    const scrim = document.createElement('div')
+    scrim.className = 'nx-modal-scrim'
+    document.body.appendChild(scrim)
+    try {
+      expect(hookOptions.suspended?.()).toBe(true)
+    } finally {
+      scrim.remove()
+    }
+    expect(hookOptions.suspended?.()).toBe(false)
   })
 })

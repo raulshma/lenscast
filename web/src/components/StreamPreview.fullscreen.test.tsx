@@ -4,6 +4,7 @@ import { render, screen, cleanup, fireEvent, waitFor } from '@solidjs/testing-li
 import { createSignal } from 'solid-js'
 import StreamPreview from './StreamPreview'
 import { streamStatsOverlayStore } from '../lib/streamStatsOverlay'
+import { closeMedia, openMedia } from '../lib/viewerStore'
 import type { PlayerMode } from '../video/playerLadder'
 
 // The full-screen preview's browser contract, exercised through the real
@@ -156,6 +157,24 @@ describe('Escape ownership', () => {
     fireEvent.keyDown(document, { key: 'Escape' })
     // The hook no-ops in native mode (the browser owns Escape) — still active.
     expect(screen.getByText('Exit')).toBeTruthy()
+  })
+
+  it('CSS fullscreen defers Escape while a higher overlay (media viewer) is open', async () => {
+    installFullscreen({ reject: true })
+    renderPreview({ live: true })
+    clickToggle()
+    await screen.findByText('Exit')
+
+    openMedia('p1', { type: 'PHOTO' })
+    try {
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(container().classList.contains('preview-container-fullscreen')).toBe(true)
+    } finally {
+      closeMedia()
+    }
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => expect(container().classList.contains('preview-container-fullscreen')).toBe(false))
   })
 })
 

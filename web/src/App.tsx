@@ -15,7 +15,7 @@ import { streamStatsOverlayStore } from './lib/streamStatsOverlay'
 import { shortcutStore } from './lib/shortcutStore'
 import { previewFullscreenActive, requestFullscreenToggle } from './lib/fullscreenBridge'
 import { previewAdjustStore } from './lib/previewAdjustStore'
-import { viewerTarget } from './lib/viewerStore'
+import { higherOverlayOpen, mediaViewerOpen } from './lib/viewerStore'
 import { TOGGLE_WAIT_MS, announceStreamToggle, toggleConfirmed, toggleVerdict, type ToggleLane } from './lib/streamToggleNotice'
 import { hashRouter } from './lib/router'
 import { closeGalleryRoute, rememberGalleryOrigin } from './lib/galleryReturn'
@@ -120,7 +120,8 @@ function App() {
   // One global keydown listener; every guard (editable focus, modifier keys,
   // the key map) is the pure lib/shortcuts module. The map is the operator's
   // own (lib/shortcutStore — remappable in the shortcuts overlay, issue #41),
-  // and the listener stands down while that overlay is waiting for a key.
+  // and the listener stands down while that overlay is waiting for a key or a
+  // modal / media viewer owns the keyboard above the dashboard.
   // Write shortcuts skip viewer sessions — the same POSTs the buttons fire
   // would 403 — and the gating mirrors the buttons exactly (stream enabled
   // flags, action busy, active stream for capture).
@@ -167,27 +168,27 @@ function App() {
     // gamma/volume key repeats into a ramp; the mute toggle ignores repeats
     // or one hold would flicker the lane silent/loud.
     'gamma-down': () => {
-      if (viewerTarget() != null) return
+      if (mediaViewerOpen()) return
       previewAdjustStore().adjustGamma(-1)
     },
     'gamma-up': () => {
-      if (viewerTarget() != null) return
+      if (mediaViewerOpen()) return
       previewAdjustStore().adjustGamma(1)
     },
     'gamma-reset': () => {
-      if (viewerTarget() != null) return
+      if (mediaViewerOpen()) return
       previewAdjustStore().resetGamma()
     },
     'volume-down': () => {
-      if (viewerTarget() != null) return
+      if (mediaViewerOpen()) return
       previewAdjustStore().adjustVolume(-1)
     },
     'volume-up': () => {
-      if (viewerTarget() != null) return
+      if (mediaViewerOpen()) return
       previewAdjustStore().adjustVolume(1)
     },
     'volume-mute': (repeat) => {
-      if (repeat || viewerTarget() != null) return
+      if (repeat || mediaViewerOpen()) return
       previewAdjustStore().toggleMute()
     },
     gallery: () => {
@@ -241,7 +242,7 @@ function App() {
     },
   }, {
     enabled: () => state.authChecked() && (!state.authRequired() || state.authenticated()),
-    suspended: () => shortcuts.listening() !== null,
+    suspended: () => shortcuts.listening() !== null || state.showShortcuts() || higherOverlayOpen(),
     keymap: shortcuts.keymap,
   })
 
