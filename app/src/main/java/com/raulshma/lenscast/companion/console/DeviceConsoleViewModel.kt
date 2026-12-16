@@ -19,6 +19,7 @@ import com.raulshma.lenscast.camera.model.ConsoleCapabilities
 import com.raulshma.lenscast.camera.model.CountdownState
 import com.raulshma.lenscast.camera.model.GridStyle
 import com.raulshma.lenscast.camera.model.LevelIndicatorPolicy
+import com.raulshma.lenscast.camera.model.PreviewAdjustPolicy
 import com.raulshma.lenscast.camera.model.ProToolsPolicy
 import com.raulshma.lenscast.camera.model.QuickSettingCatalog
 import com.raulshma.lenscast.camera.model.QuickSettingEditorValue
@@ -551,6 +552,17 @@ class DeviceConsoleViewModel(
     // ── viewer-local lanes (this phone's preferences, the Settings Store) ──
 
     override val showPreview: StateFlow<Boolean> = settingsDataStore.showPreview
+
+    /**
+     * The preview adjustment (issue #45): this phone's gamma (hundredths,
+     * 100 = neutral) and live-lane volume (percent, 0 = muted) — viewer-local
+     * lanes, deliberately NOT role-gated: they adjust this screen's own
+     * rendering/playback, never the paired device, so a viewer-role console
+     * adjusts freely (the web viewer's keys, mirrored). Writes go through
+     * [setPreviewGamma]/[setPreviewVolume]/[togglePreviewMute].
+     */
+    val previewGamma: StateFlow<Int> = settingsDataStore.previewGamma
+    val previewVolume: StateFlow<Int> = settingsDataStore.previewVolume
     override val gridStyle: StateFlow<GridStyle> = settingsDataStore.gridStyle
     override val histogramEnabled: StateFlow<Boolean> = settingsDataStore.histogramEnabled
     override val zebrasEnabled: StateFlow<Boolean> = settingsDataStore.zebrasEnabled
@@ -610,6 +622,39 @@ class DeviceConsoleViewModel(
      */
     @Volatile private var selfTimerModeLoaded = false
 
+    // Declared BEFORE the init block on purpose: Kotlin runs property
+    // initializers and init blocks in textual order, and the init block's
+    // observePreviewAdjust collectors read playbackController — with the
+    // production Main.immediate scope the launch body executes during
+    // construction, before a later declaration would be assigned (the
+    // on-device NPE this ordering fixes). Its collaborators are all
+    // constructor parameters plus `active` above, so init order is safe.
+    private val playbackController = ConsolePlaybackController(
+        ladder = ladder,
+        whepFactory = whepFactory,
+        hlsFactory = hlsFactory,
+        mjpegFactory = mjpegFactory,
+        scope = scope,
+        pauseMs = pauseMs,
+        isActive = { active.get() },
+        clientResolver = { currentApi() },
+    )
+
+    val playback: StateFlow<ConsolePlayback> = playbackController.playback
+
+    /** The active HLS player, for the preview stage's PlayerView host (null off the HLS rung). */
+    val hlsPlayer: StateFlow<Player?> = playbackController.hlsPlayer
+
+    /**
+     * The active WHEP viewer, published for the preview stage's renderer
+     * binding. The ViewModel never retains the render surface itself: the
+     * renderer is created, bound and released by [RemotePreviewStage] for
+     * its own composition lifecycle — the stage re-binds through this flow
+     * whenever a rung (re)start produces a new viewer, and detaches through
+     * [detachWhepSurface] before it releases the renderer.
+     */
+    val whepViewer: StateFlow<WhepViewer?> = playbackController.whepViewer
+
     init {
         // Idempotent: a session the shell already started ignores this; a
         // console constructed before the shell's effect climbs the link.
@@ -620,6 +665,7 @@ class DeviceConsoleViewModel(
         observeStatus()
         observeSelfTimerMode()
         observeSelfTimerHydration()
+        observePreviewAdjust()
     }
 
     /**
@@ -1710,31 +1756,10 @@ class DeviceConsoleViewModel(
     // talkback lanes below stay here (the mic gate and audio scope are
     // this ViewModel's).
 
-    private val playbackController = ConsolePlaybackController(
-        ladder = ladder,
-        whepFactory = whepFactory,
-        hlsFactory = hlsFactory,
-        mjpegFactory = mjpegFactory,
-        scope = scope,
-        pauseMs = pauseMs,
-        isActive = { active.get() },
-        clientResolver = { currentApi() },
-    )
-
-    val playback: StateFlow<ConsolePlayback> = playbackController.playback
-
-    /** The active HLS player, for the preview stage's PlayerView host (null off the HLS rung). */
-    val hlsPlayer: StateFlow<Player?> = playbackController.hlsPlayer
-
-    /**
-     * The active WHEP viewer, published for the preview stage's renderer
-     * binding. The ViewModel never retains the render surface itself: the
-     * renderer is created, bound and released by [RemotePreviewStage] for
-     * its own composition lifecycle — the stage re-binds through this flow
-     * whenever a rung (re)start produces a new viewer, and detaches through
-     * [detachWhepSurface] before it releases the renderer.
-     */
-    val whepViewer: StateFlow<WhepViewer?> = playbackController.whepViewer
+    // playbackController and its published flows are declared ABOVE the
+    // init block (see there): property initializers run in textual order,
+    // and observePreviewAdjust's collectors touch the controller — on the
+    // production Main.immediate scope that touch lands during construction.
 
     /** The manual toggle: one rung down, wrapping MJPEG → WHEP, cooldown-blind. */
     fun onCycleRung() = playbackController.cycle()
@@ -1770,6 +1795,8 @@ class DeviceConsoleViewModel(
                 }
             }
         }
+        // A fresh lane starts at the remembered volume, not full (issue #45).
+        listener.setVolume(effectivePreviewVolume())
         listener.start()
     }
 
@@ -1783,6 +1810,88 @@ class DeviceConsoleViewModel(
         audioListener?.stop()
         audioListener = null
         _listening.value = false
+    }
+
+    // ── preview adjustment (issue #45) ──
+    // Gamma renders in the stage (RemotePreviewStage reads [previewGamma]);
+    // volume plays through two lanes the console owns — the AudioListener
+    // track and, on the HLS rung, the ExoPlayer itself — and both follow
+    // [previewVolume] through [observePreviewAdjust], so a rung restart or
+    // a listen restart lands at the remembered level instead of full.
+
+    /** Sets the gamma (hundredths, clamped/rounded by the policy at the store descriptor). */
+    fun setPreviewGamma(hundredths: Int) {
+        val next = PreviewAdjustPolicy.clampGamma(hundredths)
+        if (next == previewGamma.value) return
+        scope.launch { settingsDataStore.savePreviewGamma(next) }
+    }
+
+    /** One step of gamma travel in [steps] (a held swipe/drag repeats into more). */
+    fun adjustPreviewGamma(steps: Int) =
+        setPreviewGamma(PreviewAdjustPolicy.stepGamma(previewGamma.value, steps))
+
+    fun resetPreviewGamma() = setPreviewGamma(PreviewAdjustPolicy.GAMMA_NEUTRAL_HUNDREDTHS)
+
+    /** Sets the volume (percent): applies now, persists, and a sounding level becomes the mute memory. */
+    fun setPreviewVolume(percent: Int) {
+        val next = PreviewAdjustPolicy.clampVolume(percent)
+        if (next == previewVolume.value) return
+        val lastNow = settingsDataStore.previewVolumeLast.value
+        val nextLast = if (next > 0) next else lastNow
+        scope.launch {
+            settingsDataStore.savePreviewVolume(next)
+            if (nextLast != lastNow) settingsDataStore.savePreviewVolumeLast(nextLast)
+        }
+        applyPreviewVolume(next)
+    }
+
+    /** One step of volume travel; from muted, one step up sounds quietly. */
+    fun adjustPreviewVolume(steps: Int) =
+        setPreviewVolume(PreviewAdjustPolicy.stepVolume(previewVolume.value, steps))
+
+    /** The mute toggle: silence (remembering the level) or return to it. */
+    fun togglePreviewMute() {
+        val (volume, last) = PreviewAdjustPolicy.toggledMute(
+            previewVolume.value,
+            settingsDataStore.previewVolumeLast.value,
+        )
+        scope.launch {
+            settingsDataStore.savePreviewVolume(volume)
+            settingsDataStore.savePreviewVolumeLast(last)
+        }
+        applyPreviewVolume(volume)
+    }
+
+    private fun effectivePreviewVolume(): Float =
+        PreviewAdjustPolicy.clampVolume(previewVolume.value) / 100f
+
+    /**
+     * The one volume writer for both audible lanes. The HLS player's setter
+     * is main-thread (media3 application thread); the collectors and the
+     * gesture calls that reach here run on the console's main scope, and
+     * the runCatching keeps a released player from ever surfacing here.
+     */
+    private fun applyPreviewVolume(percent: Int) {
+        val volume = PreviewAdjustPolicy.clampVolume(percent) / 100f
+        audioListener?.setVolume(volume)
+        runCatching { playbackController.hlsPlayer.value?.volume = volume }
+    }
+
+    /**
+     * Keeps both lanes at the stored volume: the store lane drives live
+     * changes (and the disk value once hydration lands), the player lane
+     * re-applies it to each fresh HLS session a rung restart mints.
+     */
+    private fun observePreviewAdjust() {
+        scope.launch { settingsDataStore.previewVolume.collect { applyPreviewVolume(it) } }
+        scope.launch {
+            playbackController.hlsPlayer.collect { player ->
+                if (player != null) {
+                    val volume = effectivePreviewVolume()
+                    runCatching { player.volume = volume }
+                }
+            }
+        }
     }
 
     // ── push-to-talk lane (concrete surface; RoleGatePolicy: viewer-allowed write) ──

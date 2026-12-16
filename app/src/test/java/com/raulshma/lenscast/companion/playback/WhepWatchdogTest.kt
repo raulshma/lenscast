@@ -22,7 +22,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
-import org.webrtc.SurfaceViewRenderer
+import org.webrtc.VideoSink
 import java.util.concurrent.TimeUnit
 
 /**
@@ -159,7 +159,7 @@ class WhepWatchdogTest {
         @Volatile var closed = false
         private var attachCalls = 0
 
-        override fun attachRenderer(renderer: SurfaceViewRenderer?) {
+        override fun attachRenderer(renderer: VideoSink?) {
             attachCalls += 1
         }
 

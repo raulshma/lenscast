@@ -130,6 +130,9 @@ class DeviceConsoleViewModelTest {
 
     private val parentScopes = mutableListOf<CoroutineScope>()
 
+    /** Every listen lane the fixture's audioFactory minted (issue #45 volume assertions). */
+    private val capturedAudioListeners = mutableListOf<AudioListener>()
+
     /** Path(-prefix) → answer; unmatched routes hang (held-open silent stream). */
     private val routes = ConcurrentHashMap<String, (RecordedRequest) -> MockResponse>()
 
@@ -159,6 +162,8 @@ class DeviceConsoleViewModelTest {
     fun tearDown() {
         parentScopes.forEach { it.cancel() }
         routes.clear()
+        capturedAudioListeners.forEach { runCatching { it.stop() } }
+        capturedAudioListeners.clear()
         // A parked long-lived lane can outlast the shutdown patience after
         // the assertions have landed (the TalkbackClientTest precedent).
         runCatching { server.shutdown() }
@@ -296,7 +301,7 @@ class DeviceConsoleViewModelTest {
     // ── fixtures: the VM under test ──
 
     private class FailingPeer : WhepPeer {
-        override fun attachRenderer(renderer: org.webrtc.SurfaceViewRenderer?) = Unit
+        override fun attachRenderer(renderer: org.webrtc.VideoSink?) = Unit
         override suspend fun open(): String = throw IOException("peer refused")
         override fun acceptAnswer(answerSdp: String) = Unit
         override fun hasFirstFrameSignal(): Boolean = true
@@ -335,7 +340,7 @@ class DeviceConsoleViewModelTest {
                 scope = CoroutineScope(SupervisorJob(scope.coroutineContext.job) + Dispatchers.IO),
             )
         },
-        audioFactory = { api -> AudioListener(api) },
+        audioFactory = { api -> AudioListener(api).also { capturedAudioListeners += it } },
         talkbackConnect = { api ->
             TalkbackClient(api.sharedEngine())
                 .connect(api.talkbackWsUrl(), api.sharedAuthHeaders())
@@ -1376,4 +1381,84 @@ class DeviceConsoleViewModelTest {
                 scope.cancel()
             }
         }
+
+    // ── preview adjustment (issue #45): the viewer-local gamma/volume lanes ──
+
+    @Test
+    fun `preview gamma clamps persists steps and resets through the console API`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val vm = viewModel(scope)
+            vm.setPreviewGamma(999)
+            awaitStore { vm.previewGamma.value == 200 }
+            assertEquals(200, settingsStore.previewGamma.value)
+            vm.adjustPreviewGamma(-3)
+            awaitStore { vm.previewGamma.value == 185 }
+            vm.resetPreviewGamma()
+            awaitStore { vm.previewGamma.value == 100 }
+            assertEquals(100, settingsStore.previewGamma.value)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `preview volume persists remembers the silenced level and toggles`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val vm = viewModel(scope)
+            vm.setPreviewVolume(40)
+            awaitStore {
+                vm.previewVolume.value == 40 && settingsStore.previewVolumeLast.value == 40
+            }
+            vm.togglePreviewMute()
+            awaitStore { vm.previewVolume.value == 0 }
+            assertEquals(40, settingsStore.previewVolumeLast.value)
+            vm.togglePreviewMute()
+            awaitStore { vm.previewVolume.value == 40 }
+            vm.setPreviewVolume(150)
+            awaitStore {
+                vm.previewVolume.value == 100 && settingsStore.previewVolumeLast.value == 100
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `the console constructs on an undispatched scope`() = runBlocking {
+        // The production scope is Main.immediate: init-block launches
+        // execute during construction. An Unconfined scope reproduces that
+        // inline start deterministically — with playbackController declared
+        // below the init block this construction threw a NullPointerException
+        // on device (observePreviewAdjust reading the controller before its
+        // initializer ran); the Default-dispatcher tests above cannot see it.
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val vm = viewModel(scope)
+            assertEquals(100, vm.previewGamma.value)
+            vm.setPreviewVolume(30)
+            awaitStore { vm.previewVolume.value == 30 }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a fresh listen lane starts at the remembered volume and follows changes`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val vm = viewModel(scope)
+            vm.setPreviewVolume(40)
+            awaitStore { vm.previewVolume.value == 40 }
+            vm.startListen()
+            val listener = capturedAudioListeners.single()
+            assertEquals(0.4f, listener.volume, 0.001f)
+            vm.setPreviewVolume(25)
+            awaitStore { listener.volume == 0.25f }
+            vm.stopListen()
+        } finally {
+            scope.cancel()
+        }
+    }
 }

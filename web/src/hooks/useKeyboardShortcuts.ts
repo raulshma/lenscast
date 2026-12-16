@@ -1,7 +1,13 @@
 import { onCleanup, onMount } from 'solid-js'
 import { isEditableTarget, shortcutFor, type Keymap, type ShortcutAction } from '../lib/shortcuts'
 
-export type ShortcutHandlers = Partial<Record<ShortcutAction, () => void>>
+/**
+ * Handler per action. The `repeat` flag is the keydown's own: a held key
+ * auto-repeats, which is a ramp for the stepping actions (issue #45's
+ * gamma/volume — holding '2' keeps raising the gamma) and a flicker for a
+ * toggle, so the toggle's handler stands down on a repeat itself.
+ */
+export type ShortcutHandlers = Partial<Record<ShortcutAction, (repeat?: boolean) => void>>
 
 /**
  * The one global keydown listener behind the dashboard's keyboard shortcuts.
@@ -28,7 +34,7 @@ export function useKeyboardShortcuts(
     const handler = handlers[action]
     if (!handler) return
     e.preventDefault()
-    handler()
+    handler(e.repeat)
   }
 
   onMount(() => {

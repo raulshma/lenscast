@@ -41,6 +41,7 @@ import org.webrtc.PeerConnectionFactory
 import org.webrtc.RtpTransceiver
 import org.webrtc.SessionDescription
 import org.webrtc.SurfaceViewRenderer
+import org.webrtc.VideoSink
 import org.webrtc.VideoTrack
 import org.webrtc.audio.AudioDeviceModule
 import org.webrtc.audio.JavaAudioDeviceModule
@@ -143,13 +144,16 @@ interface WhepPeer {
 
     /**
      * Attach/detach the render surface (the wave-3 composable wraps a
-     * [SurfaceViewRenderer] in AndroidView and hands it here; null detaches).
-     * Attachable before [open] (frames render from the first one) or after
-     * (a late attach binds the already-flowing track). OWNERSHIP: the caller
-     * owns the renderer's Android lifecycle (compose dispose calls
-     * SurfaceViewRenderer.release); this peer only init()s and binds it.
+     * renderer in AndroidView and hands it here; null detaches). The sink
+     * is the general [VideoSink] since issue #45: the stage now renders
+     * through a TextureView-backed sink (so the gamma RenderEffect can
+     * reach the pixels), and the peer init()s whichever surface it is
+     * handed. Attachable before [open] (frames render from the first one)
+     * or after (a late attach binds the already-flowing track). OWNERSHIP:
+     * the caller owns the renderer's Android lifecycle (compose dispose
+     * releases it); this peer only init()s and binds it.
      */
-    fun attachRenderer(renderer: SurfaceViewRenderer?)
+    fun attachRenderer(renderer: VideoSink?)
 
     /**
      * Build the PC, add recvonly video+audio transceivers, create the offer,
@@ -273,7 +277,7 @@ class WhepViewer(
      * [attachRenderer]). A start over a live session is a restart: the old
      * session is torn down first, mirroring the ts `start()`'s leading stop().
      */
-    fun start(surface: SurfaceViewRenderer? = null) {
+    fun start(surface: VideoSink? = null) {
         stop()
         peer = peerFactory()
         surface?.let { peer?.attachRenderer(it) }
@@ -282,7 +286,7 @@ class WhepViewer(
     }
 
     /** The wave-3 attach API: bind or rebind the render surface mid-session. */
-    fun attachRenderer(renderer: SurfaceViewRenderer) {
+    fun attachRenderer(renderer: VideoSink) {
         peer?.attachRenderer(renderer)
     }
 
@@ -559,13 +563,13 @@ class AndroidWhepPeer(
     private var videoTrack: VideoTrack? = null
 
     /** The renderer currently bound as a sink (addSink twice would double-render). */
-    private var boundRenderer: SurfaceViewRenderer? = null
+    private var boundRenderer: VideoSink? = null
 
     /** The surface [attachRenderer] last init()ed — the double-init guard's identity. */
-    private var initializedRenderer: SurfaceViewRenderer? = null
+    private var initializedRenderer: VideoSink? = null
 
     @Volatile
-    private var renderer: SurfaceViewRenderer? = null
+    private var renderer: VideoSink? = null
 
     @Volatile
     private var firstFrameRendered = false
@@ -606,7 +610,7 @@ class AndroidWhepPeer(
         override fun onFrameResolutionChanged(videoWidth: Int, videoHeight: Int, rotation: Int) = Unit
     }
 
-    override fun attachRenderer(surface: SurfaceViewRenderer?) {
+    override fun attachRenderer(surface: VideoSink?) {
         val old = renderer
         renderer = surface
         firstFrameRendered = false
@@ -626,7 +630,17 @@ class AndroidWhepPeer(
             // surface's refusal from taking the app down like any other
             // peer op on this class.
             if (initializedRenderer !== surface) {
-                runCatching { surface.init(egl.eglBaseContext, rendererEvents) }
+                runCatching {
+                    // Both surface kinds share the init(eglContext, events)
+                    // shape but no common supertype beyond VideoSink; a sink
+                    // with no EGL lifecycle of its own (a test fake) needs
+                    // neither — frames simply have nowhere to draw yet.
+                    when (surface) {
+                        is SurfaceViewRenderer -> surface.init(egl.eglBaseContext, rendererEvents)
+                        is GammaTextureRenderer -> surface.init(egl.eglBaseContext, rendererEvents)
+                        else -> Unit
+                    }
+                }
                 initializedRenderer = surface
             }
             bindTrackToRenderer()
@@ -637,7 +651,7 @@ class AndroidWhepPeer(
         val surface = renderer ?: return
         val track = videoTrack ?: return
         if (boundRenderer == surface) return
-        // SurfaceViewRenderer IS a VideoSink; addSink fans the decoded frames in.
+        // The renderer IS a VideoSink; addSink fans the decoded frames in.
         runCatching { track.addSink(surface) }
         boundRenderer = surface
     }

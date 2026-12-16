@@ -237,6 +237,9 @@ export const zh: Record<MessageKey, string> = {
   'preview.exitFullscreenTitle': '退出全屏',
   'preview.fullscreenNeedsHttps': '屏幕常亮需要 HTTPS——请在设备设置中启用 HTTPS 以保持屏幕常亮',
   'preview.fullscreenUnavailable': '此浏览器不支持全屏',
+  'preview.gammaValue': 'Gamma {value}',
+  'preview.volumeValue': '音量 {value}%',
+  'preview.volumeMuted': '已静音',
 
   // ── 观看者界面（只读会话的监控画面） ──
   'viewer.streamOffHint': '直播由摄像头的操作者开启，开始后会自动显示在这里',
@@ -1269,6 +1272,12 @@ export const zh: Record<MessageKey, string> = {
   'shortcuts.action.cycle-player': '切换播放器模式',
   'shortcuts.action.toggle-fullscreen': '开/关全屏',
   'shortcuts.action.stats': '切换视频流统计叠加层',
+  'shortcuts.action.gamma-down': '降低 Gamma',
+  'shortcuts.action.gamma-up': '提高 Gamma',
+  'shortcuts.action.gamma-reset': '重置 Gamma',
+  'shortcuts.action.volume-down': '降低音量',
+  'shortcuts.action.volume-up': '提高音量',
+  'shortcuts.action.volume-mute': '静音 / 取消静音',
   'shortcuts.action.gallery': '打开/关闭相册',
   'shortcuts.action.search': '打开相册搜索',
   'shortcuts.action.toggle-ui': '切换经典 / 默认界面',

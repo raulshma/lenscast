@@ -1,5 +1,21 @@
 import { createSignal, onCleanup, onMount } from 'solid-js'
 import { createTapWindow, SYNTHETIC_DBLCLICK_GRACE_MS } from '../lib/doubleTap'
+import { SWIPE_SLOP_PX, swipeTargetForX, type SwipeTarget } from '../lib/previewSwipe'
+
+/**
+ * One vertical swipe in flight or just ended (issue #45): [id] is fresh per
+ * swipe so the consumer re-anchors its start value per gesture, [dyPx] is
+ * the finger's travel from touch-down (negative up), [heightPx] the stage
+ * height the travel is measured against. `move` repeats per touchmove;
+ * `end` fires once as the finger lifts (or a pinch/lock takes over).
+ */
+export interface VerticalSwipeDrag {
+  id: number
+  target: SwipeTarget
+  dyPx: number
+  heightPx: number
+  phase: 'move' | 'end'
+}
 
 interface UseZoomableOptions {
   minScale?: number
@@ -22,6 +38,17 @@ interface UseZoomableOptions {
    * zooms as it always did (the media viewer).
    */
   onDoubleTap?: () => void
+  /**
+   * A one-finger vertical swipe on the picture (issue #45): the preview's
+   * fullscreen gamma (left half) / volume (right half) adjustment. It runs
+   * ONLY at scale 1 — a zoomed picture's one-finger drag is the pan, and
+   * the pan keeps it — and only while [verticalSwipeEnabled] reads true
+   * (the preview passes its fullscreen bit). Absent: no swipe, the hook is
+   * what it always was (the media viewer).
+   */
+  onVerticalSwipe?: (drag: VerticalSwipeDrag) => void
+  /** Read at move time like [enabled]: false stands the swipe down. Absent = on. */
+  verticalSwipeEnabled?: () => boolean
   /** The clock the tap window reads (ms, monotonic). Default: `performance.now`. */
   now?: () => number
 }
@@ -72,6 +99,17 @@ export function useZoomable(options: UseZoomableOptions = {}): UseZoomableReturn
   let startTranslateY = 0
   let initialPinchDistance = 0
   let initialPinchScale = 1
+  // The vertical-swipe candidate (issue #45): recorded at every one-finger
+  // touch-down on the picture, activated past the slop on a vertical-dominant
+  // move. Pan (zoomed) and pinch outrank it — see handleTouchMove.
+  let swipeCandidate = false
+  let swipeActive = false
+  let swipeId = 0
+  let swipeStartX = 0
+  let swipeStartY = 0
+  let swipeDy = 0
+  let swipeHeight = 0
+  let swipeTarget: SwipeTarget = 'gamma'
 
   // The double-tap window (lib/doubleTap) and the clock it reads — read
   // through the injected seam so a test can hold time still.
@@ -91,7 +129,18 @@ export function useZoomable(options: UseZoomableOptions = {}): UseZoomableReturn
   function locked(): boolean {
     if (options.enabled?.() !== false) return false
     isPanning = false
+    swipeCandidate = false
+    swipeActive = false
     return true
+  }
+
+  /** Closes an active swipe with its `end` beat (finger lift, pinch, lock takeover's next gesture re-anchors anyway). */
+  function endSwipe() {
+    if (swipeActive && options.onVerticalSwipe) {
+      options.onVerticalSwipe({ id: swipeId, target: swipeTarget, dyPx: swipeDy, heightPx: swipeHeight, phase: 'end' })
+    }
+    swipeActive = false
+    swipeCandidate = false
   }
 
   function getContainerBounds() {
@@ -170,12 +219,18 @@ export function useZoomable(options: UseZoomableOptions = {}): UseZoomableReturn
       e.preventDefault()
       initialPinchDistance = getTouchDistance(e.touches)
       initialPinchScale = scale()
-      // A pinch is no tap pair in the making.
+      // A pinch is no tap pair in the making — and no swipe in flight either.
+      endSwipe()
       taps.cancel()
     } else if (e.touches.length === 1) {
       // A tap pair in the making — only on the picture, never on an overlay.
-      if (onPicture(e.target)) taps.start(e.touches[0].clientX, e.touches[0].clientY, now())
+      const onPic = onPicture(e.target)
+      if (onPic) taps.start(e.touches[0].clientX, e.touches[0].clientY, now())
       else taps.cancel()
+      // The swipe candidate starts where the finger lands, on the picture only.
+      swipeCandidate = onPic
+      swipeStartX = e.touches[0].clientX
+      swipeStartY = e.touches[0].clientY
       if (isZoomed()) {
         isPanning = true
         startX = e.touches[0].clientX
@@ -212,13 +267,34 @@ export function useZoomable(options: UseZoomableOptions = {}): UseZoomableReturn
       setTranslateY(clamped.y)
     } else if (e.touches.length === 1) {
       taps.move(e.touches[0].clientX, e.touches[0].clientY)
-      if (!isPanning) return
+      if (isPanning) {
+        e.preventDefault()
+        const dx = e.touches[0].clientX - startX
+        const dy = e.touches[0].clientY - startY
+        const clamped = clampTranslate(startTranslateX + dx, startTranslateY + dy, scale())
+        setTranslateX(clamped.x)
+        setTranslateY(clamped.y)
+        return
+      }
+      // The vertical swipe (issue #45) — only unzoomed (the pan above owns a
+      // zoomed picture's drag), only while its gate reads true, only once the
+      // travel is vertical-dominant past the slop. Activation cancels the tap
+      // window: a drag is no tap pair in the making.
+      if (!swipeCandidate || !options.onVerticalSwipe || options.verticalSwipeEnabled?.() === false) return
+      const dx = e.touches[0].clientX - swipeStartX
+      const dy = e.touches[0].clientY - swipeStartY
+      if (!swipeActive) {
+        if (Math.abs(dy) <= SWIPE_SLOP_PX || Math.abs(dy) <= Math.abs(dx)) return
+        swipeActive = true
+        swipeId += 1
+        const rect = container!.getBoundingClientRect()
+        swipeTarget = swipeTargetForX(e.touches[0].clientX - rect.left, rect.width)
+        swipeHeight = container!.clientHeight || rect.height
+        taps.cancel()
+      }
+      swipeDy = dy
       e.preventDefault()
-      const dx = e.touches[0].clientX - startX
-      const dy = e.touches[0].clientY - startY
-      const clamped = clampTranslate(startTranslateX + dx, startTranslateY + dy, scale())
-      setTranslateX(clamped.x)
-      setTranslateY(clamped.y)
+      options.onVerticalSwipe({ id: swipeId, target: swipeTarget, dyPx: dy, heightPx: swipeHeight, phase: 'move' })
     }
   }
 
@@ -229,6 +305,14 @@ export function useZoomable(options: UseZoomableOptions = {}): UseZoomableReturn
     }
     if (e.touches.length === 0) {
       isPanning = false
+      // A swipe that ran ends here — and takes its click with it, so the
+      // tap-to-focus behind the lift never fires for an adjustment drag.
+      if (swipeActive) {
+        endSwipe()
+        e.preventDefault()
+        return
+      }
+      swipeCandidate = false
       // The double tap is judged as the last finger lifts — and fires right
       // here, on that touchend, while the tap's user activation is current.
       // The click it would synthesize is cancelled: the gesture has had its

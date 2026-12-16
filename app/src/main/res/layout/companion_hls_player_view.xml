@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The companion HLS rung's stage (issue #45): a texture-backed PlayerView,
+     so the gamma RenderEffect can reach the pixels. media3 1.11 exposes no
+     programmatic surface-type setter (the constant and setter are private),
+     so the type rides the inflation attributes like any other PlayerView
+     configuration. -->
+<androidx.media3.ui.PlayerView xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    app:use_controller="false"
+    app:surface_type="texture_view" />

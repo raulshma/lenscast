@@ -237,6 +237,9 @@ export const pt: Record<MessageKey, string> = {
   'preview.exitFullscreenTitle': 'Sair da tela cheia',
   'preview.fullscreenNeedsHttps': 'O bloqueio de tela precisa de HTTPS — ative o HTTPS nas configurações do dispositivo para manter a tela ativa',
   'preview.fullscreenUnavailable': 'A tela cheia não está disponível neste navegador',
+  'preview.gammaValue': 'Gamma {value}',
+  'preview.volumeValue': 'Volume {value}%',
+  'preview.volumeMuted': 'Volume mudo',
 
   // ── Shell do espectador (a tela de monitoramento da sessão somente leitura) ──
   'viewer.streamOffHint': 'A transmissão é iniciada por quem opera a câmera e aparece aqui assim que começa',
@@ -1269,6 +1272,12 @@ export const pt: Record<MessageKey, string> = {
   'shortcuts.action.cycle-player': 'Alternar modo do player',
   'shortcuts.action.toggle-fullscreen': 'Ligar/desligar tela cheia',
   'shortcuts.action.stats': 'Alternar sobreposição de estatísticas da transmissão',
+  'shortcuts.action.gamma-down': 'Diminuir gamma',
+  'shortcuts.action.gamma-up': 'Aumentar gamma',
+  'shortcuts.action.gamma-reset': 'Redefinir gamma',
+  'shortcuts.action.volume-down': 'Abaixar volume',
+  'shortcuts.action.volume-up': 'Aumentar volume',
+  'shortcuts.action.volume-mute': 'Mudo / ativar som',
   'shortcuts.action.gallery': 'Abrir/fechar a galeria',
   'shortcuts.action.search': 'Abrir a pesquisa da galeria',
   'shortcuts.action.toggle-ui': 'Alternar interface clássica / padrão',

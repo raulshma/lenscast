@@ -73,6 +73,15 @@ describe('useKeyboardShortcuts', () => {
     expect(handlers['toggle-web']).not.toHaveBeenCalled()
   })
 
+  it('a held key reports its repeats to the handler (the stepping ramp, issue #45)', () => {
+    const gammaUp = vi.fn()
+    mountKeys({ 'gamma-up': gammaUp })
+    press('2')
+    press('2', { repeat: true })
+    press('2', { repeat: true })
+    expect(gammaUp.mock.calls).toEqual([[false], [true], [true]])
+  })
+
   it('shift is no part of a binding: "?" is shift plus "/"', () => {
     const help = vi.fn()
     mountKeys({ help })

@@ -11,6 +11,9 @@
 
     <!-- ── Экран камеры ── -->
     <string name="camera_preview_hidden">Предпросмотр скрыт</string>
+    <string name="camera_preview_gamma_value">Гамма %1$s</string>
+    <string name="camera_preview_volume_value">Громкость %1$d%%</string>
+    <string name="camera_preview_volume_muted">Звук выключен</string>
     <string name="camera_switch_camera_cd">Переключить камеру</string>
     <string name="camera_flash_cd">Режим вспышки</string>
     <string name="camera_connect_cd">Подключение — QR + URL</string>

@@ -25,6 +25,9 @@ describe('the default keymap', () => {
       capture: 'c', snapshot: 's', 'toggle-web': 'w', 'toggle-rtsp': 'r', 'toggle-rtmp': 'm',
       'cycle-player': 'p', 'toggle-fullscreen': 'f', stats: 't', gallery: 'g', search: '/',
       'toggle-ui': 'u', help: '?',
+      // Issue #45: 1/2/` for gamma, -/+/0 for volume.
+      'gamma-down': '1', 'gamma-up': '2', 'gamma-reset': '`',
+      'volume-down': '-', 'volume-up': '+', 'volume-mute': '0',
     })
   })
 
@@ -45,6 +48,8 @@ describe('shortcutFor', () => {
       ['c', 'capture'], ['s', 'snapshot'], ['w', 'toggle-web'], ['r', 'toggle-rtsp'], ['m', 'toggle-rtmp'],
       ['p', 'cycle-player'], ['f', 'toggle-fullscreen'], ['t', 'stats'], ['g', 'gallery'], ['/', 'search'],
       ['u', 'toggle-ui'], ['?', 'help'],
+      ['1', 'gamma-down'], ['2', 'gamma-up'], ['`', 'gamma-reset'],
+      ['-', 'volume-down'], ['+', 'volume-up'], ['0', 'volume-mute'],
     ] as const) {
       expect(shortcutFor({ key }), key).toBe<ShortcutAction>(action)
     }

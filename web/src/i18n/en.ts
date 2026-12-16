@@ -239,6 +239,10 @@ export const en = {
   'preview.exitFullscreenTitle': 'Exit full screen',
   'preview.fullscreenNeedsHttps': 'Screen wake lock needs HTTPS — enable HTTPS in the device settings to keep the screen awake',
   'preview.fullscreenUnavailable': 'Full screen is not available in this browser',
+  // The adjustment answer (issue #45), flashed in the preview corner.
+  'preview.gammaValue': 'Gamma {value}',
+  'preview.volumeValue': 'Volume {value}%',
+  'preview.volumeMuted': 'Volume muted',
 
   // ── Viewer shell (the read-only session's monitoring screen) ──
   'viewer.streamOffHint': 'The stream is started by whoever operates the camera and appears here as soon as it begins',
@@ -1282,6 +1286,12 @@ export const en = {
   'shortcuts.action.cycle-player': 'Cycle player mode',
   'shortcuts.action.toggle-fullscreen': 'Toggle full screen',
   'shortcuts.action.stats': 'Cycle stream stats overlay',
+  'shortcuts.action.gamma-down': 'Decrease gamma',
+  'shortcuts.action.gamma-up': 'Increase gamma',
+  'shortcuts.action.gamma-reset': 'Reset gamma',
+  'shortcuts.action.volume-down': 'Decrease volume',
+  'shortcuts.action.volume-up': 'Increase volume',
+  'shortcuts.action.volume-mute': 'Mute / unmute volume',
   'shortcuts.action.gallery': 'Open / close gallery',
   'shortcuts.action.search': 'Open gallery search',
   'shortcuts.action.toggle-ui': 'Switch classic / default UI',

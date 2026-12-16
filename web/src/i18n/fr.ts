@@ -237,6 +237,9 @@ export const fr: Record<MessageKey, string> = {
   'preview.exitFullscreenTitle': 'Quitter le plein écran',
   'preview.fullscreenNeedsHttps': 'Le verrouillage d’écran exige HTTPS — activez HTTPS dans les réglages de l’appareil pour garder l’écran allumé',
   'preview.fullscreenUnavailable': 'Le plein écran n’est pas disponible dans ce navigateur',
+  'preview.gammaValue': 'Gamma {value}',
+  'preview.volumeValue': 'Volume {value} %',
+  'preview.volumeMuted': 'Volume coupé',
 
   // ── Coque spectateur (l’écran de suivi de la session en lecture seule) ──
   'viewer.streamOffHint': 'Le flux est démarré par la personne qui opère la caméra et s’affiche ici dès qu’il commence',
@@ -1269,6 +1272,12 @@ export const fr: Record<MessageKey, string> = {
   'shortcuts.action.cycle-player': 'Changer de mode de lecteur',
   'shortcuts.action.toggle-fullscreen': 'Basculer le plein écran',
   'shortcuts.action.stats': 'Basculer les statistiques du flux',
+  'shortcuts.action.gamma-down': 'Diminuer le gamma',
+  'shortcuts.action.gamma-up': 'Augmenter le gamma',
+  'shortcuts.action.gamma-reset': 'Réinitialiser le gamma',
+  'shortcuts.action.volume-down': 'Diminuer le volume',
+  'shortcuts.action.volume-up': 'Augmenter le volume',
+  'shortcuts.action.volume-mute': 'Couper / rétablir le son',
   'shortcuts.action.gallery': 'Ouvrir / fermer la galerie',
   'shortcuts.action.search': 'Ouvrir la recherche de la galerie',
   'shortcuts.action.toggle-ui': 'Basculer entre interface classique / par défaut',

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { SYNTHETIC_DBLCLICK_GRACE_MS } from '../lib/doubleTap'
-import { useZoomable } from './useZoomable'
+import { useZoomable, type VerticalSwipeDrag } from './useZoomable'
 
 // The zoom gesture lock (`enabled`): while another surface owns the picture
 // — the masking-zone editor draws on it — every gesture handler returns
@@ -25,7 +25,13 @@ type Zoom = ReturnType<typeof useZoomable>
 
 /** A box wired to the hook exactly as the preview container is. */
 function mountZoom(
-  options: { enabled?: () => boolean; onDoubleTap?: () => void; now?: () => number } = {},
+  options: {
+    enabled?: () => boolean
+    onDoubleTap?: () => void
+    now?: () => number
+    onVerticalSwipe?: (drag: VerticalSwipeDrag) => void
+    verticalSwipeEnabled?: () => boolean
+  } = {},
 ) {
   let zoom!: Zoom
   const view = render(() => {
@@ -348,6 +354,83 @@ describe('the gesture belongs to the picture', () => {
     const { zoom, control } = mountWithOverlay(false)
     expect(mouse(control(), 'dblclick', { clientX: 100, clientY: 50 }).defaultPrevented).toBe(false)
     expect(zoom().scale()).toBe(1)
+  })
+})
+
+// The fullscreen vertical swipe (issue #45): a one-finger vertical drag at
+// scale 1 reports anchored drags (lib/previewSwipe owns the map); a zoomed
+// picture's drag stays the pan, a horizontal drag is nothing, and a landed
+// swipe takes its click with it. The box is laid out 200 × 100 so the left /
+// right halves and the height are real numbers.
+describe('useZoomable vertical swipe', () => {
+  function mountSwipe(extra: { verticalSwipeEnabled?: () => boolean } = {}) {
+    const onVerticalSwipe = vi.fn()
+    const mounted = mountZoom({ onVerticalSwipe, ...extra })
+    mounted.box().getBoundingClientRect = () => ({ left: 0, top: 0, width: 200, height: 100 }) as DOMRect
+    return { ...mounted, onVerticalSwipe }
+  }
+
+  it('a left-half upward drag reports gamma moves anchored at touch-down, then one end', () => {
+    const { box, onVerticalSwipe } = mountSwipe()
+    touch(box(), 'touchstart', [[50, 90]])
+    const move = touch(box(), 'touchmove', [[50, 40]])
+    expect(move.defaultPrevented).toBe(true)
+    expect(onVerticalSwipe).toHaveBeenCalledWith({ id: 1, target: 'gamma', dyPx: -50, heightPx: 100, phase: 'move' })
+    touch(box(), 'touchmove', [[50, 20]])
+    expect(onVerticalSwipe).toHaveBeenLastCalledWith({ id: 1, target: 'gamma', dyPx: -70, heightPx: 100, phase: 'move' })
+    const end = touch(box(), 'touchend', [], [[50, 20]])
+    expect(onVerticalSwipe).toHaveBeenLastCalledWith({ id: 1, target: 'gamma', dyPx: -70, heightPx: 100, phase: 'end' })
+    // The lift's click is cancelled: no tap-to-focus behind an adjustment.
+    expect(end.defaultPrevented).toBe(true)
+  })
+
+  it('the right half is volume, and the next swipe mints a fresh id', () => {
+    const { box, onVerticalSwipe } = mountSwipe()
+    touch(box(), 'touchstart', [[150, 90]])
+    touch(box(), 'touchmove', [[150, 60]])
+    expect(onVerticalSwipe).toHaveBeenCalledWith(expect.objectContaining({ id: 1, target: 'volume' }))
+    touch(box(), 'touchend', [], [[150, 60]])
+    touch(box(), 'touchstart', [[150, 50]])
+    touch(box(), 'touchmove', [[150, 80]])
+    expect(onVerticalSwipe).toHaveBeenLastCalledWith(expect.objectContaining({ id: 2, target: 'volume', dyPx: 30 }))
+    touch(box(), 'touchend', [], [[150, 80]])
+  })
+
+  it('travel inside the slop, or horizontal-dominant, never activates', () => {
+    const { box, onVerticalSwipe } = mountSwipe()
+    touch(box(), 'touchstart', [[50, 90]])
+    expect(touch(box(), 'touchmove', [[50, 85]]).defaultPrevented).toBe(false)
+    expect(touch(box(), 'touchmove', [[110, 40]]).defaultPrevented).toBe(false)
+    expect(onVerticalSwipe).not.toHaveBeenCalled()
+    touch(box(), 'touchend', [], [[110, 40]])
+  })
+
+  it('a zoomed picture pans — the swipe stands down', () => {
+    const { zoom, box, onVerticalSwipe } = mountSwipe()
+    wheel(box())
+    expect(zoom().isZoomed()).toBe(true)
+    touch(box(), 'touchstart', [[50, 90]])
+    touch(box(), 'touchmove', [[50, 40]])
+    expect(zoom().translateY()).not.toBe(0)
+    expect(onVerticalSwipe).not.toHaveBeenCalled()
+    touch(box(), 'touchend', [], [[50, 40]])
+  })
+
+  it('the gate stands the swipe down completely (the dashboard, not fullscreen)', () => {
+    const { box, onVerticalSwipe } = mountSwipe({ verticalSwipeEnabled: () => false })
+    touch(box(), 'touchstart', [[50, 90]])
+    expect(touch(box(), 'touchmove', [[50, 40]]).defaultPrevented).toBe(false)
+    expect(onVerticalSwipe).not.toHaveBeenCalled()
+    touch(box(), 'touchend', [], [[50, 40]])
+  })
+
+  it('a pinch mid-swipe ends the swipe and cancels the pair', () => {
+    const { box, onVerticalSwipe } = mountSwipe()
+    touch(box(), 'touchstart', [[50, 90]])
+    touch(box(), 'touchmove', [[50, 40]])
+    touch(box(), 'touchstart', [[50, 40], [120, 40]])
+    expect(onVerticalSwipe).toHaveBeenLastCalledWith(expect.objectContaining({ phase: 'end' }))
+    touch(box(), 'touchend', [], [[50, 40]])
   })
 })
 

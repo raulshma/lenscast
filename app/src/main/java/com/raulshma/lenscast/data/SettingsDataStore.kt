@@ -152,6 +152,9 @@ private object Keys {
     val AUTH_VIEWER_SESSIONS_EXPIRE = stringPreferencesKey("auth_viewer_sessions_expire")
     val AUTH_TRUST_FORWARDED_CLIENT_IP = stringPreferencesKey("auth_trust_forwarded_client_ip")
     val SHOW_PREVIEW = stringPreferencesKey("show_preview")
+    val PREVIEW_GAMMA = intPreferencesKey("preview_gamma")
+    val PREVIEW_VOLUME = intPreferencesKey("preview_volume")
+    val PREVIEW_VOLUME_LAST = intPreferencesKey("preview_volume_last")
     val DYNAMIC_THEMING_ENABLED = stringPreferencesKey("dynamic_theming_enabled")
     val RTSP_ENABLED = stringPreferencesKey("rtsp_enabled")
     val RTSP_PORT = intPreferencesKey("rtsp_port")
@@ -345,6 +348,34 @@ internal val jpegQualityPref = intPref(
 )
 
 internal val showPreviewPref = boolPref(Keys.SHOW_PREVIEW, defaultTrue = true)
+
+/**
+ * The preview adjustment's viewer-local lanes (issue #45): gamma in
+ * hundredths (100 = neutral), volume in percent (100 = untouched, 0 =
+ * muted), and the level the mute toggle silenced. This phone's view
+ * preferences — no device carrier, exactly like the grid/pro-tools lanes
+ * below — bounded by the PreviewAdjustPolicy ranges at the descriptor, so
+ * a corrupt stored value can never render or play out of range. The
+ * companion console is the consumer; the local viewfinder lane does not
+ * read them (Phase 3 of the issue plan).
+ */
+internal val previewGammaPref = intPref(
+    Keys.PREVIEW_GAMMA,
+    100,
+    IntBounds(50, 200),
+)
+
+internal val previewVolumePref = intPref(
+    Keys.PREVIEW_VOLUME,
+    100,
+    IntBounds(0, 100),
+)
+
+internal val previewVolumeLastPref = intPref(
+    Keys.PREVIEW_VOLUME_LAST,
+    100,
+    IntBounds(0, 100),
+)
 
 /**
  * Material You dynamic color (wallpaper-derived scheme) on Android 12+;
@@ -1854,6 +1885,12 @@ class SettingsDataStore(
 
     val showPreview: StateFlow<Boolean> = shared(showPreviewPref)
 
+    val previewGamma: StateFlow<Int> = shared(previewGammaPref)
+
+    val previewVolume: StateFlow<Int> = shared(previewVolumePref)
+
+    val previewVolumeLast: StateFlow<Int> = shared(previewVolumeLastPref)
+
     val dynamicThemingEnabled: StateFlow<Boolean> = shared(dynamicThemingEnabledPref)
 
     // ── Camera pro-mode settings ──
@@ -2217,6 +2254,12 @@ class SettingsDataStore(
     suspend fun saveJpegQuality(quality: Int) = jpegQualityPref.save(quality)
 
     suspend fun saveShowPreview(show: Boolean) = showPreviewPref.save(show)
+
+    suspend fun savePreviewGamma(hundredths: Int) = previewGammaPref.save(hundredths)
+
+    suspend fun savePreviewVolume(percent: Int) = previewVolumePref.save(percent)
+
+    suspend fun savePreviewVolumeLast(percent: Int) = previewVolumeLastPref.save(percent)
 
     suspend fun saveDynamicThemingEnabled(enabled: Boolean) = dynamicThemingEnabledPref.save(enabled)
 

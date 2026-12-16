@@ -11,6 +11,9 @@
 
     <!-- ── 相机界面 ── -->
     <string name="camera_preview_hidden">预览已隐藏</string>
+    <string name="camera_preview_gamma_value">Gamma %1$s</string>
+    <string name="camera_preview_volume_value">音量 %1$d%%</string>
+    <string name="camera_preview_volume_muted">已静音</string>
     <string name="camera_switch_camera_cd">切换相机</string>
     <string name="camera_flash_cd">闪光灯模式</string>
     <string name="camera_connect_cd">连接 — 二维码 + URL</string>

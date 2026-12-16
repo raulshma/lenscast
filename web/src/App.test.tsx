@@ -8,6 +8,8 @@ import { downloadUrl } from './lib/download'
 import { fullscreenRequests, resetFullscreenBridgeForTests, setPreviewFullscreenActive } from './lib/fullscreenBridge'
 import { DEFAULT_KEYMAP } from './lib/shortcuts'
 import { resetShortcutStoreForTests, shortcutStore } from './lib/shortcutStore'
+import { previewAdjustStore, resetPreviewAdjustStoreForTests } from './lib/previewAdjustStore'
+import { closeMedia, openMedia } from './lib/viewerStore'
 import { TOGGLE_WAIT_MS, resetStreamToggleNoticeForTests } from './lib/streamToggleNotice'
 import { resetGalleryOriginForTests } from './lib/galleryReturn'
 import { hashRouter } from './lib/router'
@@ -249,6 +251,41 @@ describe('App — the shortcuts in a viewer session', () => {
     expect(operator.handleStopWebStream).toHaveBeenCalledTimes(1)
     expect(operator.handleStopRtspStream).toHaveBeenCalledTimes(1)
     expect(operator.handleStartRtmp).toHaveBeenCalledTimes(1)
+  })
+
+  it('gamma and volume reach the viewer too — view-only adjustments (issue #45)', () => {
+    localStorage.removeItem('lenscast.previewAdjust')
+    resetPreviewAdjustStoreForTests()
+    const adjust = previewAdjustStore()
+    mount(session({ viewer: true }).state)
+
+    handlers['gamma-up']?.()
+    handlers['gamma-up']?.()
+    handlers['gamma-down']?.()
+    expect(adjust.gamma()).toBe(1.05)
+    handlers['gamma-reset']?.()
+    expect(adjust.gamma()).toBe(1)
+
+    handlers['volume-down']?.()
+    expect(adjust.volume()).toBe(0.95)
+    handlers['volume-mute']?.()
+    expect(adjust.muted()).toBe(true)
+    // A held mute key repeats: one hold, one toggle — never a flicker.
+    handlers['volume-mute']?.(true)
+    expect(adjust.muted()).toBe(true)
+    handlers['volume-mute']?.(false)
+    expect(adjust.volume()).toBe(0.95)
+
+    // While the media viewer is open a higher overlay owns the keyboard:
+    // the adjustments stand down rather than answering unseen.
+    openMedia('some-clip', { type: 'VIDEO' })
+    handlers['gamma-up']?.()
+    handlers['volume-down']?.()
+    expect(adjust.gamma()).toBe(1)
+    expect(adjust.volume()).toBe(0.95)
+    closeMedia()
+    handlers['gamma-up']?.()
+    expect(adjust.gamma()).toBe(1.05)
   })
 
   it('the gallery and search shortcuts reach the Media tab the viewer holds', () => {

@@ -2,13 +2,16 @@ import { Show, createSignal, createEffect, on, onCleanup } from 'solid-js'
 import type { JSX } from 'solid-js'
 import type { DeviceStatus } from '../types'
 import type { LiveAudioStatus } from '../audio/LiveAudioPlayer'
-import { useZoomable } from '../hooks/useZoomable'
+import { useZoomable, type VerticalSwipeDrag } from '../hooks/useZoomable'
 import { useFullscreen } from '../hooks/useFullscreen'
 import { createPushToTalk } from '../hooks/usePushToTalk'
 import { flashLater } from '../lib/flashLater'
 import ConnectionQualityIndicator from './ConnectionQualityIndicator'
 import StreamToggleNotice from './StreamToggleNotice'
-import { fullscreenRequests, setPreviewFullscreenActive } from '../lib/fullscreenBridge'
+import { fullscreenRequests, previewFullscreenActive, setPreviewFullscreenActive } from '../lib/fullscreenBridge'
+import { previewAdjustStore } from '../lib/previewAdjustStore'
+import { GAMMA_FILTER_ID, gammaCssFilter, gammaExponent } from '../lib/previewAdjust'
+import { gammaForSwipe, volumeForSwipe } from '../lib/previewSwipe'
 import { pickPreviewLane } from '../lib/streamStats'
 import {
   nextStreamStatsOverlayMode,
@@ -147,6 +150,41 @@ function UrlCopyButton(props: {
   )
 }
 
+/**
+ * The gamma filter's SVG definitions (issue #45), built imperatively — the
+ * camel-cased feFunc tags are not in every JSX runtime's SVG vocabulary, and
+ * createElementNS leaves nothing to chance. One filter rides the container;
+ * every rung's media element references it by `url(#…)` while the gamma is
+ * off-neutral (lib/previewAdjust's gammaCssFilter), and the exponent effect
+ * below keeps its three channel functions at `1/γ`. The defs carry no size
+ * and never paint.
+ */
+function buildGammaDefs(host: HTMLElement) {
+  if (host.querySelector('svg.preview-gamma-defs')) return
+  const NS = 'http://www.w3.org/2000/svg'
+  const svg = document.createElementNS(NS, 'svg')
+  svg.setAttribute('class', 'preview-gamma-defs')
+  svg.setAttribute('aria-hidden', 'true')
+  svg.setAttribute('focusable', 'false')
+  const defs = document.createElementNS(NS, 'defs')
+  const filter = document.createElementNS(NS, 'filter')
+  filter.setAttribute('id', GAMMA_FILTER_ID)
+  filter.setAttribute('color-interpolation-filters', 'sRGB')
+  const transfer = document.createElementNS(NS, 'feComponentTransfer')
+  for (const tag of ['feFuncR', 'feFuncG', 'feFuncB']) {
+    const fn = document.createElementNS(NS, tag)
+    fn.setAttribute('type', 'gamma')
+    fn.setAttribute('exponent', '1')
+    fn.setAttribute('amplitude', '1')
+    fn.setAttribute('offset', '0')
+    transfer.appendChild(fn)
+  }
+  filter.appendChild(transfer)
+  defs.appendChild(filter)
+  svg.appendChild(defs)
+  host.appendChild(svg)
+}
+
 const STATS_STATE_KEYS: Record<StreamStatsOverlayMode, MessageKey> = {
   auto: 'stats.state.auto',
   on: 'stats.state.on',
@@ -181,6 +219,13 @@ export default function StreamPreview(props: Props) {
   // and the T shortcut. auto = the legacy gate — live + visible + Adaptive
   // Bitrate on + lane data; on drops the adaptive condition; off never
   // shows.
+  // The preview adjustment (issue #45): gamma for this picture (the filter
+  // below) and volume for the live-audio lane (applied in useAppState). Both
+  // are this browser's view preferences — the store is the one truth the
+  // keys, the swipe, and the OSD all read.
+  const previewAdjust = previewAdjustStore()
+  const gammaFilterCss = () => gammaCssFilter(previewAdjust.gamma())
+
   const statsOverlay = streamStatsOverlayStore()
   const statsGate = (): StreamStatsGate => ({
     previewLive: isActive() && props.previewVisible(),
@@ -315,12 +360,41 @@ export default function StreamPreview(props: Props) {
     }
   }
 
+  // The fullscreen swipe's anchor (issue #45): the values at touch-down,
+  // re-captured whenever the hook mints a new swipe id (each gesture, and
+  // after any lock/pinch takeover). The map itself is lib/previewSwipe's.
+  let swipeAnchorId = -1
+  let swipeAnchorGamma = 1
+  let swipeAnchorVolume = 1
+  function handleVerticalSwipe(drag: VerticalSwipeDrag) {
+    if (drag.phase === 'end') {
+      swipeAnchorId = -1
+      return
+    }
+    if (drag.id !== swipeAnchorId) {
+      swipeAnchorId = drag.id
+      swipeAnchorGamma = previewAdjust.gamma()
+      swipeAnchorVolume = previewAdjust.volume()
+    }
+    if (drag.target === 'gamma') {
+      previewAdjust.setGamma(gammaForSwipe(swipeAnchorGamma, drag.dyPx, drag.heightPx))
+    } else {
+      previewAdjust.setVolume(volumeForSwipe(swipeAnchorVolume, drag.dyPx, drag.heightPx))
+    }
+  }
+
   const zoom = useZoomable({
     minScale: 1,
     maxScale: 10,
     wheelZoomFactor: 0.15,
     enabled: () => !props.gesturesLocked?.() && stageLive(),
     onDoubleTap: handleDoubleTap,
+    onVerticalSwipe: handleVerticalSwipe,
+    // Fullscreen only (issue #45): the dashboard picture is small and ringed
+    // by controls, so a swipe there would fight every surface around it. The
+    // bridge bit covers the CSS-overlay fallback too — it is set from the
+    // same active verdict, native or not.
+    verticalSwipeEnabled: () => previewFullscreenActive(),
   })
   // Zoom belongs to one picture: locks, mode changes (manual or fallback),
   // stage loss and stream replacements all start from the full frame again.
@@ -369,6 +443,31 @@ export default function StreamPreview(props: Props) {
   // the preview never answers requests made before it existed.
   createEffect(on(fullscreenRequests, () => fullscreen.toggle(), { defer: true }))
   onCleanup(() => setPreviewFullscreenActive(false))
+
+  // The adjustment OSD (issue #45): the answer to a key or a swipe, drawn
+  // inside the container (the only place visible in native fullscreen) at
+  // the corner the gesture came from — gamma bottom-left, volume
+  // bottom-right. Deferred effects: mounting never announces the stored
+  // values, only a change made here does.
+  const [gammaMsg, setGammaMsg] = createSignal('')
+  const [volumeMsg, setVolumeMsg] = createSignal('')
+  const flashGammaMsg = flashLater(setGammaMsg, 1500)
+  const flashVolumeMsg = flashLater(setVolumeMsg, 1500)
+  createEffect(on(() => previewAdjust.gamma(), (gamma) => {
+    flashGammaMsg(t('preview.gammaValue', { value: gamma.toFixed(2) }))
+  }, { defer: true }))
+  createEffect(on(() => previewAdjust.volume(), (volume) => {
+    flashVolumeMsg(volume === 0
+      ? t('preview.volumeMuted')
+      : t('preview.volumeValue', { value: String(Math.round(volume * 100)) }))
+  }, { defer: true }))
+  // The filter's exponent follows the store: `out = in^(1/γ)` per channel.
+  createEffect(() => {
+    const exponent = String(gammaExponent(previewAdjust.gamma()))
+    previewContainer()?.querySelectorAll('feFuncR, feFuncG, feFuncB').forEach((fn) => {
+      fn.setAttribute('exponent', exponent)
+    })
+  })
 
   // Stage loss mid-hold while this component stays mounted (the persistent
   // next-shell host re-parents the player and an error retry hid the stage,
@@ -440,7 +539,7 @@ export default function StreamPreview(props: Props) {
           'preview-container-fullscreen': fullscreen.cssOverlay(),
           'has-cam-strip': stripVisible(),
         }}
-        ref={(el) => { zoom.containerRef(el); setPreviewContainer(el) }}
+        ref={(el) => { zoom.containerRef(el); setPreviewContainer(el); buildGammaDefs(el) }}
       >
         {props.previewVisible() && webActive() && !blockedByLock() ? (
           <Show when={playerMode() !== 'mjpeg'} fallback={
@@ -461,6 +560,7 @@ export default function StreamPreview(props: Props) {
             onError={useMjpegFetch ? undefined : handleMjpegError}
             style={{
               transform: zoomTransform(),
+              filter: gammaFilterCss(),
             }}
           />
           }>
@@ -481,6 +581,7 @@ export default function StreamPreview(props: Props) {
                   width: '100%',
                   'background-color': '#000',
                   transform: zoomTransform(),
+                  filter: gammaFilterCss(),
                 }}
               />
             }>
@@ -491,6 +592,7 @@ export default function StreamPreview(props: Props) {
                 width: '100%',
                 'background-color': '#000',
                 transform: zoomTransform(),
+                filter: gammaFilterCss(),
               }}
             />
             </Show>
@@ -514,6 +616,7 @@ export default function StreamPreview(props: Props) {
               width: '100%',
               'background-color': '#000',
               transform: zoomTransform(),
+              filter: gammaFilterCss(),
             }}
           />
           </Show>
@@ -641,6 +744,16 @@ export default function StreamPreview(props: Props) {
             fullscreen too (the action bar's message slots are not). */}
         <Show when={fullscreenMsg()}>
           <div class="preview-fullscreen-hint" role="status">{fullscreenMsg()}</div>
+        </Show>
+
+        {/* The adjustment answer (issue #45) — gamma bottom-left, volume
+            bottom-right, the corners their swipes came from; each flashes
+            briefly on a change made by key or swipe. */}
+        <Show when={gammaMsg()}>
+          <div class="preview-adjust-pill preview-adjust-gamma" role="status">{gammaMsg()}</div>
+        </Show>
+        <Show when={volumeMsg()}>
+          <div class="preview-adjust-pill preview-adjust-volume" role="status">{volumeMsg()}</div>
         </Show>
 
         {/* The answer to a stream toggle made by key (issue #41) — inside the

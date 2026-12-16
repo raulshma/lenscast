@@ -238,6 +238,9 @@ export const ru: Record<MessageKey, string> = {
   'preview.exitFullscreenTitle': 'Выйти из полноэкранного режима',
   'preview.fullscreenNeedsHttps': 'Для удержания экрана нужен HTTPS — включите HTTPS в настройках устройства, чтобы экран не гас',
   'preview.fullscreenUnavailable': 'Полноэкранный режим недоступен в этом браузере',
+  'preview.gammaValue': 'Гамма {value}',
+  'preview.volumeValue': 'Громкость {value}%',
+  'preview.volumeMuted': 'Звук выключен',
 
   // ── Оболочка зрителя (экран наблюдения сеанса только для чтения) ──
   'viewer.streamOffHint': 'Трансляцию запускает тот, кто управляет камерой — она появится здесь, как только начнётся',
@@ -1270,6 +1273,12 @@ export const ru: Record<MessageKey, string> = {
   'shortcuts.action.cycle-player': 'Сменить режим плеера',
   'shortcuts.action.toggle-fullscreen': 'Вкл./выкл. полный экран',
   'shortcuts.action.stats': 'Сменить режим статистики потока',
+  'shortcuts.action.gamma-down': 'Уменьшить гамму',
+  'shortcuts.action.gamma-up': 'Увеличить гамму',
+  'shortcuts.action.gamma-reset': 'Сбросить гамму',
+  'shortcuts.action.volume-down': 'Уменьшить громкость',
+  'shortcuts.action.volume-up': 'Увеличить громкость',
+  'shortcuts.action.volume-mute': 'Выключить / включить звук',
   'shortcuts.action.gallery': 'Открыть/закрыть галерею',
   'shortcuts.action.search': 'Открыть поиск по галерее',
   'shortcuts.action.toggle-ui': 'Переключить классический / обычный интерфейс',

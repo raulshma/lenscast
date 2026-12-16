@@ -11,6 +11,9 @@
 
     <!-- ── Camera screen ── -->
     <string name="camera_preview_hidden">Vorschau ausgeblendet</string>
+    <string name="camera_preview_gamma_value">Gamma %1$s</string>
+    <string name="camera_preview_volume_value">Lautstärke %1$d%%</string>
+    <string name="camera_preview_volume_muted">Lautstärke stumm</string>
     <string name="camera_switch_camera_cd">Kamera wechseln</string>
     <string name="camera_flash_cd">Blitzmodus</string>
     <string name="camera_connect_cd">Verbinden — QR + URLs</string>

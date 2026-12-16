@@ -20,10 +20,12 @@ function pcmBytes(...samples: number[]): Uint8Array {
 
 function fakeAudioContext(currentTime = 10) {
   const startedAt: number[] = []
+  const gains: Array<{ value: number; targets: number[] }> = []
+  const sourceDestinations: unknown[] = []
   const ctx: AudioContextLike = {
     currentTime,
     state: 'running',
-    destination: null,
+    destination: 'destination',
     resume: async () => { },
     close: async () => { },
     createBuffer: (_channelCount, frameCount, sampleRate) => ({
@@ -32,13 +34,25 @@ function fakeAudioContext(currentTime = 10) {
     }),
     createBufferSource: () => ({
       buffer: null,
-      connect: () => { },
+      connect: (destination) => { sourceDestinations.push(destination) },
       start: (when?: number) => {
         if (when !== undefined) startedAt.push(when)
       },
     }),
+    createGain: () => {
+      const record = { value: 1, targets: [] as number[] }
+      gains.push(record)
+      return {
+        gain: {
+          get value() { return record.value },
+          set value(v: number) { record.value = v },
+          setTargetAtTime: (v: number) => { record.targets.push(v); record.value = v },
+        },
+        connect: () => { },
+      }
+    },
   }
-  return { ctx, startedAt }
+  return { ctx, startedAt, gains, sourceDestinations }
 }
 
 function pcmResponse(headers: Record<string, string>, chunks: Uint8Array[], breakAfterReads?: number): Response {
@@ -104,6 +118,10 @@ function blockedAudioContext(currentTime = 10) {
       buffer: null,
       connect: () => { },
       start: (when?: number) => { if (when !== undefined) startedAt.push(when) },
+    }),
+    createGain: () => ({
+      gain: { value: 1 },
+      connect: () => { },
     }),
   }
   return {
@@ -387,5 +405,86 @@ describe('createLiveAudioPlayer session handling', () => {
     await player.stop()
     expect(signals[1].aborted).toBe(true)
     expect(player.key).toBe('')
+  })
+})
+
+describe('createLiveAudioPlayer volume (issue #45)', () => {
+  const chunk = pcmBytes(100, -100, 200, -200)
+
+  it('routes every buffer source through one gain node at the remembered volume', async () => {
+    const { ctx, gains, sourceDestinations } = fakeAudioContext(10)
+    const player = createLiveAudioPlayer({
+      onStatus: () => { },
+      fetchFn: async () => pcmResponse(MONO_4800, [chunk, chunk]),
+      createAudioContext: () => ctx,
+      delay: async () => { },
+    })
+    player.setVolume(0.4)
+
+    await player.start('/audio', 'k')
+
+    expect(player.volume).toBe(0.4)
+    expect(gains).toHaveLength(1)
+    expect(gains[0].value).toBe(0.4)
+    // Both scheduled buffers landed on the gain, none on the destination.
+    expect(sourceDestinations).toHaveLength(2)
+    expect(sourceDestinations[0]).not.toBe('destination')
+    expect(sourceDestinations[0]).toBe(sourceDestinations[1])
+  })
+
+  it('a live setVolume ramps the gain of the running context', async () => {
+    const { ctx, gains } = fakeAudioContext(10)
+    const held = heldOpenResponse(MONO_4800, [chunk])
+    const player = createLiveAudioPlayer({
+      onStatus: () => { },
+      fetchFn: async () => held.response,
+      createAudioContext: () => ctx,
+      delay: async () => { },
+    })
+    void player.start('/audio', 'k')
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(gains).toHaveLength(1)
+    expect(gains[0].value).toBe(1)
+
+    player.setVolume(0)
+    expect(player.volume).toBe(0)
+    expect(gains[0].targets).toEqual([0])
+
+    player.setVolume(0.75)
+    expect(gains[0].targets).toEqual([0, 0.75])
+
+    await player.stop()
+  })
+
+  it('the volume survives stop/start: a fresh context is built at the remembered gain', async () => {
+    const first = fakeAudioContext(10)
+    const second = fakeAudioContext(20)
+    const contexts = [first.ctx, second.ctx]
+    let made = 0
+    const player = createLiveAudioPlayer({
+      onStatus: () => { },
+      fetchFn: async () => pcmResponse(MONO_4800, [chunk]),
+      createAudioContext: () => contexts[made++],
+      delay: async () => { },
+    })
+    player.setVolume(0.3)
+    await player.start('/audio', 'a')
+    await player.stop()
+    await player.start('/audio', 'b')
+
+    expect(first.gains[0].value).toBe(0.3)
+    expect(second.gains).toHaveLength(1)
+    expect(second.gains[0].value).toBe(0.3)
+    await player.stop()
+  })
+
+  it('out-of-range and non-finite volumes clamp instead of wedging the lane', () => {
+    const player = createLiveAudioPlayer({ onStatus: () => { }, createAudioContext: () => null })
+    player.setVolume(2)
+    expect(player.volume).toBe(1)
+    player.setVolume(-0.5)
+    expect(player.volume).toBe(0)
+    player.setVolume(Number.NaN)
+    expect(player.volume).toBe(1)
   })
 })

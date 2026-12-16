@@ -14,6 +14,8 @@ import { otherUiMode, shellFor, uiModeStore } from './lib/uiMode'
 import { streamStatsOverlayStore } from './lib/streamStatsOverlay'
 import { shortcutStore } from './lib/shortcutStore'
 import { previewFullscreenActive, requestFullscreenToggle } from './lib/fullscreenBridge'
+import { previewAdjustStore } from './lib/previewAdjustStore'
+import { viewerTarget } from './lib/viewerStore'
 import { TOGGLE_WAIT_MS, announceStreamToggle, toggleConfirmed, toggleVerdict, type ToggleLane } from './lib/streamToggleNotice'
 import { hashRouter } from './lib/router'
 import { closeGalleryRoute, rememberGalleryOrigin } from './lib/galleryReturn'
@@ -156,6 +158,37 @@ function App() {
     'toggle-fullscreen': () => requestFullscreenToggle(),
     stats: () => {
       streamStatsOverlayStore().cycle()
+    },
+    // Preview adjustment (issue #45): view-only writes to this browser's own
+    // picture/gain, so they stand for viewer sessions too — unlike the write
+    // shortcuts above. They stand down while the media viewer is open (a
+    // higher overlay owns the keyboard; adjusting the hidden preview behind
+    // a recorded clip would answer keys the viewer cannot see). A held
+    // gamma/volume key repeats into a ramp; the mute toggle ignores repeats
+    // or one hold would flicker the lane silent/loud.
+    'gamma-down': () => {
+      if (viewerTarget() != null) return
+      previewAdjustStore().adjustGamma(-1)
+    },
+    'gamma-up': () => {
+      if (viewerTarget() != null) return
+      previewAdjustStore().adjustGamma(1)
+    },
+    'gamma-reset': () => {
+      if (viewerTarget() != null) return
+      previewAdjustStore().resetGamma()
+    },
+    'volume-down': () => {
+      if (viewerTarget() != null) return
+      previewAdjustStore().adjustVolume(-1)
+    },
+    'volume-up': () => {
+      if (viewerTarget() != null) return
+      previewAdjustStore().adjustVolume(1)
+    },
+    'volume-mute': (repeat) => {
+      if (repeat || viewerTarget() != null) return
+      previewAdjustStore().toggleMute()
     },
     gallery: () => {
       // Classic keeps the gallery as an overlay: one press opens, the next

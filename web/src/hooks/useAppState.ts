@@ -22,6 +22,7 @@ import { recordingStartRefusalDisplay } from '../lib/recordingStartRefusal'
 import { hlsSupported, whepSupported, type PlayerMode } from '../video/playerLadder'
 import { h264Supported } from '../video/h264Player'
 import { initialPlayerMode, playerModeStore } from '../lib/playerModeStore'
+import { previewAdjustStore } from '../lib/previewAdjustStore'
 import { t } from '../lib/i18n'
 import type {
   AllSettings, LensInfo, CameraSettings, StreamingSettings,
@@ -101,6 +102,14 @@ export function useAppState() {
   // ── Live Audio ──
   const [liveAudioStatus, setLiveAudioStatus] = createSignal<LiveAudioStatus>('idle')
   const liveAudioPlayer = createLiveAudioPlayer({ onStatus: (s) => setLiveAudioStatus(s) })
+  // The preview volume (issue #45) rides the gain stage: this effect is the
+  // one writer, so a key/swipe/store write lands on the running lane (and on
+  // the next context the player builds) without the key handlers knowing
+  // the player exists. The player remembers it across its own restarts.
+  const previewAdjust = previewAdjustStore()
+  createEffect(() => {
+    liveAudioPlayer.setVolume(previewAdjust.volume())
+  })
 
   // ── Settings Tabs ──
   const [activeTab, setActiveTab] = createSignal<'camera' | 'app'>('camera')

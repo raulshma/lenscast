@@ -9,6 +9,9 @@ import com.raulshma.lenscast.data.geotagEnabledPref
 import com.raulshma.lenscast.data.gridStylePref
 import com.raulshma.lenscast.data.histogramEnabledPref
 import com.raulshma.lenscast.data.peakingEnabledPref
+import com.raulshma.lenscast.data.previewGammaPref
+import com.raulshma.lenscast.data.previewVolumeLastPref
+import com.raulshma.lenscast.data.previewVolumePref
 import com.raulshma.lenscast.data.pushVapidSubjectPref
 import com.raulshma.lenscast.data.resumeStreamsOnBootPref
 import com.raulshma.lenscast.data.selfTimerPref
@@ -57,6 +60,9 @@ class SettingsLanesTest {
             histogramEnabledPref,
             zebrasEnabledPref,
             peakingEnabledPref,
+            previewGammaPref,
+            previewVolumePref,
+            previewVolumeLastPref,
         )
         for (pref in viewerLocal) {
             assertEquals(SettingsLane.ViewerLocal, SettingsLanes.laneOf(pref))

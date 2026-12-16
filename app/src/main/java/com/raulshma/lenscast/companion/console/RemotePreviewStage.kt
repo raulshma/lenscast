@@ -1,5 +1,6 @@
 package com.raulshma.lenscast.companion.console
 
+import android.view.LayoutInflater
 import android.view.ViewGroup
 import android.widget.ImageView
 import androidx.compose.foundation.layout.Arrangement
@@ -22,6 +23,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -37,8 +39,10 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.ui.PlayerView
 import com.raulshma.lenscast.R
+import com.raulshma.lenscast.camera.model.PreviewAdjustPolicy
+import com.raulshma.lenscast.companion.playback.GammaRenderEffect
+import com.raulshma.lenscast.companion.playback.GammaTextureRenderer
 import com.raulshma.lenscast.companion.playback.PlaybackRung
-import org.webrtc.SurfaceViewRenderer
 
 /**
  * The remote console's viewfinder: the paired device's live video rendering
@@ -48,13 +52,18 @@ import org.webrtc.SurfaceViewRenderer
  * AndroidView per rung, the retired companion live tab's video-stage
  * plumbing re-homed:
  *
- *  - **WHEP** — a [SurfaceViewRenderer] bound to the ViewModel's published
+ *  - **WHEP** — a [GammaTextureRenderer] bound to the ViewModel's published
  *    [DeviceConsoleViewModel.whepViewer]; the renderer's Android lifecycle is
  *    owned HERE (created for this composition, released on dispose — with the
  *    sink detached first), the media session by the viewer.
  *  - **HLS** — a media3 [PlayerView] hosting [DeviceConsoleViewModel.hlsPlayer].
  *  - **MJPEG** — an [ImageView] repainted from the playback state's newest
  *    decoded frame.
+ *
+ * Every surface is a TextureView kind (issue #45): a SurfaceView's pixels
+ * sit outside the window's render layers where no RenderEffect can reach
+ * them, so the stage's gamma curve ([GammaRenderEffect], applied per
+ * surface below) is only possible on texture-backed views.
  *
  * Phase overlays sit ON TOP as small, corner-anchored chips — connecting
  * spinner, the failed rung's reason with the ladder's state, and the manual
@@ -79,15 +88,17 @@ fun RemotePreviewStage(
     viewModel: DeviceConsoleViewModel,
     modifier: Modifier = Modifier,
     showOverlays: Boolean = true,
+    /** The view's gamma in hundredths (issue #45); neutral renders untouched. */
+    gammaHundredths: Int = PreviewAdjustPolicy.GAMMA_NEUTRAL_HUNDREDTHS,
 ) {
     val playback by viewModel.playback.collectAsStateWithLifecycle()
     val hlsPlayer by viewModel.hlsPlayer.collectAsStateWithLifecycle()
 
     Box(modifier = modifier) {
         when (playback.rung) {
-            PlaybackRung.WHEP -> WhepSurface(viewModel, Modifier.fillMaxSize())
-            PlaybackRung.HLS -> HlsSurface(hlsPlayer, Modifier.fillMaxSize())
-            PlaybackRung.MJPEG -> MjpegSurface(playback.mjpegFrame, Modifier.fillMaxSize())
+            PlaybackRung.WHEP -> WhepSurface(viewModel, Modifier.fillMaxSize(), gammaHundredths)
+            PlaybackRung.HLS -> HlsSurface(hlsPlayer, Modifier.fillMaxSize(), gammaHundredths)
+            PlaybackRung.MJPEG -> MjpegSurface(playback.mjpegFrame, Modifier.fillMaxSize(), gammaHundredths)
         }
 
         if (showOverlays) {
@@ -126,7 +137,11 @@ fun RemotePreviewStage(
 }
 
 @Composable
-private fun WhepSurface(viewModel: DeviceConsoleViewModel, modifier: Modifier = Modifier) {
+private fun WhepSurface(
+    viewModel: DeviceConsoleViewModel,
+    modifier: Modifier = Modifier,
+    gammaHundredths: Int = PreviewAdjustPolicy.GAMMA_NEUTRAL_HUNDREDTHS,
+) {
     val context = LocalContext.current
     val viewer by viewModel.whepViewer.collectAsStateWithLifecycle()
     // The surface's lifetime is scoped to ONE viewer: this flow re-emits on
@@ -140,7 +155,8 @@ private fun WhepSurface(viewModel: DeviceConsoleViewModel, modifier: Modifier = 
     // composing the new one — release is ordered before re-init, and the new
     // peer always inits a fresh surface.
     key(viewer) {
-        val renderer = remember(context) { SurfaceViewRenderer(context) }
+        val renderer = remember(context) { GammaTextureRenderer(context) }
+        SideEffect { GammaRenderEffect.applyTo(renderer, gammaHundredths) }
         // The renderer's ownership lives entirely HERE: created for this
         // composition and released with it. The sink binds to the viewer
         // published for this subtree.
@@ -163,17 +179,27 @@ private fun WhepSurface(viewModel: DeviceConsoleViewModel, modifier: Modifier = 
 }
 
 @Composable
-private fun HlsSurface(player: androidx.media3.common.Player?, modifier: Modifier = Modifier) {
+private fun HlsSurface(
+    player: androidx.media3.common.Player?,
+    modifier: Modifier = Modifier,
+    gammaHundredths: Int = PreviewAdjustPolicy.GAMMA_NEUTRAL_HUNDREDTHS,
+) {
     val context = LocalContext.current
     val view = remember(context) {
-        PlayerView(context).apply {
+        // Inflated, not constructed: media3 1.11 has no public surface-type
+        // setter, so the texture_surface rides the layout attributes
+        // (res/layout/companion_hls_player_view.xml) — a SurfaceView's
+        // surface sits outside the window's render layers where the gamma
+        // RenderEffect (issue #45) cannot touch it.
+        (LayoutInflater.from(context)
+            .inflate(R.layout.companion_hls_player_view, null) as PlayerView).apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
             )
-            useController = false
         }
     }
+    SideEffect { GammaRenderEffect.applyTo(view, gammaHundredths) }
     DisposableEffect(view) {
         onDispose { view.player = null }
     }
@@ -188,6 +214,7 @@ private fun HlsSurface(player: androidx.media3.common.Player?, modifier: Modifie
 private fun MjpegSurface(
     frame: com.raulshma.lenscast.companion.playback.DecodedFrame?,
     modifier: Modifier = Modifier,
+    gammaHundredths: Int = PreviewAdjustPolicy.GAMMA_NEUTRAL_HUNDREDTHS,
 ) {
     val context = LocalContext.current
     val view = remember(context) {
@@ -199,6 +226,7 @@ private fun MjpegSurface(
             scaleType = ImageView.ScaleType.FIT_CENTER
         }
     }
+    SideEffect { GammaRenderEffect.applyTo(view, gammaHundredths) }
     AndroidView(
         factory = { view },
         modifier = modifier,

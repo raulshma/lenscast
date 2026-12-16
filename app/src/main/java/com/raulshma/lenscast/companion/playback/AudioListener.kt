@@ -70,6 +70,32 @@ class AudioListener(
 
     private var job: Job? = null
 
+    /**
+     * The playback gain in force (issue #45), 0..1. Written from the UI
+     * thread (`setVolume`), read on the pump thread when the track is built
+     * — hence volatile; the track reference rides the same discipline: set
+     * on the pump thread at build, nulled in its finally, read/written from
+     * `setVolume` under the same instance.
+     */
+    @Volatile
+    private var currentVolume: Float = 1f
+
+    @Volatile
+    private var track: AudioTrack? = null
+
+    /** The gain in force; a fresh track is built at it and a live one follows it. */
+    val volume: Float get() = currentVolume
+
+    /**
+     * Sets the playback gain: remembered for the track this lane builds next
+     * and applied to the live one now. Out-of-range clamps; never throws
+     * (a refused verdict from a dying track is the pump loop's business).
+     */
+    fun setVolume(volume: Float) {
+        currentVolume = volume.coerceIn(0f, 1f)
+        track?.let { runCatching { it.setVolume(currentVolume) } }
+    }
+
     fun start() {
         stop()
         _state.value = AudioListenerState.Connecting
@@ -124,13 +150,15 @@ class AudioListener(
         val channels = response.header("X-Audio-Channels")?.trim()?.toIntOrNull()
 
         val reader = LiveAudioReader()
-        var track: AudioTrack? = null
         try {
             // Cancellation closes the body (invokeOnCancellation) → the
             // reader's blocking read throws → the flow unwinds → finally.
             reader.read(body.byteStream(), sampleRate, channels).collect { chunk ->
                 val sink = track ?: buildTrack(chunk.sampleRateHz, chunk.channels).also {
                     track = it
+                    // Built at the volume in force (issue #45): a lane the
+                    // user already turned down stays down across restarts.
+                    runCatching { it.setVolume(currentVolume) }
                     it.play()
                     _state.value = AudioListenerState.Playing(chunk.sampleRateHz, chunk.channels)
                 }
@@ -149,6 +177,7 @@ class AudioListener(
                 runCatching { sink.stop() }
                 runCatching { sink.release() }
             }
+            track = null
         }
     }
 

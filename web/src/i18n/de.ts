@@ -237,6 +237,9 @@ export const de: Record<MessageKey, string> = {
   'preview.exitFullscreenTitle': 'Vollbild beenden',
   'preview.fullscreenNeedsHttps': 'Bildschirm-Wachhalter braucht HTTPS — aktiviere HTTPS in den Geräteeinstellungen, um den Bildschirm wach zu halten',
   'preview.fullscreenUnavailable': 'Vollbild ist in diesem Browser nicht verfügbar',
+  'preview.gammaValue': 'Gamma {value}',
+  'preview.volumeValue': 'Lautstärke {value}%',
+  'preview.volumeMuted': 'Lautstärke stumm',
 
   // ── Betrachter-Shell (der Monitor-Bildschirm der Nur-Lese-Sitzung) ──
   'viewer.streamOffHint': 'Der Live-Stream wird von der Person gestartet, die die Kamera bedient, und erscheint hier, sobald er läuft',
@@ -1269,6 +1272,12 @@ export const de: Record<MessageKey, string> = {
   'shortcuts.action.cycle-player': 'Player-Modus wechseln',
   'shortcuts.action.toggle-fullscreen': 'Vollbild umschalten',
   'shortcuts.action.stats': 'Stream-Statistik-Overlay wechseln',
+  'shortcuts.action.gamma-down': 'Gamma verringern',
+  'shortcuts.action.gamma-up': 'Gamma erhöhen',
+  'shortcuts.action.gamma-reset': 'Gamma zurücksetzen',
+  'shortcuts.action.volume-down': 'Lautstärke verringern',
+  'shortcuts.action.volume-up': 'Lautstärke erhöhen',
+  'shortcuts.action.volume-mute': 'Lautstärke stumm / an',
   'shortcuts.action.gallery': 'Galerie öffnen / schließen',
   'shortcuts.action.search': 'Galerie-Suche öffnen',
   'shortcuts.action.toggle-ui': 'Klassische / Standard-Oberfläche wechseln',

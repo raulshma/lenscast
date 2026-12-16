@@ -11,6 +11,9 @@
 
     <!-- ── Écran caméra ── -->
     <string name="camera_preview_hidden">Aperçu masqué</string>
+    <string name="camera_preview_gamma_value">Gamma %1$s</string>
+    <string name="camera_preview_volume_value">Volume %1$d%%</string>
+    <string name="camera_preview_volume_muted">Volume coupé</string>
     <string name="camera_switch_camera_cd">Changer de caméra</string>
     <string name="camera_flash_cd">Mode flash</string>
     <string name="camera_connect_cd">Connecter — QR + URL</string>

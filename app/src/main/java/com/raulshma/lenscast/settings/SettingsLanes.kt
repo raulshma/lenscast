@@ -9,6 +9,9 @@ import com.raulshma.lenscast.data.geotagEnabledPref
 import com.raulshma.lenscast.data.gridStylePref
 import com.raulshma.lenscast.data.histogramEnabledPref
 import com.raulshma.lenscast.data.peakingEnabledPref
+import com.raulshma.lenscast.data.previewGammaPref
+import com.raulshma.lenscast.data.previewVolumeLastPref
+import com.raulshma.lenscast.data.previewVolumePref
 import com.raulshma.lenscast.data.pushVapidSubjectPref
 import com.raulshma.lenscast.data.resumeStreamsOnBootPref
 import com.raulshma.lenscast.data.selfTimerPref
@@ -70,6 +73,11 @@ internal object SettingsLanes {
         histogramEnabledPref,
         zebrasEnabledPref,
         peakingEnabledPref,
+        // The preview adjustment (issue #45): this screen's gamma/volume —
+        // a view preference with no device carrier, like the grid above.
+        previewGammaPref,
+        previewVolumePref,
+        previewVolumeLastPref,
     )
 
     /** Prefs meaningful only against this phone (pinned/no-op remotely). */

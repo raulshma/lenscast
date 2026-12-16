@@ -97,6 +97,17 @@
   font-size: var(--text-sm);
 }
 
+/* The adjustment answer (issue #45) wears the hint's dark plate: over video,
+   never over a surface, in both themes and on the monitoring deck alike.
+   Geometry (corners, strip/zoom lifts) stays the base stylesheet's. */
+[data-ui='next'] .preview-adjust-pill {
+  background: var(--color-scrim);
+  border-radius: var(--radius-pill);
+  color: var(--color-ink);
+  font-size: var(--text-sm);
+  font-family: var(--font-outlier);
+}
+
 /* The empty stage: one quiet glyph, then two lines of copy — no
    breathing loop (autonomous motion is banned). */
 [data-ui='next'] .preview-placeholder {

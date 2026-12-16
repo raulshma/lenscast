@@ -22,6 +22,15 @@ export interface AudioBufferSourceLike {
   start(when?: number): void
 }
 
+/** The gain stage between the buffer sources and the destination (issue #45's volume). */
+export interface GainNodeLike {
+  gain: {
+    value: number
+    setTargetAtTime?(value: number, startTime: number, timeConstant: number): void
+  }
+  connect(destination: unknown): void
+}
+
 /** Structural subset of AudioContext the engine touches (real AudioContext satisfies it). */
 export interface AudioContextLike {
   currentTime: number
@@ -31,6 +40,7 @@ export interface AudioContextLike {
   close(): Promise<void>
   createBuffer(channelCount: number, frameCount: number, sampleRate: number): AudioBufferLike
   createBufferSource(): AudioBufferSourceLike
+  createGain(): GainNodeLike
 }
 
 const MAX_RECONNECT_ATTEMPTS = 3
@@ -130,10 +140,18 @@ export interface LiveAudioPlayerOptions {
 export interface LiveAudioPlayer {
   /** Dedup key of the currently-started playback request ('' while stopped). */
   readonly key: string
+  /** The playback gain in force, 0..1 (1 = untouched). */
+  readonly volume: number
   /** Starts playback, aborting any previous session. `key` is remembered for caller-side dedup. */
   start(url: string, key: string): Promise<void>
   /** Aborts the session, closes the context, resets clock and pool. Default clears the key. */
   stop(resetKey?: boolean): Promise<void>
+  /**
+   * Sets the playback gain (issue #45): remembered across sessions and
+   * reconnects, applied to the context created by the next start and to the
+   * live one now. Out-of-range and non-finite inputs clamp to 0..1 / full.
+   */
+  setVolume(volume: number): void
 }
 
 function constructDefaultAudioContext(sampleRate: number): AudioContextLike | null {
@@ -166,6 +184,9 @@ export function createLiveAudioPlayer(options: LiveAudioPlayerOptions): LiveAudi
 
   let abortController: AbortController | null = null
   let audioContext: AudioContextLike | null = null
+  let gainNode: GainNodeLike | null = null
+  let gainContext: AudioContextLike | null = null
+  let currentVolume = 1
   let playbackTime = 0
   let session = 0
   let currentKey = ''
@@ -189,7 +210,39 @@ export function createLiveAudioPlayer(options: LiveAudioPlayerOptions): LiveAudi
       try { await audioContext.close() } catch { }
       audioContext = null
     }
+    // The gain died with its context; the next context builds a fresh one
+    // at the remembered volume (stop() never resets the volume itself).
+    gainNode = null
+    gainContext = null
     onStatus('idle')
+  }
+
+  function setVolume(volume: number) {
+    currentVolume = Number.isFinite(volume) ? Math.min(1, Math.max(0, volume)) : 1
+    if (gainNode && gainContext) {
+      // A short ramp instead of a step: a gain jump mid-buffer clicks.
+      if (typeof gainNode.gain.setTargetAtTime === 'function') {
+        gainNode.gain.setTargetAtTime(currentVolume, gainContext.currentTime, 0.03)
+      } else {
+        gainNode.gain.value = currentVolume
+      }
+    }
+  }
+
+  /**
+   * The gain stage for [ctx], built once per context at the remembered
+   * volume. Every buffer source connects HERE, never straight to the
+   * destination, so the volume governs the whole lane however it was set
+   * (before start, mid-stream, across reconnects on the same context).
+   */
+  function ensureGain(ctx: AudioContextLike): GainNodeLike {
+    if (gainNode && gainContext === ctx) return gainNode
+    const node = ctx.createGain()
+    node.gain.value = currentVolume
+    node.connect(ctx.destination)
+    gainNode = node
+    gainContext = ctx
+    return node
   }
 
   async function ensureAudioContext(sampleRate: number): Promise<AudioContextLike | null> {
@@ -240,7 +293,7 @@ export function createLiveAudioPlayer(options: LiveAudioPlayerOptions): LiveAudi
 
     const source = ctx.createBufferSource()
     source.buffer = audioBuffer
-    source.connect(ctx.destination)
+    source.connect(ensureGain(ctx))
 
     const now = ctx.currentTime
     if (shouldResetPlaybackClock(now, playbackTime)) {
@@ -330,7 +383,9 @@ export function createLiveAudioPlayer(options: LiveAudioPlayerOptions): LiveAudi
 
   return {
     get key() { return currentKey },
+    get volume() { return currentVolume },
     start,
     stop,
+    setVolume,
   }
 }

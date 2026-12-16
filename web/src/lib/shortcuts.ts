@@ -15,6 +15,12 @@ export type ShortcutAction =
   | 'cycle-player'     // P — cycle the player mode (H.264 → MJPEG → HLS)
   | 'toggle-fullscreen' // F — full screen on/off
   | 'stats'            // T — cycle the stream-stats overlay (auto → on → off)
+  | 'gamma-down'       // 1 — preview gamma one step down (issue #45)
+  | 'gamma-up'         // 2 — preview gamma one step up
+  | 'gamma-reset'      // ` — preview gamma back to neutral
+  | 'volume-down'      // - — live-audio volume one step down
+  | 'volume-up'        // + — live-audio volume one step up
+  | 'volume-mute'      // 0 — mute/unmute the live audio
   | 'gallery'          // G — open/close the gallery
   | 'search'           // / — focus the gallery search
   | 'toggle-ui'        // U — switch the classic / default UI
@@ -30,6 +36,12 @@ export const SHORTCUT_ACTIONS: ReadonlyArray<ShortcutAction> = [
   'cycle-player',
   'toggle-fullscreen',
   'stats',
+  'gamma-down',
+  'gamma-up',
+  'gamma-reset',
+  'volume-down',
+  'volume-up',
+  'volume-mute',
   'gallery',
   'search',
   'toggle-ui',
@@ -49,6 +61,14 @@ export const DEFAULT_KEYMAP: Readonly<Record<ShortcutAction, string>> = {
   'cycle-player': 'p',
   'toggle-fullscreen': 'f',
   stats: 't',
+  // Issue #45's defaults. '+' is shift+'=' on most layouts — fine, shift is
+  // no part of a binding. Every one is remappable in the overlay like the rest.
+  'gamma-down': '1',
+  'gamma-up': '2',
+  'gamma-reset': '`',
+  'volume-down': '-',
+  'volume-up': '+',
+  'volume-mute': '0',
   gallery: 'g',
   search: '/',
   'toggle-ui': 'u',

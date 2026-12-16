@@ -237,6 +237,9 @@ export const es: Record<MessageKey, string> = {
   'preview.exitFullscreenTitle': 'Salir de pantalla completa',
   'preview.fullscreenNeedsHttps': 'El bloqueo de pantalla necesita HTTPS — activa HTTPS en los ajustes del dispositivo para mantener la pantalla encendida',
   'preview.fullscreenUnavailable': 'La pantalla completa no está disponible en este navegador',
+  'preview.gammaValue': 'Gamma {value}',
+  'preview.volumeValue': 'Volumen {value}%',
+  'preview.volumeMuted': 'Volumen silenciado',
 
   // ── Shell del espectador (la pantalla de monitorización de la sesión de solo lectura) ──
   'viewer.streamOffHint': 'La transmisión la inicia quien opera la cámara y aparecerá aquí en cuanto comience',
@@ -1269,6 +1272,12 @@ export const es: Record<MessageKey, string> = {
   'shortcuts.action.cycle-player': 'Cambiar modo de reproductor',
   'shortcuts.action.toggle-fullscreen': 'Alternar pantalla completa',
   'shortcuts.action.stats': 'Cambiar superposición de estadísticas de transmisión',
+  'shortcuts.action.gamma-down': 'Reducir gamma',
+  'shortcuts.action.gamma-up': 'Aumentar gamma',
+  'shortcuts.action.gamma-reset': 'Restablecer gamma',
+  'shortcuts.action.volume-down': 'Bajar volumen',
+  'shortcuts.action.volume-up': 'Subir volumen',
+  'shortcuts.action.volume-mute': 'Silenciar / activar volumen',
   'shortcuts.action.gallery': 'Abrir / cerrar galería',
   'shortcuts.action.search': 'Abrir la búsqueda de la galería',
   'shortcuts.action.toggle-ui': 'Cambiar entre interfaz clásica / predeterminada',

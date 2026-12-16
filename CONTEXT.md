@@ -4731,8 +4731,9 @@ and the next one restores the frame.
 (the persisted state), **`web/src/hooks/useKeyboardShortcuts.ts`** (the one
 listener), **`web/src/components/ShortcutsOverlay.tsx`** (the help list and
 the editor) — the dashboard's keyboard shortcuts, remappable since issue #41.
-Twelve actions (`SHORTCUT_ACTIONS`, the help overlay's display order) with
-`DEFAULT_KEYMAP` `C S W R M P F T G / U ?`. A bindable key is one character
+Eighteen actions (`SHORTCUT_ACTIONS`, the help overlay's display order) with
+`DEFAULT_KEYMAP` `C S W R M P F T 1 2 \` - + 0 G / U ?` (the six preview-adjustment
+keys of issue #45 sit between `stats` and `gallery`). A bindable key is one character
 above space: every letter of every layout, and no chords — Ctrl/Alt/Meta
 never fire (they are the browser's) and Shift is no part of a binding ('?' is
 shift+/). Storage `lenscast.shortcuts` holds only the differences
@@ -4760,6 +4761,51 @@ LiveView's zone-edit capture listener consults the same map for
 `cycle-player`. Behaviour is locked by `shortcuts.test.ts`,
 `shortcutStore.test.ts`, `useKeyboardShortcuts.test.tsx`,
 `ShortcutsOverlay.test.tsx` and the catalogs parity test.
+
+### Preview Adjustment
+**`web/src/lib/previewAdjust.ts`** (the pure rules), **`web/src/lib/previewAdjustStore.ts`**
+(the persisted state), **`web/src/lib/previewSwipe.ts`** (the swipe map),
+**`web/src/components/StreamPreview.tsx`** (the filter, the swipe wiring and the
+pills), **`web/src/audio/LiveAudioPlayer.ts`** (the gain stage) — the live
+preview's client-side gamma and live-audio volume (issue #45), a view
+preference of this browser only: nothing here writes to the camera, so
+snapshots, recordings and RTSP are untouched and a read-only viewer adjusts
+freely. Gamma's direction is pinned once: a higher gamma lifts the shadows,
+applied curve `out = in^(1/γ)` (γ 0.50–2.00 in 0.05 steps, neutral 1.00); the web
+renders it as an SVG `feComponentTransfer` gamma filter (`url(#lenscast-gamma)`
+on the four rung media elements beside their zoom transform, overlays never
+filtered) and as `filter: none` at neutral, so the default path costs exactly
+zero. Volume is 0–100% in 5% steps through a `GainNode` in the PCM engine
+(`source → gain → destination`, applied at context creation and live with a
+short ramp); the preview `<video>` elements stay `muted` forever, so the
+WHEP/HLS tracks never double-play against the PCM lane. Mute remembers the
+level it silenced (`toggledMute`); a sounding level becomes the new memory.
+The store (`lenscast.previewAdjust`, the `uiMode` shape) is the one truth the
+keys, the swipe and the pills read; `useAppState`'s one effect is the one
+writer onto the player. Six remappable shortcut actions (`1`/`2`/`` ` ``,
+`-`/`+`/`0`) inherit the Shortcut Keymap machinery whole; a held key
+auto-repeats into a ramp (`event.repeat` rides the handler) while the mute
+toggle ignores repeats. The fullscreen vertical swipe lives inside
+`useZoomable` (the one touch owner): left half gamma, right half volume,
+anchored at touch-down over the full range per stage-height, only at scale 1
+in fullscreen — a zoomed picture's one-finger drag stays the pan. The Android
+companion twin (`camera/model/PreviewAdjustPolicy.kt` + `PreviewAdjustIndicatorState.kt`,
+the same grid in integer hundredths/percent, persisted in the phone's local
+`SettingsDataStore` lanes — viewer-local in `SettingsLanes`) renders gamma as a
+RuntimeShader `pow()` RenderEffect over TextureView surfaces
+(`companion/playback/GammaRenderEffect.kt`, `GammaTextureRenderer.kt`; no-op
+below API 33) and volume through `AudioListener.setVolume` plus the HLS
+`ExoPlayer` volume, both driven from `DeviceConsoleViewModel`'s
+`observePreviewAdjust`. The texture renderer mirrors upstream
+`SurfaceViewRenderer` exactly (`EglBase.CONFIG_PLAIN`, a non-null
+`releaseEglSurface` completion runnable — both pinned by on-device crashes:
+an ES1 context and a null callback each killed the EglThread), and the
+console's `playbackController` is declared above its init block so the
+Main.immediate collectors never touch it uninitialized. Behaviour is locked by
+`previewAdjust.test.ts`, `previewAdjustStore.test.ts`,
+`StreamPreview.adjust.test.tsx`, `LiveAudioPlayer.test.ts`,
+`useZoomable.test.tsx` (the swipe block) and `PreviewAdjustPolicyTest` on
+Android.
 
 ### Fullscreen Bridge
 **`web/src/lib/fullscreenBridge.ts`** — where the F key meets the preview

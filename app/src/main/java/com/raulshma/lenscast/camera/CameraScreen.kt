@@ -41,6 +41,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -191,6 +192,8 @@ import com.raulshma.lenscast.camera.model.ConnectInfoPolicy
 import com.raulshma.lenscast.camera.model.GridViewPolicy
 import com.raulshma.lenscast.camera.model.LevelIndicatorPolicy
 import com.raulshma.lenscast.camera.model.LensLabelKind
+import com.raulshma.lenscast.camera.model.PreviewAdjustIndicatorState
+import com.raulshma.lenscast.camera.model.PreviewAdjustPolicy
 import com.raulshma.lenscast.camera.model.PreviewGestures
 import com.raulshma.lenscast.camera.model.ProToolsPolicy
 import com.raulshma.lenscast.camera.model.QuickSettingCatalog
@@ -2477,6 +2480,16 @@ private fun CameraPreview(
     val peakingEnabled by console.peakingEnabled.collectAsState()
     val proToolsFrame by console.proToolsFrame.collectAsState()
 
+    // The adjustment pills and the swipe's anchor (issue #45): the indicator
+    // is one two-lane machine (PreviewAdjustIndicatorState, the
+    // ZoomIndicatorState shape); the anchors are the values at touch-down,
+    // written by the vertical-drag detector below.
+    var adjustIndicator by remember { mutableStateOf(PreviewAdjustIndicatorState.Hidden) }
+    var swipeTarget by remember { mutableStateOf<PreviewAdjustPolicy.Target?>(null) }
+    var swipeAnchorGamma by remember { mutableStateOf(PreviewAdjustPolicy.GAMMA_NEUTRAL_HUNDREDTHS) }
+    var swipeAnchorVolume by remember { mutableStateOf(PreviewAdjustPolicy.VOLUME_MAX_PERCENT) }
+    var swipeDy by remember { mutableStateOf(0f) }
+
     val lifecycleOwner = LocalLifecycleOwner.current
     if (remote == null) {
         // Local-only: the remote backend renders the device's stream through
@@ -2498,10 +2511,12 @@ private fun CameraPreview(
             // here instead, as one merged live-region node so screen
             // readers announce the state, a failure included.
             val playback by remote.playback.collectAsStateWithLifecycle()
+            val gammaHundredths by remote.previewGamma.collectAsStateWithLifecycle()
             RemotePreviewStage(
                 viewModel = remote,
                 modifier = Modifier.fillMaxSize(),
                 showOverlays = false,
+                gammaHundredths = gammaHundredths,
             )
             val phaseRes = when (playback.phase) {
                 RungPhase.CONNECTING -> R.string.companion_rung_connecting
@@ -2608,7 +2623,84 @@ private fun CameraPreview(
                         }
                     }
                 }
+                // The fullscreen vertical swipe (issue #45): left half gamma,
+                // right half volume, anchored at touch-down (the web swipe's
+                // twin). Remote-backend only — the local viewfinder has no
+                // playback lane to adjust (its gamma is the deferred Phase 3),
+                // and deliberately NOT canControl-gated: gamma/volume adjust
+                // this screen's own rendering, so a viewer-role console
+                // adjusts freely; the pinch above stays the device write.
+                // A vertical drag is otherwise unused here (tap and pinch
+                // own their gestures; the transform detector discards pan),
+                // so nothing is taken away.
+                .pointerInput(remote) {
+                    val remoteConsole = remote ?: return@pointerInput
+                    detectVerticalDragGestures(
+                        onDragStart = { offset ->
+                            swipeDy = 0f
+                            swipeTarget = PreviewAdjustPolicy.swipeTarget(offset.x, size.width)
+                            swipeAnchorGamma = remoteConsole.previewGamma.value
+                            swipeAnchorVolume = remoteConsole.previewVolume.value
+                        },
+                        onVerticalDrag = { change, dragAmount ->
+                            change.consume()
+                            swipeDy += dragAmount
+                            val heightPx = size.height.toFloat()
+                            when (swipeTarget) {
+                                PreviewAdjustPolicy.Target.GAMMA -> {
+                                    val next = PreviewAdjustPolicy.gammaForSwipe(
+                                        swipeAnchorGamma, swipeDy, heightPx,
+                                    )
+                                    if (next != remoteConsole.previewGamma.value) {
+                                        remoteConsole.setPreviewGamma(next)
+                                        adjustIndicator = adjustIndicator.onGamma(next)
+                                    }
+                                }
+                                PreviewAdjustPolicy.Target.VOLUME -> {
+                                    val next = PreviewAdjustPolicy.volumeForSwipe(
+                                        swipeAnchorVolume, swipeDy, heightPx,
+                                    )
+                                    if (next != remoteConsole.previewVolume.value) {
+                                        remoteConsole.setPreviewVolume(next)
+                                        adjustIndicator = adjustIndicator.onVolume(next)
+                                    }
+                                }
+                                null -> Unit
+                            }
+                        },
+                        onDragEnd = { swipeTarget = null },
+                        onDragCancel = { swipeTarget = null },
+                    )
+                }
         )
+
+        // The adjustment pills (issue #45): gamma bottom-start, volume
+        // bottom-end — the corners their swipes came from — lifted clear of
+        // the bottom control row. Each lane retires on its own deadline
+        // below; the pills never take the touches their absence would free.
+        if (remote != null && adjustIndicator.gammaVisible) {
+            AdjustValuePill(
+                text = stringResource(
+                    R.string.camera_preview_gamma_value,
+                    String.format(Locale.US, "%.2f", adjustIndicator.gammaHundredths / 100f),
+                ),
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 12.dp, bottom = 150.dp),
+            )
+        }
+        if (remote != null && adjustIndicator.volumeVisible) {
+            AdjustValuePill(
+                text = if (adjustIndicator.volumePercent == 0) {
+                    stringResource(R.string.camera_preview_volume_muted)
+                } else {
+                    stringResource(R.string.camera_preview_volume_value, adjustIndicator.volumePercent)
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 12.dp, bottom = 150.dp),
+            )
+        }
     }
 
     // The indicator retires INDICATOR_HIDE_DELAY_MS after the LAST zoom
@@ -2621,6 +2713,24 @@ private fun CameraPreview(
         if (isPinching) {
             delay(PreviewGestures.INDICATOR_HIDE_DELAY_MS)
             onPinchStateChange(false, pinchZoomRatio)
+        }
+    }
+
+    // The adjustment pills' retire deadlines (issue #45), one per lane: the
+    // lane's (visible, value) pair is the effect key, so every change on
+    // that lane re-arms only its own deadline. The retire writes read the
+    // CURRENT state at fire time, so the other lane's interim updates are
+    // never overwritten by a stale snapshot.
+    LaunchedEffect(adjustIndicator.gammaVisible, adjustIndicator.gammaHundredths) {
+        if (adjustIndicator.gammaVisible) {
+            delay(PreviewAdjustPolicy.INDICATOR_HIDE_DELAY_MS)
+            adjustIndicator = adjustIndicator.onRetireGamma()
+        }
+    }
+    LaunchedEffect(adjustIndicator.volumeVisible, adjustIndicator.volumePercent) {
+        if (adjustIndicator.volumeVisible) {
+            delay(PreviewAdjustPolicy.INDICATOR_HIDE_DELAY_MS)
+            adjustIndicator = adjustIndicator.onRetireVolume()
         }
     }
 }
@@ -3159,6 +3269,34 @@ private fun ThermalWarningOverlay(
             ),
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
             style = MaterialTheme.typography.labelSmall,
+            color = Color.White
+        )
+    }
+}
+
+/**
+ * One adjustment pill (issue #45) — the ZoomIndicator's plate with a plain
+ * value readout: the label arrives pre-formatted (gamma as `%.2f` pinned to
+ * Locale.US, volume as a percent or the muted word), so the pill can never
+ * disagree with the value it announces.
+ */
+@Composable
+private fun AdjustValuePill(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        modifier = modifier,
+        color = OverlayScrim.copy(alpha = 0.85f),
+        shape = RoundedCornerShape(24.dp)
+    ) {
+        Text(
+            text = text,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontWeight = FontWeight.Bold,
+                fontFamily = FontFamily.Monospace
+            ),
             color = Color.White
         )
     }
