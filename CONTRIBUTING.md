@@ -48,10 +48,9 @@ into assets and installs on every connected device:
 Verify what landed with
 `adb shell dumpsys package com.raulshma.lenscast | grep -E 'versionName|lastUpdate'`.
 
-Mind the versionCode scheme when filtering ABIs: the code is
-`major*10_000 + minor*1_000 + patch*10 + abiIndex` (armeabi-v7a 1,
-arm64-v8a 2, x86_64 3), and the Gradle literal is the x86_64 code. A
-plain build packages all three ABIs at that literal; passing
+The Gradle `versionCode` literal is the x86_64 code. Subtract 1 for
+arm64-v8a or 2 for armeabi-v7a. A plain build packages all three ABIs at
+the literal. Passing
 `-PabiFilter=arm64-v8a` without `-PversionCode` computes one **below**
 it, so upgrading a device that already runs a plain local build is
 refused as a downgrade. Either pass both properties (as CI and the
@@ -88,6 +87,9 @@ Run the combined check with `--max-workers=2`; CI never sees this shape
 because it runs each suite as a separate Gradle invocation.
 
 ```bash
+# Release numbering (Python 3.9+ and Git)
+python3 -m unittest discover -s scripts/release
+
 # Android JVM unit tests — both flavors
 ./gradlew :app:testStoreDebugUnitTest
 ./gradlew :app:testFdroidDebugUnitTest
@@ -212,14 +214,16 @@ signed store-flavor APK per ABI and publishes a draft GitHub Release.
 Before pushing the branch:
 
 1. Bump the `versionCode` and `versionName` **literals** in
-   `app/build.gradle.kts` (`defaultConfig`). The literal is the x86_64
-   code (`major*10_000 + minor*1_000 + patch*10 + 3`); F-Droid's
-   update checker parses it, so it must be the real value for the tag.
+   `app/build.gradle.kts` (`defaultConfig`). Add **100** to the last
+   stable tag's x86_64 code for every stable release, including minor and
+   major releases. For example, 0.2.6 used 2063 and 0.2.7 takes 2163.
+   F-Droid reads these literals. With all tags fetched, check the bump
+   locally with `python3 scripts/release/versions.py stable v0.2.7`,
+   substituting your release branch.
 2. Add the changelog at
    `fastlane/metadata/android/en-US/changelogs/<versionCode>.txt`, where
-   `<versionCode>` is the x86_64 code (`base + 3`). The workflow **fails**
-   if this file is missing — an empty release body is never published
-   silently.
+   `<versionCode>` is the x86_64 code (e.g. `2163.txt` for 0.2.7).
+   The workflow fails if the file is missing or empty.
 3. Commit, then push the `v<major>.<minor>.<patch>` branch. CI runs the
    full test suite on it; `release.yml` then tags and publishes the draft.
 4. Verify the draft release's assets, then publish it.
@@ -233,34 +237,30 @@ publishes signed store-flavor APKs from `main` as GitHub **pre-releases**
 (tag `v<version>-beta.<n>`). To cut one:
 
 1. Make sure `main` is green and contains what you want tested.
-2. Push a `beta/<version>` branch (e.g. `beta/0.2.2`) or dispatch the
-   workflow with an explicit `version_name` (e.g. `0.3.0-beta.1`). With no
+2. Push a `beta/<version>` branch (e.g. `beta/0.2.7`) or dispatch the
+   workflow with an explicit `version_name` (e.g. `0.2.7-beta.4`). With no
    input the target is the Gradle literal's patch + 1, and the counter is
-   one past the highest existing `v<target>-beta.*` tag.
+   one past the highest existing `v<target>-beta.*` tag. Stick to one
+   target per cycle because different targets share the same codes.
 3. Skim the published pre-release — its body carries the tester-facing
    install notes.
 
-Betas need no literal bump and no fastlane changelog: they ride the
-workflow's `-PversionName`/`-PversionCode` overrides. Their versionCodes
-occupy the free slots between the last stable (x86_64 literal `L`) and the
-next patch release's codes (`L+1`..`L+3`): beta cut *n* takes
-`L+3n-2`..`L+3n`, one code per ABI — exactly **three** betas fit per
-patch cycle. A fourth would collide with the next stable's codes (Android
-blocks downgrades, so that ABI's testers would be stranded until the
-release after), and the workflow refuses to cut it — ship the stable or
-bump the literals first.
+Keep the Gradle literals at the last stable release. The beta workflow
+overrides them at build time using `-PversionName` and `-PversionCode`.
+No fastlane changelog is needed. With all tags fetched, preview the next
+beta locally with `python3 scripts/release/versions.py beta ""`.
 
-Beta tags stay invisible to the default update channel and to F-Droid with
-no fdroid-side change: store builds only see pre-releases when the user
-opts into **Include Beta Releases** in App Settings → Updates (off by
-default), and F-Droid's Tags-mode checker parses the Gradle literals at the
-tagged commit, where beta commits carry the last shipped stable's literals —
-so every beta tag reads back as "up to date" and generates no F-Droid
-build. That relies on each release's literal bump landing on `main` (see
-`release.yml`'s literal gate); cut betas from an up-to-date `main`.
-One guard is still needed in-repo: `release.yml` filters its "next patch"
-tag glob to stable-shaped tags, so `sort -V` cannot rank a beta tag above
-the last stable and skew the next release's version.
+Each stable cycle has room for **32 betas**. Given the last stable x86_64
+code `L`, beta *n* uses `L+3n-2` through `L+3n`. Beta 32 ends at `L+96`.
+The next stable uses `L+98` through `L+100`, so beta 33 would overlap it.
+Both manual and automatic runs reject that cut. Ship the stable release
+before starting the next cycle.
+
+Both workflows use `scripts/release/versions.py` to find the latest stable
+tag, ignoring pre-releases, and check the working tree's Gradle literals.
+Keeping those literals unchanged on beta tags lets F-Droid's Tags checker
+see the existing stable version. Store builds only offer pre-releases to
+users who opt into **Include Beta Releases** in App Settings → Updates.
 
 ## Licensing
 

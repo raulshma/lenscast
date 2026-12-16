@@ -17,12 +17,13 @@ This project is set up for the official F-Droid repository (f-droid.org).
   users can download it at runtime from TensorFlow's official storage with a
   pinned SHA-256 (`DownloadedModelStore.kt`). This is declared in the
   submission so reviewers don't flag it as a binary artifact.
-- `versionCode` follows `major*10_000 + minor*1_000 + patch*10 + abiIndex`
-  (abiIndex: armeabi-v7a=1, arm64-v8a=2, x86_64=3; 0.1.2 → 1021/1022/1023)
-  and must be bumped in `app/build.gradle.kts` defaults on **every** release,
-  because F-Droid builds the tag with plain `assembleFdroidRelease` + an
-  `abiFilter` gradleprop (no `-PversionCode` override). CI (`release.yml`)
-  derives and passes the same value for GitHub releases.
+- Starting with 0.2.7, increase the x86_64 `versionCode` literal in
+  `app/build.gradle.kts` by 100 per stable release (2063 → 2163). Keep it
+  unchanged for betas. F-Droid builds each ABI with an `abiFilter` Gradle
+  property and no `-PversionCode` override. Gradle and the existing
+  `VercodeOperation` entries both subtract 2 for armeabi-v7a, 1 for
+  arm64-v8a and 0 for x86_64. The release workflow checks the literal
+  against the last stable tag and passes the same codes to GitHub builds.
 
 ## Submitting / updating
 

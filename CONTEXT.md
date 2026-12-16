@@ -5627,6 +5627,16 @@ adaptation) stated once. `NetworkQualityMonitor` keeps the sampling and
 bookkeeping and delegates — the display-vs-adaptation split is one locked
 implementation, not copy-paste.
 
+### Release Versioning
+**`scripts/release/versions.py`** — shared by the stable and beta workflows.
+The last stable tag's Gradle `versionCode` literal is the x86_64 code L.
+Each new stable advances L by 100, independent of its semantic version.
+Beta n ends at L + 3n and keeps the previous stable's literals for F-Droid.
+Both channels assign the two preceding codes to armeabi-v7a and arm64-v8a.
+The highest beta code must stay below the next stable's lowest code,
+so 32 betas fit. `scripts/release/test_versions.py` checks the workflows'
+version outputs against a temporary Git history.
+
 ### Update Policy
 **`update/UpdatePolicy.kt`** — the pure update-check decisions: version
 `normalize`, `isNewer` (numeric core with SemVer-style pre-release

@@ -315,16 +315,16 @@ The Vite dev server proxies `/api`, `/stream`, `/audio`, `/snapshot`, and the `/
 
 ## CI/CD
 
-A CI workflow (`.github/workflows/ci.yml`) runs on every push to main, every pull request, and every release branch (`v*`, `release/**`): web UI typecheck + vitest, JVM unit tests for both flavors, a store-flavor lint + debug build, and the Wear companion's unit tests + debug build.
+The [CI workflow](.github/workflows/ci.yml) runs on pushes to main and release branches (`v*`, `release/**`) and on every pull request. It checks release numbering, runs the web UI typecheck and Vitest suite, runs JVM tests for both app flavors and Wear, runs store lint, and builds the store and Wear debug apps.
 
 A GitHub Actions workflow (`.github/workflows/release.yml`) automates release builds:
 - Triggers on pushes to `v*` or `release/**` branches, or via manual dispatch
 - Runs the full test suite (web, app, wear) before any signed build
-- Builds the **store flavor** (with the in-app updater) as one signed APK per ABI (`armeabi-v7a`, `arm64-v8a`, `x86_64`) with distinct `versionCode`s (`major*10000 + minor*1000 + patch*10 + abiIndex`); the `fdroid` flavor is built by F-Droid's own recipe and distributed on F-Droid ([get it here](https://f-droid.org/packages/com.raulshma.lenscast/)), not shipped here (see [F-Droid distribution](docs/fdroid.md) for the per-release flow)
+- Builds one signed **store flavor** APK per ABI (`armeabi-v7a`, `arm64-v8a`, `x86_64`). Their version codes are the x86_64 code minus 2, 1 and 0 respectively. [F-Droid](https://f-droid.org/packages/com.raulshma.lenscast/) builds and distributes the `fdroid` flavor using its [own recipe](docs/fdroid.md).
 - Publishes them to a **draft** GitHub Release with automatic semantic version tagging — verify the assets, then publish
 - The `versionCode`/`versionName` literals in `app/build.gradle.kts` (which F-Droid's update checker reads) must be bumped in the same release — the workflow overrides them per build via `-PversionCode`/`-PversionName` but does not rewrite the tag's literals
 
-A separate beta workflow (`.github/workflows/beta.yml`) publishes the **pre-release** APKs described in [Beta builds](#beta-builds): same per-ABI store builds from `main`, tagged `v<version>-beta.<n>`. They ship as GitHub pre-releases, so the stable in-app updater never offers them, and F-Droid's tag checker no-ops on them (a beta tag parses to the shipped stable's versionCode). Trigger it by pushing a `beta/**` branch or via manual dispatch — see [Contributing](CONTRIBUTING.md) for the versionCode slot budget.
+The [beta workflow](.github/workflows/beta.yml) publishes up to **32 betas** between stable releases. It builds the same per-ABI store APKs and publishes GitHub pre-releases tagged `v<version>-beta.<n>`. Users can opt into [beta builds](#beta-builds) in the app. F-Droid sees the previous stable version on beta tags. See [Contributing](CONTRIBUTING.md#cutting-a-beta) for branch and manual triggers.
 
 ---
 

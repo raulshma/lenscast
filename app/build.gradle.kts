@@ -192,11 +192,9 @@ android {
         // the library — Android 6 runs the whole app minus the ML gate.
         minSdk = 23
         targetSdk = 36
-        // versionCode = major*10_000 + minor*1_000 + patch*10 + abiIndex,
-        // abiIndex being armeabi-v7a=1, arm64-v8a=2, x86_64=3 — 0.2.6 ships
-        // 2061/2062/2063 (one APK per ABI; F-Droid needs distinct codes per
-        // APK, and per-ABI APKs shrink downloads from 36 MB to ~9 MB). The
-        // in-app updater compares versionName semantically.
+        // Advance the x86_64 literal by 100 per stable release, starting
+        // from 2063 (0.2.6). The workflows allocate 32 three-ABI betas
+        // between stable releases. The updater compares versionName.
         //
         // CI passes the full code explicitly via -PversionCode together
         // with -PabiFilter. Without -PversionCode the code is derived from
@@ -215,7 +213,7 @@ android {
             // x86_64 and prop-less local builds keep the literal above.
             else -> 0
         }
-        versionCode = propVersionCode ?: (2063 - abiOffset)
+        versionCode = propVersionCode ?: (checkNotNull(versionCode) - abiOffset)
         // Literal-first for the same reason: fdroidserver's checkupdates
         // parser reads `versionName = <literal>` from this file.
         versionName = "0.2.6"

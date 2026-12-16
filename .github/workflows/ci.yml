@@ -26,6 +26,9 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
+      - name: Check stable and beta version codes
+        run: python3 -m unittest discover -s scripts/release
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:

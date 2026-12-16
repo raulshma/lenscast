@@ -1,7 +1,12 @@
 # Verification tools
 
-Runnable checks and rigs used during device and web testing. They are
-working tools, not CI gates — CI runs the suites from CONTRIBUTING.md.
+## release/ — Android version codes
+
+Both release workflows run **`release/versions.py`** from the repository
+root with the complete tag history. See [CONTRIBUTING.md](../CONTRIBUTING.md)
+for local usage. CI runs `python3 -m unittest discover -s scripts/release`
+against temporary Git repositories. The device and web tools below are
+for local testing.
 
 ## device/ — stream verification on a device round
 
