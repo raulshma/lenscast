@@ -346,7 +346,6 @@ A separate beta workflow (`.github/workflows/beta.yml`) publishes the **pre-rele
 | `SCHEDULE_EXACT_ALARM` | The dashboard App-Restart's relaunch — the exact alarm is the only foreground-service start that survives the restart's process death; Android 13+ requires the one-time "Alarms & reminders" Settings grant |
 | `READ_MEDIA_IMAGES` / `READ_MEDIA_VIDEO` | Accessing captured media in gallery |
 | `POST_NOTIFICATIONS` | Foreground service notifications and local detection alerts |
-| `ACCESS_LOCAL_NETWORK` | Letting browsers on the local network reach the dashboard — a runtime permission on Android 17+ once the app targets API 37; declared ahead of that bump and not requested until then |
 | `ACCESS_COARSE_LOCATION` | Optional EXIF GPS geotagging of photos (runtime-requested only when the setting is first enabled) |
 | `REQUEST_INSTALL_PACKAGES` | Installing self-update APKs — declared only in the store flavor (the F-Droid flavor omits it) |
 | `com.raulshma.lenscast.permission.AUTOMATION` | Custom permission guarding the broadcast-receiver automation API — senders must declare it and be granted it at runtime |

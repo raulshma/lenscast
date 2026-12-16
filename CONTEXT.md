@@ -7002,7 +7002,11 @@ The walk (`OnboardingPolicy.kt`'s `CameraValidationPolicy.pages(env)`) is
 Welcome → Highlights → Camera → Local network → Optional → All set, the
 local-network page only while `LocalNetworkPermission.isRequired` holds (API
 level and targetSdk both 37 or later — built now and inert until the
-targetSdk bump), and the optional page whenever `SetupPolicy.optional(env)`
+targetSdk bump, with the permission itself deliberately absent from the
+manifest until that same bump: declaring it below target 37 opts into
+Android 16+'s Local Network Protection enforcement and silently
+blackholes LAN traffic while loopback stays up — issue #39), and the
+optional page whenever `SetupPolicy.optional(env)`
 is non-empty. `OnboardingScreen` owns the wiring (the launchers, the
 lifecycle re-probes, the ViewModel) and respects `rememberReducedMotion()` on
 page transitions; `OnboardingComponents` and `OnboardingPages` hold the
