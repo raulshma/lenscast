@@ -645,7 +645,11 @@ export default function StreamPreview(props: Props) {
             <span class="preview-placeholder-text">
               {blockedByLock()
                 ? t('preview.blockedByLock')
-                : webActive() ? t('preview.connecting') : isActive() ? t('preview.streamError') : t('preview.noStream')}
+                : webActive()
+                  ? t('preview.connecting')
+                  : rtspActive()
+                    ? t('preview.rtspLive')
+                    : isActive() ? t('preview.streamError') : t('preview.noStream')}
             </span>
             <span class="preview-placeholder-sub">
               {blockedByLock()

@@ -169,6 +169,7 @@ export const pt: Record<MessageKey, string> = {
   'preview.connecting': 'Conectando…',
 
   'preview.streamError': 'Erro na transmissão',
+  'preview.rtspLive': 'A transmissão RTSP está ativa',
   'preview.noStream': 'Nenhuma transmissão ativa',
   'preview.blockedByLock': 'Câmera bloqueada — o dispositivo está bloqueado',
   'preview.hint.blockedByLock': 'A transmissão começará quando o dispositivo for desbloqueado',

@@ -171,6 +171,7 @@ export const en = {
   'preview.connecting': 'Connecting...',
 
   'preview.streamError': 'Stream error',
+  'preview.rtspLive': 'RTSP stream is on',
   'preview.noStream': 'No active stream',
   'preview.blockedByLock': 'Camera blocked — device is locked',
   'preview.hint.disabled': 'Enable Web Stream or RTSP in settings to start',

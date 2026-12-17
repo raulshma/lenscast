@@ -170,6 +170,7 @@ export const ru: Record<MessageKey, string> = {
   'preview.connecting': 'Подключение...',
 
   'preview.streamError': 'Ошибка трансляции',
+  'preview.rtspLive': 'RTSP-поток включён',
   'preview.noStream': 'Нет активной трансляции',
   'preview.blockedByLock': 'Камера заблокирована — устройство заблокировано',
   'preview.hint.blockedByLock': 'Трансляция начнётся после разблокировки устройства',
