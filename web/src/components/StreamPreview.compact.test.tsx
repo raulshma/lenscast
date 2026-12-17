@@ -96,6 +96,12 @@ describe('StreamPreview compact action bar (beta UI)', () => {
     expect(document.querySelector(`[data-tooltip="${en['preview.rtspStreamStopTitle']}"]`)).not.toBeNull()
   })
 
+  it('names the RTSP lane as on in the preview stage when only RTSP is live', () => {
+    renderCompactPreview({ webActive: false, rtspActive: true })
+    expect(document.body.textContent).toContain(en['preview.rtspLive'])
+    expect(document.body.textContent).not.toContain(en['preview.streamError'])
+  })
+
   it('pins the bar-end bubbles inside the frame: first key left-aligned, toggle right-aligned', () => {
     renderCompactPreview({ webActive: false, rtspActive: true })
     // The bar's first key would push a centered bubble past the left edge —

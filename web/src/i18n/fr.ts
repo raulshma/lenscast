@@ -169,6 +169,7 @@ export const fr: Record<MessageKey, string> = {
   'preview.connecting': 'Connexion...',
 
   'preview.streamError': 'Erreur de flux',
+  'preview.rtspLive': 'Le flux RTSP est actif',
   'preview.noStream': 'Aucun flux actif',
   'preview.blockedByLock': 'Caméra bloquée — l’appareil est verrouillé',
   'preview.hint.blockedByLock': 'Le flux démarrera au déverrouillage de l’appareil',

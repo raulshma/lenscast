@@ -169,6 +169,7 @@ export const zh: Record<MessageKey, string> = {
   'preview.connecting': '连接中…',
 
   'preview.streamError': '直播出错',
+  'preview.rtspLive': 'RTSP 串流已开启',
   'preview.noStream': '没有正在进行的直播',
   'preview.blockedByLock': '摄像头被阻止 — 设备已锁定',
   'preview.hint.blockedByLock': '设备解锁后直播将自动开始',
