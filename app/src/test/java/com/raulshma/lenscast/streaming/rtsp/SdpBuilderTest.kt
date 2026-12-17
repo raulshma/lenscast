@@ -59,7 +59,7 @@ class SdpBuilderTest {
                 "sprop-parameter-sets=${b64(sps)},${b64(pps)}",
             "a=control:trackID=0",
         )
-        val actual = sdp.trimEnd('\n').split('\n')
+        val actual = sdp.trimEnd('\r', '\n').split("\r\n")
         assertEquals(expected, actual)
         assertFalse(sdp.contains("m=audio"))
     }
@@ -67,14 +67,21 @@ class SdpBuilderTest {
     @Test
     fun `sdp ends with a trailing newline per line`() {
         val sdp = build()
-        assertTrue(sdp.endsWith("\n"))
-        assertFalse(sdp.endsWith("\n\n"))
+        assertTrue(sdp.endsWith("\r\n"))
+        assertFalse(sdp.endsWith("\r\n\r\n"))
+    }
+
+    @Test
+    fun `every sdp line ends in crlf with no bare lf or cr`() {
+        val sdp = build(audioEnabled = true)
+        assertFalse(sdp.replace("\r\n", "").contains('\n'))
+        assertFalse(sdp.replace("\r\n", "").contains('\r'))
     }
 
     @Test
     fun `blank parameter sets omit sprop and keep the fmtp well-formed`() {
         val sdp = build(sps = null, pps = null)
-        assertTrue(sdp.contains("a=fmtp:96 packetization-mode=1;profile-level-id=42c01f\n"))
+        assertTrue(sdp.contains("a=fmtp:96 packetization-mode=1;profile-level-id=42c01f\r\n"))
         assertFalse(sdp.contains("sprop-parameter-sets"))
         assertFalse(sdp.contains(";;"))
     }
@@ -83,7 +90,7 @@ class SdpBuilderTest {
     fun `sps without pps omits sprop entirely rather than a dangling pair`() {
         val sdp = build(sps = sps, pps = null)
         assertFalse(sdp.contains("sprop-parameter-sets"))
-        assertTrue(sdp.contains("a=fmtp:96 packetization-mode=1;profile-level-id=42c01f\n"))
+        assertTrue(sdp.contains("a=fmtp:96 packetization-mode=1;profile-level-id=42c01f\r\n"))
     }
 
     @Test
@@ -115,7 +122,7 @@ class SdpBuilderTest {
                 "indexlength=3;indexdeltalength=3;config=1210",
             "a=control:trackID=1",
         )
-        val actual = sdp.trimEnd('\n').split('\n')
+        val actual = sdp.trimEnd('\r', '\n').split("\r\n")
         val audioStart = actual.indexOf("m=audio 0 RTP/AVP 97")
         assertTrue(audioStart > 0)
         assertEquals(audioLines, actual.subList(audioStart, actual.size))
@@ -168,7 +175,7 @@ class SdpBuilderTest {
             "a=fmtp:96 sprop-vps=${b64(vps)};sprop-sps=${b64(h265Sps)};sprop-pps=${b64(h265Pps)}",
             "a=control:trackID=0",
         )
-        val actual = sdp.trimEnd('\n').split('\n')
+        val actual = sdp.trimEnd('\r', '\n').split("\r\n")
         val videoStart = actual.indexOf("m=video 0 RTP/AVP 96")
         assertTrue(videoStart > 0)
         assertEquals(videoLines, actual.subList(videoStart, actual.size))
@@ -180,7 +187,7 @@ class SdpBuilderTest {
     fun `h265 without learned parameter sets omits the fmtp line entirely`() {
         val sdp = build(codec = RtspVideoCodec.H265, sps = null, pps = null, vps = null)
 
-        assertTrue(sdp.contains("a=rtpmap:96 H265/90000\n"))
+        assertTrue(sdp.contains("a=rtpmap:96 H265/90000\r\n"))
         assertFalse(sdp.contains("a=fmtp:96"))
         assertFalse(sdp.contains(";;"))
     }
@@ -207,7 +214,7 @@ class SdpBuilderTest {
     @Test
     fun `session id and ip land in the origin line between v and s`() {
         val sdp = build(sessionId = "abc123", ip = "10.0.0.7")
-        val lines = sdp.trimEnd('\n').split('\n')
+        val lines = sdp.trimEnd('\r', '\n').split("\r\n")
         assertEquals("v=0", lines[0])
         assertEquals("o=- abc123 1 IN IP4 10.0.0.7", lines[1])
         assertEquals("s=LensCast Camera Stream", lines[2])

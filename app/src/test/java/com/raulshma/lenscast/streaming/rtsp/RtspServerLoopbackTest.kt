@@ -384,7 +384,7 @@ class RtspServerLoopbackTest {
             // either a swap or a main/sub cross changes the bytes.
             val expectedMain = "sprop-parameter-sets=${b64(mainSps)},${b64(mainPps)}"
             assertTrue("main sprop missing from:\n${main.body}", main.body.contains(expectedMain))
-            val mainPair = main.body.substringAfter("sprop-parameter-sets=").substringBefore('\n').split(',')
+            val mainPair = main.body.substringAfter("sprop-parameter-sets=").substringBefore("\r\n").split(',')
             assertEquals(2, mainPair.size)
             assertArrayEquals(mainSps, Base64.getDecoder().decode(mainPair[0]))
             assertArrayEquals(mainPps, Base64.getDecoder().decode(mainPair[1]))
@@ -399,7 +399,7 @@ class RtspServerLoopbackTest {
             assertTrue(sub.header("content-base") ?: "", sub.header("content-base")!!.endsWith("/sub/"))
             val expectedSub = "sprop-parameter-sets=${b64(subSps)},${b64(subPps)}"
             assertTrue("sub sprop missing from:\n${sub.body}", sub.body.contains(expectedSub))
-            val subPair = sub.body.substringAfter("sprop-parameter-sets=").substringBefore('\n').split(',')
+            val subPair = sub.body.substringAfter("sprop-parameter-sets=").substringBefore("\r\n").split(',')
             assertEquals(2, subPair.size)
             assertArrayEquals(subSps, Base64.getDecoder().decode(subPair[0]))
             assertArrayEquals(subPps, Base64.getDecoder().decode(subPair[1]))
