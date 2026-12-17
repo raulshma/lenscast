@@ -4732,7 +4732,7 @@ and the next one restores the frame.
 listener), **`web/src/components/ShortcutsOverlay.tsx`** (the help list and
 the editor) — the dashboard's keyboard shortcuts, remappable since issue #41.
 Eighteen actions (`SHORTCUT_ACTIONS`, the help overlay's display order) with
-`DEFAULT_KEYMAP` `C S W R M P F T 1 2 \` - + 0 G / U ?` (the six preview-adjustment
+`DEFAULT_KEYMAP` `C S W R M P F T 1 2 \` - = 0 G / U ?` (the six preview-adjustment
 keys of issue #45 sit between `stats` and `gallery`). A bindable key is one character
 above space: every letter of every layout, and no chords — Ctrl/Alt/Meta
 never fire (they are the browser's) and Shift is no part of a binding ('?' is

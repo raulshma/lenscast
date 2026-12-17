@@ -25,9 +25,10 @@ describe('the default keymap', () => {
       capture: 'c', snapshot: 's', 'toggle-web': 'w', 'toggle-rtsp': 'r', 'toggle-rtmp': 'm',
       'cycle-player': 'p', 'toggle-fullscreen': 'f', stats: 't', gallery: 'g', search: '/',
       'toggle-ui': 'u', help: '?',
-      // Issue #45: 1/2/` for gamma, -/+/0 for volume.
+      // Issue #45: 1/2/` for gamma, -/=/0 for volume ('=' is the unshifted
+      // key; '+' would need Shift).
       'gamma-down': '1', 'gamma-up': '2', 'gamma-reset': '`',
-      'volume-down': '-', 'volume-up': '+', 'volume-mute': '0',
+      'volume-down': '-', 'volume-up': '=', 'volume-mute': '0',
     })
   })
 
@@ -49,7 +50,7 @@ describe('shortcutFor', () => {
       ['p', 'cycle-player'], ['f', 'toggle-fullscreen'], ['t', 'stats'], ['g', 'gallery'], ['/', 'search'],
       ['u', 'toggle-ui'], ['?', 'help'],
       ['1', 'gamma-down'], ['2', 'gamma-up'], ['`', 'gamma-reset'],
-      ['-', 'volume-down'], ['+', 'volume-up'], ['0', 'volume-mute'],
+      ['-', 'volume-down'], ['=', 'volume-up'], ['0', 'volume-mute'],
     ] as const) {
       expect(shortcutFor({ key }), key).toBe<ShortcutAction>(action)
     }
@@ -73,6 +74,8 @@ describe('shortcutFor', () => {
     expect(shortcutFor({ key: 'x' })).toBeNull()
     expect(shortcutFor({ key: 'Escape' })).toBeNull()
     expect(shortcutFor({ key: 'Enter' })).toBeNull()
+    // The old beta default: '+' (shift+'=') is unbound now that '=' is volume up.
+    expect(shortcutFor({ key: '+' })).toBeNull()
   })
 
   it('follows the keymap it is given: a remapped key fires its new action and nothing fires its old one', () => {

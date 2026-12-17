@@ -19,7 +19,7 @@ export type ShortcutAction =
   | 'gamma-up'         // 2 — preview gamma one step up
   | 'gamma-reset'      // ` — preview gamma back to neutral
   | 'volume-down'      // - — live-audio volume one step down
-  | 'volume-up'        // + — live-audio volume one step up
+  | 'volume-up'        // = — live-audio volume one step up
   | 'volume-mute'      // 0 — mute/unmute the live audio
   | 'gallery'          // G — open/close the gallery
   | 'search'           // / — focus the gallery search
@@ -61,13 +61,14 @@ export const DEFAULT_KEYMAP: Readonly<Record<ShortcutAction, string>> = {
   'cycle-player': 'p',
   'toggle-fullscreen': 'f',
   stats: 't',
-  // Issue #45's defaults. '+' is shift+'=' on most layouts — fine, shift is
-  // no part of a binding. Every one is remappable in the overlay like the rest.
+  // Issue #45's defaults. Volume up is '=' — the unshifted key — not '+'
+  // (shift+'=' on most layouts), so the pair reads -/= without reaching for
+  // Shift. Every one is remappable in the overlay like the rest.
   'gamma-down': '1',
   'gamma-up': '2',
   'gamma-reset': '`',
   'volume-down': '-',
-  'volume-up': '+',
+  'volume-up': '=',
   'volume-mute': '0',
   gallery: 'g',
   search: '/',
