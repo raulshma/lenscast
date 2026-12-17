@@ -62,22 +62,26 @@ object SdpBuilder {
         }
         val connectionAddress = RtspAddressing.connectionAddress(addressType)
 
+        // RFC 4566 §5 requires CRLF line endings; tinyCam splits strictly on
+        // \r\n and finds no media track when fed bare LF lines.
         return buildString {
-            appendLine("v=0")
-            appendLine("o=- $sessionId 1 IN $addressType $ip")
-            appendLine("s=LensCast Camera Stream")
-            appendLine("t=0 0")
-            appendLine("a=tool:LensCast")
-            appendLine("a=type:broadcast")
-            appendLine("a=control:*")
-            appendLine("a=range:npt=0-")
-            appendLine("m=video 0 RTP/AVP 96")
-            appendLine("c=IN $addressType $connectionAddress")
-            appendLine("b=AS:${videoBitrate / 1000}")
-            for (line in videoLines) {
-                appendLine(line)
+            fun line(value: String) = append(value).append("\r\n")
+
+            line("v=0")
+            line("o=- $sessionId 1 IN $addressType $ip")
+            line("s=LensCast Camera Stream")
+            line("t=0 0")
+            line("a=tool:LensCast")
+            line("a=type:broadcast")
+            line("a=control:*")
+            line("a=range:npt=0-")
+            line("m=video 0 RTP/AVP 96")
+            line("c=IN $addressType $connectionAddress")
+            line("b=AS:${videoBitrate / 1000}")
+            for (videoLine in videoLines) {
+                line(videoLine)
             }
-            appendLine("a=control:trackID=${RtspUriPolicy.VIDEO_TRACK_ID}")
+            line("a=control:trackID=${RtspUriPolicy.VIDEO_TRACK_ID}")
 
             if (audioEnabled) {
                 // No live ASC yet (DESCRIBE raced the encoder start): derive the
@@ -89,11 +93,11 @@ object SdpBuilder {
                     AacFormat.fallbackAscHex(audioSampleRateHz, audioChannelCount)
                 }
 
-                appendLine("m=audio 0 RTP/AVP 97")
-                appendLine("c=IN $addressType $connectionAddress")
-                appendLine("a=rtpmap:97 mpeg4-generic/$audioSampleRateHz/$audioChannelCount")
-                appendLine("a=fmtp:97 streamtype=5;profile-level-id=1;mode=AAC-hbr;sizelength=13;indexlength=3;indexdeltalength=3;config=$configHex")
-                appendLine("a=control:trackID=${RtspUriPolicy.AUDIO_TRACK_ID}")
+                line("m=audio 0 RTP/AVP 97")
+                line("c=IN $addressType $connectionAddress")
+                line("a=rtpmap:97 mpeg4-generic/$audioSampleRateHz/$audioChannelCount")
+                line("a=fmtp:97 streamtype=5;profile-level-id=1;mode=AAC-hbr;sizelength=13;indexlength=3;indexdeltalength=3;config=$configHex")
+                line("a=control:trackID=${RtspUriPolicy.AUDIO_TRACK_ID}")
             }
         }
     }
