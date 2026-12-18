@@ -55,7 +55,7 @@ import org.junit.Test
 class RemoteGallerySourceTest {
 
     /** The per-page await ceiling: a MockWebServer round trip is milliseconds; the ceiling only bounds the guard-race re-issues. */
-    private val pageAwaitTimeoutMs = 5_000L
+    private val pageAwaitTimeoutMs = 30_000L
 
     /** The re-issue cadence through the in-flight-guard race window. */
     private val pageGuardRetryMs = 50L
@@ -247,7 +247,7 @@ class RemoteGallerySourceTest {
             val parent = Job()
             val src = source(parent)
             try {
-                val first = withTimeout(5_000) { src.items.first { it.isNotEmpty() } }
+                val first = withTimeout(30_000) { src.items.first { it.isNotEmpty() } }
                 assertEquals(listOf("a", "b"), first.map { it.id })
                 assertTrue(src.hasMore.first())
 
@@ -274,7 +274,7 @@ class RemoteGallerySourceTest {
         val parent = Job()
         val src = source(parent)
         try {
-            withTimeout(5_000) { src.items.first { it.isNotEmpty() } } // page 0 first: loadMore no-ops while a fetch is in flight
+            withTimeout(30_000) { src.items.first { it.isNotEmpty() } } // page 0 first: loadMore no-ops while a fetch is in flight
             src.loadMoreAwaiting(3)
             requests.clear()
             src.loadMore()
@@ -290,12 +290,12 @@ class RemoteGallerySourceTest {
         val parent = Job()
         val src = source(parent)
         try {
-            withTimeout(5_000) { src.items.first { it.isNotEmpty() } }
+            withTimeout(30_000) { src.items.first { it.isNotEmpty() } }
             src.setMediaTypeFilter(CaptureType.VIDEO)
             // The filter REPLACES the pages — the unfiltered library shrinks
             // to the video-only answer, it does not append. The restart rides
             // the wire type param and no page param (the first page again).
-            withTimeout(5_000) { src.items.first { it.size == 1 } }
+            withTimeout(30_000) { src.items.first { it.size == 1 } }
             assertEquals(listOf("b"), src.items.first().map { it.id })
             assertFalse(src.hasMore.first())
             val last = requests.last { it.contains("/api/gallery") }
@@ -311,9 +311,9 @@ class RemoteGallerySourceTest {
         val parent = Job()
         val src = source(parent)
         try {
-            withTimeout(5_000) { src.items.first { it.isNotEmpty() } }
+            withTimeout(30_000) { src.items.first { it.isNotEmpty() } }
             src.delete(listOf("a"))
-            withTimeout(5_000) { src.items.first { list -> list.none { it.id == "a" } } }
+            withTimeout(30_000) { src.items.first { list -> list.none { it.id == "a" } } }
             assertTrue(requests.any { it.startsWith("DELETE /api/media/a") })
             assertEquals(listOf("b"), src.items.first().map { it.id })
         } finally {
@@ -326,10 +326,10 @@ class RemoteGallerySourceTest {
         val parent = Job()
         val src = source(parent)
         try {
-            withTimeout(5_000) { src.items.first { it.isNotEmpty() } } // page 0 first: loadMore no-ops while a fetch is in flight
+            withTimeout(30_000) { src.items.first { it.isNotEmpty() } } // page 0 first: loadMore no-ops while a fetch is in flight
             src.loadMoreAwaiting(3)
             src.delete(listOf("a", "c"))
-            withTimeout(5_000) { src.items.first { it.size == 1 } }
+            withTimeout(30_000) { src.items.first { it.size == 1 } }
             assertEquals(listOf("b"), src.items.first().map { it.id })
             assertTrue(requests.any { it.startsWith("POST /api/media/batch-delete") })
         } finally {
@@ -342,7 +342,7 @@ class RemoteGallerySourceTest {
         val parent = Job()
         val src = source(parent)
         try {
-            withTimeout(5_000) { src.items.first { it.isNotEmpty() } } // page 0 first: loadMore no-ops while a fetch is in flight
+            withTimeout(30_000) { src.items.first { it.isNotEmpty() } } // page 0 first: loadMore no-ops while a fetch is in flight
             src.loadMoreAwaiting(3)
             val before = src.items.first()
             deleteResponseCode.set(403) // the viewer-role write the device denies
@@ -377,7 +377,7 @@ class RemoteGallerySourceTest {
         val parent = Job()
         val src = source(parent)
         try {
-            withTimeout(5_000) { src.items.first { it.isNotEmpty() } }
+            withTimeout(30_000) { src.items.first { it.isNotEmpty() } }
             assertFalse(src.canFavorite)
             val before = requests.size
             src.toggleFavorite("a")
@@ -393,7 +393,7 @@ class RemoteGallerySourceTest {
         val parent = Job()
         val src = source(parent)
         try {
-            withTimeout(5_000) { src.items.first { it.isNotEmpty() } }
+            withTimeout(30_000) { src.items.first { it.isNotEmpty() } }
             assertFalse(src.deleteIsUndoable)
             assertFalse(src.canShareExternally)
             assertTrue(src.stagedIds.first().isEmpty())
@@ -408,7 +408,7 @@ class RemoteGallerySourceTest {
         val parent = Job()
         val src = source(parent)
         try {
-            withTimeout(5_000) { src.items.first { it.isNotEmpty() } } // page 0: [a, b]
+            withTimeout(30_000) { src.items.first { it.isNotEmpty() } } // page 0: [a, b]
             // The device confirms ONLY the first of the two requested ids
             // (its batch is partial-capable) — and gallery reads fail from
             // here, so the post-delete page-0 reload cannot mask the drop
@@ -416,7 +416,7 @@ class RemoteGallerySourceTest {
             batchDeletedOverride.set(listOf("a"))
             galleryReadsFail.set(true)
             src.delete(listOf("a", "b"))
-            val after = withTimeout(5_000) {
+            val after = withTimeout(30_000) {
                 src.items.first { list -> list.map { it.id } == listOf("b") }
             }!!
             // The first id left the list; the unconfirmed second stayed.
@@ -440,17 +440,17 @@ class RemoteGallerySourceTest {
         val parent = Job()
         val src = source(parent)
         try {
-            withTimeout(5_000) { src.items.first { it.isNotEmpty() } }
+            withTimeout(30_000) { src.items.first { it.isNotEmpty() } }
             assertTrue(src.confirmedDeletedIds.first().isEmpty())
             src.delete(listOf("a"))
             assertEquals(
                 setOf("a"),
-                withTimeout(5_000) { src.confirmedDeletedIds.first { it == setOf("a") } },
+                withTimeout(30_000) { src.confirmedDeletedIds.first { it == setOf("a") } },
             )
             // The confirmed ids publish BEFORE the list drops them (by
             // design — the selection prunes on the verdict), so await the
             // drop instead of reading items in that window.
-            val after = withTimeout(5_000) {
+            val after = withTimeout(30_000) {
                 src.items.first { list -> list.map { it.id } == listOf("b") }
             }
             assertEquals(listOf("b"), after.map { it.id })
@@ -464,13 +464,13 @@ class RemoteGallerySourceTest {
         val parent = Job()
         val src = source(parent)
         try {
-            withTimeout(5_000) { src.items.first { it.isNotEmpty() } }
+            withTimeout(30_000) { src.items.first { it.isNotEmpty() } }
             src.delete(listOf("a", "b"))
             assertEquals(
                 setOf("a", "b"),
-                withTimeout(5_000) { src.confirmedDeletedIds.first { it == setOf("a", "b") } },
+                withTimeout(30_000) { src.confirmedDeletedIds.first { it == setOf("a", "b") } },
             )
-            withTimeout(5_000) { src.items.first { it.none { item -> item.id == "a" || item.id == "b" } } }
+            withTimeout(30_000) { src.items.first { it.none { item -> item.id == "a" || item.id == "b" } } }
             Unit
         } finally {
             parent.cancel()

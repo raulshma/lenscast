@@ -183,7 +183,14 @@ class RemoteSettingsSourceTest {
             addedAtMs = 0L,
         ).also { roster.upsert(it) }
         credentials.put(device.id, StoredCredentials(CompanionAuthKind.TOKEN, token = "t"))
-        settingsStore = SettingsDataStore(RuntimeEnvironment.getApplication())
+        // One tracked share-in scope per test (cancelled in tearDown via
+        // parentScopes): a store launches ~143 eager collectors on
+        // Dispatchers.Default, and an untracked scope leaks every test's
+        // collectors onto the singleton DataStore for the whole JVM run —
+        // late tests then starve their wall-clock waits under load.
+        val settingsScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        parentScopes += settingsScope
+        settingsStore = SettingsDataStore(RuntimeEnvironment.getApplication(), settingsScope)
     }
 
     @After
@@ -510,7 +517,7 @@ class RemoteSettingsSourceTest {
 
     private suspend fun awaitRequest(
         what: String,
-        timeoutMs: Long = 5_000,
+        timeoutMs: Long = 30_000,
         predicate: (String) -> Boolean,
     ): String {
         val deadline = System.currentTimeMillis() + timeoutMs
@@ -523,7 +530,7 @@ class RemoteSettingsSourceTest {
 
     private suspend fun awaitBody(
         what: String,
-        timeoutMs: Long = 5_000,
+        timeoutMs: Long = 30_000,
         predicate: (String) -> Boolean,
     ): String {
         val deadline = System.currentTimeMillis() + timeoutMs
@@ -541,7 +548,7 @@ class RemoteSettingsSourceTest {
      * toward the doc here, so the predicate always terminates).
      */
     private suspend fun <T> awaitFlow(expected: T, flow: StateFlow<T>): T =
-        withTimeout(5_000) { flow.first { it == expected } }
+        withTimeout(30_000) { flow.first { it == expected } }
 
     // ── the document poll + the device-side mapping ──
 
@@ -573,17 +580,17 @@ class RemoteSettingsSourceTest {
             assertEquals(60, awaitFlow(60, src.flow(hlsDvrSegmentsPref)))
             assertEquals(true, awaitFlow(true, src.flow(ecoIdleFpsEnabledPref)))
             // The camera section maps through the shared mapper.
-            val settings = withTimeout(5_000) { src.settings.first { it.iso == 1600 } }
+            val settings = withTimeout(30_000) { src.settings.first { it.iso == 1600 } }
             assertEquals(30, settings.frameRate)
             // The status lane mapped the live ranges (the shared mappers).
             assertEquals(
                 100..1600,
-                withTimeout(5_000) { src.availableIsoRange.first { it == 100..1600 } },
+                withTimeout(30_000) { src.availableIsoRange.first { it == 100..1600 } },
             )
             assertEquals(1f..6f, src.availableZoomRange.first().start..src.availableZoomRange.first().endInclusive)
             assertEquals(-6..6, src.availableExposureRange.first())
             // The redacted auth read mapped (its flow drives the same beat).
-            val auth = withTimeout(5_000) { src.authSettings.first { it.enabled } }
+            val auth = withTimeout(30_000) { src.authSettings.first { it.enabled } }
             assertEquals("admin", auth.username)
             Unit
         } finally {
@@ -597,7 +604,7 @@ class RemoteSettingsSourceTest {
             val parent = Job()
             val src = source(parent)
             try {
-                withTimeout(5_000) { src.flow(jpegQualityPref).first { it == 88 } }
+                withTimeout(30_000) { src.flow(jpegQualityPref).first { it == 88 } }
                 src.set(motionDetectionEnabledPref, false)
                 val put = awaitBody("settings PUT") { it.contains("\"port\":9100") }
                 // The edited field rode the fresh document's siblings — a
@@ -606,7 +613,7 @@ class RemoteSettingsSourceTest {
                 assertTrue(put.contains("\"motionDetectionEnabled\":false"))
                 assertTrue(put.contains("\"mlMinScorePercent\":72"))
                 // The merged doc became confirmed state without waiting a beat.
-                assertFalse(withTimeout(5_000) { src.flow(motionDetectionEnabledPref).first { !it } })
+                assertFalse(withTimeout(30_000) { src.flow(motionDetectionEnabledPref).first { !it } })
                 // The device kept the write: a subsequent GET reads it back —
                 // persistence, not just this write's own adoption.
                 assertFalse(readBackClient().getSettings().streaming.motionDetectionEnabled)
@@ -621,7 +628,7 @@ class RemoteSettingsSourceTest {
             val parent = Job()
             val src = source(parent)
             try {
-                withTimeout(5_000) { src.settings.first { it.iso == 1600 } }
+                withTimeout(30_000) { src.settings.first { it.iso == 1600 } }
                 src.updateQuickSetting(QuickSettingType.ISO, "3200")
                 val put = awaitBody("camera-section PUT") { it.contains("\"camera\"") }
                 assertTrue(put.contains("\"iso\":3200"))
@@ -631,7 +638,7 @@ class RemoteSettingsSourceTest {
                 assertFalse(put.contains("\"streaming\""))
                 assertEquals(
                     3200,
-                    withTimeout(5_000) { src.settings.first { it.iso == 3200 } }.iso,
+                    withTimeout(30_000) { src.settings.first { it.iso == 3200 } }.iso,
                 )
                 // The device kept the camera section: a subsequent GET reads
                 // it back — persistence, not just this write's own adoption.
@@ -646,7 +653,7 @@ class RemoteSettingsSourceTest {
         val parent = Job()
         val src = source(parent)
         try {
-            withTimeout(5_000) { src.settings.first { it.iso == 1600 } }
+            withTimeout(30_000) { src.settings.first { it.iso == 1600 } }
             bodies.clear()
             requests.clear()
             src.updateQuickSetting(QuickSettingType.ZOOM, 3.0f)
@@ -666,7 +673,7 @@ class RemoteSettingsSourceTest {
         val parent = Job()
         val src = source(parent)
         try {
-            withTimeout(5_000) { src.settings.first { it.iso == 1600 } }
+            withTimeout(30_000) { src.settings.first { it.iso == 1600 } }
             src.resetToDefaults()
             val put = awaitBody("reset PUT") { it.contains("\"camera\"") }
             // The app defaults came through (the doc's non-defaults gone).
@@ -697,7 +704,7 @@ class RemoteSettingsSourceTest {
         val src = source(parent, canEdit = false)
         try {
             // Reads still land — the screen renders the device's truth.
-            withTimeout(5_000) { src.flow(jpegQualityPref).first { it == 88 } }
+            withTimeout(30_000) { src.flow(jpegQualityPref).first { it == 88 } }
             assertFalse(src.canEdit)
             src.set(motionDetectionEnabledPref, false)
             src.set(jpegQualityPref, 10)
@@ -721,8 +728,8 @@ class RemoteSettingsSourceTest {
             // The viewer-local flows read THIS phone's store (never the doc).
             settingsStore.saveDynamicThemingEnabled(false)
             settingsStore.savePeakingEnabled(true)
-            assertFalse(withTimeout(5_000) { src.flow(dynamicThemingEnabledPref).first { !it } })
-            assertTrue(withTimeout(5_000) { src.flow(peakingEnabledPref).first { it } })
+            assertFalse(withTimeout(30_000) { src.flow(dynamicThemingEnabledPref).first { !it } })
+            assertTrue(withTimeout(30_000) { src.flow(peakingEnabledPref).first { it } })
             assertTrue(requests.isEmpty())
             // Their writes flip the local store and dial nothing.
             requests.clear()
@@ -730,8 +737,8 @@ class RemoteSettingsSourceTest {
             src.set(peakingEnabledPref, false)
             src.set(showPreviewPref, false)
             src.updateGridStyle("GRID_3X3")
-            withTimeout(5_000) { src.flow(dynamicThemingEnabledPref).first { it } }
-            withTimeout(5_000) { src.flow(peakingEnabledPref).first { !it } }
+            withTimeout(30_000) { src.flow(dynamicThemingEnabledPref).first { it } }
+            withTimeout(30_000) { src.flow(peakingEnabledPref).first { !it } }
             delay(150)
             assertTrue(
                 "viewer-local writes must never dial; saw: $requests",
@@ -754,7 +761,7 @@ class RemoteSettingsSourceTest {
         // assertion cannot hang the write (or the server shutdown).
         val release403 = CountDownLatch(1)
         try {
-            withTimeout(5_000) { src.flow(jpegQualityPref).first { it == 88 } }
+            withTimeout(30_000) { src.flow(jpegQualityPref).first { it == 88 } }
             // Serve motion OFF first, so the final assertion cannot pass
             // merely because the document already carried it enabled.
             docJson.set(
@@ -763,7 +770,7 @@ class RemoteSettingsSourceTest {
                     "\"motionDetectionEnabled\":false",
                 ),
             )
-            withTimeout(5_000) { src.flow(motionDetectionEnabledPref).first { !it } }
+            withTimeout(30_000) { src.flow(motionDetectionEnabledPref).first { !it } }
             server.dispatcher = object : Dispatcher() {
                 override fun dispatch(request: RecordedRequest): MockResponse {
                     requests.add("${request.method} ${request.path.orEmpty()}")
@@ -791,13 +798,13 @@ class RemoteSettingsSourceTest {
             }
             // The optimistic echo renders while the write is in flight —
             // gated, so this observation cannot race the 403's arrival.
-            assertTrue(withTimeout(5_000) { src.flow(motionDetectionEnabledPref).first { it } })
+            assertTrue(withTimeout(30_000) { src.flow(motionDetectionEnabledPref).first { it } })
             release403.countDown()
             // Only the failure handling — the catch dropping the failed edit
             // from the optimistic overlay and re-reading the device — can
             // publish motion=false again: while the edit is pending, the
             // overlay renders true no matter how many polls land.
-            assertFalse(withTimeout(5_000) { src.flow(motionDetectionEnabledPref).first { !it } })
+            assertFalse(withTimeout(30_000) { src.flow(motionDetectionEnabledPref).first { !it } })
         } finally {
             release403.countDown()
             parent.cancel()
@@ -809,7 +816,7 @@ class RemoteSettingsSourceTest {
         val parent = Job()
         val src = source(parent)
         try {
-            withTimeout(5_000) { src.flow(jpegQualityPref).first { it == 88 } }
+            withTimeout(30_000) { src.flow(jpegQualityPref).first { it == 88 } }
             src.downloadDetectionModel()
             awaitRequest("ml-model POST") { it.startsWith("POST /api/settings/ml-model/download") }
             // The response-only model state maps off the doc's fields —
@@ -822,7 +829,7 @@ class RemoteSettingsSourceTest {
             )
             assertEquals(
                 com.raulshma.lenscast.capture.ml.DownloadedModelStore.State.Ready::class,
-                withTimeout(5_000) {
+                withTimeout(30_000) {
                     src.detectionModelState.first { it is com.raulshma.lenscast.capture.ml.DownloadedModelStore.State.Ready }
                 }::class,
             )
@@ -839,14 +846,14 @@ class RemoteSettingsSourceTest {
         try {
             // The document beat alone never asks for the stats: only the
             // object-detection row's subscription starts that poll.
-            withTimeout(5_000) { src.flow(jpegQualityPref).first { it == 88 } }
+            withTimeout(30_000) { src.flow(jpegQualityPref).first { it == 88 } }
             delay(200)
             assertTrue(
                 "the document beat must not poll the stats route; saw: $requests",
                 requests.none { it.startsWith("GET /api/detection/stats") },
             )
             // Subscribing is what starts it, and the counters land field for field.
-            val landed = withTimeout(5_000) { src.motionCounters.first { it != null } }
+            val landed = withTimeout(30_000) { src.motionCounters.first { it != null } }
             assertEquals(
                 MotionCounters(
                     sinceMs = 1788825600000L,
@@ -873,7 +880,7 @@ class RemoteSettingsSourceTest {
             val parent = Job()
             val src = source(parent)
             try {
-                val landed = withTimeout(5_000) { src.motionCounters.first { it != null } }
+                val landed = withTimeout(30_000) { src.motionCounters.first { it != null } }
                 assertEquals(5L, landed?.gateSuppressed)
                 // The route fails: the row keeps the counters it is showing…
                 statsFails.set(true)
@@ -886,7 +893,7 @@ class RemoteSettingsSourceTest {
                 // verdict that is no longer the device's.
                 statsFails.set(false)
                 statsJson.set(detectionStatsJson(motion = false))
-                assertNull(withTimeout(5_000) { src.motionCounters.first { it == null } })
+                assertNull(withTimeout(30_000) { src.motionCounters.first { it == null } })
             } finally {
                 parent.cancel()
             }
@@ -905,7 +912,7 @@ class RemoteSettingsSourceTest {
             src.set(jpegQualityPref, 10)
             src.resetToDefaults()
             src.set(dynamicThemingEnabledPref, true) // viewer-local: still works
-            withTimeout(5_000) { src.flow(dynamicThemingEnabledPref).first { it } }
+            withTimeout(30_000) { src.flow(dynamicThemingEnabledPref).first { it } }
             delay(150)
             assertTrue(requests.isEmpty())
         } finally {
@@ -918,7 +925,7 @@ class RemoteSettingsSourceTest {
         val parent = Job()
         val src = source(parent)
         try {
-            withTimeout(5_000) { src.authSettings.first { it.enabled } }
+            withTimeout(30_000) { src.authSettings.first { it.enabled } }
             src.updateAuthUsername("newadmin")
             awaitRequest("auth-config PUT") { it.startsWith("PUT /api/auth/config") }
             val body = awaitBody("auth-config PUT") { it.contains("newadmin") }
@@ -929,7 +936,7 @@ class RemoteSettingsSourceTest {
             assertFalse(body.contains("\"password\""))
             assertTrue(body.contains("\"viewerEnabled\":true"))
             assertTrue(body.contains("\"viewerUsername\":\"viewer\""))
-            withTimeout(5_000) { src.authSettings.first { it.username == "newadmin" } }
+            withTimeout(30_000) { src.authSettings.first { it.username == "newadmin" } }
             // The device kept the credentials: a subsequent GET reads them
             // back — the admin username AND the preserved viewer pair.
             val readBack = readBackClient().authConfig()
@@ -946,10 +953,10 @@ class RemoteSettingsSourceTest {
         val parent = Job()
         val src = source(parent)
         try {
-            withTimeout(5_000) { src.settings.first { it.iso == 1600 } }
+            withTimeout(30_000) { src.settings.first { it.iso == 1600 } }
             // The device stores a manual focus distance…
             docJson.set(settingsDocJson().replace("\"iso\":1600", "\"iso\":1600,\"focusDistance\":5.5"))
-            withTimeout(5_000) { src.settings.first { it.focusDistance == 5.5f } }
+            withTimeout(30_000) { src.settings.first { it.focusDistance == 5.5f } }
             // …and a null update must CLEAR it: the key rides as an explicit
             // JSON null — the server merges a section at the sent-key level,
             // so an omitted key would keep the stored distance — while the
@@ -961,7 +968,7 @@ class RemoteSettingsSourceTest {
             // The device accepted: its next GET answers the cleared distance,
             // and the confirmed document adopted it.
             docJson.set(docJson.get().replace("\"focusDistance\":5.5", "\"focusDistance\":null"))
-            assertNull(withTimeout(5_000) { src.settings.first { it.focusDistance == null } }.focusDistance)
+            assertNull(withTimeout(30_000) { src.settings.first { it.focusDistance == null } }.focusDistance)
         } finally {
             parent.cancel()
         }
@@ -996,7 +1003,7 @@ class RemoteSettingsSourceTest {
 
             awaitBody("photo capture PUTs") { it.contains("\"rawCaptureEnabled\":true") }
             // One wait covers the readback: the five knobs ride one document.
-            withTimeout(5_000) {
+            withTimeout(30_000) {
                 combine(
                     src.flow(photoResolutionPref),
                     src.flow(photoAspectRatioPref),
@@ -1027,7 +1034,7 @@ class RemoteSettingsSourceTest {
         val parent = Job()
         val src = source(parent)
         try {
-            withTimeout(5_000) { src.flow(jpegQualityPref).first { it == 88 } }
+            withTimeout(30_000) { src.flow(jpegQualityPref).first { it == 88 } }
             // The transform runs on the FRESH document's value (port 9100),
             // its result patches the fresh tree, and the whole section PUTs.
             src.edit(streamingPortPref) { it + 1 }
@@ -1047,7 +1054,7 @@ class RemoteSettingsSourceTest {
         val parent = Job()
         val src = source(parent)
         try {
-            val current = withTimeout(5_000) { src.authSettings.first { it.enabled } }
+            val current = withTimeout(30_000) { src.authSettings.first { it.enabled } }
             src.set(authSettingsPref, current.copy(enabled = false))
             val put = awaitBody("auth document PUT") { it.contains("\"enabled\":false") }
             // The viewer pair rides preserved (the config merge's contract)
@@ -1055,7 +1062,7 @@ class RemoteSettingsSourceTest {
             assertTrue(put.contains("\"viewerEnabled\":true"))
             assertTrue(put.contains("\"viewerUsername\":\"viewer\""))
             assertFalse(put.contains("\"password\""))
-            assertFalse(withTimeout(5_000) { src.authSettings.first { !it.enabled } }.enabled)
+            assertFalse(withTimeout(30_000) { src.authSettings.first { !it.enabled } }.enabled)
             Unit
         } finally {
             parent.cancel()
@@ -1097,12 +1104,12 @@ class RemoteSettingsSourceTest {
         val src = source(parent)
         val beatKeeper = launch { src.settings.collect() }
         try {
-            withTimeout(5_000) { src.settings.first { it.iso == 1600 } }
+            withTimeout(30_000) { src.settings.first { it.iso == 1600 } }
             val rows = listOf(
-                WriteRow("edit(focusDistance)", "\"focusDistance\":7.5", "\"iso\":1600", { it.edit(cameraSettingsPref) { s -> s.copy(focusDistance = 7.5f) } }) { s -> assertEquals(7.5f, withTimeout(5_000) { s.settings.first { it.focusDistance == 7.5f } }.focusDistance) },
-                WriteRow("edit(colorTemperature)", "\"colorTemperature\":4500", "\"iso\":1600", { it.edit(cameraSettingsPref) { s -> s.copy(colorTemperature = 4500) } }) { s -> assertEquals(4500, withTimeout(5_000) { s.settings.first { it.colorTemperature == 4500 } }.colorTemperature) },
-                WriteRow("edit(sceneMode)", "\"sceneMode\":\"NIGHT\"", "\"iso\":1600", { it.edit(cameraSettingsPref) { s -> s.copy(sceneMode = CameraSettingsEditor.parseSceneMode("NIGHT")) } }) { s -> assertEquals("NIGHT", withTimeout(5_000) { s.settings.first { it.sceneMode == "NIGHT" } }.sceneMode) },
-                WriteRow("updateQuickSetting(ISO)", "\"iso\":3200", "\"resolution\":\"UHD_4K\"", { it.updateQuickSetting(QuickSettingType.ISO, "3200") }) { s -> assertEquals(3200, withTimeout(5_000) { s.settings.first { it.iso == 3200 } }.iso) },
+                WriteRow("edit(focusDistance)", "\"focusDistance\":7.5", "\"iso\":1600", { it.edit(cameraSettingsPref) { s -> s.copy(focusDistance = 7.5f) } }) { s -> assertEquals(7.5f, withTimeout(30_000) { s.settings.first { it.focusDistance == 7.5f } }.focusDistance) },
+                WriteRow("edit(colorTemperature)", "\"colorTemperature\":4500", "\"iso\":1600", { it.edit(cameraSettingsPref) { s -> s.copy(colorTemperature = 4500) } }) { s -> assertEquals(4500, withTimeout(30_000) { s.settings.first { it.colorTemperature == 4500 } }.colorTemperature) },
+                WriteRow("edit(sceneMode)", "\"sceneMode\":\"NIGHT\"", "\"iso\":1600", { it.edit(cameraSettingsPref) { s -> s.copy(sceneMode = CameraSettingsEditor.parseSceneMode("NIGHT")) } }) { s -> assertEquals("NIGHT", withTimeout(30_000) { s.settings.first { it.sceneMode == "NIGHT" } }.sceneMode) },
+                WriteRow("updateQuickSetting(ISO)", "\"iso\":3200", "\"resolution\":\"UHD_4K\"", { it.updateQuickSetting(QuickSettingType.ISO, "3200") }) { s -> assertEquals(3200, withTimeout(30_000) { s.settings.first { it.iso == 3200 } }.iso) },
             )
             for (row in rows) {
                 row.call(src)
@@ -1285,7 +1292,7 @@ class RemoteSettingsSourceTest {
             val src = source(parent)
             val holder = launch { src.authSettings.collect() }
             try {
-                withTimeout(5_000) { src.authSettings.first { it.enabled && it.username == "admin" } }
+                withTimeout(30_000) { src.authSettings.first { it.enabled && it.username == "admin" } }
                 delay(200)
 
                 authConfigJson.set(authConfigFixtureJson())
@@ -1293,7 +1300,7 @@ class RemoteSettingsSourceTest {
                 val enabledPut = awaitBody("auth enabled PUT") { it.contains("\"enabled\":false") }
                 assertTrue(enabledPut.contains("\"viewerEnabled\":true"))
                 assertTrue(enabledPut.contains("\"viewerUsername\":\"viewer\""))
-                assertFalse(withTimeout(5_000) { src.authSettings.first { !it.enabled } }.enabled)
+                assertFalse(withTimeout(30_000) { src.authSettings.first { !it.enabled } }.enabled)
 
                 authConfigJson.set(authConfigFixtureJson())
                 src.updateAuthUsername("sentinel-admin")
@@ -1302,7 +1309,7 @@ class RemoteSettingsSourceTest {
                 assertFalse(usernamePut.contains("\"password\""))
                 assertEquals(
                     "sentinel-admin",
-                    withTimeout(5_000) { src.authSettings.first { it.username == "sentinel-admin" } }.username,
+                    withTimeout(30_000) { src.authSettings.first { it.username == "sentinel-admin" } }.username,
                 )
 
                 authConfigJson.set(authConfigFixtureJson())
@@ -1342,7 +1349,7 @@ class RemoteSettingsSourceTest {
             val src = source(parent)
             val holder = launch { src.authSettings.collect() }
             try {
-                withTimeout(5_000) { src.authSettings.first { it.enabled && it.username == "admin" } }
+                withTimeout(30_000) { src.authSettings.first { it.enabled && it.username == "admin" } }
                 delay(200)
 
                 authConfigJson.set(
@@ -1353,7 +1360,7 @@ class RemoteSettingsSourceTest {
 
                 assertFalse(put.contains("\"sessionsExpire\""))
                 assertFalse(put.contains("\"viewerSessionsExpire\""))
-                val mapped = withTimeout(5_000) { src.authSettings.first { it.username == "sentinel-admin" } }
+                val mapped = withTimeout(30_000) { src.authSettings.first { it.username == "sentinel-admin" } }
                 assertEquals(false, mapped.sessionsExpire)
                 assertEquals(true, mapped.viewerSessionsExpire)
                 Unit
@@ -1373,7 +1380,7 @@ class RemoteSettingsSourceTest {
         val parent = Job()
         val src = source(parent)
         try {
-            withTimeout(5_000) { src.flow(jpegQualityPref).first { it == 88 } }
+            withTimeout(30_000) { src.flow(jpegQualityPref).first { it == 88 } }
             val writesBefore = requests.count { it.startsWith("PUT") || it.startsWith("POST") }
             src.set(pushVapidSubjectPref, "vapid-subject-sentinel")
             src.set(resumeStreamsOnBootPref, true)

@@ -250,7 +250,7 @@ class RemoteAutomationSourceTest {
      */
     private suspend fun awaitRequest(
         what: String,
-        timeoutMs: Long = 5_000,
+        timeoutMs: Long = 30_000,
         predicate: (String) -> Boolean,
     ): String {
         val deadline = System.currentTimeMillis() + timeoutMs
@@ -264,7 +264,7 @@ class RemoteAutomationSourceTest {
     /** [awaitRequest] over the recorded bodies. */
     private suspend fun awaitBody(
         what: String,
-        timeoutMs: Long = 5_000,
+        timeoutMs: Long = 30_000,
         predicate: (String) -> Boolean,
     ): String {
         val deadline = System.currentTimeMillis() + timeoutMs
@@ -281,7 +281,7 @@ class RemoteAutomationSourceTest {
             val parent = Job()
             val src = source(parent)
             try {
-                val rules = withTimeout(5_000) { src.automationRules.first { it.isNotEmpty() } }
+                val rules = withTimeout(30_000) { src.automationRules.first { it.isNotEmpty() } }
                 assertEquals(listOf("rule-time", "rule-motion"), rules.map { it.id })
                 // The vocabulary ids decoded through the wire adapters — not
                 // folded to the unknown fallback, not a crash.
@@ -290,13 +290,13 @@ class RemoteAutomationSourceTest {
                 assertEquals("window", rules[0].missedRunPolicy.id)
                 // Wait on the value arriving, not the current snapshot — the
                 // fetched document carries enabled=true.
-                assertTrue(withTimeout(5_000) { src.automationEnabled.first { it } })
+                assertTrue(withTimeout(30_000) { src.automationEnabled.first { it } })
 
                 // The read-only `lastFiredAt` decoration lands in the map the
                 // cards decode (the threshold pass-through).
-                val fired = withTimeout(5_000) { src.lastFiredKeys.first { it.isNotEmpty() } }
+                val fired = withTimeout(30_000) { src.lastFiredKeys.first { it.isNotEmpty() } }
                 assertEquals(mapOf("rule-time" to 1_793_862_000_000L), fired)
-                assertNull(withTimeout(5_000) { src.armedTestRuleId.first { it == null } })
+                assertNull(withTimeout(30_000) { src.armedTestRuleId.first { it == null } })
             } finally {
                 parent.cancel()
             }
@@ -307,7 +307,7 @@ class RemoteAutomationSourceTest {
         val parent = Job()
         val src = source(parent)
         try {
-            withTimeout(5_000) { src.automationRules.first { it.isNotEmpty() } }
+            withTimeout(30_000) { src.automationRules.first { it.isNotEmpty() } }
             // The PUT's answer is the persisted sanitized truth — serve a
             // one-rule document so the test sees the answer become the new
             // state (not the request echo).
@@ -326,7 +326,7 @@ class RemoteAutomationSourceTest {
             // value only the response carries (the request's rule rides the
             // constructor defaults), not on the shared rule id the request
             // body echoes too.
-            val persisted = withTimeout(5_000) {
+            val persisted = withTimeout(30_000) {
                 src.automationRules.first { it.singleOrNull()?.minuteOfDay == 60 }
             }
             assertEquals("rule-only", persisted.single().id)
@@ -346,7 +346,7 @@ class RemoteAutomationSourceTest {
         val parent = Job()
         val src = source(parent)
         try {
-            withTimeout(5_000) { src.automationRules.first { it.isNotEmpty() } }
+            withTimeout(30_000) { src.automationRules.first { it.isNotEmpty() } }
             // The device answers with the persisted (now disabled) document.
             putAnswerJson.set(automationDocJson().replaceFirst("\"enabled\":true", "\"enabled\":false"))
             src.setEnabled(false)
@@ -369,7 +369,7 @@ class RemoteAutomationSourceTest {
             // command stops re-fetching.
             val src = source(parent, timings = parkedTimings)
             try {
-                withTimeout(5_000) { src.automationRules.first { it.isNotEmpty() } }
+                withTimeout(30_000) { src.automationRules.first { it.isNotEmpty() } }
                 src.runRuleTest("rule-time")
                 awaitRequest("automation test arm") { it.startsWith("POST /api/automation/test") }
                 // The arm's body named the rule.
@@ -379,7 +379,7 @@ class RemoteAutomationSourceTest {
                 // the source's post-write refresh reads the armed id.
                 assertEquals(
                     "rule-time",
-                    withTimeout(5_000) { src.armedTestRuleId.first { it != null } },
+                    withTimeout(30_000) { src.armedTestRuleId.first { it != null } },
                 )
             } finally {
                 parent.cancel()
@@ -394,14 +394,14 @@ class RemoteAutomationSourceTest {
         // only arrive through the restore's own refresh.
         val src = source(parent, timings = parkedTimings)
         try {
-            withTimeout(5_000) { src.armedTestRuleId.first { it == "rule-time" } }
+            withTimeout(30_000) { src.armedTestRuleId.first { it == "rule-time" } }
             src.restoreRuleTest()
             awaitRequest("automation test restore") {
                 it.startsWith("POST /api/automation/test/restore")
             }
             // The dispatcher flipped the document back (nothing armed) before
             // answering; the source's post-write refresh reads it.
-            assertNull(withTimeout(5_000) { src.armedTestRuleId.first { it == null } })
+            assertNull(withTimeout(30_000) { src.armedTestRuleId.first { it == null } })
         } finally {
             parent.cancel()
         }
@@ -413,7 +413,7 @@ class RemoteAutomationSourceTest {
         val src = source(parent, canEdit = false)
         try {
             // Reads still land — the rules render as the device runs them.
-            withTimeout(5_000) { src.automationRules.first { it.isNotEmpty() } }
+            withTimeout(30_000) { src.automationRules.first { it.isNotEmpty() } }
             assertFalse(src.canEdit)
             src.setEnabled(false)
             src.saveRules(emptyList())
@@ -455,7 +455,7 @@ class RemoteAutomationSourceTest {
         val src = source(parent)
         val getsHeld = CountDownLatch(1)
         try {
-            withTimeout(5_000) { src.automationRules.first { it.isNotEmpty() } }
+            withTimeout(30_000) { src.automationRules.first { it.isNotEmpty() } }
             // PUTs 403 (the viewer-role denial the device would answer with);
             // GETs hold behind a latch — a successful poll must not be able
             // to restore the rules while the failed write's verdict is
@@ -481,19 +481,19 @@ class RemoteAutomationSourceTest {
             val write = src.saveRules(emptyList())
             // Synchronize on the failed PUT itself: the denial landed before
             // any rule-retention verdict is read.
-            assertTrue(putDenied.await(5_000, TimeUnit.MILLISECONDS))
+            assertTrue(putDenied.await(30_000, TimeUnit.MILLISECONDS))
             // The write handle is the observable end of the failed PUT's
             // response handling — it completes (exceptionally) only after the
             // source has settled the denial, so awaiting its failure removes
             // any reliance on timing before the retention check.
-            val verdict = runCatching { withTimeout(5_000) { write.await() } }
+            val verdict = runCatching { withTimeout(30_000) { write.await() } }
             assertFalse("the denied write must surface a failure", verdict.isSuccess)
             // The device's truth (two rules) still renders — no optimistic wipe.
             assertEquals(2, src.automationRules.first().size)
             // Release the reads; the beat reconciles with the device's truth.
             val requestsBeforeRelease = requests.size
             getsHeld.countDown()
-            withTimeout(5_000) {
+            withTimeout(30_000) {
                 while (requests.size == requestsBeforeRelease) delay(20)
             }
             assertEquals(2, src.automationRules.first().size)
@@ -512,7 +512,7 @@ class RemoteAutomationSourceTest {
             val firstPutDropped = CountDownLatch(1)
             val firstPut = AtomicBoolean(false)
             try {
-                withTimeout(5_000) { src.automationRules.first { it.isNotEmpty() } }
+                withTimeout(30_000) { src.automationRules.first { it.isNotEmpty() } }
                 // The ambiguous failure: the device ACCEPTS the toggle PUT
                 // (persists enabled=false), then the connection dies before
                 // any answer — the source's in-memory document still says
@@ -540,7 +540,7 @@ class RemoteAutomationSourceTest {
                     }
                 }
                 src.setEnabled(false)
-                assertTrue(firstPutDropped.await(5_000, TimeUnit.MILLISECONDS))
+                assertTrue(firstPutDropped.await(30_000, TimeUnit.MILLISECONDS))
                 // The next write must reconcile the authoritative document
                 // before merging: the saved rules ride whole, but the toggle
                 // half merges from the device's committed false — not the
@@ -554,7 +554,7 @@ class RemoteAutomationSourceTest {
                 // on the handle (the beat reconciles the persisted truth).
                 assertFalse(
                     "the dropped save must surface a failure",
-                    runCatching { withTimeout(5_000) { save.await() } }.isSuccess,
+                    runCatching { withTimeout(30_000) { save.await() } }.isSuccess,
                 )
             } finally {
                 parent.cancel()
@@ -576,10 +576,10 @@ class RemoteAutomationSourceTest {
                 // The reading and the sensor verdict ride the status document.
                 assertEquals(
                     AutomationIlluminance(lux = 120, sensorAvailable = true),
-                    withTimeout(5_000) { src.illuminance.first { it.lux != null } },
+                    withTimeout(30_000) { src.illuminance.first { it.lux != null } },
                 )
                 // A beat, not a one-shot read.
-                withTimeout(5_000) { while (statusPolls.get() < 2) delay(20) }
+                withTimeout(30_000) { while (statusPolls.get() < 2) delay(20) }
 
                 // A failed poll is a read: the value the editor is showing stays.
                 statusErrorCode.set(500)
@@ -587,7 +587,7 @@ class RemoteAutomationSourceTest {
                 // The second failure being SERVED proves the loop took the
                 // first one in stride and dialed again — whatever it emitted
                 // is what the flow holds now.
-                withTimeout(5_000) { while (statusPolls.get() < pollsBefore + 2) delay(20) }
+                withTimeout(30_000) { while (statusPolls.get() < pollsBefore + 2) delay(20) }
                 assertEquals(AutomationIlluminance(lux = 120, sensorAvailable = true), src.illuminance.value)
 
                 // A device whose sensor has no reading yet publishes the
@@ -596,14 +596,14 @@ class RemoteAutomationSourceTest {
                 statusJson.set(statusDocJson("\"illuminanceLux\":null", "\"lightSensorAvailable\":true"))
                 assertEquals(
                     AutomationIlluminance(lux = null, sensorAvailable = true),
-                    withTimeout(5_000) { src.illuminance.first { it.lux == null } },
+                    withTimeout(30_000) { src.illuminance.first { it.lux == null } },
                 )
 
                 // A device too old for the pair leaves the verdict unknown.
                 statusJson.set(statusDocJson())
                 assertEquals(
                     AutomationIlluminance.UNKNOWN,
-                    withTimeout(5_000) { src.illuminance.first { it == AutomationIlluminance.UNKNOWN } },
+                    withTimeout(30_000) { src.illuminance.first { it == AutomationIlluminance.UNKNOWN } },
                 )
             } finally {
                 parent.cancel()
@@ -643,7 +643,7 @@ class RemoteAutomationSourceTest {
                 // The document lands (empty rules — placeholder and truth
                 // are the same empty list): ready turns true.
                 getsHeld.countDown()
-                assertTrue(withTimeout(5_000) { ready.await() })
+                assertTrue(withTimeout(30_000) { ready.await() })
                 assertTrue(src.rulesReady.value)
                 assertTrue(src.automationRules.first().isEmpty())
             } finally {
@@ -681,7 +681,7 @@ class RemoteAutomationSourceTest {
                         timings = timings,
                         scope = CoroutineScope(SupervisorJob(attemptParent) + Dispatchers.Unconfined),
                     )
-                    val rulesFlowWasStillEmpty = withTimeout(5_000) {
+                    val rulesFlowWasStillEmpty = withTimeout(30_000) {
                         async {
                             src.rulesReady.first { it }
                             src.automationRules.value.isEmpty()
@@ -700,7 +700,7 @@ class RemoteAutomationSourceTest {
                 val attemptParent = Job()
                 try {
                     val src = source(attemptParent)
-                    val rulesFlowWasStillEmpty = withTimeout(5_000) {
+                    val rulesFlowWasStillEmpty = withTimeout(30_000) {
                         async {
                             src.rulesReady.first { it }
                             src.automationRules.value.isEmpty()
@@ -724,8 +724,8 @@ class RemoteAutomationSourceTest {
         val src = source(parent)
         try {
             assertFalse(src.rulesReady.value)
-            assertTrue(withTimeout(5_000) { src.rulesReady.first { it } })
-            val rules = withTimeout(5_000) { src.automationRules.first { it.isNotEmpty() } }
+            assertTrue(withTimeout(30_000) { src.rulesReady.first { it } })
+            val rules = withTimeout(30_000) { src.automationRules.first { it.isNotEmpty() } }
             assertEquals(listOf("rule-time", "rule-motion"), rules.map { it.id })
             assertTrue(src.rulesReady.value)
         } finally {
@@ -741,7 +741,7 @@ class RemoteAutomationSourceTest {
         try {
             // The verdict rides the reading verbatim — false is not negated
             // away (nor invented): the source-level pair is (120, false).
-            val withLux = withTimeout(5_000) {
+            val withLux = withTimeout(30_000) {
                 src.illuminance.first { it.sensorAvailable == false }
             }
             assertEquals(AutomationIlluminance(lux = 120, sensorAvailable = false), withLux)
@@ -755,7 +755,7 @@ class RemoteAutomationSourceTest {
             // With NO reading, the same known-false verdict is exactly the
             // no-sensor readout.
             statusJson.set(statusDocJson("\"illuminanceLux\":null", "\"lightSensorAvailable\":false"))
-            val noSensor = withTimeout(5_000) {
+            val noSensor = withTimeout(30_000) {
                 src.illuminance.first { it == AutomationIlluminance(lux = null, sensorAvailable = false) }
             }
             assertEquals(

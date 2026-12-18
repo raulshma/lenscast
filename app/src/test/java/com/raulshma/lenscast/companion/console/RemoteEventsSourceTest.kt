@@ -183,7 +183,7 @@ class RemoteEventsSourceTest {
         routePollPage { detectionPage(eventJson("e1", 100L), eventJson("e2", 200L)) }
         val src = source(parent, session)
         try {
-            val events = withTimeout(5.seconds) { src.events.first { it.size == 2 } }
+            val events = withTimeout(30.seconds) { src.events.first { it.size == 2 } }
             assertEquals(listOf("e2", "e1"), events.map { it.id })
             assertEquals("motion", events.first().type)
             assertEquals("cam", events.first().source)
@@ -203,12 +203,12 @@ class RemoteEventsSourceTest {
         routePollPage { detectionPage(eventJson("e1", 100L)) }
         val src = source(parent, session)
         try {
-            withTimeout(5.seconds) { src.events.first { it.size == 1 } }
+            withTimeout(30.seconds) { src.events.first { it.size == 1 } }
             // The device logged a new event; the pull must surface it without
             // duplicating the one already held.
             routePollPage { detectionPage(eventJson("e1", 100L), eventJson("e2", 200L)) }
             src.refresh()
-            val events = withTimeout(5.seconds) { src.events.first { it.size == 2 } }
+            val events = withTimeout(30.seconds) { src.events.first { it.size == 2 } }
             assertEquals(listOf("e2", "e1"), events.map { it.id })
         } finally {
             parent.cancel()
@@ -227,9 +227,9 @@ class RemoteEventsSourceTest {
         }
         val src = source(parent, session)
         try {
-            withTimeout(5.seconds) { src.events.first { it.size == 1 } }
+            withTimeout(30.seconds) { src.events.first { it.size == 1 } }
             src.clear()
-            withTimeout(5.seconds) { src.events.first { it.isEmpty() } }
+            withTimeout(30.seconds) { src.events.first { it.isEmpty() } }
             assertTrue(requests.any { it.startsWith("DELETE /api/detection/events") })
 
             // A device refusal leaves the feed standing (the UI never lies
@@ -237,7 +237,7 @@ class RemoteEventsSourceTest {
             // the 500 clear must not remove it.
             clearResponse = MockResponse().setResponseCode(500).setBody("""{"error":"boom"}""")
             src.refresh()
-            withTimeout(5.seconds) { src.events.first { it.size == 1 } }
+            withTimeout(30.seconds) { src.events.first { it.size == 1 } }
             src.clear()
             delay(250)
             assertEquals(1, src.events.first().size)
@@ -254,7 +254,7 @@ class RemoteEventsSourceTest {
         val src = source(parent, session, canClear = false)
         try {
             assertTrue(!src.canClear)
-            withTimeout(5.seconds) { src.events.first { it.size == 1 } }
+            withTimeout(30.seconds) { src.events.first { it.size == 1 } }
             src.clear()
             delay(250)
             assertEquals(1, src.events.first().size)
@@ -300,9 +300,9 @@ class RemoteEventsSourceTest {
         routePollPage { detectionPage(eventJson("e1", 100L), eventJson("e2", 200L)) }
         val src = source(parent, session)
         try {
-            withTimeout(5.seconds) { src.events.first { it.size == 2 } }
+            withTimeout(30.seconds) { src.events.first { it.size == 2 } }
             src.setAcknowledged(listOf("e1"), acknowledged = true)
-            val events = withTimeout(5.seconds) {
+            val events = withTimeout(30.seconds) {
                 src.events.first { list -> list.firstOrNull { it.id == "e1" }?.acknowledgedAtMs != null }
             }
             assertTrue(events.first { it.id == "e1" }.acknowledgedAtMs != null)
@@ -321,9 +321,9 @@ class RemoteEventsSourceTest {
         routePollPage { detectionPage(eventJson("e1", 100L), eventJson("e2", 200L)) }
         val src = source(parent, session)
         try {
-            withTimeout(5.seconds) { src.events.first { it.size == 2 } }
+            withTimeout(30.seconds) { src.events.first { it.size == 2 } }
             src.deleteEvents(listOf("e1"))
-            val events = withTimeout(5.seconds) { src.events.first { it.size == 1 } }
+            val events = withTimeout(30.seconds) { src.events.first { it.size == 1 } }
             assertEquals(listOf("e2"), events.map { it.id })
             assertTrue(requests.any { it.startsWith("DELETE /api/detection/events/e1") })
         } finally {
