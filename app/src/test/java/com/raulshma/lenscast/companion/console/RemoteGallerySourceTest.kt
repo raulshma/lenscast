@@ -447,7 +447,13 @@ class RemoteGallerySourceTest {
                 setOf("a"),
                 withTimeout(5_000) { src.confirmedDeletedIds.first { it == setOf("a") } },
             )
-            assertEquals(listOf("b"), src.items.first().map { it.id })
+            // The confirmed ids publish BEFORE the list drops them (by
+            // design — the selection prunes on the verdict), so await the
+            // drop instead of reading items in that window.
+            val after = withTimeout(5_000) {
+                src.items.first { list -> list.map { it.id } == listOf("b") }
+            }
+            assertEquals(listOf("b"), after.map { it.id })
         } finally {
             parent.cancel()
         }
