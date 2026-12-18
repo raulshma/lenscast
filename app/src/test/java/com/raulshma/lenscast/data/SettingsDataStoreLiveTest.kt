@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -23,6 +24,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -50,15 +52,28 @@ class SettingsDataStoreLiveTest {
 
     private lateinit var store: SettingsDataStore
 
+    // Every scope a test hands a store (share-in and the DataStore's own),
+    // cancelled in tearDown: a store launches ~143 eager collectors, and
+    // leaking scopes piles them onto the shared dispatchers for the whole
+    // JVM run, where later tests' wall-clock waits starve under the load.
+    private val scopes = mutableListOf<CoroutineScope>()
+
     @Before
     fun setUp() {
         store = newStore(shareInScope = CoroutineScope(SupervisorJob() + parkedDispatcher()))
     }
 
+    @After
+    fun tearDown() {
+        scopes.forEach { it.cancel() }
+        scopes.clear()
+    }
+
     private fun newStore(shareInScope: CoroutineScope): SettingsDataStore {
+        scopes += shareInScope
         val file = File(temporaryFolder.newFolder(), "live.preferences_pb")
         val dataStore = PreferenceDataStoreFactory.create(
-            scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.IO).also { scopes += it },
             produceFile = { file },
         )
         // The context is never read once a DataStore is handed in.
@@ -248,7 +263,11 @@ class SettingsDataStoreLiveTest {
     }
 
     private companion object {
-        const val TIMEOUT_MS = 5_000L
+        // Wall-clock waits on real disk + dispatcher hops (migration edit →
+        // first read → share-in collect → write → re-emit): 5s starved on
+        // loaded CI runners. 30s matches the DeviceConsole harness's
+        // awaitStore/awaitFlow deadlines; a hang that long is a real break.
+        const val TIMEOUT_MS = 30_000L
         const val SETTLE_MS = 250L
         const val SAVES = 40
         const val READS = 300
