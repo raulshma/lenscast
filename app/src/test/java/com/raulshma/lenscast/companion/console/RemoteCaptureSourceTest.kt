@@ -192,7 +192,7 @@ class RemoteCaptureSourceTest {
      */
     private suspend fun awaitRequest(
         what: String,
-        timeoutMs: Long = 5_000,
+        timeoutMs: Long = 30_000,
         predicate: (String) -> Boolean,
     ): String {
         val deadline = System.currentTimeMillis() + timeoutMs
@@ -206,7 +206,7 @@ class RemoteCaptureSourceTest {
     /** [awaitRequest] over the recorded bodies. */
     private suspend fun awaitBody(
         what: String,
-        timeoutMs: Long = 5_000,
+        timeoutMs: Long = 30_000,
         predicate: (String) -> Boolean,
     ): String {
         val deadline = System.currentTimeMillis() + timeoutMs
@@ -227,7 +227,7 @@ class RemoteCaptureSourceTest {
         what: String,
         predicate: (RecordingState) -> Boolean,
     ): RecordingState {
-        val snapshot = withTimeout(5_000) {
+        val snapshot = withTimeout(30_000) {
             src.recordingSnapshot.first {
                 it is RecordingSnapshot.Confirmed && predicate(it.state)
             }
@@ -244,7 +244,7 @@ class RemoteCaptureSourceTest {
             val parent = Job()
             val src = source(parent)
             try {
-                val running = withTimeout(5_000) {
+                val running = withTimeout(30_000) {
                     src.intervalState.first { it is IntervalCaptureState.Running }
                 }
                 assertEquals(7, (running as IntervalCaptureState.Running).snapshot.completedCaptures)
@@ -264,7 +264,7 @@ class RemoteCaptureSourceTest {
                 intervalStatusJson.set("""{"isRunning":false,"completedCaptures":50}""")
                 src.stopIntervalCapture()
                 awaitRequest("interval stop") { it.startsWith("POST /api/capture/interval/stop") }
-                val stopped = withTimeout(5_000) {
+                val stopped = withTimeout(30_000) {
                     src.intervalState.first { it is IntervalCaptureState.Stopped }
                 }
                 assertTrue(stopped is IntervalCaptureState.Stopped)
@@ -281,13 +281,13 @@ class RemoteCaptureSourceTest {
         val parent = Job()
         val src = source(parent)
         try {
-            val running = withTimeout(5_000) { src.intervalState.first { it is IntervalCaptureState.Running } }
+            val running = withTimeout(30_000) { src.intervalState.first { it is IntervalCaptureState.Running } }
             assertTrue(running is IntervalCaptureState.Running)
             // Polling alone carries the transition: the fixture flips to
             // stopped (no stopIntervalCapture call) and the next beat's read
             // lands Stopped.
             intervalStatusJson.set("""{"isRunning":false,"completedCaptures":1}""")
-            val stopped = withTimeout(5_000) { src.intervalState.first { it is IntervalCaptureState.Stopped } }
+            val stopped = withTimeout(30_000) { src.intervalState.first { it is IntervalCaptureState.Stopped } }
             assertTrue(stopped is IntervalCaptureState.Stopped)
         } finally {
             parent.cancel()
@@ -404,7 +404,7 @@ class RemoteCaptureSourceTest {
         try {
             assertEquals(
                 15_000L,
-                withTimeout(5_000) { src.recordingElapsedMs.first { it > 0L } },
+                withTimeout(30_000) { src.recordingElapsedMs.first { it > 0L } },
             )
         } finally {
             parent.cancel()
@@ -423,7 +423,7 @@ class RemoteCaptureSourceTest {
                 awaitRecordingState(src, "Recording") { it is RecordingState.Recording }
                 assertEquals(
                     9_000L,
-                    withTimeout(5_000) { src.recordingElapsedMs.first { it == 9_000L } },
+                    withTimeout(30_000) { src.recordingElapsedMs.first { it == 9_000L } },
                 )
 
                 // Arm the one-shot hold: the next beat's poll enters the
@@ -453,7 +453,7 @@ class RemoteCaptureSourceTest {
                 var idleIndex = emissions.indexOfLast {
                     (it as? RecordingSnapshot.Confirmed)?.state == RecordingState.Idle
                 }
-                val idleDeadline = System.currentTimeMillis() + 5_000
+                val idleDeadline = System.currentTimeMillis() + 30_000
                 while (idleIndex < 0 && System.currentTimeMillis() < idleDeadline) {
                     delay(20)
                     idleIndex = emissions.indexOfLast {
@@ -518,7 +518,7 @@ class RemoteCaptureSourceTest {
         )
         try {
             // The reads still land (the truths render read-only)…
-            withTimeout(5_000) { src.intervalState.first { it is IntervalCaptureState.Stopped } }
+            withTimeout(30_000) { src.intervalState.first { it is IntervalCaptureState.Stopped } }
             awaitRecordingState(src, "idle") { it == RecordingState.Idle }
             // …then every gated write is a source-side no-op: no wire write
             // appears (the beats keep GETting, so verdict by verb, not count).

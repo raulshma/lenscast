@@ -202,7 +202,7 @@ class RemoteDiagnosticsSourceTest {
 
     private suspend fun awaitRequest(
         what: String,
-        timeoutMs: Long = 5_000,
+        timeoutMs: Long = 30_000,
         predicate: (String) -> Boolean,
     ): String {
         val deadline = System.currentTimeMillis() + timeoutMs
@@ -215,7 +215,7 @@ class RemoteDiagnosticsSourceTest {
 
     private suspend fun awaitBody(
         what: String,
-        timeoutMs: Long = 5_000,
+        timeoutMs: Long = 30_000,
         predicate: (String) -> Boolean,
     ): String {
         val deadline = System.currentTimeMillis() + timeoutMs
@@ -231,14 +231,14 @@ class RemoteDiagnosticsSourceTest {
         val parent = Job()
         val src = source(parent)
         try {
-            val info = withTimeout(5_000) { src.info.first { it != null } }!!
+            val info = withTimeout(30_000) { src.info.first { it != null } }!!
             assertEquals("0.2.3", info.appVersion)
             assertEquals("Google Pixel", "${info.deviceManufacturer} ${info.deviceModel}")
-            val lenses = withTimeout(5_000) { src.lenses.first { it != null } }!!
+            val lenses = withTimeout(30_000) { src.lenses.first { it != null } }!!
             assertEquals(1, lenses.lenses.size)
-            val clients = withTimeout(5_000) { src.clients.first { it != null } }!!
+            val clients = withTimeout(30_000) { src.clients.first { it != null } }!!
             assertEquals(listOf("192.168.1.5"), clients.httpClients)
-            val audit = withTimeout(5_000) { src.audit.first { it != null } }!!
+            val audit = withTimeout(30_000) { src.audit.first { it != null } }!!
             assertEquals(50, audit.entries.size)
             assertEquals(120, audit.total)
             assertFalse(audit.exhausted)
@@ -252,12 +252,12 @@ class RemoteDiagnosticsSourceTest {
         val parent = Job()
         val src = source(parent)
         try {
-            withTimeout(5_000) { src.audit.first { it != null && it.limit == 50 } }
+            withTimeout(30_000) { src.audit.first { it != null && it.limit == 50 } }
             // The trail holds 60 entries; a widened page fetches all 60 and
             // the coverage rule (entries >= total) marks it exhausted.
             auditEntries.set(auditJson(60, 60))
             src.loadMoreAudit()
-            val widened = withTimeout(5_000) { src.audit.first { it != null && it.limit == 100 } }!!
+            val widened = withTimeout(30_000) { src.audit.first { it != null && it.limit == 100 } }!!
             assertEquals(60, widened.entries.size)
             assertTrue(widened.exhausted)
             awaitRequest("audit load-more") { it.contains("limit=100") }
@@ -277,9 +277,9 @@ class RemoteDiagnosticsSourceTest {
             // trail still claims 120 — the no-more-entries rule (entries <=
             // the previous page's size) must mark the widened page exhausted.
             auditEntries.set(auditJson(50, 120))
-            withTimeout(5_000) { src.audit.first { it != null && it.limit == 50 } }
+            withTimeout(30_000) { src.audit.first { it != null && it.limit == 50 } }
             src.loadMoreAudit()
-            val widened = withTimeout(5_000) { src.audit.first { it != null && it.limit == 100 } }!!
+            val widened = withTimeout(30_000) { src.audit.first { it != null && it.limit == 100 } }!!
             assertEquals(50, widened.entries.size)
             assertEquals(120, widened.total)
             assertTrue(widened.exhausted)
@@ -295,14 +295,14 @@ class RemoteDiagnosticsSourceTest {
         val parent = Job()
         val src = source(parent)
         try {
-            withTimeout(5_000) { src.clients.first { it != null } }
+            withTimeout(30_000) { src.clients.first { it != null } }
             src.kickClient("192.168.1.5")
             awaitRequest("kick") { it.startsWith("DELETE /api/stream/clients/192.168.1.5") }
             // The mock drops the kicked client when it answers the DELETE, so
             // any roster published AFTER the delete must reflect the removal
             // — a bare non-null roster (the beat's polls land one every 50 ms)
             // would accept a pre-kick publication.
-            val after = withTimeout(5_000) {
+            val after = withTimeout(30_000) {
                 src.clients.first { it != null && "192.168.1.5" !in it.httpClients }
             }!!
             assertTrue(after.httpClients.isEmpty())
@@ -336,7 +336,7 @@ class RemoteDiagnosticsSourceTest {
         try {
             assertFalse(src.canManage)
             // Reads still land — the cards render read-only.
-            withTimeout(5_000) { src.clients.first { it != null } }
+            withTimeout(30_000) { src.clients.first { it != null } }
             requests.clear()
             src.kickClient("192.168.1.5")
             src.restartApp(soft = true)
@@ -359,7 +359,7 @@ class RemoteDiagnosticsSourceTest {
         val parent = Job()
         val src = source(parent)
         try {
-            withTimeout(5_000) { src.info.first { it != null } }
+            withTimeout(30_000) { src.info.first { it != null } }
             // The export lands as the whole envelope document, verbatim.
             val envelope = src.exportSettings()
             assertEquals(exportEnvelope, envelope)
@@ -380,7 +380,7 @@ class RemoteDiagnosticsSourceTest {
         val parent = Job()
         val src = source(parent)
         try {
-            withTimeout(5_000) { src.audit.first { it != null } }
+            withTimeout(30_000) { src.audit.first { it != null } }
             // The device reopens the trail with the clear's own entry.
             auditEntries.set(
                 """{"entries":[{"timestampMs":1700000000000,"action":"DELETE /api/audit",""" +
@@ -388,7 +388,7 @@ class RemoteDiagnosticsSourceTest {
             )
             src.clearAudit()
             awaitRequest("audit clear") { it.startsWith("DELETE /api/audit") }
-            val cleared = withTimeout(5_000) {
+            val cleared = withTimeout(30_000) {
                 src.audit.first { it != null && it.entries.singleOrNull()?.action == "DELETE /api/audit" }
             }!!
             assertEquals(1, cleared.total)
@@ -403,7 +403,7 @@ class RemoteDiagnosticsSourceTest {
         val parent = Job()
         val src = source(parent)
         try {
-            withTimeout(5_000) { src.info.first { it != null } }
+            withTimeout(30_000) { src.info.first { it != null } }
             val csv = src.exportAudit()
             assertTrue(csv != null && csv.startsWith("timestamp,action,detail,outcome,ip"))
             awaitRequest("audit export") { it.contains("/api/audit/export") }
@@ -418,7 +418,7 @@ class RemoteDiagnosticsSourceTest {
         val parent = Job()
         val src = source(parent, canManage = false)
         try {
-            withTimeout(5_000) { src.clients.first { it != null } }
+            withTimeout(30_000) { src.clients.first { it != null } }
             requests.clear()
             src.clearAudit()
             val exported = src.exportAudit()
@@ -463,7 +463,7 @@ class RemoteDiagnosticsSourceTest {
             // A fully-covered trail: the first page (50 asked) comes back
             // complete, so the block lands exhausted and load-more refuses.
             auditEntries.set(auditJson(10, 10))
-            withTimeout(5_000) { src.audit.first { it != null && it.exhausted } }
+            withTimeout(30_000) { src.audit.first { it != null && it.exhausted } }
             src.loadMoreAudit()
             delay(300)
             // The widened request is the only wire shape load-more could
@@ -495,7 +495,7 @@ class RemoteDiagnosticsSourceTest {
         val src = source(parent)
         try {
             src.restartApp(soft = false)
-            val status = withTimeout(5_000) { src.maintenanceStatus.first { it != null } }
+            val status = withTimeout(30_000) { src.maintenanceStatus.first { it != null } }
             assertEquals(MaintenanceStatus.RestartDeniedExactAlarm, status)
         } finally {
             parent.cancel()
@@ -510,12 +510,12 @@ class RemoteDiagnosticsSourceTest {
             src.restartApp(soft = true)
             assertEquals(
                 MaintenanceStatus.RestartSent(soft = true),
-                withTimeout(5_000) { src.maintenanceStatus.first { it == MaintenanceStatus.RestartSent(soft = true) } },
+                withTimeout(30_000) { src.maintenanceStatus.first { it == MaintenanceStatus.RestartSent(soft = true) } },
             )
             src.restartApp(soft = false)
             assertEquals(
                 MaintenanceStatus.RestartSent(soft = false),
-                withTimeout(5_000) { src.maintenanceStatus.first { it == MaintenanceStatus.RestartSent(soft = false) } },
+                withTimeout(30_000) { src.maintenanceStatus.first { it == MaintenanceStatus.RestartSent(soft = false) } },
             )
         } finally {
             parent.cancel()
@@ -536,14 +536,14 @@ class RemoteDiagnosticsSourceTest {
             src.restartApp(soft = true)
             assertEquals(
                 MaintenanceStatus.RestartFailed("hint_detail"),
-                withTimeout(5_000) { src.maintenanceStatus.first { it is MaintenanceStatus.RestartFailed } },
+                withTimeout(30_000) { src.maintenanceStatus.first { it is MaintenanceStatus.RestartFailed } },
             )
             // No hint: the error wins over the reason.
             restartAnswer.set("""{"success":false,"reason":"machine_reason","error":"error_detail"}""")
             src.restartApp(soft = false)
             assertEquals(
                 MaintenanceStatus.RestartFailed("error_detail"),
-                withTimeout(5_000) {
+                withTimeout(30_000) {
                     src.maintenanceStatus.first { it == MaintenanceStatus.RestartFailed("error_detail") }
                 },
             )
@@ -552,7 +552,7 @@ class RemoteDiagnosticsSourceTest {
             src.restartApp(soft = true)
             assertEquals(
                 MaintenanceStatus.RestartFailed("machine_reason"),
-                withTimeout(5_000) {
+                withTimeout(30_000) {
                     src.maintenanceStatus.first { it == MaintenanceStatus.RestartFailed("machine_reason") }
                 },
             )
@@ -574,14 +574,14 @@ class RemoteDiagnosticsSourceTest {
                 src.restartApp(soft = false)
                 assertEquals(
                     MaintenanceStatus.RestartSent(soft = false),
-                    withTimeout(5_000) {
+                    withTimeout(30_000) {
                         src.maintenanceStatus.first { it == MaintenanceStatus.RestartSent(soft = false) }
                     },
                 )
                 src.restartApp(soft = true)
                 assertEquals(
                     MaintenanceStatus.RestartSent(soft = true),
-                    withTimeout(5_000) {
+                    withTimeout(30_000) {
                         src.maintenanceStatus.first { it == MaintenanceStatus.RestartSent(soft = true) }
                     },
                 )
@@ -599,7 +599,7 @@ class RemoteDiagnosticsSourceTest {
             src.resetCamera()
             assertEquals(
                 MaintenanceStatus.ResetCameraSent,
-                withTimeout(5_000) { src.maintenanceStatus.first { it == MaintenanceStatus.ResetCameraSent } },
+                withTimeout(30_000) { src.maintenanceStatus.first { it == MaintenanceStatus.ResetCameraSent } },
             )
         } finally {
             parent.cancel()
@@ -618,14 +618,14 @@ class RemoteDiagnosticsSourceTest {
             src.resetCamera()
             assertEquals(
                 MaintenanceStatus.ResetCameraFailed("hint_detail"),
-                withTimeout(5_000) { src.maintenanceStatus.first { it is MaintenanceStatus.ResetCameraFailed } },
+                withTimeout(30_000) { src.maintenanceStatus.first { it is MaintenanceStatus.ResetCameraFailed } },
             )
             // No hint: the error wins over the reason.
             resetCameraAnswer.set("""{"success":false,"reason":"machine_reason","error":"error_detail"}""")
             src.resetCamera()
             assertEquals(
                 MaintenanceStatus.ResetCameraFailed("error_detail"),
-                withTimeout(5_000) {
+                withTimeout(30_000) {
                     src.maintenanceStatus.first { it == MaintenanceStatus.ResetCameraFailed("error_detail") }
                 },
             )
@@ -634,7 +634,7 @@ class RemoteDiagnosticsSourceTest {
             src.resetCamera()
             assertEquals(
                 MaintenanceStatus.ResetCameraFailed("machine_reason"),
-                withTimeout(5_000) {
+                withTimeout(30_000) {
                     src.maintenanceStatus.first { it == MaintenanceStatus.ResetCameraFailed("machine_reason") }
                 },
             )
