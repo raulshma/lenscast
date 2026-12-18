@@ -155,7 +155,14 @@ class DeviceConsoleViewModelTest {
         credentials = CompanionCredentialStore(filesDir, plaintextCipher())
         device = seedDevice()
         credentials.put(device.id, StoredCredentials(CompanionAuthKind.TOKEN, token = "t"))
-        settingsStore = SettingsDataStore(RuntimeEnvironment.getApplication())
+        // One tracked share-in scope per test (cancelled in tearDown via
+        // parentScopes): a store launches ~143 eager collectors on
+        // Dispatchers.Default, and an untracked scope leaks every test's
+        // collectors onto the singleton DataStore for the whole JVM run —
+        // late tests then starve awaitStore past its deadline under load.
+        val settingsScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        parentScopes += settingsScope
+        settingsStore = SettingsDataStore(RuntimeEnvironment.getApplication(), settingsScope)
     }
 
     @After
