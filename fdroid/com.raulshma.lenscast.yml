@@ -15,6 +15,45 @@ RepoType: git
 Repo: https://github.com/raulshma/lenscast.git
 
 Builds:
+  - versionName: 0.2.8
+    versionCode: 2261
+    commit: 9db6555daba75b604d655f7d88405a85cc40391a
+    subdir: app
+    sudo:
+      - echo "deb https://deb.debian.org/debian forky main" > /etc/apt/sources.list.d/forky.list
+      - apt-get update
+      - apt-get install -y -t forky npm
+    gradle:
+      - fdroid
+    gradleprops:
+      - abiFilter=armeabi-v7a
+
+  - versionName: 0.2.8
+    versionCode: 2262
+    commit: 9db6555daba75b604d655f7d88405a85cc40391a
+    subdir: app
+    sudo:
+      - echo "deb https://deb.debian.org/debian forky main" > /etc/apt/sources.list.d/forky.list
+      - apt-get update
+      - apt-get install -y -t forky npm
+    gradle:
+      - fdroid
+    gradleprops:
+      - abiFilter=arm64-v8a
+
+  - versionName: 0.2.8
+    versionCode: 2263
+    commit: 9db6555daba75b604d655f7d88405a85cc40391a
+    subdir: app
+    sudo:
+      - echo "deb https://deb.debian.org/debian forky main" > /etc/apt/sources.list.d/forky.list
+      - apt-get update
+      - apt-get install -y -t forky npm
+    gradle:
+      - fdroid
+    gradleprops:
+      - abiFilter=x86_64
+
   - versionName: 0.2.7
     versionCode: 2161
     commit: df6105d751e70d40e659d8547f5af68070b7a51f
@@ -411,5 +450,5 @@ VercodeOperation:
   - '%c - 2'
   - '%c - 1'
   - '%c'
-CurrentVersion: 0.2.7
-CurrentVersionCode: 2163
+CurrentVersion: 0.2.8
+CurrentVersionCode: 2263
