@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createRoot } from 'solid-js'
 import { createH264Player, h264Supported, wsUrl } from './h264Player'
 
@@ -109,5 +109,140 @@ describe('wsUrl same-origin construction', () => {
 
   it('talkback path rides the same construction', () => {
     expect(wsUrl('talkback', loc('http:', '192.168.1.23:8080'))).toBe('ws://192.168.1.23:8080/ws/talkback')
+  })
+})
+
+describe('live H.264 backlog', () => {
+  afterEach(() => vi.unstubAllGlobals())
+
+  function setup() {
+    let socket!: WebSocket
+    vi.stubGlobal('WebSocket', class {
+      constructor() { socket = this as unknown as WebSocket }
+      close() {}
+    })
+    const drawImage = vi.fn()
+    const canvas = document.createElement('canvas')
+    canvas.getContext = vi.fn(() => ({ drawImage })) as unknown as HTMLCanvasElement['getContext']
+    const paint = vi.fn<(callback: FrameRequestCallback) => number>(() => 42)
+    const cancel = vi.fn()
+    vi.stubGlobal('requestAnimationFrame', paint)
+    vi.stubGlobal('cancelAnimationFrame', cancel)
+    const decoders: FakeDecoder[] = []
+    class FakeDecoder {
+      state = 'configured'
+      configure = vi.fn()
+      decode = vi.fn()
+      close = vi.fn()
+      constructor(readonly init: VideoDecoderInit) { decoders.push(this) }
+      output() {
+        const frame = { displayWidth: 16, displayHeight: 16, close: vi.fn() }
+        this.init.output(frame as unknown as VideoFrame)
+        return frame
+      }
+    }
+    vi.stubGlobal('VideoDecoder', FakeDecoder)
+    vi.stubGlobal('EncodedVideoChunk', class {
+      constructor(readonly init: EncodedVideoChunkInit) {}
+    })
+    function send(magic: string) {
+      const bytes = new Uint8Array(9)
+      bytes.set(new TextEncoder().encode(magic))
+      bytes[7] = 1
+      bytes[8] = 7
+      socket.onmessage?.call(socket, new MessageEvent('message', { data: bytes.buffer }))
+    }
+    const player = createRoot(() => createH264Player())
+    player.start(canvas)
+    send('LCCF')
+    return { player, send, decoders, drawImage, paint, cancel }
+  }
+
+  it('holds only the latest decoded frame until paint and releases it after drawing', () => {
+    const { send, decoders, paint, drawImage, player } = setup()
+    send('LCK1')
+    const old = decoders[0].output()
+    send('LCV1')
+    const latest = decoders[0].output()
+    expect(old.close).toHaveBeenCalledOnce()
+    expect(latest.close).not.toHaveBeenCalled()
+    expect(drawImage).not.toHaveBeenCalled()
+    expect(paint).toHaveBeenCalledOnce()
+    paint.mock.calls[0][0](0)
+    expect(drawImage).toHaveBeenCalledWith(latest, 0, 0, 16, 16)
+    expect(latest.close).toHaveBeenCalledOnce()
+    player.stop()
+  })
+
+  it('gives queued outputs time to replace a stale frame without starving paint', () => {
+    const { send, decoders, paint, drawImage, player } = setup()
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(100)
+    try {
+      send('LCK1')
+      for (let i = 0; i < 6; i++) send('LCV1')
+      const old = decoders[0].output()
+      paint.mock.calls[0][0](116)
+      expect(drawImage).not.toHaveBeenCalled()
+      clock.mockReturnValue(180)
+      const latest = decoders[0].output()
+      expect(old.close).toHaveBeenCalledOnce()
+      paint.mock.calls[1][0](180)
+      expect(drawImage).toHaveBeenCalledWith(latest, 0, 0, 16, 16)
+    } finally {
+      clock.mockRestore()
+      player.stop()
+    }
+  })
+
+  it('bounds submissions even when the decoder accepts input without producing output', () => {
+    const { send, decoders, player } = setup()
+    send('LCV1')
+    expect(decoders).toHaveLength(0)
+    send('LCK1')
+    for (let i = 0; i < 500; i++) send('LCV1')
+    expect(decoders[0].decode).toHaveBeenCalledTimes(16)
+    expect(decoders[0].close).toHaveBeenCalledOnce()
+    send('LCK1')
+    expect(decoders[1].configure.mock.calls).toEqual(decoders[0].configure.mock.calls)
+    expect(decoders[1].decode).toHaveBeenCalledOnce()
+    expect(decoders[1].decode.mock.calls[0][0].init.type).toBe('key')
+    player.stop()
+  })
+
+  it('uses a keyframe arriving exactly at the limit for immediate recovery', () => {
+    const { send, decoders, player } = setup()
+    send('LCK1')
+    for (let i = 1; i < 16; i++) send('LCV1')
+    send('LCK1')
+    expect(decoders[0].close).toHaveBeenCalledOnce()
+    expect(decoders[1].decode).toHaveBeenCalledOnce()
+    expect(decoders[0].output().close).toHaveBeenCalledOnce()
+    player.stop()
+  })
+
+  it('releases a frame even when canvas drawing throws', () => {
+    const { send, decoders, player, drawImage, paint } = setup()
+    send('LCK1')
+    const frame = decoders[0].output()
+    drawImage.mockImplementationOnce(() => { throw new Error('canvas unavailable') })
+    expect(() => paint.mock.calls[0][0](0)).toThrow('canvas unavailable')
+    expect(frame.close).toHaveBeenCalledOnce()
+    player.stop()
+  })
+
+  it('discards pending and late output on config changes and teardown', () => {
+    const { send, decoders, player, cancel, drawImage } = setup()
+    send('LCK1')
+    const first = decoders[0].output()
+    send('LCCF')
+    expect(first.close).toHaveBeenCalledOnce()
+    expect(cancel).toHaveBeenCalledWith(42)
+    expect(decoders[0].output().close).toHaveBeenCalledOnce()
+    send('LCK1')
+    const second = decoders[1].output()
+    player.stop()
+    expect(second.close).toHaveBeenCalledOnce()
+    expect(cancel).toHaveBeenCalledTimes(2)
+    expect(drawImage).not.toHaveBeenCalled()
   })
 })

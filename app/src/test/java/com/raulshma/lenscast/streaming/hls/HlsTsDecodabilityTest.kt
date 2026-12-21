@@ -53,6 +53,25 @@ class HlsTsDecodabilityTest {
     }
 
     @Test
+    fun `packet counts handle exact payload boundaries and one byte on either side`() {
+        // First video packet loses 8 bytes to PCR and 23 to PES + start code.
+        // Audio loses 19 to PES and 7 to ADTS. Later packets carry 184 bytes.
+        for (extra in listOf(0, 184)) {
+            for (delta in -1..1) {
+                val expected = 1 + extra / 184 + if (delta > 0) 1 else 0
+                val nal = ByteArray(153 + extra + delta) { it.toByte() }
+                val video = parse(TsPacketizer.videoAuToTs(listOf(nal), 0L))
+                assertEquals(2 + expected, video.size)
+                assertTrue(elementaryStream(video, TsPacketizer.PID_VIDEO).contentEquals(byteArrayOf(0, 0, 0, 1) + nal))
+                val aac = ByteArray(158 + extra + delta) { it.toByte() }
+                val audio = parse(TsPacketizer.audioFrameToTs(aac, 0L))
+                assertEquals(expected, audio.size)
+                assertTrue(elementaryStream(audio, TsPacketizer.PID_AUDIO).drop(7).toByteArray().contentEquals(aac))
+            }
+        }
+    }
+
+    @Test
     fun `video elementary stream reassembles byte-exact with no stuffing in the payload`() {
         // The old muxer wrote 0xFF padding as payload: the ES grew a garbage
         // tail and strict demuxers choked. A 500-byte NALU spans a PCR first

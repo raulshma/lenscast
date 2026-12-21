@@ -234,7 +234,14 @@ object HlsManager : HlsVideoSink, HlsSegmentSource {
     /** Emits the open segment; [nextStartPts] is the PTS of the AU opening the next one. */
     private fun closeSegmentLocked(nextStartPts: Long, forceDiscontinuity: Boolean = false) {
         val seq = sequence.incrementAndGet()
-        val combined = pending.fold(ByteArray(0)) { acc, b -> acc + b }
+        // This runs on the encoder drain thread before WS delivery. Copy each
+        // interleaved chunk once, without rebuilding the prefix for every AU.
+        val combined = ByteArray(pending.sumOf { it.size })
+        var offset = 0
+        for (chunk in pending) {
+            chunk.copyInto(combined, offset)
+            offset += chunk.size
+        }
         // Declare the media the segment actually holds (last AU's display span
         // minus the first AU), never the span up to the next segment's opening
         // keyframe: an encoder stall (rung switch, screen sleep, camera
