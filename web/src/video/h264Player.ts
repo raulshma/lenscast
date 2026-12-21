@@ -1,4 +1,11 @@
 import { createSignal, onCleanup } from 'solid-js'
+import {
+  BALANCED_H264_PROFILE,
+  clampH264TuningProfile,
+  type H264BenchmarkHandle,
+  type H264PlayerStats,
+  type H264TuningProfile,
+} from './h264Tuning'
 
 /**
  * H.264-over-WebSocket decoder for the dashboard (WebCodecs `VideoDecoder`),
@@ -45,12 +52,21 @@ function parseEnvelope(buffer: ArrayBuffer): FrameEnvelope | null {
  *  RTSP output is off) — reported as an error so the caller can fall back. */
 const CONFIG_TIMEOUT_MS = 5_000
 
-// Allow short bursts (~0.5 s at 30 fps). decodeQueueSize alone misses
-// chunks already accepted by the codec but still waiting for output.
-const MAX_IN_FLIGHT = 16
-const MAX_PAINT_WAIT_MS = 80
-
-export function createH264Player(options: { onStatus?: (s: 'idle' | 'playing' | 'error') => void } = {}) {
+// The backlog bound's knobs — the in-flight cap (short bursts only:
+// decodeQueueSize alone misses chunks already accepted by the codec but
+// still waiting for output), the paint-deferral threshold, and its wait —
+// come from the resolved tuning profile (lib/h264TuningStore over
+// video/h264Tuning), read per frame so preset cycles and benchmark trials
+// apply live with no restart. Without an accessor the player runs the
+// balanced preset: exactly the fixed Phase 3 constants.
+export function createH264Player(options: {
+  onStatus?: (s: 'idle' | 'playing' | 'error') => void
+  tuning?: () => H264TuningProfile
+  onHandle?: (handle: H264BenchmarkHandle | null) => void
+} = {}) {
+  function tuningProfile(): H264TuningProfile {
+    return clampH264TuningProfile(options.tuning?.() ?? BALANCED_H264_PROFILE)
+  }
   const [status, setStatus] = createSignal<'idle' | 'playing' | 'error'>('idle')
   let socket: WebSocket | null = null
   let decoder: VideoDecoder | null = null
@@ -59,6 +75,30 @@ export function createH264Player(options: { onStatus?: (s: 'idle' | 'playing' | 
   let pending: VideoFrame | null = null
   let paint: number | null = null
   let paintDeadline = 0
+  // The benchmark's counters (video/h264Tuning): plain numbers, updated in
+  // the submit/output/paint paths the player already walks. Latency is
+  // submit→output per chunk FIFO; the submit-times queue survives a reset
+  // so a trial boundary never strands an in-flight sample.
+  const bench = {
+    submits: 0,
+    outputs: 0,
+    draws: 0,
+    coalesced: 0,
+    resyncs: 0,
+    maxInFlight: 0,
+    latencySumMs: 0,
+    latencyCount: 0,
+    latencyMaxMs: 0,
+    drawSumMs: 0,
+    drawMaxMs: 0,
+    maxPaintGapMs: 0,
+  }
+  const submitTimes: number[] = []
+  let lastDrawAt: number | null = null
+  const benchmarkHandle: H264BenchmarkHandle = {
+    snapshotStats: () => snapshotStats(),
+    resetStats: () => resetStats(),
+  }
   let canvas: HTMLCanvasElement | null = null
   let renderCtx: CanvasRenderingContext2D | null = null
   let configTimer: ReturnType<typeof setTimeout> | null = null
@@ -85,18 +125,30 @@ export function createH264Player(options: { onStatus?: (s: 'idle' | 'playing' | 
   function releaseDecoder() {
     const old = decoder
     decoder = null
-    if (old && old.state !== 'closed') old.close()
+    // Every teardown step after the close must run even if the browser
+    // refuses it (a close racing its own error callback): the guards keep
+    // the specified throw out, and the catches keep any other from
+    // stranding inFlight, a scheduled paint, or the pending frame.
+    try {
+      if (old && old.state !== 'closed') old.close()
+    } catch { }
     inFlight = 0
+    submitTimes.length = 0
     if (paint !== null) cancelAnimationFrame(paint)
     paint = null
-    pending?.close()
+    const stale = pending
     pending = null
+    try {
+      stale?.close()
+    } catch { }
   }
 
   function drawLatest() {
     // Expensive canvas draws can starve the decoder's output callbacks.
-    // Give a burst time to drain, but keep painting on a slow decoder.
-    if (inFlight >= 3 && performance.now() < paintDeadline) {
+    // Give a burst time to drain, but keep painting on a slow decoder:
+    // the deferral threshold and its deadline are the tuning profile's.
+    const tuning = tuningProfile()
+    if (tuning.deferThreshold > 0 && inFlight >= tuning.deferThreshold && performance.now() < paintDeadline) {
       paint = requestAnimationFrame(drawLatest)
       return
     }
@@ -104,9 +156,18 @@ export function createH264Player(options: { onStatus?: (s: 'idle' | 'playing' | 
     const frame = pending
     pending = null
     if (!frame) return
+    const drawStart = performance.now()
+    if (lastDrawAt !== null) {
+      bench.maxPaintGapMs = Math.max(bench.maxPaintGapMs, drawStart - lastDrawAt)
+    }
+    lastDrawAt = drawStart
+    bench.draws++
     try {
       renderFrame(frame)
     } finally {
+      const drawMs = performance.now() - drawStart
+      bench.drawSumMs += drawMs
+      bench.drawMaxMs = Math.max(bench.drawMaxMs, drawMs)
       frame.close()
     }
   }
@@ -115,14 +176,26 @@ export function createH264Player(options: { onStatus?: (s: 'idle' | 'playing' | 
     const current: VideoDecoder = new VideoDecoder({
       output(frame) {
         if (decoder !== current) {
-          frame.close()
+          try { frame.close() } catch { }
           return
         }
         inFlight--
-        pending?.close()
+        bench.outputs++
+        const submittedAt = submitTimes.shift()
+        if (submittedAt !== undefined) {
+          const latencyMs = performance.now() - submittedAt
+          bench.latencySumMs += latencyMs
+          bench.latencyCount++
+          bench.latencyMaxMs = Math.max(bench.latencyMaxMs, latencyMs)
+        }
+        if (pending !== null) bench.coalesced++
+        const replaced = pending
         pending = frame
+        try {
+          replaced?.close()
+        } catch { }
         if (paint === null) {
-          paintDeadline = performance.now() + MAX_PAINT_WAIT_MS
+          paintDeadline = performance.now() + tuningProfile().maxPaintWaitMs
           paint = requestAnimationFrame(drawLatest)
         }
       },
@@ -147,16 +220,23 @@ export function createH264Player(options: { onStatus?: (s: 'idle' | 'playing' | 
     if (!description) return
     // Dropping individual deltas breaks reference chains. On overload,
     // discard the entire backlog and restart at the next independent frame.
-    if (inFlight >= MAX_IN_FLIGHT) releaseDecoder()
+    if (inFlight >= tuningProfile().maxInFlight) {
+      bench.resyncs++
+      releaseDecoder()
+    }
     if (!decoder && !isKey) return
     try {
       const current = decoder ?? configureDecoder(description)
+      const submittedAt = performance.now()
       current.decode(new EncodedVideoChunk({
         type: isKey ? 'key' : 'delta',
-        timestamp: performance.now() * 1000,
+        timestamp: submittedAt * 1000,
         data: avcc,
       }))
       inFlight++
+      bench.submits++
+      bench.maxInFlight = Math.max(bench.maxInFlight, inFlight)
+      submitTimes.push(submittedAt)
     } catch (e) {
       releaseDecoder()
       console.error('H264 decoder setup or decode failed:', e)
@@ -231,14 +311,21 @@ export function createH264Player(options: { onStatus?: (s: 'idle' | 'playing' | 
         options.onStatus?.('error')
       }
     }
+    // The benchmark drives this player's counters while the rung is up;
+    // stop() unregisters before anything else can snapshot a dead player.
+    options.onHandle?.(benchmarkHandle)
   }
 
   function stop() {
+    options.onHandle?.(null)
     clearConfigTimer()
     if (socket) {
-      socket.onmessage = socket.onopen = socket.onerror = socket.onclose = null
-      socket.close()
+      const closing = socket
       socket = null
+      closing.onmessage = closing.onopen = closing.onerror = closing.onclose = null
+      try {
+        closing.close()
+      } catch { }
     }
     releaseDecoder()
     description = null
@@ -246,7 +333,39 @@ export function createH264Player(options: { onStatus?: (s: 'idle' | 'playing' | 
     options.onStatus?.('idle')
   }
 
+  function snapshotStats(): H264PlayerStats {
+    return {
+      submits: bench.submits,
+      outputs: bench.outputs,
+      draws: bench.draws,
+      coalesced: bench.coalesced,
+      resyncs: bench.resyncs,
+      maxInFlight: bench.maxInFlight,
+      decodeLatencyAvgMs: bench.latencyCount > 0 ? bench.latencySumMs / bench.latencyCount : 0,
+      decodeLatencyMaxMs: bench.latencyMaxMs,
+      drawAvgMs: bench.draws > 0 ? bench.drawSumMs / bench.draws : 0,
+      drawMaxMs: bench.drawMaxMs,
+      maxPaintGapMs: bench.maxPaintGapMs,
+    }
+  }
+
+  function resetStats() {
+    bench.submits = 0
+    bench.outputs = 0
+    bench.draws = 0
+    bench.coalesced = 0
+    bench.resyncs = 0
+    bench.maxInFlight = 0
+    bench.latencySumMs = 0
+    bench.latencyCount = 0
+    bench.latencyMaxMs = 0
+    bench.drawSumMs = 0
+    bench.drawMaxMs = 0
+    bench.maxPaintGapMs = 0
+    lastDrawAt = null
+  }
+
   onCleanup(stop)
 
-  return { status, start, stop }
+  return { status, start, stop, snapshotStats, resetStats }
 }

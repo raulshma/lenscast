@@ -6,6 +6,7 @@ import StreamPreview from './StreamPreview'
 import type { DeviceStatus } from '../types'
 import type { PlayerMode } from '../video/playerLadder'
 import { previewAdjustStore, resetPreviewAdjustStoreForTests } from '../lib/previewAdjustStore'
+import { resetH264TuningStoreForTests } from '../lib/h264TuningStore'
 import { setPreviewFullscreenActive } from '../lib/fullscreenBridge'
 
 vi.mock('../lib/whepClient', () => ({
@@ -166,5 +167,65 @@ describe('StreamPreview fullscreen swipe (issue #45)', () => {
     touch(preview.media(), 'touchend', [], [[50, 20]])
     expect(store.gamma()).toBe(1)
     expect(store.volume()).toBe(1)
+  })
+})
+
+describe('StreamPreview H.264 tuning (issue #46)', () => {
+  beforeEach(() => {
+    localStorage.removeItem('lenscast.h264Tuning')
+    resetH264TuningStoreForTests()
+  })
+
+  afterEach(() => {
+    localStorage.removeItem('lenscast.h264Tuning')
+    resetH264TuningStoreForTests()
+  })
+
+  // The default deck carries these strings in the native title (the compact
+  // skin swaps title for aria-label via tipAttr/titleAttr), so match either.
+  function tuningButton(container: HTMLElement, titlePrefix: string, textPrefix: string) {
+    return [...container.querySelectorAll('button')].find(
+      (b) => b.title.startsWith(titlePrefix) || (b.textContent?.trim() ?? '').startsWith(textPrefix),
+    )
+  }
+  const presetButton = (c: HTMLElement) => tuningButton(c, 'H.264 tuning:', 'H.264:')
+  const benchmarkButton = (c: HTMLElement) => tuningButton(c, 'Measure this device', 'Benchmark')
+
+  it('labels the preset button with the current and next preset, no raw placeholders', () => {
+    const preview = mountPreview('h264')
+    const button = presetButton(preview.view.container)
+    expect(button?.title).toBe('H.264 tuning: AUTO · click to switch to LOW LATENCY')
+    expect(button?.title).not.toContain('{')
+    expect(button?.textContent).toContain('H.264: AUTO')
+    expect(benchmarkButton(preview.view.container)?.textContent).toContain('Benchmark')
+  })
+
+  it('shows the tuning pair only while the H.264 rung is on stage', () => {
+    const preview = mountPreview('mjpeg')
+    expect(presetButton(preview.view.container)).toBeUndefined()
+    expect(benchmarkButton(preview.view.container)).toBeUndefined()
+  })
+
+  it('cycles presets on click: pill confirms, choice persists, label follows', async () => {
+    const preview = mountPreview('h264')
+    const button = presetButton(preview.view.container)!
+
+    button.click()
+    await preview.view.findByText('H.264: Low latency')
+    expect(JSON.parse(localStorage.getItem('lenscast.h264Tuning')!).preset).toBe('low')
+    expect(button.textContent).toContain('H.264: LOW LATENCY')
+
+    button.click()
+    await preview.view.findByText('H.264: Balanced')
+    expect(JSON.parse(localStorage.getItem('lenscast.h264Tuning')!).preset).toBe('balanced')
+  })
+
+  it('answers a benchmark click with no live player as unavailable and stores nothing', async () => {
+    const preview = mountPreview('h264')
+    // The mocked player never registers a benchmark handle, so the run
+    // refuses and the previous (empty) tuning stands untouched.
+    benchmarkButton(preview.view.container)!.click()
+    await preview.view.findByText('Benchmark unavailable — play H.264 first')
+    expect(localStorage.getItem('lenscast.h264Tuning')).toBeNull()
   })
 })

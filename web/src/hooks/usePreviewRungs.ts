@@ -5,6 +5,7 @@ import { cyclePlayerMode, hlsPlaybackKind, hlsSupported, nextPlayerMode, type Pl
 import { createWhepPlayer } from '../lib/whepClient'
 import { mjpegFetchSupported } from '../lib/mjpegReader'
 import { createMjpegFeed } from '../lib/mjpegFeed'
+import { h264TuningStore } from '../lib/h264TuningStore'
 import type Hls from 'hls.js'
 
 /** A rung's own media element — the box a picture overlay maps onto. */
@@ -109,6 +110,12 @@ export function usePreviewRungs(deps: PreviewRungsDeps): PreviewRungs {
         setPlayerMode(nextPlayerMode('h264', true, true, false, hlsSupported()))
       }
     },
+    // The viewer's tuning profile (issue #46), read per frame so preset
+    // cycles and benchmark trials apply to the live stream; the handle
+    // registration is what the settings benchmark drives while this rung
+    // is up, and stop() clears it with the rung.
+    tuning: () => h264TuningStore().profile(),
+    onHandle: (handle) => h264TuningStore().setActivePlayer(handle),
   })
   // The same memo gate: an ungated effect opened a fresh WebSocket per
   // status tick (the old one kept feeding the canvas, so it only leaked

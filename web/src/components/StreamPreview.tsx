@@ -26,6 +26,8 @@ import { tapToFocus as apiTapToFocus } from '../api/client'
 import { API_DEFAULTS } from '../api/defaults'
 import { h264Supported } from '../video/h264Player'
 import { cyclePlayerMode, hlsSupported, nextPlayerMode, type PlayerMode } from '../video/playerLadder'
+import { h264TuningStore } from '../lib/h264TuningStore'
+import { nextH264Preset, type H264BenchmarkCandidateId, type H264Preset } from '../video/h264Tuning'
 import { usePreviewRungs, type PreviewMedia } from '../hooks/usePreviewRungs'
 import { useCopyText } from '../hooks/useCopyText'
 import { downloadBlob, snapshotUrl } from '../lib/download'
@@ -198,6 +200,26 @@ function statsStateLabel(mode: StreamStatsOverlayMode): { state: string; next: s
   return { state: t(STATS_STATE_KEYS[mode]).toUpperCase(), next: t(STATS_STATE_KEYS[next]).toUpperCase() }
 }
 
+const H264_PRESET_LABEL_KEYS: Record<H264Preset, MessageKey> = {
+  auto: 'preview.h264Auto',
+  low: 'preview.h264LowLatency',
+  balanced: 'preview.h264Balanced',
+}
+
+const H264_BENCHMARK_LABEL_KEYS: Record<H264BenchmarkCandidateId, MessageKey> = {
+  low: 'preview.h264LowLatency',
+  balanced: 'preview.h264Balanced',
+  steady: 'preview.h264Steady',
+}
+
+/** The H.264 tuning button's label parts: the current and the next preset.
+ *  Named for preview.h264Title's {preset}/{next} placeholders — unlike the
+ *  stats label above, whose template takes {state}. */
+function h264PresetLabel(preset: H264Preset): { preset: string; next: string } {
+  const next = nextH264Preset(preset)
+  return { preset: t(H264_PRESET_LABEL_KEYS[preset]).toUpperCase(), next: t(H264_PRESET_LABEL_KEYS[next]).toUpperCase() }
+}
+
 export default function StreamPreview(props: Props) {
   const st = () => props.status()
   const isActive = () => !!st()?.streaming?.isActive
@@ -226,6 +248,11 @@ export default function StreamPreview(props: Props) {
   // keys, the swipe, and the OSD all read.
   const previewAdjust = previewAdjustStore()
   const gammaFilterCss = () => gammaCssFilter(previewAdjust.gamma())
+  // The H.264 tuning preference (issue #46): this browser's preset and its
+  // benchmark winner, read by the H.264 rung per frame and cycled/measured
+  // from the action bar below. A view preference like gamma/volume — the
+  // store is the one truth the buttons and the player both read.
+  const h264Tuning = h264TuningStore()
 
   const statsOverlay = streamStatsOverlayStore()
   const statsGate = (): StreamStatsGate => ({
@@ -453,8 +480,25 @@ export default function StreamPreview(props: Props) {
   // values, only a change made here does.
   const [gammaMsg, setGammaMsg] = createSignal('')
   const [volumeMsg, setVolumeMsg] = createSignal('')
+  const [tuningMsg, setTuningMsg] = createSignal('')
   const flashGammaMsg = flashLater(setGammaMsg, 1500)
   const flashVolumeMsg = flashLater(setVolumeMsg, 1500)
+  const flashTuningMsg = flashLater(setTuningMsg, 2500)
+  // The tuning buttons' answers (issue #46): a preset cycle confirms itself
+  // in the bottom-center pill; the benchmark announces its start there and
+  // its winner (or why nothing was applied) when the trials finish. The
+  // run itself is the store's — this handler only talks to the pill.
+  function cycleH264Preset() {
+    h264Tuning.cyclePreset()
+    flashTuningMsg(t('preview.h264Label', { preset: t(H264_PRESET_LABEL_KEYS[h264Tuning.preset()]) }))
+  }
+  async function runH264Benchmark() {
+    flashTuningMsg(t('preview.h264BenchmarkRunning'))
+    const winner = await h264Tuning.runBenchmark()
+    flashTuningMsg(winner !== null
+      ? t('preview.h264BenchmarkResult', { preset: t(H264_BENCHMARK_LABEL_KEYS[winner.id]) })
+      : t('preview.h264BenchmarkUnavailable'))
+  }
   createEffect(on(() => previewAdjust.gamma(), (gamma) => {
     flashGammaMsg(t('preview.gammaValue', { value: gamma.toFixed(2) }))
   }, { defer: true }))
@@ -761,6 +805,9 @@ export default function StreamPreview(props: Props) {
         <Show when={volumeMsg()}>
           <div class="preview-adjust-pill preview-adjust-volume" role="status">{volumeMsg()}</div>
         </Show>
+        <Show when={tuningMsg()}>
+          <div class="preview-adjust-pill preview-adjust-tuning" role="status">{tuningMsg()}</div>
+        </Show>
 
         {/* The answer to a stream toggle made by key (issue #41) — inside the
             container for the same reason: in native full screen nothing
@@ -815,6 +862,52 @@ export default function StreamPreview(props: Props) {
             </svg>
             <span>{t('preview.playerLabel', { mode: playerMode().toUpperCase() })}</span>
           </button>
+          {/* The H.264 tuning pair (issue #46) — only meaningful while the
+              H.264 rung is on stage: the preset cycle (auto/low/balanced,
+              remembered per browser) and the manual benchmark that measures
+              this device on the live stream and keeps the winning profile
+              as `auto`. The benchmark stands down while it runs; the store
+              refuses preset changes mid-trial for the same reason. */}
+          <Show when={playerMode() === 'h264'}>
+            <button
+              type="button"
+              class="action-btn action-btn-ghost action-btn-icon"
+              onClick={cycleH264Preset}
+              disabled={h264Tuning.benchmarking()}
+              data-tooltip={tipAttr(t('preview.h264Title', h264PresetLabel(h264Tuning.preset())))}
+              data-tooltip-edge={tipAttr('left')}
+              aria-label={tipAttr(t('preview.h264Title', h264PresetLabel(h264Tuning.preset())))}
+              title={titleAttr(t('preview.h264Title', h264PresetLabel(h264Tuning.preset())))}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="21" y1="6" x2="11" y2="6" />
+                <line x1="13" y1="12" x2="3" y2="12" />
+                <line x1="21" y1="18" x2="9" y2="18" />
+                <circle cx="8" cy="6" r="2" fill="currentColor" stroke="none" />
+                <circle cx="16" cy="12" r="2" fill="currentColor" stroke="none" />
+                <circle cx="6" cy="18" r="2" fill="currentColor" stroke="none" />
+              </svg>
+              <span>{t('preview.h264Label', h264PresetLabel(h264Tuning.preset()))}</span>
+            </button>
+            <button
+              type="button"
+              class="action-btn action-btn-ghost action-btn-icon"
+              onClick={() => void runH264Benchmark()}
+              disabled={h264Tuning.benchmarking()}
+              data-tooltip={tipAttr(t('preview.h264BenchmarkTitle'))}
+              data-tooltip-edge={tipAttr('left')}
+              aria-label={tipAttr(t('preview.h264BenchmarkTitle'))}
+              title={titleAttr(t('preview.h264BenchmarkTitle'))}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <line x1="9" y1="2" x2="15" y2="2" />
+                <line x1="12" y1="2" x2="12" y2="6" />
+                <circle cx="12" cy="13" r="7" />
+                <polyline points="12 9.5 12 13 15 15" />
+              </svg>
+              <span>{h264Tuning.benchmarking() ? t('preview.h264BenchmarkRunning') : t('preview.h264Benchmark')}</span>
+            </button>
+          </Show>
           <button
             type="button"
             class="action-btn action-btn-ghost action-btn-icon"
