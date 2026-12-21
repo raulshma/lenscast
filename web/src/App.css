@@ -415,6 +415,13 @@ html, body {
   right: 12px;
 }
 
+/* The tuning answer (issue #46) sits bottom-center, clear of both corners
+   the adjustment pills own. */
+.preview-adjust-tuning {
+  left: 50%;
+  transform: translateX(-50%);
+}
+
 /* The strip owns the bottom edge: lift the adjustment pills with the hint. */
 .preview-container.has-cam-strip .preview-adjust-pill {
   bottom: 68px;

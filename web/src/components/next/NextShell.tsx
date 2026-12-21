@@ -6,6 +6,8 @@ import { uiModeStore } from '../../lib/uiMode'
 import { cachedByKey } from '../../lib/cachedByKey'
 import { useInspectorLayout } from '../../hooks/useInspectorLayout'
 import { pickStreamStatsChips, streamStatsOverlayStore } from '../../lib/streamStatsOverlay'
+import { h264TuningStore } from '../../lib/h264TuningStore'
+import { h264HeaderBadge } from '../../video/h264Tuning'
 import { hashRouter, isNextRoute, toNextRoute, type RouteName } from '../../lib/router'
 import { rememberGalleryOrigin } from '../../lib/galleryReturn'
 import { LOCALES, LOCALE_DISPLAY_NAMES, locale, setLocale, t, type Locale } from '../../lib/i18n'
@@ -214,6 +216,30 @@ export default function NextShell(props: Props) {
     const s = streaming()
     if (!s) return null
     return (s.clientCount ?? 0) + (s.whepClients ?? 0)
+  }
+
+  // The H.264 tuning badge (issue #46): the strip's answer to "which
+  // H.264 preview profile is in force" — visible for the whole live
+  // preview (and while a benchmark measures it), so the tuning state
+  // reads from the header, not only from the preview action bar.
+  const h264Tuning = h264TuningStore()
+  const h264BadgeText = (): string | null => {
+    const badge = h264HeaderBadge({
+      preset: h264Tuning.preset(),
+      autoProfile: h264Tuning.autoProfile(),
+      benchmarking: h264Tuning.benchmarking(),
+      livePreview: view() === 'live',
+    })
+    if (!badge) return null
+    if (badge.kind === 'benchmarking') return t('preview.h264BadgeRunning')
+    const name =
+      badge.profile === 'low'
+        ? t('preview.h264LowLatency')
+        : badge.profile === 'steady'
+          ? t('preview.h264Steady')
+          : t('preview.h264Balanced')
+    const profile = badge.viaAuto && badge.profile === 'balanced' ? t('preview.h264Auto') : badge.viaAuto ? `${t('preview.h264Auto')} · ${name}` : name
+    return t('preview.h264Badge', { profile })
   }
 
   const battery = () => state.status()?.battery
@@ -457,6 +483,21 @@ export default function NextShell(props: Props) {
               <span class="nx-chip nx-chip-warn nx-strip-hide-sm">
                 {thermalLabel(state.status()?.thermal)}
               </span>
+            </Show>
+            <Show when={h264BadgeText()}>
+              {/* Clicking the badge stages the H.264 rung it describes —
+                  the header is where an operator on another rung finds
+                  the tuning, and the jump lands where its buttons live. */}
+              <button
+                type="button"
+                class="nx-chip nx-chip-metric"
+                classList={{ 'nx-chip-warn': h264Tuning.benchmarking() }}
+                data-tooltip={t('preview.h264BenchmarkTitle')}
+                disabled={h264Tuning.benchmarking()}
+                onClick={() => state.choosePlayerMode('h264')}
+              >
+                {h264BadgeText()}
+              </button>
             </Show>
             <Show when={battery()}>
               {/* Critical battery is a fault — red (nx-chip-crit), never

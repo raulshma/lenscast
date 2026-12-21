@@ -4807,6 +4807,42 @@ Main.immediate collectors never touch it uninitialized. Behaviour is locked by
 `useZoomable.test.tsx` (the swipe block) and `PreviewAdjustPolicyTest` on
 Android.
 
+### H.264 Preview Tuning
+**`web/src/video/h264Tuning.ts`** (the pure rules), **`web/src/lib/h264TuningStore.ts`**
+(the persisted state + benchmark orchestration), **`web/src/video/h264Player.ts`**
+(the consumed profile + counters), **`web/src/hooks/usePreviewRungs.ts`** (the
+wiring), **`web/src/components/StreamPreview.tsx`** (the preset + benchmark
+buttons and the bottom-center pill), **`web/src/components/next/NextShell.tsx`**
+(the header-strip badge mirroring the stored profile in force while the
+live preview is up, via `h264HeaderBadge`) — this browser's H.264 backlog-bound knobs
+(issue #46): the in-flight cap at which the decoder is discarded and restarted
+at a keyframe, and the paint-deferral threshold/wait that lets a burst of
+outputs coalesce to the newest frame instead of drawing every one. The right
+values are the viewer's device's, so the profile is a view preference like
+gamma/volume (`lenscast.h264Tuning`, the `uiMode` shape): preset `auto` (the
+stored benchmark winner, the shipped Phase 3 balanced profile — cap 16,
+threshold 3, wait 80 ms — until a benchmark runs), `low` (paint everything,
+cap 16) or `balanced` (the Phase 3 constants), cycled from the action bar,
+which shows the pair only while the H.264 rung is on stage. The Benchmark
+button measures the live player: each candidate (`low`, `balanced`, and the
+internal-only `steady` — cap 24, threshold 6, wait 120 ms) gets a 4 s trial
+with fresh counters, scored in the pure policy (a resync outweighs
+everything, then stall gaps past 150 ms, frame age, coalescing, paints/sec;
+a trial that painted nothing scores Infinity and can never win), and the
+winner is stored as `auto`. Trials run on the real stream — there is no
+synthetic video to measure against — so the run aborts untouched when the
+rung tears down mid-benchmark or no candidate paints. The player reads the
+resolved profile per frame (clamped to cap 4–32, threshold 0–8 with 0 =
+never defer, wait 0–160 ms), so preset cycles and trial switches apply live
+with no socket or decoder restart; its counters (submits, outputs, draws,
+coalesced, resyncs, latency/draw averages and maxima, max paint gap) ride
+the same paths and are registered with the store only while the rung is up.
+A synchronous decode/configure throw and a decoder error both release the
+decoder and report `error` (the ladder demotes), and every teardown step
+runs even if a `close()` refuses. Behaviour is locked by
+`h264Tuning.test.ts`, `h264TuningStore.test.ts` and the backlog block of
+`h264Player.test.ts`.
+
 ### Fullscreen Bridge
 **`web/src/lib/fullscreenBridge.ts`** — where the F key meets the preview
 (issue #41). The key's handler runs in App, where no preview is in scope, and

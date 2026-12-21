@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createRoot } from 'solid-js'
 import { createH264Player, h264Supported, wsUrl } from './h264Player'
+import type { H264TuningProfile } from './h264Tuning'
 
 // The h264 rung's use-time WebCodecs guards: jsdom has no VideoDecoder, so
 // this is also the exact environment of a browser where WebCodecs is absent
@@ -115,7 +116,7 @@ describe('wsUrl same-origin construction', () => {
 describe('live H.264 backlog', () => {
   afterEach(() => vi.unstubAllGlobals())
 
-  function setup() {
+  function setup(tuningProfile?: H264TuningProfile) {
     let socket!: WebSocket
     vi.stubGlobal('WebSocket', class {
       constructor() { socket = this as unknown as WebSocket }
@@ -152,7 +153,7 @@ describe('live H.264 backlog', () => {
       bytes[8] = 7
       socket.onmessage?.call(socket, new MessageEvent('message', { data: bytes.buffer }))
     }
-    const player = createRoot(() => createH264Player())
+    const player = createRoot(() => createH264Player(tuningProfile ? { tuning: () => tuningProfile } : {}))
     player.start(canvas)
     send('LCCF')
     return { player, send, decoders, drawImage, paint, cancel }
@@ -228,6 +229,89 @@ describe('live H.264 backlog', () => {
     expect(() => paint.mock.calls[0][0](0)).toThrow('canvas unavailable')
     expect(frame.close).toHaveBeenCalledOnce()
     player.stop()
+  })
+
+  it('honours a custom tuning profile in-flight cap', () => {
+    const { send, decoders, player } = setup({ maxInFlight: 4, deferThreshold: 0, maxPaintWaitMs: 0 })
+    send('LCK1')
+    send('LCV1')
+    send('LCV1')
+    send('LCV1')
+    expect(decoders[0].decode).toHaveBeenCalledTimes(4)
+    send('LCV1')
+    expect(decoders[0].close).toHaveBeenCalledOnce()
+    expect(decoders[0].decode).toHaveBeenCalledTimes(4)
+    expect(player.snapshotStats().resyncs).toBe(1)
+    send('LCK1')
+    expect(decoders[1].decode).toHaveBeenCalledOnce()
+    player.stop()
+  })
+
+  it('paints immediately under a no-defer tuning profile even with a deep queue', () => {
+    const { send, decoders, paint, drawImage, player } = setup({ maxInFlight: 16, deferThreshold: 0, maxPaintWaitMs: 0 })
+    send('LCK1')
+    for (let i = 0; i < 5; i++) send('LCV1')
+    decoders[0].output()
+    paint.mock.calls[0][0](0)
+    expect(drawImage).toHaveBeenCalledOnce()
+    player.stop()
+  })
+
+  it('counts benchmark stats and zeroes them on reset', () => {
+    const { send, decoders, paint, player } = setup()
+    send('LCK1')
+    decoders[0].output()
+    send('LCV1')
+    decoders[0].output()
+    paint.mock.calls[0][0](0)
+    const snapshot = player.snapshotStats()
+    expect(snapshot.submits).toBe(2)
+    expect(snapshot.outputs).toBe(2)
+    expect(snapshot.draws).toBe(1)
+    expect(snapshot.coalesced).toBe(1)
+    expect(snapshot.resyncs).toBe(0)
+    expect(snapshot.maxInFlight).toBe(1)
+    expect(snapshot.decodeLatencyAvgMs).toBeGreaterThanOrEqual(0)
+    player.resetStats()
+    expect(player.snapshotStats().draws).toBe(0)
+    expect(player.snapshotStats().submits).toBe(0)
+    player.stop()
+  })
+
+  it('reports an error and resyncs when decode throws synchronously', () => {
+    const { send, decoders, player } = setup()
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      send('LCK1')
+      decoders[0].decode.mockImplementationOnce(() => { throw new Error('bad chunk') })
+      send('LCV1')
+      expect(player.status()).toBe('error')
+      expect(decoders[0].close).toHaveBeenCalledOnce()
+      send('LCK1')
+      expect(decoders[1].decode).toHaveBeenCalledOnce()
+    } finally {
+      errorSpy.mockRestore()
+      player.stop()
+    }
+  })
+
+  it('releases the decoder and reports an error on a decoder error', () => {
+    const { send, decoders, drawImage, player } = setup()
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      send('LCK1')
+      const frame = decoders[0].output()
+      decoders[0].init.error(new Error('corrupt stream') as unknown as DOMException)
+      expect(player.status()).toBe('error')
+      expect(decoders[0].close).toHaveBeenCalledOnce()
+      expect(frame.close).toHaveBeenCalledOnce()
+      expect(drawImage).not.toHaveBeenCalled()
+      send('LCK1')
+      expect(decoders[1].decode).toHaveBeenCalledOnce()
+    } finally {
+      errorSpy.mockRestore()
+      player.stop()
+    }
   })
 
   it('discards pending and late output on config changes and teardown', () => {

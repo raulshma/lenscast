@@ -5,6 +5,8 @@ import { createSignal } from 'solid-js'
 import type { DeviceStatus } from '../../types'
 import type { PlayerMode } from '../../video/playerLadder'
 import { streamStatsOverlayStore } from '../../lib/streamStatsOverlay'
+import { h264TuningStore, resetH264TuningStoreForTests } from '../../lib/h264TuningStore'
+import { STEADY_H264_PROFILE } from '../../video/h264Tuning'
 import { clearToasts, toastList } from './ui/toast'
 import { hashRouter } from '../../lib/router'
 import { closeGalleryRoute } from '../../lib/galleryReturn'
@@ -72,9 +74,10 @@ function renderShell(status: Record<string, unknown>) {
     connectionLost: () => false,
     handleLogout: () => {},
     recordingTimer: { formatElapsed: () => '00:00' },
+    choosePlayerMode: (mode: PlayerMode) => setPlayerMode(mode),
   } as unknown as NextState
   render(() => <NextShell state={state} theme={() => 'dark'} toggleTheme={() => {}} />)
-  return { setStatus, setPlayerMode }
+  return { setStatus, setPlayerMode, playerMode }
 }
 
 /** The strip's TX/FPS chip texts in DOM order; the rest of the strip is other telemetry. */
@@ -227,5 +230,53 @@ describe('NextShell — Media keep-alive and sidebar origin', () => {
 
     closeGalleryRoute()
     expect(hashRouter().route()).toEqual({ name: 'logs', tab: 'audit' })
+  })
+})
+
+describe('NextShell — the H.264 tuning badge (issue #46)', () => {
+  beforeEach(() => {
+    localStorage.removeItem('lenscast.h264Tuning')
+    resetH264TuningStoreForTests()
+    hashRouter().navigate({ name: 'live' })
+  })
+  afterEach(() => {
+    cleanup()
+    localStorage.removeItem('lenscast.h264Tuning')
+    resetH264TuningStoreForTests()
+    hashRouter().navigate({ name: 'live' })
+  })
+
+  const badge = (): string | undefined =>
+    [...document.querySelectorAll('.nx-strip-chips .nx-chip')]
+      .map((el) => el.textContent?.trim() ?? '')
+      .find((text) => text.startsWith('H264'))
+
+  it('shows the stored tuning on any rung of the live preview, starting from the whep default', async () => {
+    const { setPlayerMode, playerMode } = renderShell({ streaming: { isActive: true } })
+    await vi.waitFor(() => expect(badge()).toBe('H264 · Auto'))
+    setPlayerMode('mjpeg')
+    expect(badge()).toBe('H264 · Auto')
+    // The badge is the way in from another rung: clicking it stages H.264.
+    ;([...document.querySelectorAll('.nx-strip-chips .nx-chip')] as HTMLElement[]).find((el) => el.textContent?.trim() === 'H264 · Auto')?.click()
+    expect(playerMode()).toBe('h264')
+  })
+
+  it('names a manual preset, then a stored benchmark winner under auto', async () => {
+    const { setPlayerMode } = renderShell({ streaming: { isActive: true } })
+    setPlayerMode('h264')
+    await vi.waitFor(() => expect(badge()).toBe('H264 · Auto'))
+
+    h264TuningStore().setPreset('low')
+    await vi.waitFor(() => expect(badge()).toBe('H264 · Low latency'))
+
+    cleanup()
+    localStorage.setItem(
+      'lenscast.h264Tuning',
+      JSON.stringify({ preset: 'auto', autoProfile: STEADY_H264_PROFILE }),
+    )
+    resetH264TuningStoreForTests()
+    const again = renderShell({ streaming: { isActive: true } })
+    again.setPlayerMode('h264')
+    await vi.waitFor(() => expect(badge()).toBe('H264 · Auto · Steady'))
   })
 })
