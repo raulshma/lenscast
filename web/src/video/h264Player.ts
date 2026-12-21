@@ -64,7 +64,7 @@ export function createH264Player(options: {
   tuning?: () => H264TuningProfile
   onHandle?: (handle: H264BenchmarkHandle | null) => void
 } = {}) {
-  function tuningProfile(): H264TuningProfile {
+  function profile(): H264TuningProfile {
     return clampH264TuningProfile(options.tuning?.() ?? BALANCED_H264_PROFILE)
   }
   const [status, setStatus] = createSignal<'idle' | 'playing' | 'error'>('idle')
@@ -77,22 +77,26 @@ export function createH264Player(options: {
   let paintDeadline = 0
   // The benchmark's counters (video/h264Tuning): plain numbers, updated in
   // the submit/output/paint paths the player already walks. Latency is
-  // submit→output per chunk FIFO; the submit-times queue survives a reset
-  // so a trial boundary never strands an in-flight sample.
-  const bench = {
-    submits: 0,
-    outputs: 0,
-    draws: 0,
-    coalesced: 0,
-    resyncs: 0,
-    maxInFlight: 0,
-    latencySumMs: 0,
-    latencyCount: 0,
-    latencyMaxMs: 0,
-    drawSumMs: 0,
-    drawMaxMs: 0,
-    maxPaintGapMs: 0,
+  // submit→output per chunk FIFO, and the submit-times queue is
+  // trial-scoped: resetStats drops pre-boundary samples so a trial never
+  // scores latency measured under the previous candidate.
+  function emptyCounters() {
+    return {
+      submits: 0,
+      outputs: 0,
+      draws: 0,
+      coalesced: 0,
+      resyncs: 0,
+      maxInFlight: 0,
+      latencySumMs: 0,
+      latencyCount: 0,
+      latencyMaxMs: 0,
+      drawSumMs: 0,
+      drawMaxMs: 0,
+      maxPaintGapMs: 0,
+    }
   }
+  const counters = emptyCounters()
   const submitTimes: number[] = []
   let lastDrawAt: number | null = null
   const benchmarkHandle: H264BenchmarkHandle = {
@@ -147,7 +151,7 @@ export function createH264Player(options: {
     // Expensive canvas draws can starve the decoder's output callbacks.
     // Give a burst time to drain, but keep painting on a slow decoder:
     // the deferral threshold and its deadline are the tuning profile's.
-    const tuning = tuningProfile()
+    const tuning = profile()
     if (tuning.deferThreshold > 0 && inFlight >= tuning.deferThreshold && performance.now() < paintDeadline) {
       paint = requestAnimationFrame(drawLatest)
       return
@@ -158,16 +162,16 @@ export function createH264Player(options: {
     if (!frame) return
     const drawStart = performance.now()
     if (lastDrawAt !== null) {
-      bench.maxPaintGapMs = Math.max(bench.maxPaintGapMs, drawStart - lastDrawAt)
+      counters.maxPaintGapMs = Math.max(counters.maxPaintGapMs, drawStart - lastDrawAt)
     }
     lastDrawAt = drawStart
-    bench.draws++
+    counters.draws++
     try {
       renderFrame(frame)
     } finally {
       const drawMs = performance.now() - drawStart
-      bench.drawSumMs += drawMs
-      bench.drawMaxMs = Math.max(bench.drawMaxMs, drawMs)
+      counters.drawSumMs += drawMs
+      counters.drawMaxMs = Math.max(counters.drawMaxMs, drawMs)
       frame.close()
     }
   }
@@ -180,22 +184,22 @@ export function createH264Player(options: {
           return
         }
         inFlight--
-        bench.outputs++
+        counters.outputs++
         const submittedAt = submitTimes.shift()
         if (submittedAt !== undefined) {
           const latencyMs = performance.now() - submittedAt
-          bench.latencySumMs += latencyMs
-          bench.latencyCount++
-          bench.latencyMaxMs = Math.max(bench.latencyMaxMs, latencyMs)
+          counters.latencySumMs += latencyMs
+          counters.latencyCount++
+          counters.latencyMaxMs = Math.max(counters.latencyMaxMs, latencyMs)
         }
-        if (pending !== null) bench.coalesced++
+        if (pending !== null) counters.coalesced++
         const replaced = pending
         pending = frame
         try {
           replaced?.close()
         } catch { }
         if (paint === null) {
-          paintDeadline = performance.now() + tuningProfile().maxPaintWaitMs
+          paintDeadline = performance.now() + profile().maxPaintWaitMs
           paint = requestAnimationFrame(drawLatest)
         }
       },
@@ -220,8 +224,8 @@ export function createH264Player(options: {
     if (!description) return
     // Dropping individual deltas breaks reference chains. On overload,
     // discard the entire backlog and restart at the next independent frame.
-    if (inFlight >= tuningProfile().maxInFlight) {
-      bench.resyncs++
+    if (inFlight >= profile().maxInFlight) {
+      counters.resyncs++
       releaseDecoder()
     }
     if (!decoder && !isKey) return
@@ -234,8 +238,8 @@ export function createH264Player(options: {
         data: avcc,
       }))
       inFlight++
-      bench.submits++
-      bench.maxInFlight = Math.max(bench.maxInFlight, inFlight)
+      counters.submits++
+      counters.maxInFlight = Math.max(counters.maxInFlight, inFlight)
       submitTimes.push(submittedAt)
     } catch (e) {
       releaseDecoder()
@@ -335,33 +339,23 @@ export function createH264Player(options: {
 
   function snapshotStats(): H264PlayerStats {
     return {
-      submits: bench.submits,
-      outputs: bench.outputs,
-      draws: bench.draws,
-      coalesced: bench.coalesced,
-      resyncs: bench.resyncs,
-      maxInFlight: bench.maxInFlight,
-      decodeLatencyAvgMs: bench.latencyCount > 0 ? bench.latencySumMs / bench.latencyCount : 0,
-      decodeLatencyMaxMs: bench.latencyMaxMs,
-      drawAvgMs: bench.draws > 0 ? bench.drawSumMs / bench.draws : 0,
-      drawMaxMs: bench.drawMaxMs,
-      maxPaintGapMs: bench.maxPaintGapMs,
+      submits: counters.submits,
+      outputs: counters.outputs,
+      draws: counters.draws,
+      coalesced: counters.coalesced,
+      resyncs: counters.resyncs,
+      maxInFlight: counters.maxInFlight,
+      decodeLatencyAvgMs: counters.latencyCount > 0 ? counters.latencySumMs / counters.latencyCount : 0,
+      decodeLatencyMaxMs: counters.latencyMaxMs,
+      drawAvgMs: counters.draws > 0 ? counters.drawSumMs / counters.draws : 0,
+      drawMaxMs: counters.drawMaxMs,
+      maxPaintGapMs: counters.maxPaintGapMs,
     }
   }
 
   function resetStats() {
-    bench.submits = 0
-    bench.outputs = 0
-    bench.draws = 0
-    bench.coalesced = 0
-    bench.resyncs = 0
-    bench.maxInFlight = 0
-    bench.latencySumMs = 0
-    bench.latencyCount = 0
-    bench.latencyMaxMs = 0
-    bench.drawSumMs = 0
-    bench.drawMaxMs = 0
-    bench.maxPaintGapMs = 0
+    Object.assign(counters, emptyCounters())
+    submitTimes.length = 0
     lastDrawAt = null
   }
 

@@ -198,6 +198,8 @@ export const zh: Record<MessageKey, string> = {
   'preview.h264BenchmarkUnavailable': '基准测试不可用 — 请先播放 H.264',
   'preview.h264Badge': 'H264 · {profile}',
   'preview.h264BadgeRunning': 'H264 · 基准测试中…',
+  'preview.h264Custom': '自定义',
+  'preview.h264BadgeTitle': '查看 H.264 调优',
   'stats.state.auto': '自动',
   'stats.state.on': '开启',
   'stats.state.off': '关闭',

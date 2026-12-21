@@ -8,6 +8,7 @@ import { useInspectorLayout } from '../../hooks/useInspectorLayout'
 import { pickStreamStatsChips, streamStatsOverlayStore } from '../../lib/streamStatsOverlay'
 import { h264TuningStore } from '../../lib/h264TuningStore'
 import { h264HeaderBadge } from '../../video/h264Tuning'
+import { H264_PROFILE_KEYS } from '../../lib/labelKeys'
 import { hashRouter, isNextRoute, toNextRoute, type RouteName } from '../../lib/router'
 import { rememberGalleryOrigin } from '../../lib/galleryReturn'
 import { LOCALES, LOCALE_DISPLAY_NAMES, locale, setLocale, t, type Locale } from '../../lib/i18n'
@@ -232,13 +233,8 @@ export default function NextShell(props: Props) {
     })
     if (!badge) return null
     if (badge.kind === 'benchmarking') return t('preview.h264BadgeRunning')
-    const name =
-      badge.profile === 'low'
-        ? t('preview.h264LowLatency')
-        : badge.profile === 'steady'
-          ? t('preview.h264Steady')
-          : t('preview.h264Balanced')
-    const profile = badge.viaAuto && badge.profile === 'balanced' ? t('preview.h264Auto') : badge.viaAuto ? `${t('preview.h264Auto')} · ${name}` : name
+    const name = t(H264_PROFILE_KEYS[badge.profile])
+    const profile = badge.viaAuto ? `${t('preview.h264Auto')} · ${name}` : name
     return t('preview.h264Badge', { profile })
   }
 
@@ -492,7 +488,7 @@ export default function NextShell(props: Props) {
                 type="button"
                 class="nx-chip nx-chip-metric"
                 classList={{ 'nx-chip-warn': h264Tuning.benchmarking() }}
-                data-tooltip={t('preview.h264BenchmarkTitle')}
+                data-tooltip={t('preview.h264BadgeTitle')}
                 disabled={h264Tuning.benchmarking()}
                 onClick={() => state.choosePlayerMode('h264')}
               >

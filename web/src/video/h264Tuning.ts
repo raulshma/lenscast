@@ -92,7 +92,7 @@ export function resolveH264TuningProfile(preset: H264Preset, autoProfile: H264Tu
   return preset === 'auto' ? clampH264TuningProfile(autoProfile) : clampH264TuningProfile(H264_MANUAL_PRESETS[preset])
 }
 
-export type H264BadgeProfileId = 'low' | 'balanced' | 'steady'
+export type H264BadgeProfileId = 'low' | 'balanced' | 'steady' | 'custom'
 
 export type H264HeaderBadge =
   | { kind: 'benchmarking' }
@@ -100,6 +100,17 @@ export type H264HeaderBadge =
 
 function sameProfile(a: H264TuningProfile, b: H264TuningProfile): boolean {
   return a.maxInFlight === b.maxInFlight && a.deferThreshold === b.deferThreshold && a.maxPaintWaitMs === b.maxPaintWaitMs
+}
+
+/** Which named profile this is, by exact value. A clamped stored document
+ *  can land in bounds without matching any candidate (hand-edited, stale,
+ *  or a future tuning) — that reads `custom`, never a guessed name, so the
+ *  badge always mirrors the tuning actually in force. */
+export function identifyH264Profile(profile: H264TuningProfile): H264BadgeProfileId {
+  if (sameProfile(profile, LOW_LATENCY_H264_PROFILE)) return 'low'
+  if (sameProfile(profile, STEADY_H264_PROFILE)) return 'steady'
+  if (sameProfile(profile, BALANCED_H264_PROFILE)) return 'balanced'
+  return 'custom'
 }
 
 /** What the header strip badge shows for the tuning state: a run in flight
@@ -119,12 +130,7 @@ export function h264HeaderBadge(input: {
   if (input.benchmarking) return { kind: 'benchmarking' }
   if (!input.livePreview) return null
   const resolved = resolveH264TuningProfile(input.preset, input.autoProfile)
-  const profile: H264BadgeProfileId = sameProfile(resolved, LOW_LATENCY_H264_PROFILE)
-    ? 'low'
-    : sameProfile(resolved, STEADY_H264_PROFILE)
-      ? 'steady'
-      : 'balanced'
-  return { kind: 'profile', profile, viaAuto: input.preset === 'auto' }
+  return { kind: 'profile', profile: identifyH264Profile(resolved), viaAuto: input.preset === 'auto' }
 }
 
 export interface H264TuningValues {

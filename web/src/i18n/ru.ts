@@ -199,6 +199,8 @@ export const ru: Record<MessageKey, string> = {
   'preview.h264BenchmarkUnavailable': 'Бенчмарк недоступен — сначала включите H.264',
   'preview.h264Badge': 'H264 · {profile}',
   'preview.h264BadgeRunning': 'H264 · Замер…',
+  'preview.h264Custom': 'Своя',
+  'preview.h264BadgeTitle': 'Настройки H.264',
   'stats.state.auto': 'Авто',
   'stats.state.on': 'Вкл.',
   'stats.state.off': 'Выкл.',

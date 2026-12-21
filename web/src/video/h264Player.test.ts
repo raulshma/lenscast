@@ -278,6 +278,39 @@ describe('live H.264 backlog', () => {
     player.stop()
   })
 
+  it('drops pre-reset latency samples so a trial never scores the previous candidate', () => {
+    const { send, decoders, player } = setup()
+    const clock = vi.spyOn(performance, 'now').mockReturnValue(100)
+    try {
+      send('LCK1')
+      player.resetStats()
+      clock.mockReturnValue(300)
+      decoders[0].output()
+      const snapshot = player.snapshotStats()
+      expect(snapshot.decodeLatencyAvgMs).toBe(0)
+      expect(snapshot.decodeLatencyMaxMs).toBe(0)
+      expect(snapshot.outputs).toBe(1)
+      expect(snapshot.submits).toBe(0)
+    } finally {
+      clock.mockRestore()
+      player.stop()
+    }
+  })
+
+  it('still releases pending, paint and decoder state when decoder close throws', () => {
+    const { send, decoders, player, cancel } = setup()
+    send('LCK1')
+    const frame = decoders[0].output()
+    decoders[0].close.mockImplementationOnce(() => { throw new Error('close refused') })
+    expect(() => send('LCCF')).not.toThrow()
+    expect(frame.close).toHaveBeenCalledOnce()
+    expect(cancel).toHaveBeenCalledWith(42)
+    send('LCK1')
+    expect(decoders[1].decode).toHaveBeenCalledOnce()
+    decoders[1].close.mockImplementationOnce(() => { throw new Error('close refused') })
+    expect(() => player.stop()).not.toThrow()
+  })
+
   it('reports an error and resyncs when decode throws synchronously', () => {
     const { send, decoders, player } = setup()
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})

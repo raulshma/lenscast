@@ -100,14 +100,16 @@ object TsPacketizer {
         sampleRateHz: Int = 48_000,
         channelCount: Int = 1,
     ): ByteArray {
-        val adts = adtsHeader(aacData.size, sampleRateHz, channelCount) + aacData
-        val pes = buildPes(streamId = 0xC0, payload = adts, pts90k = pts90k, dts90k = pts90k)
+        val header = adtsHeader(aacData.size, sampleRateHz, channelCount)
+        val pes = allocatePes(0xC0, header.size + aacData.size, pts90k, pts90k)
+        header.copyInto(pes, PES_HEADER_SIZE)
+        aacData.copyInto(pes, PES_HEADER_SIZE + header.size)
         return packetizePes(PID_AUDIO, pes, pts90k)
     }
 
     /**
      * Splits one PES into TS packets: the first carries the payload-unit-start
-     * indicator (and a PCR when asked), the last stuffs its unused body through
+     * indicator (and, on video's first packet, a PCR), the last stuffs its unused body through
      * an adaptation field instead of leaking padding into the stream.
      */
     private fun packetizePes(pid: Int, pes: ByteArray, pts90k: Long): ByteArray {

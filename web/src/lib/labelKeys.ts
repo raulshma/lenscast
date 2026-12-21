@@ -1,5 +1,6 @@
 import type { MaskingType, OverlayPosition, PhotoAspectRatio, PhotoResolution, RecordingQuality } from '../types'
 import type { MessageKey } from '../i18n/en'
+import type { H264BadgeProfileId } from '../video/h264Tuning'
 
 // The non-camera wire→i18n label-key maps every streaming/recording surface
 // shares (classic cards and next panels alike): overlay position, masking
@@ -28,6 +29,15 @@ export const QUALITY_KEYS: Record<RecordingQuality, MessageKey> = {
   HIGH: 'option.quality.high',
   MEDIUM: 'option.quality.medium',
   LOW: 'option.quality.low',
+}
+
+/** H.264 tuning profile → i18n key: the one map the header badge and the
+ *  benchmark result both read (candidate ids are a subset of badge ids). */
+export const H264_PROFILE_KEYS: Record<H264BadgeProfileId, MessageKey> = {
+  low: 'preview.h264LowLatency',
+  balanced: 'preview.h264Balanced',
+  steady: 'preview.h264Steady',
+  custom: 'preview.h264Custom',
 }
 
 /** Wire value → i18n key for the still-photo resolution options. */
