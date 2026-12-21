@@ -205,7 +205,7 @@ android {
         // working; the literal is the x86_64 default (highest abiIndex =
         // the code checkupdates expects as "current"), and prop-less local
         // builds (all three ABIs) use it as-is.
-        versionCode = 2163
+        versionCode = 2263
         val propVersionCode = project.findProperty("versionCode")?.toString()?.toInt()
         val abiOffset = when (project.findProperty("abiFilter")) {
             "armeabi-v7a" -> 2
@@ -216,7 +216,7 @@ android {
         versionCode = propVersionCode ?: (checkNotNull(versionCode) - abiOffset)
         // Literal-first for the same reason: fdroidserver's checkupdates
         // parser reads `versionName = <literal>` from this file.
-        versionName = "0.2.7"
+        versionName = "0.2.8"
         project.findProperty("versionName")?.let { versionName = it as String }
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
