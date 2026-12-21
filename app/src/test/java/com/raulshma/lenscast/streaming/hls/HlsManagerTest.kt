@@ -22,6 +22,7 @@ class HlsManagerTest {
         nowMs = 10_000L
         HlsManager.clockMs = { nowMs }
         HlsManager.reset()
+        HlsManager.setDvrSegments(0)
         HlsManager.setEnabled(true)
     }
 
@@ -239,6 +240,49 @@ class HlsManagerTest {
         assertTrue(HlsManager.isHot())
         nowMs += 6_000L
         assertFalse(HlsManager.isHot())
+    }
+
+    @Test
+    fun `idle playlist poll withholds old segments and resumes on a fresh keyframe without reusing names`() {
+        feedSecondsOfVideo(10, 4)
+        val oldNames = HlsManager.playlist().lineSequence().filter { it.endsWith(".ts") }.toSet()
+        assertTrue(oldNames.isNotEmpty())
+        nowMs += 28_000
+        HlsManager.noteRequest()
+        assertTrue(HlsManager.isHot())
+        assertEquals(null, HlsManager.awaitPlaylist(timeoutMs = 0))
+        HlsManager.feedVideo(listOf(EncodedNalUnit(ByteArray(16), isKeyFrame = false)))
+        nowMs += 1_100
+        HlsManager.feedVideo(listOf(videoFrame()))
+        assertFalse(HlsManager.hasSegments())
+        HlsManager.noteRequest()
+        feedSecondsOfVideo(10, 2)
+        val resumed = checkNotNull(HlsManager.awaitPlaylist(timeoutMs = 0))
+        val name = resumed.lineSequence().single { it.endsWith(".ts") }
+        assertFalse(name in oldNames)
+        assertTrue(HlsManager.segment(name) != null)
+    }
+
+    @Test
+    fun `expired demand keeps live segments when another output kept the encoder running`() {
+        feedSecondsOfVideo(10, 18)
+        assertFalse(HlsManager.isHot())
+        HlsManager.noteRequest()
+        assertTrue(HlsManager.hasSegments())
+    }
+
+    @Test
+    fun `idle playlist poll keeps DVR history`() {
+        HlsManager.setDvrSegments(10)
+        try {
+            feedSecondsOfVideo(10, 4)
+            val playlist = HlsManager.playlist()
+            nowMs += 28_000
+            HlsManager.noteRequest()
+            assertEquals(playlist, HlsManager.playlist())
+        } finally {
+            HlsManager.setDvrSegments(0)
+        }
     }
 
     @Test

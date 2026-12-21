@@ -1,10 +1,9 @@
 // Player selection for the live preview: a strict preference order from
 // lowest latency to widest compatibility. whep (WebRTC over HTTP signaling,
 // sub-second glass-to-glass) → h264 (WebCodecs over WebSocket, sub-second)
-// → mjpeg (HTTP multipart, no audio) → hls (muxed A/V, ~10s behind live on
-// the server's 5x2s sliding window, but the only rung that survives a
-// blocked WebSocket). Pure decision math — the caller owns the players, the
-// signals, and the retry timers.
+// → mjpeg (HTTP multipart, no audio) → hls (muxed A/V, delayed by whole
+// segments). Pure decision math — the caller owns the players, the signals,
+// and the retry timers.
 
 export type PlayerMode = 'whep' | 'h264' | 'mjpeg' | 'hls'
 

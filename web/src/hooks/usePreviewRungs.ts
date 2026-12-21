@@ -185,10 +185,11 @@ export function usePreviewRungs(deps: PreviewRungsDeps): PreviewRungs {
         lowLatencyMode: true,
         enableWorker: true,
         backBufferLength: 10,
-        // The server playlist is a 5x2s sliding window (~10s behind live,
-        // no LL-HLS parts): join 2 segments from the live edge and cap
-        // forward buffering instead of piling up the full window.
-        liveSyncDurationCount: 2,
+        // One nominal 2s segment plus refresh margin. A duration count
+        // multiplies any long segment across the entire sliding window.
+        liveSyncDuration: 2.5,
+        // Recover small delays gradually without forcing DVR seeks back to live.
+        maxLiveSyncPlaybackRate: 1.1,
         maxBufferLength: 6,
       })
       hlsPlayer.on(Hls.Events.ERROR, (_event, data) => {

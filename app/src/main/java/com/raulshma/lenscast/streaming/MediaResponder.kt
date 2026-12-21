@@ -150,19 +150,17 @@ class MediaResponder(
 
     fun serveHlsPlaylist(enabled: Boolean, viewerKey: String? = null): HttpResult {
         if (!enabled) return HttpResult.streamingDisabled()
-        // Register demand before the cold-ring 503: the poll itself is the
-        // hlsRequested signal that restarts the shared encoders, so the next
-        // polls find a filling ring instead of deadlocking on 503 forever.
+        // Demand restarts the encoder. Allow startup plus one full 2s GOP:
+        // hls.js can exhaust its initial manifest retries in just one second.
         hlsSegments.noteRequest()
         hlsSegments.noteViewer(viewerKey)
-        if (!hlsSegments.hasSegments()) {
-            return HttpResult.plainText(503, "HLS starting — try again in a few seconds")
-        }
+        val playlist = hlsSegments.awaitPlaylist(timeoutMs = 4_000)
+            ?: return HttpResult.plainText(503, "HLS starting — try again in a few seconds")
         return HttpResult(
             statusCode = 200,
             mimeType = "application/vnd.apple.mpegurl",
             body = Bytes(
-                hlsSegments.playlist().toByteArray(Charsets.UTF_8)
+                playlist.toByteArray(Charsets.UTF_8)
             ),
             headers = HttpResult.NO_STORE_HEADERS,
         )

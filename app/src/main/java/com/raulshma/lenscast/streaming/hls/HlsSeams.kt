@@ -34,6 +34,9 @@ interface HlsSegmentSource {
 
     fun playlist(): String
 
+    /** Allow a cold encoder to publish its first complete segment before returning 503. */
+    fun awaitPlaylist(timeoutMs: Long): String?
+
     fun segment(name: String): ByteArray?
 
     /**

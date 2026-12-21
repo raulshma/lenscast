@@ -4,6 +4,8 @@ import com.raulshma.lenscast.core.StreamDefaults
 import com.raulshma.lenscast.streaming.rtsp.EncodedNalUnit
 import android.util.Log
 import java.util.ArrayDeque
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -62,6 +64,7 @@ object HlsManager : HlsVideoSink, HlsSegmentSource {
 
     private val lock = Any()
     private val segments = ArrayDeque<HlsSegment>()
+    private var firstSegment: CountDownLatch? = null
     private val sequence = AtomicLong(0)
     private val pending = mutableListOf<ByteArray>()
     private var pendingStartPts = -1L
@@ -150,6 +153,8 @@ object HlsManager : HlsVideoSink, HlsSegmentSource {
     fun reset() {
         viewerLastSeenMs.clear()
         synchronized(lock) {
+            firstSegment?.countDown()
+            firstSegment = null
             segments.clear()
             pending.clear()
             pendingStartPts = -1
@@ -212,6 +217,7 @@ object HlsManager : HlsVideoSink, HlsSegmentSource {
             val ts = TsPacketizer.videoAuToTs(nalus.map { it.data }, pts)
             synchronized(lock) {
                 if (pendingStartPts < 0) {
+                    if (!isKeyFrame) return
                     pendingStartPts = pts
                     reconfigPending = false
                 } else if (isKeyFrame && (reconfigPending || pts - pendingStartPts >= MIN_SEGMENT_PTS)) {
@@ -290,6 +296,8 @@ object HlsManager : HlsVideoSink, HlsSegmentSource {
             }
         }
         segments.addLast(HlsSegment(seq, combined, durationSec, startWallMs, discontinuity = nextDiscontinuity))
+        firstSegment?.countDown()
+        firstSegment = null
         // The gap or stream reconfig opens the NEXT segment: flag it so the
         // playlist marks the discontinuity there and a joining player re-anchors.
         nextDiscontinuity = forceDiscontinuity || gapMs > 500
@@ -335,8 +343,38 @@ object HlsManager : HlsVideoSink, HlsSegmentSource {
 
     override fun hasSegments(): Boolean = synchronized(lock) { segments.isNotEmpty() }
 
-    override fun noteRequest() {
-        lastRequestMs = clockMs()
+    override fun noteRequest() = synchronized(lock) {
+        val now = clockMs()
+        // An idle live ring will be trimmed on the next IDR. Advertising it
+        // now races that trim (404s), and closing the partial GOP would put
+        // old frames at the new live edge. Other sinks can keep video fresh
+        // after HLS demand expires, and DVR deliberately retains history.
+        if (dvrSegments == 0 && !isHot() && pendingLastPts >= 0 &&
+            now - videoAnchorMs - pendingLastPts / (PTS_HZ / 1000) > 500
+        ) {
+            segments.clear()
+            pending.clear()
+            pendingStartPts = -1
+            pendingLastPts = -1
+            pendingPrevLastPts = -1
+            nextDiscontinuity = true
+        }
+        lastRequestMs = now
+    }
+
+    override fun awaitPlaylist(timeoutMs: Long): String? {
+        val ready = synchronized(lock) {
+            if (segments.isNotEmpty()) return playlist()
+            firstSegment ?: CountDownLatch(1).also { firstSegment = it }
+        }
+        // Wait outside the muxer lock so the encoder can publish the IDR.
+        try {
+            if (!ready.await(timeoutMs, TimeUnit.MILLISECONDS)) return null
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return null
+        }
+        return synchronized(lock) { if (segments.isEmpty()) null else playlist() }
     }
 
     override fun noteViewer(viewerKey: String?) {

@@ -1,6 +1,6 @@
 package com.raulshma.lenscast.streaming.hls
 
-import kotlin.math.ceil
+import kotlin.math.roundToInt
 
 /**
  * Pure HLS playlist math: sliding-window m3u8 builder.
@@ -50,10 +50,12 @@ object HlsPlaylist {
             durations = segmentDurationsSec.takeLast(WINDOW_SEGMENTS)
             discont = discontinuities.takeLast(WINDOW_SEGMENTS)
         }
-        val target = maxOf(
-            TARGET_DURATION_SEC,
-            ceil((durations.maxOrNull() ?: 0.0)).toInt().coerceAtLeast(1),
-        )
+        // HLS compares EXTINF rounded to the nearest second. Round the
+        // published precision so 2.033 stays at 2 but 2.500 requires 3.
+        val extinf = window.indices.map { index ->
+            String.format(java.util.Locale.US, "%.3f", durations.getOrElse(index) { TARGET_DURATION_SEC.toDouble() })
+        }
+        val target = maxOf(TARGET_DURATION_SEC, extinf.maxOfOrNull { it.toDouble().roundToInt() } ?: 0)
         // An empty window anchors at 0 — (sequence + 1) would be the next
         // segment's number, which no listed segment can back.
         val startSeq = if (window.isEmpty()) 0 else (sequence - window.size + 1).coerceAtLeast(0)
@@ -78,7 +80,7 @@ object HlsPlaylist {
                 // adjuster carries the pre-gap offset and strands every sample
                 // ahead of the playback position (the companion HLS stall).
                 if (discont.getOrElse(index) { false }) appendLine("#EXT-X-DISCONTINUITY")
-                appendLine("#EXTINF:${String.format(java.util.Locale.US, "%.3f", durations.getOrElse(index) { TARGET_DURATION_SEC.toDouble() })},")
+                appendLine("#EXTINF:${extinf[index]},")
                 appendLine(name)
             }
         }
