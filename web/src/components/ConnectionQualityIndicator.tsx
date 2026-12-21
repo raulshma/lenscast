@@ -195,10 +195,18 @@ export default function ConnectionQualityIndicator(props: Props) {
       <Show when={expanded() && (lane() || encoded() || hasClients())}>
         <div
           class="cq-detail-panel"
+          role="region"
+          aria-label={t('cq.title')}
+          tabIndex={0}
+          // Keep native scrolling out of the preview's pan and zoom handlers.
+          on:wheel={(event) => event.stopPropagation()}
+          on:mousedown={(event) => event.stopPropagation()}
+          on:touchstart={(event) => event.stopPropagation()}
+          on:touchmove={(event) => event.stopPropagation()}
           style={{
-            position: 'absolute',
-            top: '100%',
-            right: '0',
+            'max-width': '100%',
+            'overflow-y': 'auto',
+            'overscroll-behavior': 'contain',
             'margin-top': '6px',
             width: '260px',
             background: 'rgba(28, 28, 30, 0.95)',

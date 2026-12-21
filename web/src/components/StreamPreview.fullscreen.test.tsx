@@ -315,6 +315,17 @@ describe('Stream stats overlay', () => {
     expect(badge()).toBeNull()
   })
 
+  it('lets the detail panel scroll without zooming the picture', () => {
+    renderPreview({ live: true, stats: { ...mjpegStatus, ...adaptiveOn } })
+    fireEvent.click(badge()!)
+    const panel = screen.getByRole('region', { name: 'Connection Quality' })
+    expect(panel.tabIndex).toBe(0)
+    const image = container().querySelector('img.preview-img') as HTMLElement
+    const before = image.style.transform
+    expect(fireEvent.wheel(panel, { deltaY: -100 })).toBe(true)
+    expect(image.style.transform).toBe(before)
+  })
+
   it('auto shows the indicator once Adaptive Bitrate is enabled, with the MJPEG lane\'s numbers', () => {
     renderPreview({ live: true, stats: { ...mjpegStatus, ...adaptiveOn } })
     expect(badge()).not.toBeNull()

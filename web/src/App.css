@@ -1030,6 +1030,34 @@ html, body {
   line-height: 1;
 }
 
+/* Let the badge reserve its actual height and the details scroll in
+   the remaining picture. Empty overlay space passes clicks to the camera. */
+.preview-stats {
+  bottom: 12px;
+  max-width: calc(100% - 24px);
+  pointer-events: none;
+}
+
+.preview-stats .connection-quality-wrapper {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.preview-stats .cq-badge {
+  flex-shrink: 0;
+}
+
+.preview-stats .cq-badge,
+.preview-stats .cq-detail-panel {
+  pointer-events: auto;
+}
+
+.preview-output {
+  display: contents;
+}
+
 /* Preview Actions */
 .preview-actions {
   position: relative;

@@ -731,12 +731,13 @@ export default function StreamPreview(props: Props) {
             — so `hidden` cannot strand them at zero width. */}
         <Show when={statsMounted()}>
           <div
+            class="preview-stats"
             hidden={!statsVisible()}
             style={{
               position: 'absolute',
               top: webActive() && props.previewVisible() ? '46px' : '12px',
               right: '12px',
-              'z-index': '10',
+              'z-index': '13',
             }}
           >
             <ConnectionQualityIndicator status={() => st() ?? undefined} previewMode={playerMode} />
@@ -1206,45 +1207,47 @@ export default function StreamPreview(props: Props) {
         </div>
       </div>
 
-      {/* Audio status */}
-      <Show when={webActive() && st()?.streaming?.audioEnabled}>
-        <div class="audio-status-bar">
-          <div class="audio-status-indicator" classList={{
-            'audio-live': props.liveAudioStatus() === 'live',
-            'audio-connecting': props.liveAudioStatus() === 'connecting',
-            'audio-blocked': props.liveAudioStatus() === 'blocked',
-            'audio-error': props.liveAudioStatus() === 'error',
-          }}>
-            <svg class="audio-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z" />
-              <path d="M19 10v2a7 7 0 01-14 0v-2" />
-              <line x1="12" y1="19" x2="12" y2="23" />
-              <line x1="8" y1="23" x2="16" y2="23" />
-            </svg>
-            <span>
-              {props.liveAudioStatus() === 'live' ? t('preview.audioLive') :
-                props.liveAudioStatus() === 'blocked' ? t('preview.audioBlocked') :
-                  props.liveAudioStatus() === 'connecting' ? t('preview.audioConnecting') :
-                    props.liveAudioStatus() === 'error' ? t('preview.audioError') :
-                      t('preview.audioIdle')}
-            </span>
+      <div class="preview-output">
+        {/* Audio status */}
+        <Show when={webActive() && st()?.streaming?.audioEnabled}>
+          <div class="audio-status-bar">
+            <div class="audio-status-indicator" classList={{
+              'audio-live': props.liveAudioStatus() === 'live',
+              'audio-connecting': props.liveAudioStatus() === 'connecting',
+              'audio-blocked': props.liveAudioStatus() === 'blocked',
+              'audio-error': props.liveAudioStatus() === 'error',
+            }}>
+              <svg class="audio-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M12 1a3 3 0 00-3 3v8a3 3 0 006 0V4a3 3 0 00-3-3z" />
+                <path d="M19 10v2a7 7 0 01-14 0v-2" />
+                <line x1="12" y1="19" x2="12" y2="23" />
+                <line x1="8" y1="23" x2="16" y2="23" />
+              </svg>
+              <span>
+                {props.liveAudioStatus() === 'live' ? t('preview.audioLive') :
+                  props.liveAudioStatus() === 'blocked' ? t('preview.audioBlocked') :
+                    props.liveAudioStatus() === 'connecting' ? t('preview.audioConnecting') :
+                      props.liveAudioStatus() === 'error' ? t('preview.audioError') :
+                        t('preview.audioIdle')}
+              </span>
+            </div>
           </div>
-        </div>
-      </Show>
+        </Show>
 
-      {/* Stream URL — the operator's hand-off to another player; the monitoring
-          deck is the viewer's player already, so its bars are not rendered. */}
-      <Show when={!monitor && webActive() && st()?.streaming?.url}>
-        <div class="stream-url-bar">
-          <code>{st()!.streaming.url}</code>
-          <UrlCopyButton
-            copied={() => copiedUrl() === 'web'}
-            onCopy={() => void copyUrl('web', st()!.streaming.url!)}
-            tipAttr={tipAttr}
-            titleAttr={titleAttr}
-          />
-        </div>
-      </Show>
+        {/* Stream URL — the operator's hand-off to another player; the monitoring
+            deck is the viewer's player already, so its bars are not rendered. */}
+        <Show when={!monitor && webActive() && st()?.streaming?.url}>
+          <div class="stream-url-bar">
+            <code>{st()!.streaming.url}</code>
+            <UrlCopyButton
+              copied={() => copiedUrl() === 'web'}
+              onCopy={() => void copyUrl('web', st()!.streaming.url!)}
+              tipAttr={tipAttr}
+              titleAttr={titleAttr}
+            />
+          </div>
+        </Show>
+      </div>
 
       {/* RTSP URL */}
       <Show when={!monitor && rtspActive() && st()?.streaming?.rtspUrl}>

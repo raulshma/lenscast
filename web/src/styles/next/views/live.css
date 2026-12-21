@@ -192,14 +192,9 @@
 }
 
 /* ── Command row: the hairline ledge under the picture ──────────────
-   The preview's action bar is a compact, single-row instrument ledge
-   hugging its keys — paper-2, 1px rule — grouped by job with crisp
-   hairline dividers: view (player, stats, fullscreen) | shutter |
-   streams (web, rtsp) | capture-utils (snap, share, talk) | label-mode
-   toggle. Secondary buttons collapse to 32px icon buttons with instant
-   Console tooltips while important actions (Capture, Web Stream, RTSP
-   Stream) retain full text; the trailing toggle lets the operator
-   switch to full-text labels anytime (persisted). */
+   The operator toolbar spans the picture. Compact mode keeps labels
+   for capture and stream actions. The monitoring deck centres its
+   labelled controls in a content-sized bar. */
 
 [data-ui='next'] .preview-actions {
   position: relative;
@@ -210,8 +205,6 @@
   flex-shrink: 0;
   flex-wrap: wrap;
   gap: var(--space-2xs);
-  /* The ledge hugs its keys — a tool at the picture's foot, never a
-     banner spanning an empty stage. */
   width: fit-content;
   max-width: 100%;
   padding: var(--space-2xs) var(--space-xs);
@@ -233,13 +226,36 @@
   gap: var(--space-2xs);
 }
 
-[data-ui='next'] .preview-actions-divider {
-  display: block;
-  width: var(--rule-hair);
-  height: 18px;
-  margin: 0 var(--space-3xs);
-  background: var(--color-rule);
-  flex-shrink: 0;
+/* The layout toggle owns a fixed column. Only the actions wrap, and
+   feedback gets its own line without moving the controls. */
+[data-ui='next'] .preview-actions:not(.preview-actions-monitor) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  width: 100%;
+}
+
+[data-ui='next'] .preview-actions:not(.preview-actions-monitor) .preview-actions-right {
+  display: contents;
+}
+
+[data-ui='next'] .preview-actions:not(.preview-actions-monitor) .preview-actions-divider {
+  display: none;
+}
+
+[data-ui='next'] .preview-actions-toggle {
+  grid-area: 1 / 2;
+}
+
+[data-ui='next'] .preview-actions:not(.preview-actions-monitor) .capture-msg {
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
+}
+
+[data-ui='next'] .preview-actions-full .preview-actions-left .action-btn,
+[data-ui='next'] .preview-actions-compact .preview-actions-left .action-btn {
+  flex-grow: 1;
+  justify-content: center;
 }
 
 /* Quiet outline key — the .nx-btn-secondary recipe at 32px. */
@@ -301,7 +317,7 @@
   background: transparent;
 }
 
-/* Compact mode: secondary controls become crisp 32x32 icon buttons while
+/* Compact mode: secondary controls start at 32px and share spare room while
    their text spans remain in the accessibility tree for screen readers. */
 [data-ui='next'] .preview-actions-compact .action-btn-icon {
   width: var(--control-h);
@@ -644,6 +660,19 @@
 
 /* ── Audio status — a quiet status band; the tone is the state ─────── */
 
+[data-ui='next'] .preview-output:has(> .stream-url-bar) {
+  display: flex;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  align-items: center;
+  gap: var(--space-xs);
+}
+
+[data-ui='next'] .preview-output .stream-url-bar {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
 [data-ui='next'] .audio-status-bar {
   flex-shrink: 0;
 }
@@ -716,7 +745,12 @@
 [data-ui='next'] .cq-detail-panel span {
   font-family: var(--font-outlier) !important;
   font-size: var(--text-2xs) !important;
-  color: var(--color-muted) !important;
+  color: var(--color-ink-2) !important;
+}
+
+[data-ui='next'] .cq-detail-panel:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
 }
 
 /* The panel's title line (the direct first child in the shared markup). */
@@ -1019,10 +1053,6 @@
 
   [data-ui='next'] .preview-actions-right {
     margin-left: auto;
-  }
-
-  [data-ui='next'] .preview-actions-right > .preview-actions-divider {
-    display: none;
   }
 }
 
