@@ -9,7 +9,7 @@ import org.junit.Test
  * The hls.js → ExoPlayer translation, pinned pure (no player instantiation —
  * DefaultLoadControl's own construction-time asserts fire on-device only, so
  * [HlsRungConfig.validate] is the pure twin the tests can hold). Each default
- * names the StreamPreview.tsx setting it translates; retuning a value here
+ * names the usePreviewRungs.ts setting it translates; retuning a value here
  * must be a deliberate hls.js-parity decision, not a drift.
  */
 class HlsRungConfigTest {
@@ -19,8 +19,8 @@ class HlsRungConfigTest {
         val config = HlsRungConfig.live()
         // backBufferLength: 10 — seconds kept behind, converted to ms.
         assertEquals(10_000L, config.backBufferMs)
-        // liveSyncDurationCount: 2 — join 2 segments (2s each) from the live edge.
-        assertEquals(4_000L, config.targetOffsetMs)
+        // liveSyncDuration: 2.5 — one nominal segment plus refresh margin.
+        assertEquals(2_500L, config.targetOffsetMs)
         // No hls.js bounds to mirror — 1..4 segments around the target.
         assertEquals(2_000L, config.minOffsetMs)
         assertEquals(8_000L, config.maxOffsetMs)

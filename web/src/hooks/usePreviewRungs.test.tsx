@@ -209,6 +209,31 @@ describe('usePreviewRungs mode gating', () => {
     await vi.waitFor(() => expect(players.whepStop).toHaveBeenCalled())
   })
 
+  it('keeps the HLS join target near live even when a long segment raises TARGETDURATION', async () => {
+    const { default: Hls } = await import('hls.js')
+    vi.stubGlobal('MediaSource', class {})
+    const attach = vi.spyOn(Hls.prototype, 'attachMedia').mockImplementation(() => {})
+    const load = vi.spyOn(Hls.prototype, 'loadSource').mockImplementation(() => {})
+    try {
+      const h = mount({ mode: 'hls' })
+      h.rungs().setHlsVideo(videoEl())
+      await vi.waitFor(() => expect(load).toHaveBeenCalled())
+      const player = load.mock.contexts[0]
+      if (!(player instanceof Hls)) throw new Error('HLS player did not load the playlist')
+      const details = { targetduration: 2, holdBack: 0, edge: 10, totalduration: 10, age: 0 }
+      Object.defineProperty(player, 'latestLevelDetails', { get: () => details })
+      expect(player.targetLatency).toBe(2.5)
+      expect(player.liveSyncPosition).toBe(7.5)
+      details.targetduration = 3
+      expect(player.targetLatency).toBe(2.5)
+      expect(player.liveSyncPosition).toBe(7) // hls.js keeps one full target duration
+    } finally {
+      load.mockRestore()
+      attach.mockRestore()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('the native-HLS rung sets its source while wanted and clears it (load abort) on switch-away', async () => {
     const h = mount({ mode: 'hls' })
     const el = videoEl()

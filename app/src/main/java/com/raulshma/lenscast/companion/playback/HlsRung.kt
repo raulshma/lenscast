@@ -22,14 +22,14 @@ import kotlinx.coroutines.flow.asSharedFlow
 
 /**
  * The HLS rung's tuning, expressed as pure data so the JVM tests can pin the
- * hls.js → ExoPlayer translation (StreamPreview.tsx's `new Hls({...})` block)
+ * hls.js → ExoPlayer translation (usePreviewRungs.ts's `new Hls({...})` block)
  * without instantiating a player:
  *
- * | hls.js (StreamPreview.tsx)     | value      | ExoPlayer (this config)                          | value      |
+ * | hls.js (usePreviewRungs.ts)     | value      | ExoPlayer (this config)                          | value      |
  * |--------------------------------|-----------|--------------------------------------------------|-----------|
  * | `backBufferLength: 10`         | 10 s kept behind | [DefaultLoadControl.Builder.setBackBuffer] | [backBufferMs] = 10 s |
- * | `liveSyncDurationCount: 2`     | join 2 segments (2×2 s = 4 s) from the live edge | [MediaItem.LiveConfiguration.targetOffsetMs] | [targetOffsetMs] = 4 s |
- * | (hls.js computes the sync position from the count; no explicit bounds) | — | [minOffsetMs] / [maxOffsetMs] | 2 s / 8 s (1..4 segments) |
+ * | `liveSyncDuration: 2.5`       | one nominal segment plus refresh margin | [MediaItem.LiveConfiguration.targetOffsetMs] | [targetOffsetMs] = 2.5 s |
+ * | (no explicit hls.js bounds) | — | [minOffsetMs] / [maxOffsetMs] | 2 s / 8 s (1..4 segments) |
  * | `maxBufferLength: 6`           | ≤ 6 s forward buffer | [bufferDurations maxBufferMs]            | [maxBufferMs] = 6 s |
  * | (start margin ≈ 1 segment)     | —          | [bufferForPlaybackMs]                            | [bufferForPlaybackMs] = 2 s |
  * | (rejoin margin after a stall)  | —          | [bufferForPlaybackAfterRebufferMs]               | [bufferForPlaybackAfterRebufferMs] = 2 s |
@@ -45,19 +45,13 @@ import kotlinx.coroutines.flow.asSharedFlow
 data class HlsRungConfig(
     /** Retained already-played buffer, mirroring hls.js `backBufferLength: 10` (seconds → ms). */
     val backBufferMs: Long,
-    /**
-     * Distance from the playlist's live edge the player targets, mirroring
-     * hls.js `liveSyncDurationCount: 2` (2 segments × the server's 2 s
-     * segment duration = 4 s). The playlist itself is a 5×2s sliding window,
-     * so the wall-clock position settles ≈ one window behind true live
-     * (segmenter cadence + this offset ≈ the ~10 s the web client shows).
-     */
+    /** Live offset in milliseconds. Whole-segment alignment can add delay. */
     val targetOffsetMs: Long,
     /** Lower bound on the live offset (1 segment): never target closer than this. */
     val minOffsetMs: Long,
     /** Upper bound (4 segments): a starved window may push the offset out, never past this. */
     val maxOffsetMs: Long,
-    /** Forward-buffer floor (must stay ≤ [maxBufferMs]); sits at the target offset. */
+    /** Forward-buffer floor (must stay ≤ [maxBufferMs]). */
     val minBufferMs: Long,
     /** Forward-buffer ceiling, mirroring hls.js `maxBufferLength: 6` (seconds → ms). */
     val maxBufferMs: Long,
@@ -82,10 +76,10 @@ data class HlsRungConfig(
     }
 
     companion object {
-        /** The StreamPreview.tsx tuning, translated (see the class KDoc table). */
+        /** The usePreviewRungs.ts tuning, translated (see the class KDoc table). */
         fun live(): HlsRungConfig = HlsRungConfig(
             backBufferMs = 10_000,
-            targetOffsetMs = 4_000,
+            targetOffsetMs = 2_500,
             minOffsetMs = 2_000,
             maxOffsetMs = 8_000,
             minBufferMs = 4_000,
@@ -104,8 +98,7 @@ data class HlsRungConfig(
  *
  * Why this rung exists: muxed A/V (the only mid-ladder rung that keeps the
  * audio track without the WebRTC stack), hardware H.264 decode, and a
- * resilient segmented transport — at the cost of ≈10 s behind live (the
- * server's 5×2s sliding window; see [HlsRungConfig.targetOffsetMs]). It sits
+ * resilient segmented transport with whole-segment latency. It sits
  * between WHEP (sub-second) and MJPEG (live but video-only) in
  * [PlaybackRung].
  *
@@ -140,8 +133,7 @@ object HlsRung {
         //    front edge forever (the position slides negative as the window
         //    moves; the decoder even initializes — media is READ, never PLAYED).
         //  - No explicit live target: the playlist-derived offset over-shoots
-        //    the 5x2s window. The config's 4s target (hls.js
-        //    liveSyncDurationCount: 2) joins ~2 segments behind live.
+        //    the 5x2s window. Use the same explicit target as hls.js.
         // The earlier "tuned config stalls" verdict was the PSI CRC bug wearing
         // a disguise (TsPacketizer.crc32) — with the CRC fixed, the tuning is
         // required again.
