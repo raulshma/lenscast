@@ -198,6 +198,8 @@ export const de: Record<MessageKey, string> = {
   'preview.h264BenchmarkUnavailable': 'Benchmark nicht verfügbar — zuerst H.264 abspielen',
   'preview.h264Badge': 'H264 · {profile}',
   'preview.h264BadgeRunning': 'H264 · Benchmark läuft…',
+  'preview.h264Custom': 'Eigene',
+  'preview.h264BadgeTitle': 'H.264-Einstellung anzeigen',
   'stats.state.auto': 'Automatisch',
   'stats.state.on': 'Ein',
   'stats.state.off': 'Aus',

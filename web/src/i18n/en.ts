@@ -200,6 +200,8 @@ export const en = {
   'preview.h264BenchmarkUnavailable': 'Benchmark unavailable — play H.264 first',
   'preview.h264Badge': 'H264 · {profile}',
   'preview.h264BadgeRunning': 'H264 · Benchmarking…',
+  'preview.h264Custom': 'Custom',
+  'preview.h264BadgeTitle': 'View H.264 tuning',
   'stats.state.auto': 'Auto',
   'stats.state.on': 'On',
   'stats.state.off': 'Off',

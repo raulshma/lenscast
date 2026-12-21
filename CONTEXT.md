@@ -4839,9 +4839,13 @@ coalesced, resyncs, latency/draw averages and maxima, max paint gap) ride
 the same paths and are registered with the store only while the rung is up.
 A synchronous decode/configure throw and a decoder error both release the
 decoder and report `error` (the ladder demotes), and every teardown step
-runs even if a `close()` refuses. Behaviour is locked by
-`h264Tuning.test.ts`, `h264TuningStore.test.ts` and the backlog block of
-`h264Player.test.ts`.
+runs even if a `close()` refuses, and a trial reset drops pre-boundary latency
+samples so no candidate scores another's decode time; a stored profile
+matching no candidate reads as Custom in the badge, never as Balanced.
+Behaviour is locked by
+`h264Tuning.test.ts`, `h264TuningStore.test.ts`, the backlog block of
+`h264Player.test.ts`, the tuning block of `StreamPreview.adjust.test.tsx` and
+the badge block of `NextShell.test.tsx`.
 
 ### Fullscreen Bridge
 **`web/src/lib/fullscreenBridge.ts`** — where the F key meets the preview

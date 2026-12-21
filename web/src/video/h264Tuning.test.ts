@@ -5,31 +5,15 @@ import {
   STEADY_H264_PROFILE,
   clampH264TuningProfile,
   h264HeaderBadge,
+  identifyH264Profile,
   nextH264Preset,
   parseH264Tuning,
   pickH264BenchmarkWinner,
   resolveH264TuningProfile,
   scoreH264BenchmarkTrial,
   serializeH264Tuning,
-  type H264PlayerStats,
 } from './h264Tuning'
-
-function stats(partial: Partial<H264PlayerStats>): H264PlayerStats {
-  return {
-    submits: 120,
-    outputs: 120,
-    draws: 120,
-    coalesced: 0,
-    resyncs: 0,
-    maxInFlight: 2,
-    decodeLatencyAvgMs: 20,
-    decodeLatencyMaxMs: 40,
-    drawAvgMs: 5,
-    drawMaxMs: 10,
-    maxPaintGapMs: 66,
-    ...partial,
-  }
-}
+import { h264PlayerStats as stats } from './h264TestStats'
 
 describe('clampH264TuningProfile', () => {
   it('takes the balanced value for every missing or non-finite field', () => {
@@ -176,6 +160,24 @@ describe('h264HeaderBadge', () => {
       kind: 'profile',
       profile: 'balanced',
       viaAuto: false,
+    })
+  })
+
+  it('identifies exact candidates and reports any other clamped profile as custom', () => {
+    expect(identifyH264Profile(LOW_LATENCY_H264_PROFILE)).toBe('low')
+    expect(identifyH264Profile(BALANCED_H264_PROFILE)).toBe('balanced')
+    expect(identifyH264Profile(STEADY_H264_PROFILE)).toBe('steady')
+    // The serialize test's own clamped document and a one-field drift off
+    // balanced are in bounds but match no candidate.
+    expect(identifyH264Profile({ maxInFlight: 32, deferThreshold: 6, maxPaintWaitMs: 120 })).toBe('custom')
+    expect(identifyH264Profile({ maxInFlight: 16, deferThreshold: 3, maxPaintWaitMs: 81 })).toBe('custom')
+  })
+
+  it('shows a non-candidate auto profile as custom, never as balanced', () => {
+    expect(h264HeaderBadge({ ...base, autoProfile: { maxInFlight: 32, deferThreshold: 6, maxPaintWaitMs: 120 } })).toEqual({
+      kind: 'profile',
+      profile: 'custom',
+      viaAuto: true,
     })
   })
 })

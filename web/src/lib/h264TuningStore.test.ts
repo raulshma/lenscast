@@ -4,9 +4,9 @@ import {
   LOW_LATENCY_H264_PROFILE,
   STEADY_H264_PROFILE,
   type H264BenchmarkHandle,
-  type H264PlayerStats,
 } from '../video/h264Tuning'
 import { createH264TuningStore, type H264TuningStoreDeps } from './h264TuningStore'
+import { h264PlayerStats as stats } from '../video/h264TestStats'
 
 function memoryDeps(initial: string | null = null) {
   let stored = initial
@@ -15,23 +15,6 @@ function memoryDeps(initial: string | null = null) {
     set: (value) => { stored = value },
   }
   return { deps, read: () => stored }
-}
-
-function stats(partial: Partial<H264PlayerStats>): H264PlayerStats {
-  return {
-    submits: 120,
-    outputs: 120,
-    draws: 120,
-    coalesced: 0,
-    resyncs: 0,
-    maxInFlight: 2,
-    decodeLatencyAvgMs: 20,
-    decodeLatencyMaxMs: 40,
-    drawAvgMs: 5,
-    drawMaxMs: 10,
-    maxPaintGapMs: 66,
-    ...partial,
-  }
 }
 
 const instantSleep = () => Promise.resolve()

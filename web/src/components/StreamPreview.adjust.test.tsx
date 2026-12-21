@@ -6,7 +6,7 @@ import StreamPreview from './StreamPreview'
 import type { DeviceStatus } from '../types'
 import type { PlayerMode } from '../video/playerLadder'
 import { previewAdjustStore, resetPreviewAdjustStoreForTests } from '../lib/previewAdjustStore'
-import { resetH264TuningStoreForTests } from '../lib/h264TuningStore'
+import { resetH264TuningStoreForTests, H264_TUNING_STORAGE_KEY } from '../lib/h264TuningStore'
 import { setPreviewFullscreenActive } from '../lib/fullscreenBridge'
 
 vi.mock('../lib/whepClient', () => ({
@@ -172,12 +172,12 @@ describe('StreamPreview fullscreen swipe (issue #45)', () => {
 
 describe('StreamPreview H.264 tuning (issue #46)', () => {
   beforeEach(() => {
-    localStorage.removeItem('lenscast.h264Tuning')
+    localStorage.removeItem(H264_TUNING_STORAGE_KEY)
     resetH264TuningStoreForTests()
   })
 
   afterEach(() => {
-    localStorage.removeItem('lenscast.h264Tuning')
+    localStorage.removeItem(H264_TUNING_STORAGE_KEY)
     resetH264TuningStoreForTests()
   })
 
@@ -212,12 +212,12 @@ describe('StreamPreview H.264 tuning (issue #46)', () => {
 
     button.click()
     await preview.view.findByText('H.264: Low latency')
-    expect(JSON.parse(localStorage.getItem('lenscast.h264Tuning')!).preset).toBe('low')
+    expect(JSON.parse(localStorage.getItem(H264_TUNING_STORAGE_KEY)!).preset).toBe('low')
     expect(button.textContent).toContain('H.264: LOW LATENCY')
 
     button.click()
     await preview.view.findByText('H.264: Balanced')
-    expect(JSON.parse(localStorage.getItem('lenscast.h264Tuning')!).preset).toBe('balanced')
+    expect(JSON.parse(localStorage.getItem(H264_TUNING_STORAGE_KEY)!).preset).toBe('balanced')
   })
 
   it('answers a benchmark click with no live player as unavailable and stores nothing', async () => {
@@ -226,6 +226,6 @@ describe('StreamPreview H.264 tuning (issue #46)', () => {
     // refuses and the previous (empty) tuning stands untouched.
     benchmarkButton(preview.view.container)!.click()
     await preview.view.findByText('Benchmark unavailable — play H.264 first')
-    expect(localStorage.getItem('lenscast.h264Tuning')).toBeNull()
+    expect(localStorage.getItem(H264_TUNING_STORAGE_KEY)).toBeNull()
   })
 })

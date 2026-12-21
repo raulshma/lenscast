@@ -5,7 +5,7 @@ import { createSignal } from 'solid-js'
 import type { DeviceStatus } from '../../types'
 import type { PlayerMode } from '../../video/playerLadder'
 import { streamStatsOverlayStore } from '../../lib/streamStatsOverlay'
-import { h264TuningStore, resetH264TuningStoreForTests } from '../../lib/h264TuningStore'
+import { h264TuningStore, resetH264TuningStoreForTests, H264_TUNING_STORAGE_KEY } from '../../lib/h264TuningStore'
 import { STEADY_H264_PROFILE } from '../../video/h264Tuning'
 import { clearToasts, toastList } from './ui/toast'
 import { hashRouter } from '../../lib/router'
@@ -235,13 +235,13 @@ describe('NextShell — Media keep-alive and sidebar origin', () => {
 
 describe('NextShell — the H.264 tuning badge (issue #46)', () => {
   beforeEach(() => {
-    localStorage.removeItem('lenscast.h264Tuning')
+    localStorage.removeItem(H264_TUNING_STORAGE_KEY)
     resetH264TuningStoreForTests()
     hashRouter().navigate({ name: 'live' })
   })
   afterEach(() => {
     cleanup()
-    localStorage.removeItem('lenscast.h264Tuning')
+    localStorage.removeItem(H264_TUNING_STORAGE_KEY)
     resetH264TuningStoreForTests()
     hashRouter().navigate({ name: 'live' })
   })
@@ -253,30 +253,43 @@ describe('NextShell — the H.264 tuning badge (issue #46)', () => {
 
   it('shows the stored tuning on any rung of the live preview, starting from the whep default', async () => {
     const { setPlayerMode, playerMode } = renderShell({ streaming: { isActive: true } })
-    await vi.waitFor(() => expect(badge()).toBe('H264 · Auto'))
+    await vi.waitFor(() => expect(badge()).toBe('H264 · Auto · Balanced'))
     setPlayerMode('mjpeg')
-    expect(badge()).toBe('H264 · Auto')
+    expect(badge()).toBe('H264 · Auto · Balanced')
+    const badgeButton = ([...document.querySelectorAll('.nx-strip-chips .nx-chip')] as HTMLElement[]).find((el) => el.textContent?.trim() === 'H264 · Auto · Balanced')
+    expect(badgeButton?.dataset.tooltip).toBe('View H.264 tuning')
     // The badge is the way in from another rung: clicking it stages H.264.
-    ;([...document.querySelectorAll('.nx-strip-chips .nx-chip')] as HTMLElement[]).find((el) => el.textContent?.trim() === 'H264 · Auto')?.click()
+    badgeButton?.click()
     expect(playerMode()).toBe('h264')
   })
 
   it('names a manual preset, then a stored benchmark winner under auto', async () => {
     const { setPlayerMode } = renderShell({ streaming: { isActive: true } })
     setPlayerMode('h264')
-    await vi.waitFor(() => expect(badge()).toBe('H264 · Auto'))
+    await vi.waitFor(() => expect(badge()).toBe('H264 · Auto · Balanced'))
 
     h264TuningStore().setPreset('low')
     await vi.waitFor(() => expect(badge()).toBe('H264 · Low latency'))
 
     cleanup()
     localStorage.setItem(
-      'lenscast.h264Tuning',
+      H264_TUNING_STORAGE_KEY,
       JSON.stringify({ preset: 'auto', autoProfile: STEADY_H264_PROFILE }),
     )
     resetH264TuningStoreForTests()
     const again = renderShell({ streaming: { isActive: true } })
     again.setPlayerMode('h264')
     await vi.waitFor(() => expect(badge()).toBe('H264 · Auto · Steady'))
+  })
+
+  it('shows a stored non-candidate profile as custom instead of balanced', async () => {
+    localStorage.setItem(
+      H264_TUNING_STORAGE_KEY,
+      JSON.stringify({ preset: 'auto', autoProfile: { maxInFlight: 32, deferThreshold: 6, maxPaintWaitMs: 120 } }),
+    )
+    resetH264TuningStoreForTests()
+    const { setPlayerMode } = renderShell({ streaming: { isActive: true } })
+    setPlayerMode('h264')
+    await vi.waitFor(() => expect(badge()).toBe('H264 · Auto · Custom'))
   })
 })

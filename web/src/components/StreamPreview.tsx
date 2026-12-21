@@ -27,7 +27,8 @@ import { API_DEFAULTS } from '../api/defaults'
 import { h264Supported } from '../video/h264Player'
 import { cyclePlayerMode, hlsSupported, nextPlayerMode, type PlayerMode } from '../video/playerLadder'
 import { h264TuningStore } from '../lib/h264TuningStore'
-import { nextH264Preset, type H264BenchmarkCandidateId, type H264Preset } from '../video/h264Tuning'
+import { nextH264Preset, type H264Preset } from '../video/h264Tuning'
+import { H264_PROFILE_KEYS } from '../lib/labelKeys'
 import { usePreviewRungs, type PreviewMedia } from '../hooks/usePreviewRungs'
 import { useCopyText } from '../hooks/useCopyText'
 import { downloadBlob, snapshotUrl } from '../lib/download'
@@ -204,12 +205,6 @@ const H264_PRESET_LABEL_KEYS: Record<H264Preset, MessageKey> = {
   auto: 'preview.h264Auto',
   low: 'preview.h264LowLatency',
   balanced: 'preview.h264Balanced',
-}
-
-const H264_BENCHMARK_LABEL_KEYS: Record<H264BenchmarkCandidateId, MessageKey> = {
-  low: 'preview.h264LowLatency',
-  balanced: 'preview.h264Balanced',
-  steady: 'preview.h264Steady',
 }
 
 /** The H.264 tuning button's label parts: the current and the next preset.
@@ -496,7 +491,7 @@ export default function StreamPreview(props: Props) {
     flashTuningMsg(t('preview.h264BenchmarkRunning'))
     const winner = await h264Tuning.runBenchmark()
     flashTuningMsg(winner !== null
-      ? t('preview.h264BenchmarkResult', { preset: t(H264_BENCHMARK_LABEL_KEYS[winner.id]) })
+      ? t('preview.h264BenchmarkResult', { preset: t(H264_PROFILE_KEYS[winner.id]) })
       : t('preview.h264BenchmarkUnavailable'))
   }
   createEffect(on(() => previewAdjust.gamma(), (gamma) => {
