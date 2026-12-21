@@ -28,6 +28,8 @@ object TsPacketizer {
     private const val PCR_FIELD_BYTES = 8
     private const val MAX_PAYLOAD = TS_PACKET_SIZE - 4
 
+    private val annexBStartCode = byteArrayOf(0, 0, 0, 1)
+
     private var patCc = 0
     private var pmtCc = 0
     private var videoCc = 0
@@ -54,21 +56,16 @@ object TsPacketizer {
 
     /** One video access unit (Annex-B NALUs) → TS packets with 90kHz [pts]. */
     fun videoAuToTs(nalus: List<ByteArray>, pts90k: Long): ByteArray {
-        val annexB = nalus.flatMap { listOf(byteArrayOf(0, 0, 0, 1), it) }
-            .fold(ByteArray(0)) { acc, b -> acc + b }
-        val pes = buildPes(
-            streamId = 0xE0,
-            payload = annexB,
-            pts90k = pts90k,
-            dts90k = pts90k,
-        )
-        val out = mutableListOf<Byte>()
-        out.addAll(pat().toList())
-        out.addAll(pmt().toList())
-        // The PCR rides the first packet of every AU on the video PID — the
-        // PID the PMT names as PCR_PID, so a player's clock has a reference.
-        out.addAll(packetizePes(PID_VIDEO, pes, pts90k, withPcr = true).toList())
-        return out.toByteArray()
+        val payloadSize = nalus.sumOf { annexBStartCode.size + it.size }
+        val pes = allocatePes(0xE0, payloadSize, pts90k, pts90k)
+        var offset = PES_HEADER_SIZE
+        for (nal in nalus) {
+            annexBStartCode.copyInto(pes, offset)
+            offset += annexBStartCode.size
+            nal.copyInto(pes, offset)
+            offset += nal.size
+        }
+        return packetizePes(PID_VIDEO, pes, pts90k)
     }
 
     internal fun pat(): ByteArray {
@@ -105,7 +102,7 @@ object TsPacketizer {
     ): ByteArray {
         val adts = adtsHeader(aacData.size, sampleRateHz, channelCount) + aacData
         val pes = buildPes(streamId = 0xC0, payload = adts, pts90k = pts90k, dts90k = pts90k)
-        return packetizePes(PID_AUDIO, pes, pts90k, withPcr = false)
+        return packetizePes(PID_AUDIO, pes, pts90k)
     }
 
     /**
@@ -113,19 +110,28 @@ object TsPacketizer {
      * indicator (and a PCR when asked), the last stuffs its unused body through
      * an adaptation field instead of leaking padding into the stream.
      */
-    private fun packetizePes(pid: Int, pes: ByteArray, pts90k: Long, withPcr: Boolean): ByteArray {
-        val out = mutableListOf<Byte>()
-        var offset = 0
-        var first = true
-        while (offset < pes.size) {
-            val pcr = if (first && withPcr) pts90k else null
-            val limit = if (pcr != null) MAX_PAYLOAD - PCR_FIELD_BYTES else MAX_PAYLOAD
-            val chunk = pes.copyOfRange(offset, minOf(offset + limit, pes.size))
-            out.addAll(tsPacket(pid, chunk, payloadStart = first, cc = nextCc(pid), pcr90k = pcr).toList())
-            first = false
-            offset += chunk.size
+    private fun packetizePes(pid: Int, pes: ByteArray, pts90k: Long): ByteArray {
+        // Video starts with PAT + PMT and reserves eight bytes in the first
+        // payload packet for the PCR. Write directly into the final AU.
+        val video = pid == PID_VIDEO
+        val prefixPackets = if (video) 2 else 0
+        val bodyBytes = pes.size + if (video) PCR_FIELD_BYTES else 0
+        val packetCount = (bodyBytes + MAX_PAYLOAD - 1) / MAX_PAYLOAD
+        val out = ByteArray((prefixPackets + packetCount) * TS_PACKET_SIZE)
+        if (video) {
+            pat().copyInto(out)
+            pmt().copyInto(out, TS_PACKET_SIZE)
         }
-        return out.toByteArray()
+        var offset = 0
+        repeat(packetCount) { index ->
+            val pcr = if (video && index == 0) pts90k else null
+            val limit = if (pcr != null) MAX_PAYLOAD - PCR_FIELD_BYTES else MAX_PAYLOAD
+            val size = minOf(limit, pes.size - offset)
+            writePacket(out, (prefixPackets + index) * TS_PACKET_SIZE, pid, pes, offset, size,
+                payloadStart = index == 0, cc = nextCc(pid), pcr90k = pcr)
+            offset += size
+        }
+        return out
     }
 
     private fun nextCc(pid: Int): Int = when (pid) {
@@ -135,17 +141,28 @@ object TsPacketizer {
     }
 
     internal fun buildPes(streamId: Int, payload: ByteArray, pts90k: Long, dts90k: Long): ByteArray {
-        val header = mutableListOf<Byte>()
-        header.addAll(listOf(0x00, 0x00, 0x01, streamId.toByte()))
-        // PES_packet_length: unbounded (0) is only legal for video; audio must
-        // declare its length so a demuxer knows where the PES ends.
-        val length = if (streamId == 0xE0) 0 else payload.size + 13
-        header.addAll(listOf(((length shr 8) and 0xFF).toByte(), (length and 0xFF).toByte()))
-        // Flags: PTS+DTS present.
-        header.addAll(listOf(0x80.toByte(), 0xC0.toByte(), 0x0A))
-        header.addAll(ptsBytes(pts90k, 0x30).toList())
-        header.addAll(ptsBytes(dts90k, 0x10).toList())
-        return header.toByteArray() + payload
+        val pes = allocatePes(streamId, payload.size, pts90k, dts90k)
+        payload.copyInto(pes, PES_HEADER_SIZE)
+        return pes
+    }
+
+    private const val PES_HEADER_SIZE = 19
+
+    private fun allocatePes(streamId: Int, payloadSize: Int, pts90k: Long, dts90k: Long): ByteArray {
+        val pes = ByteArray(PES_HEADER_SIZE + payloadSize)
+        pes[2] = 1
+        pes[3] = streamId.toByte()
+        // Unbounded length is legal only for video. Audio counts all bytes
+        // following the length field, including the 13 remaining header bytes.
+        val length = if (streamId == 0xE0) 0 else payloadSize + 13
+        pes[4] = (length shr 8).toByte()
+        pes[5] = length.toByte()
+        pes[6] = 0x80.toByte()
+        pes[7] = 0xC0.toByte()
+        pes[8] = 10
+        ptsBytes(pts90k, 0x30).copyInto(pes, 9)
+        ptsBytes(dts90k, 0x10).copyInto(pes, 14)
+        return pes
     }
 
     internal fun ptsBytes(value: Long, prefix: Int): ByteArray {
@@ -238,18 +255,33 @@ object TsPacketizer {
         pcr90k: Long? = null,
     ): ByteArray {
         val pkt = ByteArray(TS_PACKET_SIZE)
-        pkt[0] = SYNC_BYTE
-        pkt[1] = (((if (payloadStart) 0x40 else 0x00) or ((pid shr 8) and 0x1F))).toByte()
-        pkt[2] = (pid and 0xFF).toByte()
-        val spare = MAX_PAYLOAD - payload.size
+        writePacket(pkt, 0, pid, payload, 0, payload.size, payloadStart, cc, pcr90k)
+        return pkt
+    }
+
+    private fun writePacket(
+        pkt: ByteArray,
+        start: Int,
+        pid: Int,
+        payload: ByteArray,
+        offset: Int,
+        size: Int,
+        payloadStart: Boolean,
+        cc: Int,
+        pcr90k: Long?,
+    ) {
+        pkt[start] = SYNC_BYTE
+        pkt[start + 1] = (((if (payloadStart) 0x40 else 0x00) or ((pid shr 8) and 0x1F))).toByte()
+        pkt[start + 2] = (pid and 0xFF).toByte()
+        val spare = MAX_PAYLOAD - size
         val hasAdaptation = spare > 0 || pcr90k != null
         val afc = when {
-            hasAdaptation && payload.isNotEmpty() -> 0x30
+            hasAdaptation && size > 0 -> 0x30
             hasAdaptation -> 0x20
             else -> 0x10
         }
-        pkt[3] = (afc or (cc and 0x0F)).toByte()
-        var pos = 4
+        pkt[start + 3] = (afc or (cc and 0x0F)).toByte()
+        var pos = start + 4
         if (hasAdaptation) {
             val fieldLen = spare - 1
             pkt[pos++] = fieldLen.toByte()
@@ -268,7 +300,6 @@ object TsPacketizer {
                 }
             }
         }
-        System.arraycopy(payload, 0, pkt, pos, payload.size)
-        return pkt
+        payload.copyInto(pkt, pos, offset, offset + size)
     }
 }

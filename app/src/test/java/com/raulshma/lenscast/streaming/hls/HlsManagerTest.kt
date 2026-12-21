@@ -1,6 +1,7 @@
 package com.raulshma.lenscast.streaming.hls
 
 import com.raulshma.lenscast.streaming.rtsp.EncodedNalUnit
+import java.security.MessageDigest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -30,6 +31,41 @@ class HlsManagerTest {
         repeat(framesPerSecond * seconds) {
             HlsManager.feedVideo(listOf(videoFrame()))
             nowMs += 1000L / framesPerSecond
+        }
+    }
+
+    @Test
+    fun `large interleaved segments retain the pre-optimization wire bytes for both codecs`() {
+        // Digests from v0.2.7 for a 240 kB keyframe, 59 deltas and interleaved AAC.
+        // Pin the complete segment, including continuity wrap and the next IDR cut.
+        val expected = mapOf(
+            TsPacketizer.STREAM_TYPE_H264 to "315f80afe7bf43f3d0be9661ae5426f8357ce90ca96173ae8aa77adf9b5866e2",
+            TsPacketizer.STREAM_TYPE_HEVC to "439470dbb4a0b7440c8f17fd32c0e0e330395171e1b5aaae3eafa8f9a74b17b7",
+        )
+        try {
+            for ((type, digest) in expected) {
+                HlsManager.reset()
+                HlsManager.setAudioFormat(48_000, 1)
+                TsPacketizer.setVideoStreamType(type)
+                repeat(60) { i ->
+                    val bytes = ByteArray(if (i == 0) 240_000 else 8_000 + i) { (it + i).toByte() }
+                    HlsManager.feedVideo(
+                        listOf(
+                            EncodedNalUnit(byteArrayOf(0x67, 0x42), isKeyFrame = false),
+                            EncodedNalUnit(bytes, isKeyFrame = i == 0),
+                        ),
+                    )
+                    HlsManager.feedAudio(ByteArray(330 + i) { it.toByte() })
+                    nowMs += 33
+                }
+                HlsManager.feedVideo(listOf(videoFrame()))
+                val segment = checkNotNull(HlsManager.segment(HlsPlaylist.segmentName(1L)))
+                val actual = MessageDigest.getInstance("SHA-256").digest(segment)
+                assertEquals(digest, actual.joinToString("") { "%02x".format(it) })
+            }
+        } finally {
+            TsPacketizer.setVideoStreamType(TsPacketizer.STREAM_TYPE_H264)
+            HlsManager.reset()
         }
     }
 

@@ -5,7 +5,7 @@ import { createSignal, onCleanup } from 'solid-js'
  * the low-latency replacement for the MJPEG `<img>`: sub-second glass-to-glass
  * at a fraction of MJPEG's bandwidth. Server protocol (see WsVideoProtocol.kt):
  *   'LCCF' + avcC bytes  → decoder configuration
- *   'LCV1' + AVCC AU     → one decodable access unit
+ *   'LCV1' (delta) or 'LCK1' (key) + AVCC AU     → one decodable access unit
  * WebCodecs is not secure-context-gated, so it works on the plain-HTTP LAN
  * origin; browsers without support fall back to MJPEG (caller decides).
  */
@@ -45,10 +45,20 @@ function parseEnvelope(buffer: ArrayBuffer): FrameEnvelope | null {
  *  RTSP output is off) — reported as an error so the caller can fall back. */
 const CONFIG_TIMEOUT_MS = 5_000
 
+// Allow short bursts (~0.5 s at 30 fps). decodeQueueSize alone misses
+// chunks already accepted by the codec but still waiting for output.
+const MAX_IN_FLIGHT = 16
+const MAX_PAINT_WAIT_MS = 80
+
 export function createH264Player(options: { onStatus?: (s: 'idle' | 'playing' | 'error') => void } = {}) {
   const [status, setStatus] = createSignal<'idle' | 'playing' | 'error'>('idle')
   let socket: WebSocket | null = null
-  let decoder: any = null
+  let decoder: VideoDecoder | null = null
+  let description: ArrayBuffer | null = null
+  let inFlight = 0
+  let pending: VideoFrame | null = null
+  let paint: number | null = null
+  let paintDeadline = 0
   let canvas: HTMLCanvasElement | null = null
   let renderCtx: CanvasRenderingContext2D | null = null
   let configTimer: ReturnType<typeof setTimeout> | null = null
@@ -65,66 +75,97 @@ export function createH264Player(options: { onStatus?: (s: 'idle' | 'playing' | 
     if (!envelope) return
     if (envelope.magic === 'LCCF') {
       clearConfigTimer()
-      configureDecoder(new Uint8Array(envelope.payload))
-    } else if ((envelope.magic === 'LCV1' || envelope.magic === 'LCK1') && decoder) {
-      decodeFrame(new Uint8Array(envelope.payload), envelope.magic === 'LCK1')
+      releaseDecoder()
+      description = envelope.payload
+    } else if (envelope.magic === 'LCV1' || envelope.magic === 'LCK1') {
+      decodeFrame(envelope.payload, envelope.magic === 'LCK1')
     }
   }
 
-  function configureDecoder(description: Uint8Array) {
-    // Feature-detect at use time, not just at ladder setup: a manual cycle
-    // (P key / player button) can land on this rung in a browser without
-    // WebCodecs, and an unguarded `new VideoDecoder` here threw inside the
-    // WS onmessage handler — uncaught, invisible to onStatus, and the rung
-    // wedged on a black canvas instead of falling down the ladder.
-    const DecoderCtor = (window as any).VideoDecoder
-    if (typeof DecoderCtor !== 'function') {
-      console.warn('H264 rung: VideoDecoder unavailable — falling back')
-      setStatus('error')
-      options.onStatus?.('error')
+  function releaseDecoder() {
+    const old = decoder
+    decoder = null
+    if (old && old.state !== 'closed') old.close()
+    inFlight = 0
+    if (paint !== null) cancelAnimationFrame(paint)
+    paint = null
+    pending?.close()
+    pending = null
+  }
+
+  function drawLatest() {
+    // Expensive canvas draws can starve the decoder's output callbacks.
+    // Give a burst time to drain, but keep painting on a slow decoder.
+    if (inFlight >= 3 && performance.now() < paintDeadline) {
+      paint = requestAnimationFrame(drawLatest)
       return
     }
+    paint = null
+    const frame = pending
+    pending = null
+    if (!frame) return
     try {
-      decoder?.close()
-    } catch { }
-    try {
-      decoder = new DecoderCtor({
-        output: (frame: any) => {
-          renderFrame(frame)
+      renderFrame(frame)
+    } finally {
+      frame.close()
+    }
+  }
+
+  function configureDecoder(config: ArrayBuffer) {
+    const current: VideoDecoder = new VideoDecoder({
+      output(frame) {
+        if (decoder !== current) {
           frame.close()
-        },
-        error: (e: any) => {
-          console.error('H264 decoder error:', e)
-          setStatus('error')
-          options.onStatus?.('error')
-        },
-      })
-      decoder.configure({
-        codec: 'avc1.640028',
-        description: description.slice().buffer,
-        optimizeForLatency: true,
-      })
+          return
+        }
+        inFlight--
+        pending?.close()
+        pending = frame
+        if (paint === null) {
+          paintDeadline = performance.now() + MAX_PAINT_WAIT_MS
+          paint = requestAnimationFrame(drawLatest)
+        }
+      },
+      error(e) {
+        if (decoder !== current) return
+        releaseDecoder()
+        console.error('H264 decoder error:', e)
+        setStatus('error')
+        options.onStatus?.('error')
+      },
+    })
+    decoder = current
+    current.configure({
+      codec: 'avc1.640028',
+      description: config,
+      optimizeForLatency: true,
+    })
+    return current
+  }
+
+  function decodeFrame(avcc: ArrayBuffer, isKey: boolean) {
+    if (!description) return
+    // Dropping individual deltas breaks reference chains. On overload,
+    // discard the entire backlog and restart at the next independent frame.
+    if (inFlight >= MAX_IN_FLIGHT) releaseDecoder()
+    if (!decoder && !isKey) return
+    try {
+      const current = decoder ?? configureDecoder(description)
+      current.decode(new EncodedVideoChunk({
+        type: isKey ? 'key' : 'delta',
+        timestamp: performance.now() * 1000,
+        data: avcc,
+      }))
+      inFlight++
     } catch (e) {
-      console.error('H264 decoder configure failed:', e)
+      releaseDecoder()
+      console.error('H264 decoder setup or decode failed:', e)
       setStatus('error')
       options.onStatus?.('error')
     }
   }
 
-  function decodeFrame(avcc: Uint8Array, isKey: boolean) {
-    if (!decoder || decoder.state !== 'configured') return
-    try {
-      decoder.decode(new (window as any).EncodedVideoChunk({
-        type: isKey ? 'key' : 'delta',
-        timestamp: performance.now() * 1000,
-        data: avcc.slice().buffer,
-      }))
-    } catch (e) {
-      console.warn('Decode failed:', e)
-    }
-  }
-
-  function renderFrame(frame: any) {
+  function renderFrame(frame: VideoFrame) {
     if (!canvas) return
     const width = frame.displayWidth || frame.codedWidth
     const height = frame.displayHeight || frame.codedHeight
@@ -163,7 +204,7 @@ export function createH264Player(options: { onStatus?: (s: 'idle' | 'playing' | 
       // an endlessly black canvas.
       clearConfigTimer()
       configTimer = setTimeout(() => {
-        if (!decoder) {
+        if (!description) {
           setStatus('error')
           options.onStatus?.('error')
           try { socket?.close() } catch { }
@@ -194,10 +235,13 @@ export function createH264Player(options: { onStatus?: (s: 'idle' | 'playing' | 
 
   function stop() {
     clearConfigTimer()
-    try { socket?.close() } catch { }
-    socket = null
-    try { decoder?.close() } catch { }
-    decoder = null
+    if (socket) {
+      socket.onmessage = socket.onopen = socket.onerror = socket.onclose = null
+      socket.close()
+      socket = null
+    }
+    releaseDecoder()
+    description = null
     setStatus('idle')
     options.onStatus?.('idle')
   }
