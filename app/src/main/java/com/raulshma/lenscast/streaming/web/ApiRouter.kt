@@ -404,7 +404,7 @@ class ApiRouter(
             // ── stream ──
             Route(
                 method = ApiMethod.GET, path = "/api/stream/clients",
-                summary = "List connected clients on every lane (MJPEG ids, RTSP sessions, "
+                summary = "List connected clients on every lane (HTTP ids incl. muxed-TS, RTSP sessions, "
                           + "WHEP/H264/HLS counts, push connected-phase)",
                 tags = listOf("stream"),
                 result = "StreamClientsResponseDto",
@@ -414,7 +414,7 @@ class ApiRouter(
                 method = ApiMethod.DELETE, path = "/api/stream/clients/", specPath = "/api/stream/clients/{clientId}",
                 summary = "Kick one connected client by id",
                 tags = listOf("stream"),
-                parameters = listOf(RouteParameter("clientId", "The client id (`mjpeg_*` or an RTSP session id)")),
+                parameters = listOf(RouteParameter("clientId", "The client id (`mjpeg_*`, `ts_*`, or an RTSP session id)")),
                 result = "StreamActionResponse",
                 handle = { r -> ApiResponse.ok(stream.kickClient(r.path.removePrefix("/api/stream/clients/"))) },
             ),

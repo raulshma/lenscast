@@ -263,9 +263,10 @@ class StreamWebHandler(
     }
 
     /**
-     * True kick across both transports: the MJPEG pump first (its ids are
-     * `mjpeg_*`), then the RTSP session registry — one route, one
-     * session/token policy (the route's own), either backend.
+     * True kick across both transports: the HTTP pumps first (prefix
+     * dispatch — `ts_*` to the muxed-TS pump, else the MJPEG pump), then
+     * the RTSP session registry — one route, one session/token policy
+     * (the route's own), either backend.
      */
     fun kickClient(id: String): String {
         val ok = streamingManager.kickHttpClient(id) || streamingManager.kickRtspClient(id)

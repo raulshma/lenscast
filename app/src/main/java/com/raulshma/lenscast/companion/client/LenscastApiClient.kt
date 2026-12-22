@@ -643,6 +643,9 @@ class LenscastApiClient(
     /** The HLS muxed-A/V playlist the player lane segments from. */
     fun hlsPlaylistUrl(): String = url("/hls/playlist.m3u8")
 
+    /** Muxed MPEG-TS live stream (video + AAC in one HTTP body). */
+    fun tsStreamUrl(): String = url("/stream.ts")
+
     /** The WHEP (WebRTC egress) offer endpoint. */
     fun whepUrl(): String = url("/whep")
 

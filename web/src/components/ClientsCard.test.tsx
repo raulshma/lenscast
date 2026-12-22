@@ -35,7 +35,12 @@ describe('ClientsCard lane counts (issue #38)', () => {
     const view = render(() => <ClientsCard />)
     await vi.waitFor(() => {
       const text = view.container.textContent ?? ''
-      expect(text).toContain('MJPEG')
+      // Count+label pairs, not bare labels: 'HTTP' alone is satisfied by
+      // the slots line/title even if the HTTP lane badge never renders.
+      expect(text).toContain('1HTTP')
+      expect(text).toContain('2RTSP')
+      expect(text).toContain('HTTP viewers: 1')
+      expect(text).not.toContain('/ 8')
       expect(text).toContain('H264')
       expect(text).toContain('HLS')
       expect(text).toContain('WHEP')
@@ -56,7 +61,7 @@ describe('ClientsCard lane counts (issue #38)', () => {
     })
     const view = render(() => <ClientsCard />)
     await vi.waitFor(() => {
-      expect(view.container.textContent ?? '').toContain('MJPEG')
+      expect(view.container.textContent ?? '').toContain('HTTP')
     })
     const text = view.container.textContent ?? ''
     expect(text).not.toContain('WHEP')

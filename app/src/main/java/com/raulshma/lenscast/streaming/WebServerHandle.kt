@@ -42,24 +42,47 @@ internal interface WebServerHandle {
     /** The connected MJPEG client count (0 on a fake that does not track viewers). */
     fun getClientCount(): Int = 0
 
-    /** The connected MJPEG client ids, for the Web API's clients list. */
+    /**
+     * The connected HTTP viewer ids (MJPEG `/stream` plus muxed-TS
+     * `/stream.ts`), for the Web API's clients list. Note the deliberate
+     * asymmetry with [getClientCount], which stays the MJPEG count the
+     * frame path budgets by.
+     */
     fun httpClientIds(): List<String> = emptyList()
 
-    /** The connected MJPEG clients' addresses by id (issue #41); a fake that tracks none answers empty. */
+    /** The connected HTTP viewers' addresses by id (issue #41); a fake that tracks none answers empty. */
     fun httpClientAddresses(): Map<String, String> = emptyMap()
 
-    /** True kick: close one MJPEG client by id; false when no such client. */
+    /** True kick: close one HTTP viewer by id (`ts_N` routes to the TS pump); false when no such client. */
     fun kickHttpClient(clientId: String): Boolean = false
 
-    /** The web-stream toggle lands on the MJPEG pump (a stopped pump serves 404s). */
+    /** The web-stream toggle lands on the MJPEG and TS pumps (a stopped pump serves 404s). */
     fun setWebStreamingEnabled(enabled: Boolean) {}
 
-    /** The MJPEG stale-client reap toggle lands on the pump (issue #38). */
-    fun setMjpegStaleReapEnabled(enabled: Boolean) {}
+    /** The stale-client reap toggle lands on both live HTTP pumps (issue #38). */
+    fun setHttpStaleReapEnabled(enabled: Boolean) {}
 
     /** The encoded hub's WS video fan-out (same-port `/ws/video` clients); no-op while stopped. */
     fun feedVideo(nalUnits: List<EncodedNalUnit>) {}
 
     /** Live `/ws/video` client count — the encoded-stream policy's WS input. */
     fun videoClientCount(): Int = 0
+
+    /** The encoded hub's muxed-TS fan-out (`/stream.ts` viewers); no-op while stopped. */
+    fun feedTsVideo(nalUnits: List<EncodedNalUnit>) {}
+
+    /** The encoded hub's muxed-TS audio fan-out; no-op while stopped. */
+    fun feedTsAudio(aacData: ByteArray) {}
+
+    /** Live `/stream.ts` viewer count — the encoded-stream policy's TS input. */
+    fun tsStreamClientCount(): Int = 0
+
+    /** Codec flip: restart the muxed-TS stream state (the HLS ring reset's TS twin); no-op on a fake. */
+    fun resetTsStream() {}
+
+    /**
+     * The hub-latched AAC format for the muxed-TS pump's ADTS framing,
+     * pushed when the audio encode (re)attaches; no-op on a fake.
+     */
+    fun setTsAudioFormat(sampleRateHz: Int, channelCount: Int) {}
 }

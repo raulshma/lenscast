@@ -65,13 +65,22 @@ internal interface EncodedSink {
     fun feedVideo(nalUnits: List<EncodedNalUnit>)
 
     fun feedAudio(aacData: ByteArray)
+
+    /**
+     * The hub-latched AAC format (sample rate / channels), pushed when the
+     * audio encode (re)attaches — the format ADTS framing must label frames
+     * with, captured once instead of re-read live per frame. Default no-op:
+     * only sinks that frame audio themselves override it.
+     */
+    fun setAudioFormat(sampleRateHz: Int, channelCount: Int) {}
 }
 
 /**
  * The shared video/AAC encode pipeline, decoupled from the RTSP server:
  * camera YUV in, encoded access units out to every registered sink — the
- * RTSP server (RTP), the HLS ring, the WS video path, and the RTMP push
- * output. Its start/stop decision is the pure [EncodedStreamPolicy] verdict
+ * RTSP server (RTP), the HLS ring, the WS video path, the muxed HTTP TS
+ * pump, and the RTMP push output. Its start/stop decision is the pure
+ * [EncodedStreamPolicy] verdict
  * over sink activity, so HLS, WS video, and the RTMP push keep a live encoded
  * source even when the RTSP output is off. The audio half taps the shared mic
  * capture through a subscriber stream and (re)attaches whenever the capture
@@ -106,6 +115,8 @@ internal class EncodedStreamHub(
     private val rtmpSink: EncodedSink,
     /** The SRT push output's sink (MPEG-TS over SRT); unused while the push is stopped. */
     private val srtSink: EncodedSink = NoopSink,
+    /** The muxed HTTP TS sink (`/stream.ts` viewers); feeds only while a viewer is connected. */
+    private val tsSink: EncodedSink = NoopSink,
     /** The low-res sub-stream's video sink (the RTSP server's /sub fan-out); unused while the sub is disabled. */
     private val subVideoSink: (List<EncodedNalUnit>) -> Unit = {},
     /** The video encoder factory — the production MediaCodec pair, faked in JVM tests. */
@@ -391,6 +402,7 @@ internal class EncodedStreamHub(
         // The TS muxer needs the format to build ADTS headers around the raw
         // AAC frames this encode produces.
         hlsSink.setAudioFormat(configuredSampleRateHz, configuredChannelCount)
+        tsSink.setAudioFormat(configuredSampleRateHz, configuredChannelCount)
         if (!aacEncoder.start()) {
             Log.w(TAG, "AAC encoder failed to start; encoded audio stays idle")
             stopAudioLocked()
@@ -755,9 +767,9 @@ internal class EncodedStreamHub(
      * The video fan-out. [producingCodec] is the codec that ENCODED these AUs,
      * not the live configured codec — during a codec swap an in-flight drain
      * must take the route of the encoder that produced it, or HEVC AUs would
-     * land in the H.264-only RTMP path. HLS and WS are codec-aware since the
-     * HEVC muxer/config work: the TS muxer's PMT stream type flips with the
-     * codec (manager-owned, alongside a ring reset), and the WS video route sends
+     * land in the H.264-only RTMP path. HLS, WS and the HTTP TS muxer are codec-aware since
+     * the HEVC muxer/config work: the TS muxers' PMT stream type flips with the
+     * codec (manager-owned, alongside a ring/muxer reset), and the WS video route sends
      * an hvcC-style config message ('LCHC') — browser support for HEVC HLS is
      * effectively Safari-only, and the WS WebCodecs player must learn to
      * parse the hvcC record before HEVC frames decodable in Chrome land.
@@ -771,6 +783,9 @@ internal class EncodedStreamHub(
         fanOut("RTSP video") { rtspSink.feedVideo(nalUnits) }
         fanOut("HLS video") { hlsSink.feedVideo(nalUnits) }
         fanOut("WS video") { wsVideoSink(nalUnits) }
+        // The HTTP TS muxer declares the producing codec in its PMT (H.264
+        // or H.265), so — like HLS — it takes AUs of either codec.
+        fanOut("TS video") { tsSink.feedVideo(nalUnits) }
         // RTMP and SRT have no usable H.265 mapping on this path (the
         // outputs refuse to start under H.265) — HEVC AUs would corrupt
         // their streams.
@@ -808,6 +823,7 @@ internal class EncodedStreamHub(
         if (!streamAudioWanted()) return
         fanOut("RTSP audio") { rtspSink.feedAudio(aacData) }
         fanOut("HLS audio") { hlsSink.feedAudio(aacData) }
+        fanOut("TS audio") { tsSink.feedAudio(aacData) }
         fanOut("RTMP audio") { rtmpSink.feedAudio(aacData) }
         fanOut("SRT audio") { srtSink.feedAudio(aacData) }
     }

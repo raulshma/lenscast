@@ -18,11 +18,9 @@ import fi.iki.elonen.NanoHTTPD
 import fi.iki.elonen.NanoHTTPD.IHTTPSession
 import fi.iki.elonen.NanoWSD
 import java.io.ByteArrayInputStream
-import java.net.ServerSocket
 import java.net.Socket
-import java.net.SocketAddress
-import java.net.SocketException
 import javax.net.ssl.SSLServerSocketFactory
+import javax.net.ssl.SSLSocket
 
 /**
  * The HTTP transport: a thin dispatch table over deep responder modules.
@@ -61,6 +59,12 @@ class StreamingServer(
     // nobody can ask because the route answers 503. The request registers
     // demand and the hub's frame-path refresh restarts the encoders.
     private val hlsRingEnabled: () -> Boolean = { true },
+    // Whether viewer-facing stream audio is wanted right now — the hub's
+    // own TS-audio feed gate (toggle on, no recording claim, no eco drop),
+    // read live by the TS pump's PMT declaration so the PMT declares AAC
+    // exactly while the hub will feed it. Distinct from the mic merely
+    // running (pre-roll-only capture must not declare a silent track).
+    private val streamAudioWanted: () -> Boolean = { true },
     // Whether a reverse proxy's forwarding headers may name the caller
     // (issue #41 follow-up): a live read like the lambdas above, so the
     // setting hot-swaps over the manager-owned update and survives this
@@ -94,19 +98,61 @@ class StreamingServer(
 
     val isSecure: Boolean = tlsServerSocketFactory != null
 
+    // NanoHTTPD executes every keep-alive request on one handler. Retain
+    // the socket through auth retries and clear it when the connection ends.
+    private val acceptedSocketForThread = ThreadLocal<Socket?>()
+
+    override fun createClientHandler(socket: Socket, inputStream: java.io.InputStream): ClientHandler =
+        object : ClientHandler(inputStream, socket) {
+            override fun run() {
+                try {
+                    socket.tcpNoDelay = true
+                } catch (_: java.net.SocketException) {
+                    // Best effort if the peer disconnected during setup.
+                }
+                if (socket !is SSLSocket) acceptedSocketForThread.set(socket)
+                try {
+                    super.run()
+                } finally {
+                    acceptedSocketForThread.remove()
+                }
+            }
+        }
+
+    /**
+     * The current request's socket-close hook for a metered pump's
+     * kick/stale-reap path, consumed here where serve() still runs on
+     * the socket's handler thread. A missing socket (TLS, tests) makes
+     * the hook a no-op — the pump's read-side flag remains the only
+     * termination path, as before.
+     */
+    private fun socketCloseHook(): () -> Unit {
+        val socket = acceptedSocketForThread.get()
+        if (socket == null) return {}
+        return {
+            // Abortive close: linger-0 sends RST and discards the send
+            // buffer, so a non-draining viewer stops at once. A graceful
+            // close still delivers every buffered byte first — at the
+            // viewer's drain rate that delayed the kick's effect by the
+            // full buffer (26 s at ~5 KB/s on device). Live streams carry
+            // no complete message to lose, so RST here is honest.
+            try {
+                socket.setSoLinger(true, 0)
+            } catch (_: Exception) {
+                // Best-effort: the graceful close below still applies.
+            }
+            try {
+                socket.close()
+            } catch (_: Exception) {
+                // Already closed by the framework's own teardown.
+            }
+        }
+    }
+
     init {
         if (tlsServerSocketFactory != null) {
             makeSecure(tlsServerSocketFactory, null)
         }
-        // MakeSecure (when taken) installs its own factory; wrapping whatever
-        // is installed now keeps the TLS path's protocol/client-auth setup
-        // and adds one behavior to every accepted socket: TCP_NODELAY. NanoHTTPD
-        // leaves Nagle enabled on its HTTP sockets (the RTSP listener sets the
-        // option itself, [RtspServer.acceptLoop]) — on the MJPEG pump, where a
-        // ~800-byte header write is followed by a frame write per part, Nagle
-        // can hold the small write behind the previous segment's ack. Local
-        // { @link TcpNoDelayServerSocketFactory }.
-        setServerSocketFactory(TcpNoDelayServerSocketFactory(serverSocketFactory))
     }
 
     private val authFilter = HttpAuthFilter(
@@ -130,6 +176,19 @@ class StreamingServer(
         com.raulshma.lenscast.streaming.hls.HlsManager,
     )
     private val audioManager = audioStreamingManager
+    // The muxed-TS pump behind /stream.ts: the encoded hub's sink, fed by
+    // the manager through feedTsVideo/feedTsAudio below. Its ADTS format
+    // is the hub's latch, forwarded through setTsAudioFormat; the provider
+    // lambdas (the same AudioStreamingManager the /audio route answers its
+    // X-Audio-* headers from) are only the pre-latch fallback. Its PMT
+    // audio declaration reads [streamAudioWanted] — the hub's feed gate —
+    // not the mic's run state.
+    private val tsPump = TsStreamPump(
+        audioSampleRateHz = { audioStreamingManager.getSampleRateHz() },
+        audioChannelCount = { audioStreamingManager.getChannelCount() },
+        networkQualityMonitor = networkQualityMonitor,
+        audioEnabled = { streamAudioWanted() },
+    )
     private val sseStatusStream = SseStatusStream(
         webApi.status,
         onClientCountChanged = webApi.onDashboardClientsChanged,
@@ -193,9 +252,15 @@ class StreamingServer(
         return mime.lowercase().contains("text/") || mime.lowercase().contains("/json")
     }
 
-    override fun setWebStreamingEnabled(enabled: Boolean) = mjpegPump.setEnabled(enabled)
+    override fun setWebStreamingEnabled(enabled: Boolean) {
+        mjpegPump.setEnabled(enabled)
+        tsPump.setEnabled(enabled)
+    }
 
-    override fun setMjpegStaleReapEnabled(enabled: Boolean) = mjpegPump.setStaleReapEnabled(enabled)
+    override fun setHttpStaleReapEnabled(enabled: Boolean) {
+        mjpegPump.setStaleReapEnabled(enabled)
+        tsPump.setStaleReapEnabled(enabled)
+    }
 
     /**
      * Tells every open dashboard that the listener about to replace this one
@@ -207,11 +272,16 @@ class StreamingServer(
 
     override fun getClientCount(): Int = mjpegPump.getClientCount()
 
-    override fun httpClientIds(): List<String> = mjpegPump.clientIds()
+    // The roster merges both pumps' viewers (issue #41's list plus the
+    // /stream.ts viewers); getClientCount above stays the MJPEG count the
+    // interface documents.
+    override fun httpClientIds(): List<String> = mjpegPump.clientIds() + tsPump.clientIds()
 
-    override fun httpClientAddresses(): Map<String, String> = mjpegPump.clientAddresses()
+    override fun httpClientAddresses(): Map<String, String> =
+        mjpegPump.clientAddresses() + tsPump.clientAddresses()
 
-    override fun kickHttpClient(clientId: String): Boolean = mjpegPump.kickClient(clientId)
+    override fun kickHttpClient(clientId: String): Boolean =
+        if (clientId.startsWith("ts_")) tsPump.kickClient(clientId) else mjpegPump.kickClient(clientId)
 
     /** The encoded hub's WS video fan-out sink (same-port `/ws/video` clients). */
     override fun feedVideo(nalUnits: List<com.raulshma.lenscast.streaming.rtsp.EncodedNalUnit>) =
@@ -219,6 +289,23 @@ class StreamingServer(
 
     /** Live `/ws/video` client count — the encoded-stream policy's WS input. */
     override fun videoClientCount(): Int = wsMedia.videoClientCount()
+
+    /** The encoded hub's muxed-TS fan-out sink (`/stream.ts` viewers). */
+    override fun feedTsVideo(nalUnits: List<com.raulshma.lenscast.streaming.rtsp.EncodedNalUnit>) =
+        tsPump.feedVideo(nalUnits)
+
+    /** The encoded hub's muxed-TS audio fan-out. */
+    override fun feedTsAudio(aacData: ByteArray) = tsPump.feedAudio(aacData)
+
+    /** Live `/stream.ts` viewer count — the encoded-stream policy's TS input. */
+    override fun tsStreamClientCount(): Int = tsPump.getClientCount()
+
+    /** Codec-flip seam: restart the TS muxer so the next keyframe reopens with the new codec's PSI. */
+    override fun resetTsStream() = tsPump.resetForCodecChange()
+
+    /** The hub's AAC-format latch in: the TS pump frames ADTS from it (the transport retains it across replaces). */
+    override fun setTsAudioFormat(sampleRateHz: Int, channelCount: Int) =
+        tsPump.setAudioFormat(sampleRateHz, channelCount)
 
     /**
      * The NanoWSD upgrade hook: every `Connection: upgrade` request lands
@@ -286,25 +373,18 @@ class StreamingServer(
         }
 
         val response = when {
-            uri == "/stream" -> {
-                // A viewer connecting IS demand: the server outlives the
-                // outputs (it starts at launch and after a reboot, the web
-                // output only on user action, automation, or the opt-in boot
-                // resume), so a server-only process used to accept the
-                // viewer, count them, and block forever — the MJPEG body
-                // waits for a frame the stopped output never produces
-                // (issue #24). Bring the output up first; a disabled or
-                // failed start answers 503 instead of hanging.
-                if (!mjpegPump.isEnabled()) {
-                    translate(HttpResult.streamingDisabled())
-                } else if (!demandWebOutput()) {
-                    translate(HttpResult.plainText(503, "Web streaming unavailable"))
-                } else {
-                    // The viewer's resolved address rides along for the
-                    // clients list (issue #41): the socket peer, or the
-                    // proxy-reported caller when forwarding trust is on.
-                    translate(mjpegPump.openStream(remoteAddress = clientIp))
+            uri == "/stream" || uri == "/stream.ts" -> {
+                // The listener outlives the outputs. A viewer is demand, so
+                // start the web output before registering either kind of viewer.
+                val ts = uri == "/stream.ts"
+                val enabled = if (ts) tsPump.isEnabled() else mjpegPump.isEnabled()
+                val result = when {
+                    !enabled -> HttpResult.streamingDisabled()
+                    !demandWebOutput() -> HttpResult.plainText(503, "Web streaming unavailable")
+                    ts -> tsPump.openStream(remoteAddress = clientIp, onTerminate = socketCloseHook())
+                    else -> mjpegPump.openStream(remoteAddress = clientIp, onTerminate = socketCloseHook())
                 }
+                translate(result)
             }
             uri == "/audio" -> translate(
                 mediaResponder.serveAudio(mjpegPump.isEnabled()),
@@ -465,7 +545,7 @@ class StreamingServer(
         "$clientIp|${session.headers["user-agent"].orEmpty()}"
 
     /**
-     * The `/stream` viewer demand: awaits the start ladder on this request's
+     * The `/stream` and `/stream.ts` viewer demand: awaits the start ladder on this request's
      * worker thread (never Main) under the same bounded-dispatch discipline
      * the API routes use, so a wedged start can't hold the viewer's socket
      * open indefinitely. False on timeout or failure — the route answers 503.
@@ -733,6 +813,15 @@ class StreamingServer(
         runState = RunState.FailedStart
         runCatching { stop() }
             .also { sseStatusStream.close() }
+            .also {
+                // The socket release above cannot reach a viewer parked on
+                // an empty queue (no write is ever attempted, so the handler
+                // thread only wakes on the stale reap — never, with the reap
+                // off): end the HTTP viewer streams here so a replace frees
+                // them, their slots and their monitor entries at once.
+                mjpegPump.closeAll()
+                tsPump.closeAll()
+            }
             .onSuccess {
                 // Clear only after the socket release succeeded: a throwing
                 // stop must stay retryable, or the port leaks until the
@@ -755,7 +844,7 @@ class StreamingServer(
         private const val API_DISPATCH_TIMEOUT_MS = 10_000L
 
         /**
-         * The `/stream` viewer demand's bound: the start ladder's camera
+         * The `/stream` and `/stream.ts` viewer demands' bound: the start ladder's camera
          * attach dispatches to Main with its own 2 s cap, so this only needs
          * to cover a queue of those — long enough for a legitimate cold
          * start, short enough that a wedged start answers 503, not a hang.
@@ -777,52 +866,5 @@ class StreamingServer(
 
         /** A DELETE-body session id is 32 hex characters — the cap is generous. */
         private const val SESSION_ID_BODY_MAX_BYTES = 256L
-    }
-}
-
-/**
- * The one interception point NanoHTTPD offers: its factory seam returns the
- * server socket *unbound* (the framework binds it in ServerRunnable), so a
- * factory that wraps the socket the backing factory returns can shape every
- * connection this listener accepts. The TLS factory's protocol and
- * client-auth configuration happened inside its own [create][NanoHTTPD.ServerSocketFactory.create]
- * and rides the wrapped socket untouched.
- */
-private class TcpNoDelayServerSocketFactory(
-    private val backing: NanoHTTPD.ServerSocketFactory,
-) : NanoHTTPD.ServerSocketFactory {
-    override fun create(): ServerSocket = TcpNoDelayServerSocket(backing.create())
-}
-
-/**
- * A delegating socket over the factory's product. The constructor's own
- * [ServerSocket] stays unbound forever — every call the framework makes on
- * the returned socket must land on [inner]: bind before the accept loop
- * (ServerRunnable), reuseAddress at start, accept/isClosed in the loop, and
- * close/localPort at stop.
- */
-private class TcpNoDelayServerSocket(
-    private val inner: ServerSocket,
-) : ServerSocket() {
-    override fun accept(): Socket = inner.accept().apply {
-        try {
-            tcpNoDelay = true
-        } catch (_: SocketException) {
-            // A race with a concurrent close; the option is best-effort.
-        }
-    }
-
-    override fun bind(endpoint: SocketAddress) = inner.bind(endpoint)
-
-    override fun close() = inner.close()
-
-    override fun isClosed(): Boolean = inner.isClosed
-
-    override fun getLocalPort(): Int = inner.localPort
-
-    override fun getReuseAddress(): Boolean = inner.reuseAddress
-
-    override fun setReuseAddress(on: Boolean) {
-        inner.reuseAddress = on
     }
 }

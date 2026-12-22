@@ -536,8 +536,8 @@ export const en = {
   'watchdog.state.failed': 'Failed',
   'watchdog.state.cooldown': 'Cooldown',
   'watchdog.fsiResume': 'Camera Resume Prompt',
-  'watchdog.mjpegReap': 'Reap Stale MJPEG Viewers',
-  'watchdog.mjpegReap.desc': 'When no new frame arrives for a while, the server ends parked MJPEG viewer streams instead of holding their slots forever. Turn off to let viewers sit through a long camera stall.',
+  'watchdog.mjpegReap': 'Reap Stale HTTP Viewers',
+  'watchdog.mjpegReap.desc': 'When no new frame arrives for a while, the server ends parked HTTP viewer streams instead of holding their slots forever. Turn off to let viewers sit through a long camera stall.',
   'watchdog.fsiResume.desc': 'After a crash or reboot leaves the server running without the camera, briefly lights the screen once to bring the camera back and resume the stream you left running. Opt-in: it turns the display on. Needs the notification permission and Android\'s full-screen intent permission on the phone; without them the prompt cannot appear.',
   // Spec item 7's deferred half (fix D): the crash-relaunch guard's and the
   // heartbeat's live states ride GET /api/system — one compact status line
@@ -571,7 +571,7 @@ export const en = {
   // ── Audio card ──
   'audio.title': 'Audio',
   'audio.includeLive': 'Include Audio in Live Stream',
-  'audio.includeLiveDesc': 'For video with sound, use RTSP /stream or HLS /hls/playlist.m3u8. HTTP(S) /stream is video only (MJPEG).',
+  'audio.includeLiveDesc': 'For video with sound, use RTSP /stream, the muxed TS /stream.ts, or HLS /hls/playlist.m3u8. HTTP(S) /stream is video only (MJPEG).',
   'audio.echo': 'Echo Cancellation & Noise Suppression',
   'audio.bitrate': 'Live Audio Bitrate',
   'audio.channels': 'Audio Channels',
@@ -1062,8 +1062,8 @@ export const en = {
   // ── Connected clients card ──
   'clients.title': 'Connected Clients',
   'clients.waiting': 'Waiting for client data…',
-  'clients.slotsTitle': 'MJPEG / RTSP viewers',
-  'clients.noHttp': 'No MJPEG viewers connected',
+  'clients.slotsTitle': 'HTTP / RTSP viewers',
+  'clients.noHttp': 'No HTTP viewers connected',
   'clients.rtspCount_one': '{count} RTSP client',
   'clients.rtspCount_few': '{count} RTSP clients',
   'clients.rtspCount_many': '{count} RTSP clients',
@@ -1072,7 +1072,7 @@ export const en = {
   'clients.kicking': 'Kicking…',
   'clients.kicked': 'Kicked',
   'clients.readOnlyTitle': 'Read-only session',
-  'clients.slotsInUse': '{used} / {max} MJPEG viewer slots in use',
+  'clients.slotsInUse': 'HTTP viewers: {used}',
   'clients.listFailed': 'Failed to list clients',
   'clients.kickFailed': 'Kick failed',
   'clients.previewStreams': 'Preview streams',
@@ -1348,7 +1348,7 @@ export const en = {
   'cq.totalSent': 'Total Sent',
   'cq.trend': 'Trend',
   'cq.battery': 'Battery',
-  'cq.mjpegViewers': 'MJPEG viewers',
+  'cq.httpViewers': 'HTTP viewers',
   'cq.client': 'Client {id}',
   'cq.throughput': 'Throughput',
   'cq.frame': 'Frame',

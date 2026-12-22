@@ -21,8 +21,8 @@ internal enum class ReplaceOutcome {
 }
 
 /**
- * The web transport — the phone's HTTP/HTTPS listener (MJPEG, Web API, WS
- * sidecar, WHEP, HLS) and its replace cycle, pulled out of
+ * The web transport — the phone's HTTP/HTTPS listener (MJPEG, muxed TS,
+ * Web API, WS sidecar, WHEP, HLS) and its replace cycle, pulled out of
  * [StreamingManager] as the last transport without an output module (the
  * [RtspOutput]/[PushOutput] pattern): the retained (port, bind, TLS)
  * config (settings land here even while stopped, so the next start picks
@@ -74,6 +74,8 @@ internal enum class ReplaceOutcome {
 internal class WebTransport(
     /** The port the first (pre-settings) instance serves — the StreamDefaults default. */
     initialPort: Int,
+    // Other outputs can keep the shared encoder running after the web output stops.
+    private val webActive: () -> Boolean,
     /**
      * The concrete bind host the first instance serves — the "all
      * interfaces" dual-stack wildcard until the bind setting lands
@@ -146,6 +148,12 @@ internal class WebTransport(
     @Volatile
     private var tlsEnabled = false
 
+    // The hub-latched AAC format for the TS pump's ADTS framing, retained
+    // like the (port, bind, TLS) config so a replace cycle's fresh pump
+    // receives the last latch instead of waiting for the audio encode's
+    // next reattach. Null until the hub's first latch lands.
+    private var tsAudioFormat: TsAudioFormat? = null
+
     // ── state reads ──
 
     /** The advertised scheme — http/https per the retained TLS flag (fallback included). */
@@ -171,13 +179,17 @@ internal class WebTransport(
      */
     private fun serving(): WebServerHandle = started ?: server
 
-    /** MJPEG client count as the serving instance reports it. */
-    fun liveClientCount(): Int = serving().getClientCount()
+    /**
+     * All HTTP viewers as the serving instance reports them: MJPEG plus
+     * muxed-TS. This is the roster/status count; [clientCount] below stays
+     * the MJPEG count the frame path budgets by.
+     */
+    fun liveClientCount(): Int = serving().let { it.getClientCount() + it.tsStreamClientCount() }
 
-    /** MJPEG client ids as the serving instance reports them. */
+    /** Merged HTTP client ids (MJPEG + muxed-TS) as the serving instance reports them. */
     fun liveHttpClientIds(): List<String> = serving().httpClientIds()
 
-    /** MJPEG client addresses by id as the serving instance reports them. */
+    /** Merged HTTP client addresses by id as the serving instance reports them. */
     fun liveHttpClientAddresses(): Map<String, String> = serving().httpClientAddresses()
 
     // ── fan-in forwards (the manager's frame/client seams) ──
@@ -191,17 +203,52 @@ internal class WebTransport(
     /** Live `/ws/video` client count — the encoded-stream policy's WS input. */
     fun videoClientCount(): Int = server.videoClientCount()
 
+    /** The encoded hub's muxed-TS fan-out to the intended instance (carries across a replace). */
+    fun feedTsVideo(nalUnits: List<EncodedNalUnit>) {
+        if (webActive()) server.feedTsVideo(nalUnits)
+    }
+
+    /** The encoded hub's muxed-TS audio fan-out to the intended instance. */
+    fun feedTsAudio(aacData: ByteArray) {
+        if (webActive()) server.feedTsAudio(aacData)
+    }
+
+    /** Live `/stream.ts` viewer count — the encoded-stream policy's TS input. */
+    fun tsStreamClientCount(): Int = server.tsStreamClientCount()
+
+    /** Codec flip: restart the muxed-TS stream state on the intended instance (the manager's flip seam). */
+    fun resetTsStream() = server.resetTsStream()
+
     /** MJPEG client count as the intended instance reports it (the frame path's gate). */
     fun clientCount(): Int = server.getClientCount()
 
-    /** True kick of one MJPEG client on the intended instance. */
+    /** True kick of one HTTP client (either pump, by id prefix) on the intended instance. */
     fun kickHttpClient(clientId: String): Boolean = server.kickHttpClient(clientId)
 
-    /** The web-stream toggle lands on the intended instance's MJPEG pump. */
+    /** The web-stream toggle lands on the intended instance's MJPEG and TS pumps. */
     fun setWebStreamingEnabled(enabled: Boolean) = server.setWebStreamingEnabled(enabled)
 
-    /** The MJPEG stale-client reap toggle lands on the intended instance's pump. */
-    fun setMjpegStaleReapEnabled(enabled: Boolean) = server.setMjpegStaleReapEnabled(enabled)
+    /** The stale-client reap toggle lands on the intended instance's MJPEG and TS pumps. */
+    fun setHttpStaleReapEnabled(enabled: Boolean) = server.setHttpStaleReapEnabled(enabled)
+
+    /**
+     * The hub's AAC-format latch for the TS pump: retained (so a replace
+     * cycle's fresh pump inherits it) and forwarded to the intended
+     * instance, mirroring the [feedTsVideo] path.
+     */
+    fun setTsAudioFormat(sampleRateHz: Int, channelCount: Int) {
+        // Under the lifecycle lock like every other transport mutation:
+        // an unguarded latch landing mid-replace could snapshot a torn
+        // (rate, channels) pair, or style the outgoing server after the
+        // candidate already took the stale latch. Serialized here, a
+        // latch either lands before the replace's snapshot (and the
+        // candidate inherits it) or after the swap (and forwards to the
+        // candidate directly, now the intended instance).
+        synchronized(lock) {
+            tsAudioFormat = TsAudioFormat(sampleRateHz, channelCount)
+            server.setTsAudioFormat(sampleRateHz, channelCount)
+        }
+    }
 
     // ── lifecycle ──
 
@@ -252,6 +299,9 @@ internal class WebTransport(
             tlsEnabled = false
         }
         val candidate = serverFactory(port, bindHost, if (tlsEnabled) sslFactory else null)
+        // The retained TS audio latch lands on the fresh pump now, before
+        // any start, so no replace cycle opens a latch-less window.
+        tsAudioFormat?.let { candidate.setTsAudioFormat(it.sampleRateHz, it.channelCount) }
         val schemeAfter = scheme()
         if (schemeAfter != schemeBefore) {
             // An open dashboard's SSE connection cannot survive the restart

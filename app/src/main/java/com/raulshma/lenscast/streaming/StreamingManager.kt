@@ -209,6 +209,21 @@ class StreamingManager internal constructor(
                 srtOutput.feedEncodedAudio(aacData)
             }
         },
+        // The muxed HTTP TS viewers (`/stream.ts`): packetized once in the
+        // web transport's pump and fanned to its per-client queues.
+        tsSink = object : EncodedSink {
+            override fun feedVideo(nalUnits: List<EncodedNalUnit>) {
+                webTransport.feedTsVideo(nalUnits)
+            }
+
+            override fun feedAudio(aacData: ByteArray) {
+                webTransport.feedTsAudio(aacData)
+            }
+
+            override fun setAudioFormat(sampleRateHz: Int, channelCount: Int) {
+                webTransport.setTsAudioFormat(sampleRateHz, channelCount)
+            }
+        },
         // The low-res sub-stream's fan-out onto the RTSP server's /sub URL.
         subVideoSink = { nalUnits -> rtspOutput.feedEncodedSubVideo(nalUnits) },
         overlayCompositor = EncodedOverlayCompositor(illuminanceProvider = illuminance),
@@ -225,6 +240,7 @@ class StreamingManager internal constructor(
         rtspActive = outputSet.isActive(OutputId.RTSP),
         hlsRequested = HlsManager.isHot(),
         wsVideoClients = webTransport.videoClientCount(),
+        tsStreamClients = webTransport.tsStreamClientCount(),
         rtmpActive = outputSet.isActive(OutputId.RTMP),
         srtActive = outputSet.isActive(OutputId.SRT),
         preRecordingArmed = isPreRecordingArmedNow() || preRollRecordingActive,
@@ -240,7 +256,7 @@ class StreamingManager internal constructor(
 
     /**
      * The active-client count the MQTT telemetry sensor publishes — the same
-     * consumer list the eco verdict reads (MJPEG/WS/RTSP clients, HLS
+     * consumer list the eco verdict reads (MJPEG/TS/WS/RTSP clients, HLS
      * fetches, RTMP/WHIP/SRT pushes), so the broker can never see a number
      * that disagrees with the device's own adaptation inputs.
      */
@@ -378,6 +394,11 @@ class StreamingManager internal constructor(
     internal val sirenPlayer = SirenPlayer()
 
     private val webStreamingEnabled = AtomicBoolean(true)
+    // The persisted HTTP stale-client reap toggle, retained like
+    // webStreamingEnabled so every server the factory builds (each
+    // port/bind/TLS replace) inherits it instead of silently reverting
+    // to the default-on pump state. Defaults on, matching the pump's.
+    private val httpStaleReapEnabled = AtomicBoolean(StreamDefaults.MJPEG_STALE_REAP_ENABLED_DEFAULT)
     private val mdnsEnabled = AtomicBoolean(true)
     // The forwarded-client-IP trust (issue #41 follow-up): read live by every
     // StreamingServer the factory builds, hot-swapped by updateAuthSettings.
@@ -496,6 +517,7 @@ class StreamingManager internal constructor(
     // its sessions die with the server on every stop.
     private val webTransport: WebTransport = WebTransport(
         initialPort = StreamDefaults.WEB_PORT,
+        webActive = { webStreamingActive.get() },
         onRunningChanged = { running ->
             _isServerRunning.value = running
             if (!running) unregisterMdnsService()
@@ -557,7 +579,7 @@ class StreamingManager internal constructor(
     // The persisted toggle arrives through [setEcoIdleFpsEnabled] (the
     // Settings Applier); the verdicts are the pure
     // [com.raulshma.lenscast.core.EcoIdlePolicy] over charging
-    // (PowerManager), consumer counts (MJPEG/RTSP/WS clients, HLS fetches,
+    // (PowerManager), consumer counts (MJPEG/TS/RTSP/WS clients, HLS fetches,
     // RTMP push), and thermal — evaluated on a short poll plus an immediate
     // re-check whenever the toggle or the user frame rate moves. Eco only
     // applies while thermal is NORMAL: thermal escalation always restores,
@@ -671,10 +693,10 @@ class StreamingManager internal constructor(
     }
 
     /**
-     * Every live stream consumer the eco verdict must respect: MJPEG and WS
-     * clients, RTSP playing clients, HLS fetches (a hot ring means a player
-     * is pulling), and the RTMP and WHIP pushes (their remote servers are
-     * consumers even though they never appear as local clients).
+     * Every live stream consumer the eco verdict must respect: MJPEG, WS and
+     * muxed-TS clients, RTSP playing clients, HLS fetches (a hot ring means a
+     * player is pulling), and the RTMP and WHIP pushes (their remote servers
+     * are consumers even though they never appear as local clients).
      */
     private fun liveConsumerCount(): Int {
         val http = try {
@@ -688,11 +710,12 @@ class StreamingManager internal constructor(
             0
         }
         val ws = webTransport.videoClientCount()
+        val ts = webTransport.tsStreamClientCount()
         val hls = if (HlsManager.isHot()) 1 else 0
         val rtmp = if (rtmpOutput.isActive()) 1 else 0
         val whip = if (whipOutput.isActive()) 1 else 0
         val preRollClip = if (preRollRecordingActive) 1 else 0
-        return http + rtsp + ws + hls + rtmp + whip + preRollClip
+        return http + rtsp + ws + ts + hls + rtmp + whip + preRollClip
     }
 
     init {
@@ -994,6 +1017,7 @@ class StreamingManager internal constructor(
             httpUrl = buildVideoUrl(),
             audioUrl = micArbiter.audioStreamUrl.value.ifBlank { buildAudioUrl() },
             hlsUrl = "${webTransport.scheme()}://${NetworkUtils.formatHostForUrl(webAdvertisedHost())}:${webTransport.port()}/hls/playlist.m3u8",
+            tsUrl = "${webTransport.scheme()}://${NetworkUtils.formatHostForUrl(webAdvertisedHost())}:${webTransport.port()}/stream.ts",
             rtspUrl = rtspOutput.url().ifBlank {
                 val host = NetworkUtils.formatHostForUrl(rtspOutput.advertisedHost())
                 // The web identity and the RTSP identity share TlsCertManager,
@@ -1007,6 +1031,8 @@ class StreamingManager internal constructor(
             whepClients = whepClientCount(),
             wsVideoClients = wsVideoClientCount(),
             hlsClients = hlsClientCount(),
+            tsClients = webTransport.tsStreamClientCount(),
+            mjpegClients = webTransport.clientCount(),
             rtmpClients = outputSet.connectedCount(OutputId.RTMP),
             whipClients = outputSet.connectedCount(OutputId.WHIP),
             srtClients = outputSet.connectedCount(OutputId.SRT),
@@ -1019,7 +1045,7 @@ class StreamingManager internal constructor(
         emptyList()
     }
 
-    /** The MJPEG viewers' addresses by id (issue #41); empty while the server cannot answer. */
+    /** The merged HTTP viewers' addresses by id (MJPEG + muxed-TS; issue #41); empty while the server cannot answer. */
     fun getHttpClientAddresses(): Map<String, String> = try {
         webTransport.liveHttpClientAddresses()
     } catch (_: Exception) {
@@ -1234,6 +1260,17 @@ class StreamingManager internal constructor(
         val rtmpClients: Int = 0,
         val whipClients: Int = 0,
         val srtClients: Int = 0,
+        /** Live `/stream.ts` viewers (the sheet's TS row count); 0 on fakes. */
+        val tsClients: Int = 0,
+        /**
+         * Live MJPEG (`/stream`) viewers for the sheet's MJPEG row. The
+         * [httpClients] WEB-lane count above stays the merged HTTP count
+         * the roster/status surfaces report, so the sheet reads its two
+         * HTTP rows from their own pumps instead.
+         */
+        val mjpegClients: Int = 0,
+        /** Muxed MPEG-TS live URL (`/stream.ts`): video+AAC in one HTTP stream; empty on fakes. */
+        val tsUrl: String = "",
     )
 
     /** True when thermal CRITICAL asks the frame path to pause encoding. */
@@ -1852,9 +1889,10 @@ class StreamingManager internal constructor(
     /** Distinct HLS viewer addresses seen inside the demand window (issue #38). */
     fun hlsClientCount(): Int = HlsManager.viewerCount()
 
-    /** The persisted MJPEG stale-reap toggle's runtime landing (issue #38). */
-    fun setMjpegStaleReapEnabled(enabled: Boolean) {
-        webTransport.setMjpegStaleReapEnabled(enabled)
+    /** The persisted HTTP stale-reap toggle's runtime landing (issue #38): retained for replace cycles, forwarded to both live pumps. */
+    fun setHttpStaleReapEnabled(enabled: Boolean) {
+        httpStaleReapEnabled.set(enabled)
+        webTransport.setHttpStaleReapEnabled(enabled)
     }
 
     /**
@@ -2166,7 +2204,7 @@ class StreamingManager internal constructor(
     fun setOverlaySettings(settings: OverlaySettings) {
         currentOverlaySettings = settings
         // Every output reads this same immutable snapshot: the shared encode
-        // (RTSP/HLS/WS/RTMP/SRT), MJPEG per frame, separate WHIP/WHEP taps,
+        // (RTSP/HLS/WS/RTMP/SRT/muxed-TS), MJPEG per frame, separate WHIP/WHEP taps,
         // and retained detection-snapshot fallback.
         encodedHub.setOverlaySettings(settings)
         whepServer.setOverlaySettings(settings)
@@ -2251,11 +2289,12 @@ class StreamingManager internal constructor(
      *
      * Load-bearing order: `rtspOutput.setVideoCodec` →
      * `encodedHub.setVideoCodec` → `TsPacketizer` → `HlsManager.reset()` →
-     * `onCodecChanged` on RTMP and SRT. An earlier codec notification reads
+     * `webTransport.resetTsStream()` → `onCodecChanged` on RTMP and SRT. An earlier codec notification reads
      * the old codec from the hub seam and gates on the wrong value.
      */
     fun setRtspVideoCodec(codec: RtspVideoCodec) {
         rtspOutput.setVideoCodec(codec)
+        val codecChanged = encodedHub.videoCodec != codec
         encodedHub.setVideoCodec(codec)
         // The HLS TS muxer's PMT must declare the elementary stream actually
         // in the segments: flip the stream type with the codec and drop the
@@ -2265,6 +2304,11 @@ class StreamingManager internal constructor(
             if (codec == RtspVideoCodec.H265) TsPacketizer.STREAM_TYPE_HEVC else TsPacketizer.STREAM_TYPE_H264,
         )
         HlsManager.reset()
+        // The muxed-TS pump's twin reset: restart its muxer and hold packets
+        // until the new codec's first keyframe, whose PSI declares the new
+        // stream type (with a bumped PMT version) — no AU of the old codec
+        // packetizes under the new declaration.
+        if (codecChanged) webTransport.resetTsStream()
         // After the hub flip: the outputs' codec seams read the hub's live
         // value, so the notification must land behind setVideoCodec.
         rtmpOutput.onCodecChanged()
@@ -2364,12 +2408,14 @@ class StreamingManager internal constructor(
             port, context, audioStreamingManager, webApiStack, networkQualityMonitor, webAuthGate,
             encodedStreamActive = { encodedHub.isRunning() },
             hlsRingEnabled = { HlsManager.isEnabled() },
+            streamAudioWanted = micArbiter::streamAudioWantedNow,
             trustForwardedClientIp = { trustForwardedClientIp.get() },
             tlsServerSocketFactory = sslFactory,
             bindHost = bindHost,
             whepServer = whepServer,
         ).also {
             it.setWebStreamingEnabled(webStreamingEnabled.get())
+            it.setHttpStaleReapEnabled(httpStaleReapEnabled.get())
         }
     }
 

@@ -290,7 +290,7 @@ export default function ConnectionQualityIndicator(props: Props) {
           </Show>
 
           <Show when={hasClients()}>
-            <PanelSection title={t('cq.mjpegViewers')}>
+            <PanelSection title={t('cq.httpViewers')}>
               <div style={{ display: 'flex', 'flex-direction': 'column', gap: '6px' }}>
                 <For each={Object.entries(clientDetails())}>
                   {([clientId, detail]) => (

@@ -182,6 +182,7 @@ interface CameraConsole {
     fun copyStreamUrl()
     fun copyRtspUrl()
     fun copyHlsUrl()
+    fun copyTsUrl()
 
     /**
      * This phone's server identity for the connect sheet — local-only: the

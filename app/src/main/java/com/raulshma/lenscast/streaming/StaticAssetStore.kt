@@ -105,9 +105,10 @@ class StaticAssetStore(private val context: Context) {
             <body>
                 <h1>LensCast Camera</h1>
                 <a href="/stream">MJPEG Stream</a>
+                <a href="/stream.ts">MPEG-TS Stream (video + audio)</a>
                 <a href="/audio">AAC Audio Stream</a>
                 <a href="/snapshot">Snapshot</a>
-                <p class="info">Stream URL: /stream | Audio: /audio | Snapshot: /snapshot | API: /api/settings</p>
+                <p class="info">Stream URL: /stream | TS: /stream.ts | Audio: /audio | Snapshot: /snapshot | API: /api/settings</p>
             </body>
             </html>
         """.trimIndent()

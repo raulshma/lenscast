@@ -118,6 +118,26 @@ class MjpegStreamPumpTest {
     }
 
     @Test
+    fun `kick fires the socket-close hook exactly once`() {
+        // Same contract as the TS pump: the hook closes the viewer's
+        // socket so a writer blocked in a socket write wakes at once,
+        // and a throwing hook must not break the close bookkeeping.
+        val pump = MjpegStreamPump(NetworkQualityMonitor(), "LensCastBoundary")
+        var hookCalls = 0
+        val result = pump.openStream(onTerminate = {
+            hookCalls++
+            throw RuntimeException("close blew up")
+        })
+        val stream = (result.body as HttpResult.ResponseBody.Stream).stream
+        val clientId = pump.clientIds().single()
+        assertTrue(pump.kickClient(clientId))
+        assertEquals(1, hookCalls)
+        assertEquals(0, pump.getClientCount())
+        assertThrows(IOException::class.java) { stream.read(ByteArray(16), 0, 16) }
+        assertEquals(1, hookCalls)
+    }
+
+    @Test
     fun `kick terminates abruptly - reads throw instead of a clean EOF`() {
         // Issue #38: a clean EOF freezes the browser's last frame with no
         // error event; the abrupt throw abandons the chunked body so the
@@ -132,13 +152,37 @@ class MjpegStreamPumpTest {
     }
 
     @Test
+    fun `close all ends every viewer and fires each socket-close hook once`() {
+        // The server-stop teardown: a viewer parked on an empty frame slot
+        // never attempts a write, so the socket release alone cannot end it
+        // — with the stale reap off it would park forever.
+        val pump = MjpegStreamPump(NetworkQualityMonitor(), "LensCastBoundary")
+        val hookCalls = java.util.concurrent.atomic.AtomicInteger()
+        val first = (pump.openStream(onTerminate = { hookCalls.incrementAndGet() })
+            .body as HttpResult.ResponseBody.Stream).stream
+        val second = (pump.openStream(onTerminate = { hookCalls.incrementAndGet() })
+            .body as HttpResult.ResponseBody.Stream).stream
+        pump.closeAll()
+        assertEquals(0, pump.getClientCount())
+        assertTrue(pump.clientIds().isEmpty())
+        assertEquals(2, hookCalls.get())
+        assertThrows(IOException::class.java) { first.read(ByteArray(16), 0, 16) }
+        assertThrows(IOException::class.java) { second.read(ByteArray(16), 0, 16) }
+        // The handler's own teardown close after the failed write is a no-op.
+        first.close()
+        second.close()
+        assertEquals(0, pump.getClientCount())
+        assertEquals(2, hookCalls.get())
+    }
+
+    @Test
     fun `stale client with no frames is reaped once the timeout passes`() {
         val now = AtomicLong(0)
         val pump = MjpegStreamPump(NetworkQualityMonitor(), "LensCastBoundary") { now.get() }
         val result = pump.openStream()
         val stream = (result.body as HttpResult.ResponseBody.Stream).stream
         assertEquals(1, pump.getClientCount())
-        now.set(TimeUnit.MILLISECONDS.toNanos(StreamDefaults.MJPEG_STALE_CLIENT_TIMEOUT_MS) + 1)
+        now.set(TimeUnit.MILLISECONDS.toNanos(StreamDefaults.HTTP_STALE_CLIENT_TIMEOUT_MS) + 1)
         assertThrows(IOException::class.java) { stream.read(ByteArray(16), 0, 16) }
         assertEquals(0, pump.getClientCount())
     }
@@ -150,7 +194,7 @@ class MjpegStreamPumpTest {
         val result = pump.openStream()
         val stream = (result.body as HttpResult.ResponseBody.Stream).stream
         pump.updateFrame(byteArrayOf(1, 2, 3))
-        now.set(TimeUnit.MILLISECONDS.toNanos(StreamDefaults.MJPEG_STALE_CLIENT_TIMEOUT_MS) - 1)
+        now.set(TimeUnit.MILLISECONDS.toNanos(StreamDefaults.HTTP_STALE_CLIENT_TIMEOUT_MS) - 1)
         // A read larger than one frame parks waiting for the next version;
         // inside the timeout it must park, not reap. Close releases it with
         // the partial frame already delivered.
@@ -175,7 +219,7 @@ class MjpegStreamPumpTest {
         pump.setStaleReapEnabled(false)
         val result = pump.openStream()
         val stream = (result.body as HttpResult.ResponseBody.Stream).stream
-        now.set(TimeUnit.MILLISECONDS.toNanos(StreamDefaults.MJPEG_STALE_CLIENT_TIMEOUT_MS) + 1)
+        now.set(TimeUnit.MILLISECONDS.toNanos(StreamDefaults.HTTP_STALE_CLIENT_TIMEOUT_MS) + 1)
         val readResult = AtomicLong(-2)
         val reader = Thread {
             readResult.set(stream.read(ByteArray(16), 0, 16).toLong())

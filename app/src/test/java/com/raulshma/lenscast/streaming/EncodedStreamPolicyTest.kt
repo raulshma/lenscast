@@ -39,6 +39,41 @@ class EncodedStreamPolicyTest {
     }
 
     @Test
+    fun `a muxed ts viewer alone runs the pipeline`() {
+        assertTrue(
+            EncodedStreamPolicy.shouldRun(
+                EncodedStreamPolicy.Inputs(
+                    webActive = true,
+                    rtspActive = false,
+                    hlsRequested = false,
+                    wsVideoClients = 0,
+                    rtmpActive = false,
+                    tsStreamClients = 1,
+                )
+            )
+        )
+    }
+
+    @Test
+    fun `a muxed ts viewer without an active web output does not run it`() {
+        // A stopped web output starves the TS lane like the WS lane: a still
+        // connected viewer must not keep the encoders (and the mic) running
+        // under a "web streaming off" the user asked for.
+        assertFalse(
+            EncodedStreamPolicy.shouldRun(
+                EncodedStreamPolicy.Inputs(
+                    webActive = false,
+                    rtspActive = false,
+                    hlsRequested = false,
+                    wsVideoClients = 0,
+                    rtmpActive = false,
+                    tsStreamClients = 2,
+                )
+            )
+        )
+    }
+
+    @Test
     fun `ws video clients on an active web output run the pipeline`() {
         assertTrue(
             EncodedStreamPolicy.shouldRun(

@@ -97,6 +97,15 @@
     <string name="camera_connect_browser_h264">Браузер (H.264)</string>
     <string name="camera_connect_browser_hls">Браузер (HLS)</string>
     <string name="camera_connect_vlc_obs">VLC / OBS (RTSP)</string>
+    <string name="camera_connect_muxed_ts">Мультиплексный TS (видео + звук)</string>
+    <string name="camera_copy_stream_url_label">URL потока</string>
+    <string name="camera_copy_stream_url_copied">URL потока скопирован</string>
+    <string name="camera_copy_rtsp_url_label">URL RTSP</string>
+    <string name="camera_copy_rtsp_url_copied">URL RTSP скопирован</string>
+    <string name="camera_copy_hls_url_label">URL HLS</string>
+    <string name="camera_copy_hls_url_copied">URL HLS скопирован</string>
+    <string name="camera_copy_ts_url_label">URL TS-потока</string>
+    <string name="camera_copy_ts_url_copied">URL TS-потока скопирован</string>
     <string name="camera_copy">Копировать</string>
     <string name="camera_connect_cert_fingerprint">Отпечаток сертификата (SHA-256):\n%1$s</string>
     <string name="camera_connect_usb_instructions">USB (без Wi-Fi): подключите кабель и выполните\n  adb forward tcp:%1$d tcp:%1$d\nзатем откройте http://localhost:%1$d на компьютере. mDNS: LensCast._http._tcp + LensCast-RTSP._rtsp._tcp. Лимит: %2$d HTTP-зрителей.</string>
@@ -550,7 +559,7 @@
     <string name="settings_whip_note">Видео кодируется с отвода камеры независимо от кодека RTSP; звук записывается отдельным захватом микрофона, только пока микрофон свободен; конечные точки https используют системные хранилища доверия</string>
     <string name="settings_section_audio">Звук</string>
     <string name="settings_stream_audio">Включать звук в трансляцию</string>
-    <string name="settings_stream_audio_desc">Для видео со звуком используйте RTSP /stream или HLS /hls/playlist.m3u8. HTTP(S) /stream передаёт только видео (MJPEG).</string>
+    <string name="settings_stream_audio_desc">Для видео со звуком используйте RTSP /stream, мультиплексированный TS /stream.ts или HLS /hls/playlist.m3u8. HTTP(S) /stream передаёт только видео (MJPEG).</string>
     <string name="settings_microphone">Микрофон</string>
     <string name="settings_audio_default">По умолчанию (авто)</string>
     <string name="settings_echo_cancellation">Эхоподавление &amp; шумоподавление</string>
@@ -667,7 +676,7 @@
     <!-- ── Настройки наблюдателя ── -->
     <string name="settings_section_watchdog">Контроль потока</string>
     <string name="settings_watchdog_enable">Включить контроль</string>
-    <string name="settings_mjpeg_reap_enable">Отключать устаревших MJPEG-зрителей</string>
+    <string name="settings_mjpeg_reap_enable">Отключать устаревших HTTP-зрителей</string>
     <string name="settings_watchdog_max_retries">Макс. число повторов</string>
     <string name="settings_watchdog_interval">Интервал проверки (в секундах)</string>
 
@@ -1057,7 +1066,7 @@
     <!-- unused: reserved for phase 2 tap-to-focus (web console's focus quick-selects) -->
     <string name="companion_clients_title">Подключённые клиенты</string>
     <string name="companion_clients_empty">Нет подключённых клиентов</string>
-    <string name="companion_clients_lanes">MJPEG %1$d · H264 %2$d · HLS %3$d · WHEP %4$d · RTSP %5$d · RTMP %6$d · WHIP %7$d · SRT %8$d</string>
+    <string name="companion_clients_lanes">HTTP %1$d · H264 %2$d · HLS %3$d · WHEP %4$d · RTSP %5$d · RTMP %6$d · WHIP %7$d · SRT %8$d</string>
     <string name="companion_kick_cd">Отключить клиента %1$s</string>
     <!-- unused: reserved for phase 2 fullscreen (web console's fullscreen preview) -->
     <string name="companion_pip_cd">Картинка в картинке</string>

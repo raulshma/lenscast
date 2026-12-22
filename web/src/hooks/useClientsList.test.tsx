@@ -71,7 +71,7 @@ describe('createClientsList poll', () => {
     await vi.waitFor(() => expect(list().clients()).not.toBeNull())
     expect(api.listStreamClients).toHaveBeenCalledTimes(1)
     expect(list().lanes().preview.map((e) => [e.label, e.count, e.present])).toEqual([
-      ['MJPEG', 2, true],
+      ['HTTP', 2, true],
       ['H264', 1, true],
       ['HLS', 0, true],
       ['WHEP', 1, true],

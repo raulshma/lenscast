@@ -413,8 +413,25 @@
   gap: var(--space-2xs);
   flex: 1;
   min-width: 0;
-  justify-content: flex-end;
-  overflow: hidden;
+  /* Start-aligned + scrollable: right-alignment comes from the first
+     chip's auto margin, so an over-wide row (narrow Live strip) scrolls
+     from its first chip instead of clipping the leftmost chips
+     unreachable off-screen (flex-end + overflow:hidden ≤430px). */
+  justify-content: flex-start;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.nx-strip-chips::-webkit-scrollbar {
+  display: none;
+}
+
+.nx-strip-chips > * {
+  flex-shrink: 0;
+}
+
+.nx-strip-chips > :first-child {
+  margin-left: auto;
 }
 
 /* LIVE badge — the on-air state: amber presence, its Led, no outline. */

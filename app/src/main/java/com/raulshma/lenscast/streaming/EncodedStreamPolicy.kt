@@ -4,7 +4,7 @@ package com.raulshma.lenscast.streaming
  * The pure start/stop verdict for the shared H.264/AAC encode pipeline
  * ([EncodedStreamHub]): the pipeline runs whenever ANY encoded sink is
  * active — the RTSP output, the RTMP push output, a requested HLS ring, or
- * WS video clients on a live web output. This is the decision that used to
+ * WS video and muxed-TS viewers on a live web output. This is the decision that used to
  * live implicitly in "pushFrameToRtsp no-ops unless the RTSP output is
  * active", which left HLS and WS video without a source whenever RTSP was off.
  */
@@ -22,11 +22,19 @@ object EncodedStreamPolicy {
         val srtActive: Boolean = false,
         /** Motion pre-event ring buffering is armed — keeps the shared encode running with no viewer. */
         val preRecordingArmed: Boolean = false,
+        /**
+         * Live `/stream.ts` muxed-TS viewers on a live web output — the WS
+         * term's twin: a connected viewer is its own encode trigger, and a
+         * stopped web output starves both lanes alike (the viewers still
+         * connected then end through the pumps' stale reap).
+         */
+        val tsStreamClients: Int = 0,
     )
 
     fun shouldRun(inputs: Inputs): Boolean =
         inputs.rtspActive || inputs.rtmpActive || inputs.srtActive || inputs.hlsRequested ||
-            (inputs.webActive && inputs.wsVideoClients > 0) || inputs.preRecordingArmed
+            (inputs.webActive && (inputs.wsVideoClients > 0 || inputs.tsStreamClients > 0)) ||
+            inputs.preRecordingArmed
 
     /**
      * The hub's audio (re)attach verdict: a capture that is running wins a

@@ -97,6 +97,15 @@
     <string name="camera_connect_browser_mjpeg">Browser (MJPEG)</string>
     <string name="camera_connect_browser_hls">Browser (HLS)</string>
     <string name="camera_connect_vlc_obs">VLC / OBS (RTSP)</string>
+    <string name="camera_connect_muxed_ts">Muxed TS (video + audio)</string>
+    <string name="camera_copy_stream_url_label">Stream URL</string>
+    <string name="camera_copy_stream_url_copied">Stream URL copied</string>
+    <string name="camera_copy_rtsp_url_label">RTSP URL</string>
+    <string name="camera_copy_rtsp_url_copied">RTSP URL copied</string>
+    <string name="camera_copy_hls_url_label">HLS URL</string>
+    <string name="camera_copy_hls_url_copied">HLS URL copied</string>
+    <string name="camera_copy_ts_url_label">TS stream URL</string>
+    <string name="camera_copy_ts_url_copied">TS stream URL copied</string>
     <string name="camera_copy">Copy</string>
     <string name="camera_connect_cert_fingerprint">Certificate fingerprint (SHA-256):\n%1$s</string>
     <string name="camera_connect_usb_instructions">USB (no Wi-Fi): connect the cable and run\n  adb forward tcp:%1$d tcp:%1$d\nthen open http://localhost:%1$d on the computer. mDNS: LensCast._http._tcp + LensCast-RTSP._rtsp._tcp. Cap: %2$d HTTP viewers.</string>
@@ -533,7 +542,7 @@
     <string name="settings_whip_note">Video encodes from the camera tap independent of the RTSP codec; audio uses a dedicated mic capture only while the microphone is free; https endpoints use the system trust stores</string>
     <string name="settings_section_audio">Audio</string>
     <string name="settings_stream_audio">Include Audio in Live Stream</string>
-    <string name="settings_stream_audio_desc">For video with sound, use RTSP /stream or HLS /hls/playlist.m3u8. HTTP(S) /stream is video only (MJPEG).</string>
+    <string name="settings_stream_audio_desc">For video with sound, use RTSP /stream, the muxed TS /stream.ts, or HLS /hls/playlist.m3u8. HTTP(S) /stream is video only (MJPEG).</string>
     <string name="settings_microphone">Microphone</string>
     <string name="settings_audio_default">Default (auto)</string>
     <string name="settings_echo_cancellation">Echo Cancellation &amp; Noise Suppression</string>
@@ -651,7 +660,7 @@
     <!-- ── Watchdog settings ── -->
     <string name="settings_section_watchdog">Stream Watchdog</string>
     <string name="settings_watchdog_enable">Enable Watchdog</string>
-    <string name="settings_mjpeg_reap_enable">Reap stale MJPEG viewers</string>
+    <string name="settings_mjpeg_reap_enable">Reap stale HTTP viewers</string>
     <string name="camera_connect_browser_whep">Browser (WHEP)</string>
     <string name="camera_connect_browser_h264">Browser (H.264)</string>
     <string name="settings_watchdog_max_retries">Max Retries</string>
@@ -1052,7 +1061,7 @@
     <!-- unused: reserved for phase 2 tap-to-focus (web console's focus quick-selects) -->
     <string name="companion_clients_title">Connected clients</string>
     <string name="companion_clients_empty">No clients connected</string>
-    <string name="companion_clients_lanes">MJPEG %1$d · H264 %2$d · HLS %3$d · WHEP %4$d · RTSP %5$d · RTMP %6$d · WHIP %7$d · SRT %8$d</string>
+    <string name="companion_clients_lanes">HTTP %1$d · H264 %2$d · HLS %3$d · WHEP %4$d · RTSP %5$d · RTMP %6$d · WHIP %7$d · SRT %8$d</string>
     <string name="companion_kick_cd">Disconnect client %1$s</string>
     <!-- unused: reserved for phase 2 fullscreen (web console's fullscreen preview) -->
     <string name="companion_pip_cd">Picture-in-picture</string>

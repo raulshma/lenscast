@@ -1304,7 +1304,8 @@ are served from a decrypted cache file for Coil, and backups upload the
 ### Encoded Stream Hub
 **`streaming/EncodedStreamHub.kt`** — the shared video/AAC encode pipeline:
 camera YUV in, encoded access units out to every registered sink — the RTSP
-server (RTP), the HLS ring, the WS video path, and the RTMP and SRT pushes —
+server (RTP), the HLS ring, the WS video path, the muxed HTTP TS pump, and
+the RTMP and SRT pushes —
 with its
 start/stop decision the pure `EncodedStreamPolicy` verdict over sink
 activity. The
@@ -1316,8 +1317,9 @@ sync-frame requests (SPS/PPS of the active codec, VPS H.265-only, so an
 H.264 SDP can never see a stale VPS). The fan-out feeds every sink the same
 access units except under H.265, where the RTMP and SRT pushes are gated
 off (they have no usable H.265 mapping and their start ladders refuse the
-codec outright); HLS and WS are codec-aware — the TS muxer's PMT stream
-type flips with the codec (manager-owned, alongside a ring reset), and the
+codec outright); HLS, WS and the muxed-TS pump are codec-aware — the TS
+muxers' PMT stream type flips with the codec (manager-owned, alongside a
+ring/muxer reset), and the
 WS sidecar opens with a self-describing config message (`LCCF` + avcC for
 H.264, `LCHC` + hvcC for HEVC) so legacy WS clients fail cleanly instead of
 misconfiguring a decoder (the shipped web player reads `LCCF` only; a
@@ -1327,7 +1329,7 @@ The frame path also applies privacy masks and stamps the configured text
 overlay just before encode. `EncodedOverlayCompositor` paints zones in list
 order in the final output dimensions (after rotation and aspect-fill), then
 blends the same text lines the MJPEG path renders, so RTSP and every output
-riding this shared encode (HLS, WS video, RTMP, SRT) carry both. WHIP and WHEP
+riding this shared encode (HLS, WS video, RTMP, SRT, muxed TS) carry both. WHIP and WHEP
 encode separately but each owns a compositor fed by the same current settings.
 Masking never mutates the camera's own analysis array — when the target aliases
 it, the compositor paints into a per-size reusable copy, because the MJPEG
@@ -1353,7 +1355,56 @@ what it was configured to produce. When `preRecordingArmed` is true in
 (sharing `elapsedRealtimeNanos / 1000` timestamps across video and audio),
 while keeping live stream audio fan-out (`streamAudioWanted`) isolated from
 pre-roll recording audio (`preRollAudioWanted`) so `recordingAudioEnabled`
-never leaks mic audio onto RTSP/HLS/RTMP/SRT when stream audio is off.
+never leaks mic audio onto RTSP/HLS/RTMP/SRT/`/stream.ts` when stream audio is off.
+
+### Muxed TS HTTP Stream
+**`streaming/TsStreamPump.kt`** — the `/stream.ts` sink: the encoded hub's
+per-viewer HTTP fan-out for clients that want one URL with sound (NVRs,
+VLC/ffmpeg) where MJPEG's containerless multipart cannot carry an audio
+track. It packetizes each AU once through `LiveTsMuxer` — one continuity
+sequence, one shared-epoch PTS timeline (the RTSP clocks at 90 kHz / sample
+rate) — and fans TS chunks into per-client bounded queues with a
+drop-oldest live policy (chunk count and byte budget both bound the queue),
+so a slow viewer resyncs at the next keyframe instead of stalling the hub
+drain. Client bookkeeping mirrors the MJPEG pump (enabled flag on the web
+toggle, viewer cap, `ts_N` roster ids the kick path dispatches by prefix,
+quality-monitor registration — each video AU is one "frame" for its window
+and audio bytes ride the throughput only, so a TS viewer's fps reads its
+video rate — and the stale-source reap behind the same persisted toggle;
+the server's stop ends every viewer itself, since a parked reader never
+attempts the write the socket release would fail). The route mirrors
+`/stream`'s demand ladder, and the pump's client count is an
+`EncodedStreamPolicy` input gated on the live web output like the WS term,
+so a lone TS viewer runs the encoders while a stopped web output starves
+both HTTP lanes alike. TS viewers are roster-visible (`httpCount`,
+`tsClients`, the quality monitor's per-client list) but stay out of
+`clientCount` — the MJPEG-scoped flow behind the navbar/CL chips, the
+on-device viewer line, the `viewers_changed` trigger, the MQTT MJPEG client
+events and the watchdog's MJPEG stall check, none of which a second pull
+lane belongs in (the WHEP precedent in `DeviceStatusMappers`). Audio is
+held until the first keyframe burst declares the
+program, and the manager's codec flip resets the muxer through the same
+seam as the HLS ring reset (`WebTransport.resetTsStream` beside
+`HlsManager.reset()`), re-arming that hold so no AU of the old codec
+packetizes under the new PMT declaration.
+**`streaming/LiveTsMuxer.kt`** — the per-pump TS muxer (the SRT muxer's
+pattern): own continuity counters, PAT/PMT before the first AU, every
+keyframe, and periodically (500 ms) inside a GOP, with the PSI
+pointer_field the HLS muxer writes, PCR on each video AU's first packet,
+ADTS AAC from the shared `TsPacketizer` primitives (PSI sections, the
+payload→packets loop and Annex-B framing are the shared builders there;
+only the SRT muxer's PMT — PCR_PID naming its own PMT PID, no PCR packets
+emitted — stays local to it), the PMT video stream type read from the
+manager-owned codec state at PSI time with a version bump when the
+declared type or AAC presence flips, and the AAC entry declared only
+while stream audio is wanted (`streamAudioWantedNow`, the hub's feed
+gate — not merely the mic running, which pre-roll-only capture also
+does) — with HLS and WS, one of the sinks that takes both codecs' AUs,
+because its PMT can declare either. Its ADTS format is the hub's latch
+(`EncodedSink.setAudioFormat`, the HLS sink's seam — forwarded manager →
+`WebTransport` → server pump and retained across transport replaces),
+falling back to the audio manager's live read only where no latch has
+landed.
 
 ### Encoded Pre-Roll Buffer
 **`streaming/EncodedPreRollBuffer.kt`** — pure GOP-aligned ring buffer for
@@ -1371,7 +1422,7 @@ behind the Encoded Stream Hub: `isPortraitRotation(rotation)` detects `90°` and
 `270°` quarter-turns (normalized across negative/wrapped angles) and
 `orientedDimensions(tierWidth, tierHeight, rotation)` swaps landscape tiers to
 portrait (`720×1280`, `480×640`) so the encoded outputs (RTSP, HLS, `/ws/video`,
-RTMP, SRT) preserve the same upright full field of view as MJPEG, WHEP, WHIP,
+RTMP, SRT, muxed TS) preserve the same upright full field of view as MJPEG, WHEP, WHIP,
 and snapshots.
 
 ### H264 Stream Assembler
@@ -1414,6 +1465,13 @@ PayloadHdr/FU header) — the fragmentation overhead derives from the header
 size. The server picks the implementation at start from the configured
 codec, so the fan-out and the RTCP counters stay codec-blind.
 
+### HTTP Viewer Registry
+**`streaming/HttpViewerRegistry.kt`** — each HTTP pump owns a registry with
+its own viewer cap and id sequence. It registers viewers with the quality
+monitor before publishing them. The shared viewer stream distinguishes an
+ordinary close from a kick or stale reap, which aborts the socket and makes
+reads throw. Both paths release the viewer slot exactly once.
+
 ### Transport Responders
 **`streaming/HttpAuthFilter.kt`**, **`streaming/StaticAssetStore.kt`**,
 **`streaming/MjpegStreamPump.kt`**, **`streaming/MediaResponder.kt`** — the
@@ -1423,7 +1481,7 @@ as `HttpResult` data (status, mime, headers, payload — with `jsonError` /
 translates values onto NanoHTTPD responses and applies the security headers.
 The Auth Filter translates the four `/api/auth/` routes plus the
 authenticate-then-CSRF gate onto the Web Auth Gate; its media-route 401s
-(`/stream`, `/audio`, `/snapshot`, `/hls/`, WHEP) additionally carry a
+(`/stream`, `/stream.ts`, `/audio`, `/snapshot`, `/hls/`, WHEP) additionally carry a
 `WWW-Authenticate: Basic realm="LensCast"` challenge so challenge-driven
 camera clients (FFmpeg under Agent DVR, tinyCam) can answer them — FFmpeg
 never sends credentials preemptively and retries a 401 only after a parseable
@@ -1436,9 +1494,16 @@ flag, and the multipart stream; the Media Responder owns gallery files with
 video ranges, snapshots, and the PCM audio stream. Two issue-#38
 additions: the pump's kick (and its stale reap) terminates a client
 *abruptly* — reads throw `IOException` instead of returning -1, so
-NanoHTTPD abandons the chunked body without its terminating chunk — and
-viewers parked on a dead frame source are reaped after
-`StreamDefaults.MJPEG_STALE_CLIENT_TIMEOUT_MS` with no new frame version
+NanoHTTPD abandons the chunked body without its terminating chunk — and,
+since the TS benchmark, also closes the viewer's accepted socket
+abortively (SO_LINGER 0 via the plain socket retained for the full NanoHTTPD
+client handler lifetime and handed to each pump as its `onTerminate` hook): the
+read-side flag alone only fires on the writer loop's next read, so a
+viewer that stopped draining kept its NanoHTTPD thread — and the stream
+after an admin kick — until its kernel buffer drained. Both pumps share
+the hook; TLS sockets skip tracking and keep the read-flag
+only. Viewers parked on a dead frame source are reaped after
+`StreamDefaults.HTTP_STALE_CLIENT_TIMEOUT_MS` with no new frame version
 (grace floored at each stream's open time; the persisted
 `mjpegStaleReapEnabled` setting, default on, disables it). The Media
 Responder stamps each HLS playlist/segment serve with the viewer key
@@ -1753,7 +1818,7 @@ stats, URLs, RTSP clients) stay typed reads on the manager.
 
 ### Web Transport
 **`streaming/WebTransport.kt`** — the web transport: the phone's HTTP/HTTPS
-listener (MJPEG, Web API, WS sidecar, WHEP, HLS) and its replace cycle,
+listener (MJPEG, muxed TS, Web API, WS sidecar, WHEP, HLS) and its replace cycle,
 pulled out of Streaming Manager as the last transport without an output
 module (the Rtsp Output/Push Transport Outputs pattern). It retains the
 (port, bind, TLS) config — settings land here even while stopped, so the next
@@ -1883,7 +1948,7 @@ lens, and the device's real control ranges — so the dashboard mirrors the
 device instead of hardcoding bounds — plus `rawCaptureSupported` for the
 photo RAW+JPEG fallback note), `StreamWebHandler`
 (lifecycle, plus the clients roster: `GET /api/stream/clients` publishes
-the MJPEG ids/count and the RTSP sessions alongside every other lane's
+the HTTP ids/count (MJPEG `mjpeg_*` + muxed-TS `ts_*`) and the RTSP sessions alongside every other lane's
 count — WHEP sessions, `/ws/video` sockets, HLS viewer addresses, and the
 push lanes' connected-phase 0/1 — additive fields with 0 defaults, issue
 #38), `CaptureWebHandler`, `AutomationWebHandler`
@@ -3206,7 +3271,7 @@ hydrated, so a default-first empty value cannot replace saved zones, and an
 armed draw owns presses over existing zones. (The store, the controller, the
 layer and the bar are the motion-zone editor's too — see Motion Zone
 Editor.) Zones paint on MJPEG and every
-live encoded output (RTSP, HLS, WS video, RTMP, SRT, WHIP, WHEP and `/sub`),
+live encoded output (RTSP, HLS, WS video, RTMP, SRT, muxed TS, WHIP, WHEP and `/sub`),
 plus the retained detection-snapshot fallback. Native recordings, saved photos,
 on-device Preview and direct high-resolution captures use separate CameraX
 paths and remain unmasked. Manual percent entry survives as a collapsed
@@ -3489,7 +3554,7 @@ also off — tightens nothing at start). `StreamingServer` resolves the
 caller's address once per request through **`ClientAddressResolver`**
 (`streaming/ClientAddressResolver.kt`, pure) and every recorded-address
 surface reads that verdict: the login's rate-limit key and session record,
-the authorize/login audits, the `/stream` clients roster, the HLS viewer
+the authorize/login audits, the `/stream` and `/stream.ts` clients rosters, the HLS viewer
 identity, and `ApiRequest.remoteIp` into the audit log. Untrusted, the
 verdict is the socket peer and no header can forge it — the same address
 keys the login lockout, so trust is never inferred from the peer. Trusted,
@@ -4549,7 +4614,7 @@ cells. The window divides by the full window span — a steady stream reads
 its true rate, a partial window reads LOW (never the drain spike), and
 silence decays the reading to 0 as samples slide out; nothing is summed
 forever. Four consumers: the NetworkQualityMonitor keeps one window per
-MJPEG client (display accessors keep the "throughput" names; the drain
+MJPEG and muxed-TS client (display accessors keep the "throughput" names; the drain
 signal is renamed to `drainRateSamples`/`*DrainRateKbps*` and stays the
 ladders' input, with the default-aware idle view applied inside the level
 verdicts so the 5000 kbps default can never reach a display accessor), the
@@ -5026,8 +5091,8 @@ connected-clients roster (issue #41). The wire adds
 `httpClientAddresses`, each listed viewer's address by its id
 (`web/contract/stream-clients.json`); it is optional, so an older device's
 roster lists ids as before. The address is bare — no port — because the
-device's HTTP server (`MjpegStreamPump`, fed the server session's remote
-address) reports none, unlike the RTSP roster's `host:port`
+device's HTTP server (`MjpegStreamPump` and `TsStreamPump`, fed the server
+session's remote address) reports none, unlike the RTSP roster's `host:port`
 `remoteAddress`; `clientHost` accepts either shape and drops a port where
 one rides along (the browser's ephemeral one — two tabs of one device differ
 by it and nobody looks for it), keeping an IPv6 address's own colons and
@@ -5874,7 +5939,7 @@ degrades a missing/invalid `day` to today. JVM-tested; contract-pinned by
 ### Eco Idle Policy
 **`core/EcoIdlePolicy.kt`** — the pure decision core behind the eco idle-fps
 mode (`ecoIdleFpsEnabled`, default off): when the toggle is on, the device is
-off charger, no stream consumer is connected (MJPEG/RTSP/WS clients, HLS
+off charger, no stream consumer is connected (MJPEG/TS/RTSP/WS clients, HLS
 fetches, RTMP push), and thermal is NORMAL, the effective frame rate drops to
 `StreamDefaults.ECO_IDLE_FPS` and live-audio encoding pauses; any consumer,
 charger, or thermal event restores the full rate immediately. Priority is

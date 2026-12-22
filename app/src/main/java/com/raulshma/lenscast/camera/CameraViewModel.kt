@@ -510,8 +510,8 @@ class CameraViewModel(
         copyUrlToClipboard(
             url = _streamStatus.value.url,
             fallback = streamingManager.streamUrl.value,
-            clipLabel = "Stream URL",
-            copiedMessage = "Stream URL copied",
+            clipLabel = context.getString(R.string.camera_copy_stream_url_label),
+            copiedMessage = context.getString(R.string.camera_copy_stream_url_copied),
         )
     }
 
@@ -519,8 +519,8 @@ class CameraViewModel(
         copyUrlToClipboard(
             url = _streamStatus.value.rtspUrl,
             fallback = streamingManager.rtspUrl.value,
-            clipLabel = "RTSP URL",
-            copiedMessage = "RTSP URL copied",
+            clipLabel = context.getString(R.string.camera_copy_rtsp_url_label),
+            copiedMessage = context.getString(R.string.camera_copy_rtsp_url_copied),
         )
     }
 
@@ -540,8 +540,18 @@ class CameraViewModel(
         copyUrlToClipboard(
             url = info.hlsUrl,
             fallback = info.hlsUrl,
-            clipLabel = "HLS URL",
-            copiedMessage = "HLS URL copied",
+            clipLabel = context.getString(R.string.camera_copy_hls_url_label),
+            copiedMessage = context.getString(R.string.camera_copy_hls_url_copied),
+        )
+    }
+
+    override fun copyTsUrl() {
+        val info = streamingManager.getConnectInfo()
+        copyUrlToClipboard(
+            url = info.tsUrl,
+            fallback = info.tsUrl,
+            clipLabel = context.getString(R.string.camera_copy_ts_url_label),
+            copiedMessage = context.getString(R.string.camera_copy_ts_url_copied),
         )
     }
 

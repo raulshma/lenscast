@@ -18,7 +18,7 @@ import com.raulshma.lenscast.streaming.SessionRole
  *   (the session registry), `/api/audit` (the audit trail), and
  *   `/api/settings/export` (the settings document carries the user-authored
  *   `webhookHeaders` verbatim). The stream
- *   transports (`/stream`, `/audio`, `/snapshot`, the `/hls/` family), the
+ *   transports (`/stream`, `/stream.ts`, `/audio`, `/snapshot`, the `/hls/` family), the
  *   media reads (the `/api/media/` family), and every other GET ride exactly
  *   today's authed-read behavior.
  * - VIEWER writes (everything else): DENY, with exactly two exceptions:

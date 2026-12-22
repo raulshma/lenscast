@@ -96,9 +96,9 @@ export default function ClientsCard(props: { readOnly?: () => boolean } = {}) {
           </ul>
           {/* The slot line withholds itself when the rig sent no finite
               counts (the next panel's guard — printing undefined was wrong). */}
-          <Show when={Number.isFinite(clients()!.httpCount) && Number.isFinite(clients()!.maxHttp)}>
+          <Show when={Number.isFinite(clients()!.httpCount)}>
             <div class="clients-cap-row">
-              <span>{t('clients.slotsInUse', { used: clients()!.httpCount, max: clients()!.maxHttp })}</span>
+              <span>{t('clients.slotsInUse', { used: clients()!.httpCount })}</span>
             </div>
           </Show>
         </Show>

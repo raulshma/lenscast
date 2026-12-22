@@ -24,7 +24,9 @@ import java.util.concurrent.atomic.AtomicInteger
  * throughput accessors keep their "throughput" names because that is what
  * they now honestly are; the drain signal is renamed out of their way.
  *
- * Only the MJPEG lane feeds the per-client half; the encoded lane keeps its
+ * The MJPEG lane feeds the per-client half frame by frame and the muxed-TS
+ * lane joins it (video AUs as frames through [recordFrameSent], audio as
+ * bytes-only samples through [recordBytesSent]); the encoded lane keeps its
  * own aggregate drain sampling below, and the encoded-output display rate
  * lives in the EncodedStreamHub's window.
  */
@@ -83,6 +85,22 @@ class NetworkQualityMonitor(
 
         synchronized(this) {
             totalBytesSent += frameSizeBytes
+        }
+    }
+
+    /**
+     * Bytes delivered outside any frame boundary — the muxed-TS pump's audio
+     * PES: they count toward the client's throughput and byte totals but not
+     * as frames, so a TS viewer's fps stays its video AU rate.
+     */
+    fun recordBytesSent(clientId: String, byteCount: Int) {
+        val stats = clientStats[clientId] ?: return
+        synchronized(stats) {
+            stats.bytesSent += byteCount
+            stats.rateWindow.record(nowMs(), byteCount.toLong(), 0.0)
+        }
+        synchronized(this) {
+            totalBytesSent += byteCount
         }
     }
 

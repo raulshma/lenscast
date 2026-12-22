@@ -98,9 +98,9 @@ export default function ClientsPanel(props: { readOnly?: () => boolean } = {}) {
           {/* The slot line is a fact, not chrome: with no answer from the
               rig (fields missing on the wire) the line withholds itself
               rather than printing undefined for a measurement. */}
-          <Show when={Number.isFinite(clients()!.httpCount) && Number.isFinite(clients()!.maxHttp)}>
+          <Show when={Number.isFinite(clients()!.httpCount)}>
             <div class="nx-field-hint">
-              {t('clients.slotsInUse', { used: clients()!.httpCount, max: clients()!.maxHttp })}
+              {t('clients.slotsInUse', { used: clients()!.httpCount })}
             </div>
           </Show>
         </Show>

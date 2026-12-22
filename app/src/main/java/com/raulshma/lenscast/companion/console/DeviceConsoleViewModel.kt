@@ -1679,8 +1679,8 @@ class DeviceConsoleViewModel(
             context = appContext,
             url = _streamStatus.value.url,
             fallback = currentApi()?.streamUrl().orEmpty(),
-            clipLabel = "Stream URL",
-            copiedMessage = "Stream URL copied",
+            clipLabel = appContext.getString(R.string.camera_copy_stream_url_label),
+            copiedMessage = appContext.getString(R.string.camera_copy_stream_url_copied),
         )
     }
 
@@ -1689,8 +1689,8 @@ class DeviceConsoleViewModel(
             context = appContext,
             url = _streamStatus.value.rtspUrl,
             fallback = "",
-            clipLabel = "RTSP URL",
-            copiedMessage = "RTSP URL copied",
+            clipLabel = appContext.getString(R.string.camera_copy_rtsp_url_label),
+            copiedMessage = appContext.getString(R.string.camera_copy_rtsp_url_copied),
         )
     }
 
@@ -1699,8 +1699,18 @@ class DeviceConsoleViewModel(
             context = appContext,
             url = currentApi()?.hlsPlaylistUrl().orEmpty(),
             fallback = "",
-            clipLabel = "HLS URL",
-            copiedMessage = "HLS URL copied",
+            clipLabel = appContext.getString(R.string.camera_copy_hls_url_label),
+            copiedMessage = appContext.getString(R.string.camera_copy_hls_url_copied),
+        )
+    }
+
+    override fun copyTsUrl() {
+        UrlClipboard.copy(
+            context = appContext,
+            url = currentApi()?.tsStreamUrl().orEmpty(),
+            fallback = "",
+            clipLabel = appContext.getString(R.string.camera_copy_ts_url_label),
+            copiedMessage = appContext.getString(R.string.camera_copy_ts_url_copied),
         )
     }
 

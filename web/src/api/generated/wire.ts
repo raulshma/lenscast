@@ -845,7 +845,7 @@ export interface StreamClientsResponseDto {
   httpClients: string[]
   httpCount: number
   rtspCount: number
-/** The HTTP viewer cap (StreamDefaults.MAX_HTTP_CLIENTS) */
+/** The per-pump HTTP viewer cap (StreamDefaults.MAX_HTTP_CLIENTS, enforced independently by the MJPEG and muxed-TS pumps) */
   maxHttp: number
   rtspClients?: RtspClientDto[]
 /** Live WHEP viewer sessions */
@@ -860,7 +860,7 @@ export interface StreamClientsResponseDto {
   whipCount?: number
 /** 1 while an SRT push holds a connected publisher session, else 0 */
   srtCount?: number
-/** Each MJPEG viewer's address, keyed by its id in `httpClients` (issue #41); a viewer whose address is unknown has no entry */
+/** Each HTTP viewer's address, keyed by its id in `httpClients` (issue #41); a viewer whose address is unknown has no entry */
   httpClientAddresses?: Record<string, string>
 }
 
