@@ -93,6 +93,15 @@
     <string name="camera_connect_browser_h264">Browser (H.264)</string>
     <string name="camera_connect_browser_hls">Browser (HLS)</string>
     <string name="camera_connect_vlc_obs">VLC / OBS (RTSP)</string>
+    <string name="camera_connect_muxed_ts">Gemultiplextes TS (Video + Audio)</string>
+    <string name="camera_copy_stream_url_label">Stream-URL</string>
+    <string name="camera_copy_stream_url_copied">Stream-URL kopiert</string>
+    <string name="camera_copy_rtsp_url_label">RTSP-URL</string>
+    <string name="camera_copy_rtsp_url_copied">RTSP-URL kopiert</string>
+    <string name="camera_copy_hls_url_label">HLS-URL</string>
+    <string name="camera_copy_hls_url_copied">HLS-URL kopiert</string>
+    <string name="camera_copy_ts_url_label">TS-Stream-URL</string>
+    <string name="camera_copy_ts_url_copied">TS-Stream-URL kopiert</string>
     <string name="camera_copy">Kopieren</string>
     <string name="camera_connect_cert_fingerprint">Zertifikat-Fingerabdruck (SHA-256):\n%1$s</string>
     <string name="camera_connect_usb_instructions">USB (ohne WLAN): Kabel verbinden und\n  adb forward tcp:%1$d tcp:%1$d\nausführen, dann http://localhost:%1$d am Computer öffnen. mDNS: LensCast._http._tcp + LensCast-RTSP._rtsp._tcp. Limit: %2$d HTTP-Viewer.</string>
@@ -531,7 +540,7 @@
     <string name="settings_whip_note">Video wird vom Kamera-Tap codiert, unabhängig vom RTSP-Codec; Audio nutzt eine eigene Mikrofon-Aufnahme nur, solange das Mikrofon frei ist; HTTPS-Endpunkte nutzen die System-Trust-Stores</string>
     <string name="settings_section_audio">Audio</string>
     <string name="settings_stream_audio">Audio im Live-Stream</string>
-    <string name="settings_stream_audio_desc">Für Video mit Ton RTSP /stream oder HLS /hls/playlist.m3u8 verwenden. HTTP(S) /stream liefert nur Video (MJPEG).</string>
+    <string name="settings_stream_audio_desc">Für Video mit Ton RTSP /stream, den gemultiplexten TS-Stream /stream.ts oder HLS /hls/playlist.m3u8 verwenden. HTTP(S) /stream liefert nur Video (MJPEG).</string>
     <string name="settings_microphone">Mikrofon</string>
     <string name="settings_audio_default">Standard (automatisch)</string>
     <string name="settings_echo_cancellation">Echounterdrückung &amp; Rauschunterdrückung</string>
@@ -646,7 +655,7 @@
     <!-- ── Watchdog settings ── -->
     <string name="settings_section_watchdog">Stream-Watchdog</string>
     <string name="settings_watchdog_enable">Watchdog aktivieren</string>
-    <string name="settings_mjpeg_reap_enable">Veraltete MJPEG-Betrachter beenden</string>
+    <string name="settings_mjpeg_reap_enable">Veraltete HTTP-Betrachter beenden</string>
     <string name="settings_watchdog_max_retries">Max. Wiederholungen</string>
     <string name="settings_watchdog_interval">Prüfintervall (Sekunden)</string>
 
@@ -1036,7 +1045,7 @@
     <!-- unused: reserved for phase 2 tap-to-focus (web console's focus quick-selects) -->
     <string name="companion_clients_title">Verbundene Clients</string>
     <string name="companion_clients_empty">Keine Clients verbunden</string>
-    <string name="companion_clients_lanes">MJPEG %1$d · H264 %2$d · HLS %3$d · WHEP %4$d · RTSP %5$d · RTMP %6$d · WHIP %7$d · SRT %8$d</string>
+    <string name="companion_clients_lanes">HTTP %1$d · H264 %2$d · HLS %3$d · WHEP %4$d · RTSP %5$d · RTMP %6$d · WHIP %7$d · SRT %8$d</string>
     <string name="companion_kick_cd">Client %1$s trennen</string>
     <!-- unused: reserved for phase 2 fullscreen (web console's fullscreen preview) -->
     <string name="companion_pip_cd">Bild-in-Bild</string>

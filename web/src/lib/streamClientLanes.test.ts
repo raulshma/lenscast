@@ -24,7 +24,7 @@ const legacy: StreamClients = { httpClients: [], httpCount: 0, rtspCount: 0, max
 
 describe('clientLanes', () => {
   it('groups the preview lanes and the protocol lanes in wire order', () => {
-    expect(clientLanes(full).preview.map((entry) => entry.label)).toEqual(['MJPEG', 'H264', 'HLS', 'WHEP'])
+    expect(clientLanes(full).preview.map((entry) => entry.label)).toEqual(['HTTP', 'H264', 'HLS', 'WHEP'])
     expect(clientLanes(full).protocol.map((entry) => entry.label)).toEqual(['RTSP', 'WHIP', 'RTMP', 'SRT'])
   })
 
@@ -40,8 +40,8 @@ describe('clientLanes', () => {
     expect(lanes.preview.every((entry) => entry.count === 0)).toBe(true)
   })
 
-  it('keeps MJPEG and RTSP present even at zero, so the roster always names them', () => {
-    expect(clientLanes(legacy).preview[0]).toEqual({ label: 'MJPEG', count: 0, present: true })
+  it('keeps HTTP and RTSP present even at zero, so the roster always names them', () => {
+    expect(clientLanes(legacy).preview[0]).toEqual({ label: 'HTTP', count: 0, present: true })
     expect(clientLanes(legacy).protocol[0]).toEqual({ label: 'RTSP', count: 0, present: true })
   })
 })

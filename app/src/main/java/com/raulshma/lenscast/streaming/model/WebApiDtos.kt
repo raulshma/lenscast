@@ -1031,6 +1031,7 @@ data class TorchRequest(val enabled: Boolean? = null)
 @JsonClass(generateAdapter = true)
 data class StreamClientsResponseDto(
     val httpClients: List<String>,
+    /** Connected HTTP viewers — the merged MJPEG (`mjpeg_*`) and muxed-TS (`ts_*`) count. */
     val httpCount: Int,
     val rtspCount: Int,
     val maxHttp: Int = StreamDefaults.MAX_HTTP_CLIENTS,
@@ -1057,8 +1058,8 @@ data class StreamClientsResponseDto(
     val whipCount: Int = 0,
     val srtCount: Int = 0,
     /**
-     * Each MJPEG viewer's address, by its id in [httpClients] (issue #41) —
-     * additive like the lane counts, so older readers ignore it. The address
+     * Each HTTP viewer's address (MJPEG or muxed-TS), by its id in [httpClients]
+     * (issue #41) — additive like the lane counts, so older readers ignore it. The address
      * carries no port (the HTTP server's session exposes none — unlike the
      * RTSP roster's `remoteAddress`), and a viewer whose address is unknown
      * has no entry.

@@ -603,7 +603,7 @@ class SettingsApplier(
         // is a plain flag write, safe to re-apply.
         scope.launch {
             settingsDataStore.live { it[mjpegStaleReapEnabledPref] }.collectLatest { enabled ->
-                streamingManager.setMjpegStaleReapEnabled(enabled)
+                streamingManager.setHttpStaleReapEnabled(enabled)
             }
         }
 

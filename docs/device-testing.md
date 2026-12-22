@@ -58,6 +58,7 @@ Streams to watch on the wire:
 | URL | What it is |
 |---|---|
 | `http://<ip>:8080/stream` | MJPEG live stream — endless multipart, so always curl with `--max-time` |
+| `http://<ip>:8080/stream.ts` | Muxed MPEG-TS live stream (video + AAC) — endless chunked body, same `--max-time` rule |
 | `http://<ip>:8080/snapshot` | one JPEG frame |
 | `http://<ip>:8080/hls/playlist.m3u8` | HLS playlist + `/hls/seg*.ts` segments |
 | `rtsp://<ip>:8554/stream` | RTSP — `DESCRIBE` returns SDP carrying the SPS in `sprop-parameter-sets` |

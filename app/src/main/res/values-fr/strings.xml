@@ -95,6 +95,15 @@
     <string name="camera_connect_browser_h264">Navigateur (H.264)</string>
     <string name="camera_connect_browser_hls">Navigateur (HLS)</string>
     <string name="camera_connect_vlc_obs">VLC / OBS (RTSP)</string>
+    <string name="camera_connect_muxed_ts">TS multiplexé (vidéo + audio)</string>
+    <string name="camera_copy_stream_url_label">URL du flux</string>
+    <string name="camera_copy_stream_url_copied">URL du flux copiée</string>
+    <string name="camera_copy_rtsp_url_label">URL RTSP</string>
+    <string name="camera_copy_rtsp_url_copied">URL RTSP copiée</string>
+    <string name="camera_copy_hls_url_label">URL HLS</string>
+    <string name="camera_copy_hls_url_copied">URL HLS copiée</string>
+    <string name="camera_copy_ts_url_label">URL du flux TS</string>
+    <string name="camera_copy_ts_url_copied">URL du flux TS copiée</string>
     <string name="camera_copy">Copier</string>
     <string name="camera_connect_cert_fingerprint">Empreinte du certificat (SHA-256) :\n%1$s</string>
     <string name="camera_connect_usb_instructions">USB (sans Wi-Fi) : connectez le câble et exécutez\n  adb forward tcp:%1$d tcp:%1$d\npuis ouvrez http://localhost:%1$d sur l\'ordinateur. mDNS : LensCast._http._tcp + LensCast-RTSP._rtsp._tcp. Limite : %2$d spectateurs HTTP.</string>
@@ -534,7 +543,7 @@
     <string name="settings_whip_note">La vidéo est encodée depuis la sortie caméra, indépendamment du codec RTSP ; l\'audio utilise une capture micro dédiée uniquement quand le micro est libre ; les points de terminaison https s\'appuient sur les magasins de confiance du système</string>
     <string name="settings_section_audio">Audio</string>
     <string name="settings_stream_audio">Inclure l\'audio dans le flux en direct</string>
-    <string name="settings_stream_audio_desc">Pour la vidéo avec son, utilisez RTSP /stream ou HLS /hls/playlist.m3u8. HTTP(S) /stream fournit uniquement la vidéo (MJPEG).</string>
+    <string name="settings_stream_audio_desc">Pour la vidéo avec son, utilisez RTSP /stream, le flux TS multiplexé /stream.ts ou HLS /hls/playlist.m3u8. HTTP(S) /stream fournit uniquement la vidéo (MJPEG).</string>
     <string name="settings_microphone">Micro</string>
     <string name="settings_audio_default">Par défaut (auto)</string>
     <string name="settings_echo_cancellation">Annulation d\'écho &amp; réduction du bruit</string>
@@ -650,7 +659,7 @@
     <!-- ── Paramètres du watchdog ── -->
     <string name="settings_section_watchdog">Surveillance des flux</string>
     <string name="settings_watchdog_enable">Activer la surveillance</string>
-    <string name="settings_mjpeg_reap_enable">Fermer les spectateurs MJPEG inactifs</string>
+    <string name="settings_mjpeg_reap_enable">Fermer les spectateurs HTTP inactifs</string>
     <string name="settings_watchdog_max_retries">Nombre max. de tentatives</string>
     <string name="settings_watchdog_interval">Intervalle de vérification (secondes)</string>
 
@@ -1048,7 +1057,7 @@
     <!-- unused: reserved for phase 2 tap-to-focus (web console's focus quick-selects) -->
     <string name="companion_clients_title">Clients connectés</string>
     <string name="companion_clients_empty">Aucun client connecté</string>
-    <string name="companion_clients_lanes">MJPEG %1$d · H264 %2$d · HLS %3$d · WHEP %4$d · RTSP %5$d · RTMP %6$d · WHIP %7$d · SRT %8$d</string>
+    <string name="companion_clients_lanes">HTTP %1$d · H264 %2$d · HLS %3$d · WHEP %4$d · RTSP %5$d · RTMP %6$d · WHIP %7$d · SRT %8$d</string>
     <string name="companion_kick_cd">Déconnecter le client %1$s</string>
     <!-- unused: reserved for phase 2 fullscreen (web console's fullscreen preview) -->
     <string name="companion_pip_cd">Image dans l\'image</string>

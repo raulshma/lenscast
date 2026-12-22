@@ -1,5 +1,6 @@
 package com.raulshma.lenscast.streaming
 
+import com.raulshma.lenscast.streaming.rtsp.EncodedNalUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -67,6 +68,18 @@ class WebTransportTest {
             notifiedSchemes += scheme
             return true
         }
+
+        override fun feedTsVideo(nalUnits: List<EncodedNalUnit>) {
+            events += "$id.video"
+        }
+
+        override fun feedTsAudio(aacData: ByteArray) {
+            events += "$id.audio"
+        }
+
+        override fun setTsAudioFormat(sampleRateHz: Int, channelCount: Int) {
+            events += "$id.tsAudioFormat($sampleRateHz,$channelCount)"
+        }
     }
 
     /** The transport under test plus the seams its assertions read. */
@@ -88,7 +101,9 @@ class WebTransportTest {
         /** A non-null stand-in for a resolved TLS identity (no real handshake needed). */
         val tlsFactory: SSLServerSocketFactory = TlsIdentityStandIn()
 
+        var webActive = false
         val transport = WebTransport(
+            webActive = { webActive },
             initialPort = 8080,
             onRunningChanged = { running ->
                 runningMirror += running
@@ -144,6 +159,20 @@ class WebTransportTest {
     }
 
     // ── replace cycle ──
+
+    @Test
+    fun `a shared encoder still running after web stop cannot feed TS viewers`() {
+        val f = Fixture()
+        fun feed() {
+            f.transport.feedTsVideo(listOf(EncodedNalUnit(byteArrayOf(1), isKeyFrame = true)))
+            f.transport.feedTsAudio(byteArrayOf(2))
+        }
+        f.webActive = true
+        feed()
+        f.webActive = false
+        feed()
+        assertEquals(listOf("s1.video", "s1.audio"), f.events)
+    }
 
     @Test
     fun `replace while serving stops the old handle then starts the new one`() {
@@ -455,5 +484,22 @@ class WebTransportTest {
         assertEquals("a fresh start reports ready once", 1, f.readyCalls)
         assertTrue(f.transport.ensureRunning())
         assertEquals("an already-running ensure is a no-op true", 1, f.readyCalls)
+    }
+
+    @Test
+    fun `the ts audio latch is retained across a replace cycle`() {
+        val f = Fixture()
+        f.transport.setTsAudioFormat(44_100, 2)
+        assertEquals(listOf("s1.tsAudioFormat(44100,2)"), f.events)
+
+        val outcome = f.transport.update(port = 8081, resolveTls = { null })
+
+        assertEquals(ReplaceOutcome.NOT_RUNNING, outcome)
+        // The fresh candidate inherits the retained latch at build time,
+        // before any start — no latch-less window across the swap.
+        assertEquals(
+            listOf("s1.tsAudioFormat(44100,2)", "s2.tsAudioFormat(44100,2)"),
+            f.events.filter { it.contains("tsAudioFormat") },
+        )
     }
 }

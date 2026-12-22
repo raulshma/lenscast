@@ -1090,8 +1090,9 @@ internal object WireShape {
         "LensDto.zoomRatio" to "Relative magnification for ZOOM lenses; null/absent otherwise",
 
         // StreamClientsResponseDto
-        "StreamClientsResponseDto.httpClients[]" to "Connected MJPEG viewer ids (`mjpeg_*`)",
-        "StreamClientsResponseDto.maxHttp" to "The HTTP viewer cap (StreamDefaults.MAX_HTTP_CLIENTS)",
+        "StreamClientsResponseDto.httpClients[]" to "Connected HTTP viewer ids (`mjpeg_*` MJPEG, "
+                                                           + "`ts_*` muxed-TS)",
+        "StreamClientsResponseDto.maxHttp" to "The per-pump HTTP viewer cap (StreamDefaults.MAX_HTTP_CLIENTS, enforced independently by the MJPEG and muxed-TS pumps)",
         "StreamClientsResponseDto.whepCount" to "Live WHEP viewer sessions",
         "StreamClientsResponseDto.h264Count" to "`/ws/video` (WebCodecs preview) sockets",
         "StreamClientsResponseDto.hlsCount" to "Distinct HLS viewer addresses inside the demand window",
@@ -1101,7 +1102,7 @@ internal object WireShape {
                                                 + "session, else 0",
         "StreamClientsResponseDto.srtCount" to "1 while an SRT push holds a connected publisher "
                                                + "session, else 0",
-        "StreamClientsResponseDto.httpClientAddresses" to "Each MJPEG viewer's address, keyed by its "
+        "StreamClientsResponseDto.httpClientAddresses" to "Each HTTP viewer's address, keyed by its "
                                                           + "id in `httpClients` (issue #41); a viewer "
                                                           + "whose address is unknown has no entry",
         "StreamClientsResponseDto.httpClientAddresses{}" to "The address the viewer connected from, "

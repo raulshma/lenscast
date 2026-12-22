@@ -366,22 +366,20 @@ class HttpAuthFilter(
      * fallback unauthenticated.
      */
     fun isProtectedRoute(uri: String): Boolean =
-        uri.startsWith("/api/") || uri == "/stream" || uri == "/audio" ||
-            uri.startsWith("/snapshot") || uri.startsWith("/hls/") || isWhepRoute(uri) ||
-            uri.startsWith("/ws/")
+        uri.startsWith("/api/") || uri.startsWith("/ws/") || isMediaRoute(uri)
 
     /** The WHEP viewer-session routes (`/whep`, `/whep/{id}`) — protected like the stream transports. */
     fun isWhepRoute(uri: String): Boolean =
         uri == "/whep" || uri.startsWith("/whep/")
 
     /**
-     * The media-pull routes camera clients fetch directly (`/stream`, `/audio`,
-     * the snapshot and HLS families, WHEP): their 401s carry the Basic challenge (see
-     * the `unauthorized()` helper in [authorize]). Every other protected route
-     * is API dashboard surface and keeps the bare JSON 401.
+     * The media-pull routes camera clients fetch directly (`/stream`, `/stream.ts`,
+     * `/audio`, the snapshot and HLS families, WHEP): their 401s carry the Basic
+     * challenge (see the `unauthorized()` helper in [authorize]). Every other
+     * protected route is API dashboard surface and keeps the bare JSON 401.
      */
     internal fun isMediaRoute(uri: String): Boolean =
-        uri == "/stream" || uri == "/audio" || uri.startsWith("/snapshot") ||
+        uri == "/stream" || uri == "/stream.ts" || uri == "/audio" || uri.startsWith("/snapshot") ||
             uri.startsWith("/hls/") || isWhepRoute(uri)
 
     private fun handleLogout(headers: Map<String, String?>, remoteIp: String = ""): HttpResult {

@@ -20,7 +20,8 @@ import com.raulshma.lenscast.streaming.StreamingManager
 
 /**
  * T2 connect sheet: every URL a viewer can type, scan, or paste —
- * MJPEG for max-compat browsers, HLS for muxed A/V + iOS, RTSP for VLC/OBS/NVR.
+ * MJPEG for max-compat browsers, HLS for muxed A/V + iOS, the muxed TS
+ * stream for one-URL HTTP(S) A/V, RTSP for VLC/OBS/NVR.
  * QR renders the HTTP URL for one-scan onboarding.
  */
 @Composable
@@ -30,6 +31,7 @@ fun ConnectSheet(
     onCopyHttp: () -> Unit,
     onCopyHls: () -> Unit,
     onCopyRtsp: () -> Unit,
+    onCopyTs: () -> Unit,
     tlsFingerprint: String? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -62,7 +64,7 @@ fun ConnectSheet(
         ConnectRow(
             label = stringResource(R.string.camera_connect_browser_mjpeg),
             url = info.httpUrl,
-            clients = info.httpClients,
+            clients = info.mjpegClients,
             onCopy = onCopyHttp,
         )
         ConnectRow(
@@ -76,6 +78,12 @@ fun ConnectSheet(
             url = info.rtspUrl,
             clients = info.rtspClients,
             onCopy = onCopyRtsp,
+        )
+        ConnectRow(
+            label = stringResource(R.string.camera_connect_muxed_ts),
+            url = info.tsUrl,
+            clients = info.tsClients,
+            onCopy = onCopyTs,
         )
         // Remaining lanes (issue #38): preview rungs and push outputs carry
         // counts only here — their endpoints are negotiated, not pasted.

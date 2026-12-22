@@ -91,6 +91,15 @@
     <string name="camera_connect_browser_h264">浏览器 (H.264)</string>
     <string name="camera_connect_browser_hls">浏览器 (HLS)</string>
     <string name="camera_connect_vlc_obs">VLC / OBS (RTSP)</string>
+    <string name="camera_connect_muxed_ts">复用 TS (视频 + 音频)</string>
+    <string name="camera_copy_stream_url_label">流 URL</string>
+    <string name="camera_copy_stream_url_copied">流 URL 已复制</string>
+    <string name="camera_copy_rtsp_url_label">RTSP URL</string>
+    <string name="camera_copy_rtsp_url_copied">RTSP URL 已复制</string>
+    <string name="camera_copy_hls_url_label">HLS URL</string>
+    <string name="camera_copy_hls_url_copied">HLS URL 已复制</string>
+    <string name="camera_copy_ts_url_label">TS 流 URL</string>
+    <string name="camera_copy_ts_url_copied">TS 流 URL 已复制</string>
     <string name="camera_copy">复制</string>
     <string name="camera_connect_cert_fingerprint">证书指纹 (SHA-256)：\n%1$s</string>
     <string name="camera_connect_usb_instructions">USB（无 Wi-Fi）：连接数据线并运行\n  adb forward tcp:%1$d tcp:%1$d\n然后在电脑上打开 http://localhost:%1$d。mDNS：LensCast._http._tcp + LensCast-RTSP._rtsp._tcp。上限：%2$d 个 HTTP 观众。</string>
@@ -527,7 +536,7 @@
     <string name="settings_whip_note">视频从相机信号源编码，与 RTSP 编解码器无关；音频仅在麦克风空闲时通过专用麦克风采集；https 端点使用系统信任存储</string>
     <string name="settings_section_audio">音频</string>
     <string name="settings_stream_audio">在直播中包含音频</string>
-    <string name="settings_stream_audio_desc">如需带声音的视频，请使用 RTSP /stream 或 HLS /hls/playlist.m3u8。HTTP(S) /stream 仅提供视频 (MJPEG)。</string>
+    <string name="settings_stream_audio_desc">如需带声音的视频，请使用 RTSP /stream、复用 TS /stream.ts 或 HLS /hls/playlist.m3u8。HTTP(S) /stream 仅提供视频 (MJPEG)。</string>
     <string name="settings_microphone">麦克风</string>
     <string name="settings_audio_default">默认（自动）</string>
     <string name="settings_echo_cancellation">回声消除 &amp; 降噪</string>
@@ -640,7 +649,7 @@
     <!-- ── 看门狗设置 ── -->
     <string name="settings_section_watchdog">视频流看门狗</string>
     <string name="settings_watchdog_enable">启用看门狗</string>
-    <string name="settings_mjpeg_reap_enable">断开闲置的 MJPEG 观看者</string>
+    <string name="settings_mjpeg_reap_enable">断开闲置的 HTTP 观看者</string>
     <string name="settings_watchdog_max_retries">最大重试次数</string>
     <string name="settings_watchdog_interval">检查间隔（秒）</string>
 
@@ -1030,7 +1039,7 @@
     <!-- unused: reserved for phase 2 tap-to-focus (web console's focus quick-selects) -->
     <string name="companion_clients_title">已连接的客户端</string>
     <string name="companion_clients_empty">没有已连接的客户端</string>
-    <string name="companion_clients_lanes">MJPEG %1$d · H264 %2$d · HLS %3$d · WHEP %4$d · RTSP %5$d · RTMP %6$d · WHIP %7$d · SRT %8$d</string>
+    <string name="companion_clients_lanes">HTTP %1$d · H264 %2$d · HLS %3$d · WHEP %4$d · RTSP %5$d · RTMP %6$d · WHIP %7$d · SRT %8$d</string>
     <string name="companion_kick_cd">断开客户端 %1$s</string>
     <!-- unused: reserved for phase 2 fullscreen (web console's fullscreen preview) -->
     <string name="companion_pip_cd">画中画</string>

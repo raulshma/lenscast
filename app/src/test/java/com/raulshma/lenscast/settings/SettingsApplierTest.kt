@@ -567,8 +567,8 @@ class SettingsApplierTest {
         verify(exactly = 1) { streamingManager.setAudioDeviceId(seed.mic) }
         verify(exactly = 1) { streamingManager.setSoundDetection(seed.soundEnabled, seed.soundThreshold, seed.soundFloor) }
         verify(exactly = 1) { streamingManager.setSoundCooldownSeconds(seed.soundCooldown) }
-        verify(exactly = 1) { streamingManager.setMjpegStaleReapEnabled(seed.reap) }
-        verify(exactly = 0) { streamingManager.setMjpegStaleReapEnabled(mjpegStaleReapEnabledPref.default) }
+        verify(exactly = 1) { streamingManager.setHttpStaleReapEnabled(seed.reap) }
+        verify(exactly = 0) { streamingManager.setHttpStaleReapEnabled(mjpegStaleReapEnabledPref.default) }
         verify(exactly = 1) { streamingManager.setEcoIdleFpsEnabled(seed.eco) }
         // The eight pre-recording inputs arrive as ONE snapshot.
         verify(exactly = 1) {
@@ -1065,8 +1065,8 @@ class SettingsApplierTest {
             verify(exactly = 3) { streamingManager.setSoundCooldownSeconds(seed.soundCooldown) }
 
             rig.set(mjpegStaleReapEnabledPref, !seed.reap)
-            verify(exactly = 1) { streamingManager.setMjpegStaleReapEnabled(!seed.reap) }
-            verify(exactly = 2) { streamingManager.setMjpegStaleReapEnabled(any()) }
+            verify(exactly = 1) { streamingManager.setHttpStaleReapEnabled(!seed.reap) }
+            verify(exactly = 2) { streamingManager.setHttpStaleReapEnabled(any()) }
 
             rig.set(ecoIdleFpsEnabledPref, !seed.eco)
             verify(exactly = 1) { streamingManager.setEcoIdleFpsEnabled(!seed.eco) }

@@ -1,7 +1,11 @@
 package com.raulshma.lenscast.streaming.hls
 
+import com.raulshma.lenscast.core.StreamDefaults
+import java.io.ByteArrayOutputStream
+
 /**
- * Minimal MPEG-TS muxer for HLS: PAT + PMT + H.264/HEVC video PES + ADTS AAC
+ * Minimal MPEG-TS muxer shared by the HLS ring, the live `/stream.ts` pump
+ * and the SRT push: PAT + PMT + H.264/HEVC video PES + ADTS AAC
  * audio PES. Pure over ByteArrays, JVM-tested for sync byte, packet size,
  * continuity wrap, adaptation-field stuffing and ADTS framing.
  *
@@ -26,6 +30,8 @@ object TsPacketizer {
 
     /** Adaptation field carrying a PCR: length byte + flags byte + 6 PCR bytes. */
     private const val PCR_FIELD_BYTES = 8
+
+    /** Payload bytes in a packet without an adaptation field. */
     private const val MAX_PAYLOAD = TS_PACKET_SIZE - 4
 
     private val annexBStartCode = byteArrayOf(0, 0, 0, 1)
@@ -69,42 +75,105 @@ object TsPacketizer {
     }
 
     internal fun pat(): ByteArray {
-        // PAT section: program 1 → PMT PID. The leading pointer_field (0) is
-        // mandatory on a payload-unit-start PSI packet — demuxers skip
-        // 1 + pointer_field bytes before the section.
-        val section = byteArrayOf(
-            0x00, 0xB0.toByte(), 0x0D, 0x00, 0x01, 0xC1.toByte(), 0x00, 0x00,
-            0x00, 0x01, 0xF0.toByte(), 0x00.toByte(),
-        )
-        return tsPacket(PID_PAT, byteArrayOf(0x00) + sectionWithCrc(section), payloadStart = true, cc = patCc++ and 0x0F)
+        // The leading pointer_field (0) is mandatory on a payload-unit-start
+        // PSI packet — demuxers skip 1 + pointer_field bytes before the section.
+        return tsPacket(PID_PAT, byteArrayOf(0x00) + sectionWithCrc(patSection()), payloadStart = true, cc = patCc++ and 0x0F)
     }
 
-    internal fun pmt(): ByteArray {
-        // PMT: video on PID_VIDEO (H.264 or HEVC per [videoStreamType]) + AAC
-        // audio on PID_AUDIO. PCR_PID is the video PID — the only PID that
-        // actually carries PCR fields.
-        val section = byteArrayOf(
-            0x02, 0xB0.toByte(), 0x17, 0x00, 0x01, 0xC1.toByte(), 0x00, 0x00,
+    internal fun pmt(): ByteArray =
+        tsPacket(
+            PID_PMT,
+            byteArrayOf(0x00) + sectionWithCrc(pmtSection(videoStreamType, version = 0, includeAudio = true)),
+            payloadStart = true,
+            cc = pmtCc++ and 0x0F,
+        )
+
+    /** PAT section body (before CRC): program 1 → PMT PID. Shared by every TS muxer that declares this program. */
+    internal fun patSection(): ByteArray = byteArrayOf(
+        0x00, 0xB0.toByte(), 0x0D, 0x00, 0x01, 0xC1.toByte(), 0x00, 0x00,
+        0x00, 0x01, 0xF0.toByte(), 0x00.toByte(),
+    )
+
+    /**
+     * PMT section body (before CRC): [videoStreamType] on PID_VIDEO, AAC on
+     * PID_AUDIO when [includeAudio], PCR_PID on the video PID — the only PID
+     * carrying PCR fields. [version] is the 5-bit PSI version: one-shot
+     * segment writers pass 0; a continuous-stream muxer bumps it when the
+     * declaration changes so receivers notice. The section_length covers
+     * every following byte including the CRC, so it shrinks without audio.
+     */
+    internal fun pmtSection(videoStreamType: Int, version: Int, includeAudio: Boolean): ByteArray {
+        val sectionLength = 23 - if (includeAudio) 0 else 5
+        val head = byteArrayOf(
+            0x02, 0xB0.toByte(), sectionLength.toByte(), 0x00, 0x01,
+            (0xC1 or ((version and 0x1F) shl 1)).toByte(), 0x00, 0x00,
             0xE1.toByte(), 0x00.toByte(),
             0xF0.toByte(), 0x00.toByte(),
             videoStreamType.toByte(), 0xE1.toByte(), 0x00.toByte(), 0xF0.toByte(), 0x00.toByte(),
+        )
+        if (!includeAudio) return head
+        return head + byteArrayOf(
             STREAM_TYPE_AAC.toByte(), 0xE1.toByte(), 0x01.toByte(), 0xF0.toByte(), 0x00.toByte(),
         )
-        return tsPacket(PID_PMT, byteArrayOf(0x00) + sectionWithCrc(section), payloadStart = true, cc = pmtCc++ and 0x0F)
+    }
+
+    /** Annex-B framing: a 4-byte start code ahead of each NAL unit, concatenated. */
+    internal fun annexB(nalUnits: List<ByteArray>): ByteArray {
+        var size = 0
+        for (nal in nalUnits) size += annexBStartCode.size + nal.size
+        val out = ByteArray(size)
+        var offset = 0
+        for (nal in nalUnits) {
+            annexBStartCode.copyInto(out, offset)
+            nal.copyInto(out, offset + annexBStartCode.size)
+            offset += annexBStartCode.size + nal.size
+        }
+        return out
     }
 
     /** One raw AAC frame → ADTS-framed TS packets with 90kHz [pts90k]. */
     fun audioFrameToTs(
         aacData: ByteArray,
         pts90k: Long,
-        sampleRateHz: Int = 48_000,
-        channelCount: Int = 1,
+        sampleRateHz: Int = StreamDefaults.AUDIO_SAMPLE_RATE_HZ,
+        channelCount: Int = StreamDefaults.AUDIO_CHANNELS,
     ): ByteArray {
         val header = adtsHeader(aacData.size, sampleRateHz, channelCount)
         val pes = allocatePes(0xC0, header.size + aacData.size, pts90k, pts90k)
         header.copyInto(pes, PES_HEADER_SIZE)
         aacData.copyInto(pes, PES_HEADER_SIZE + header.size)
         return packetizePes(PID_AUDIO, pes, pts90k)
+    }
+
+    /**
+     * One payload (section or PES) → its 188-byte TS packets, the caller's
+     * [nextCc] advancing per packet. When [pcr90k] is set the first packet
+     * reserves the PCR's 8 adaptation bytes, so its payload chunk shrinks by
+     * the same amount. The continuous-stream muxers (live HTTP TS, SRT push)
+     * share this loop; the HLS ring's [packetizePes] stays separate because
+     * it writes into a preallocated segment buffer under the singleton's own
+     * counters and PSI prefix.
+     */
+    internal fun packetizePayload(pid: Int, payload: ByteArray, pcr90k: Long?, nextCc: () -> Int): ByteArray {
+        val out = ByteArrayOutputStream(payload.size + 2 * TS_PACKET_SIZE)
+        var offset = 0
+        var first = true
+        while (offset < payload.size || first) {
+            val limit = if (first && pcr90k != null) MAX_PAYLOAD - PCR_FIELD_BYTES else MAX_PAYLOAD
+            val end = minOf(offset + limit, payload.size)
+            val chunk = payload.copyOfRange(offset, end)
+            out.write(
+                tsPacket(
+                    pid, chunk,
+                    payloadStart = first,
+                    cc = nextCc() and 0x0F,
+                    pcr90k = if (first) pcr90k else null,
+                )
+            )
+            offset += chunk.size
+            first = false
+        }
+        return out.toByteArray()
     }
 
     /**

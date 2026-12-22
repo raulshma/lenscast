@@ -182,10 +182,12 @@ class AutomationEventWiring(
     }
 
     /**
-     * Web viewer join/leave: the client count's zero boundary. The count
-     * only updates while web streaming is active (it is derived from the
-     * frame pump's client read), which is the only time viewers can exist —
-     * the trigger is therefore documented as a live-stream viewer cue.
+     * MJPEG web viewer join/leave: the client count's zero boundary. The
+     * count only updates while web streaming is active (it is derived from
+     * the frame pump's client read), which is the only time viewers can
+     * exist — the trigger is therefore documented as a live-stream viewer
+     * cue. It stays MJPEG-scoped like the flow itself: muxed-TS, WS, HLS and
+     * RTSP viewers ride the clients roster, not this count.
      */
     private fun watchViewers() {
         var lastConnected = streamingManager.clientCount.value > 0

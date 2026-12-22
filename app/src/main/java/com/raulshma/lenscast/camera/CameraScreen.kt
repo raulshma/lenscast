@@ -641,6 +641,7 @@ fun CameraScreen(
                         onCopyHttp = { console.copyStreamUrl() },
                         onCopyHls = { console.copyHlsUrl() },
                         onCopyRtsp = { console.copyRtspUrl() },
+                        onCopyTs = { console.copyTsUrl() },
                         tlsFingerprint = tlsFingerprint,
                     )
                 }

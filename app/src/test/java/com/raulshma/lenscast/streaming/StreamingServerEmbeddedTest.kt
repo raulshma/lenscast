@@ -1,5 +1,6 @@
 package com.raulshma.lenscast.streaming
 
+import com.raulshma.lenscast.core.NetworkQualityMonitor
 import com.raulshma.lenscast.core.StreamAuthCrypto
 import com.raulshma.lenscast.streaming.web.ApiMethod
 import com.raulshma.lenscast.streaming.web.ApiRequest
@@ -9,6 +10,7 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -45,6 +47,7 @@ class StreamingServerEmbeddedTest {
     private val auditLog: com.raulshma.lenscast.streaming.web.AuditLog = mockk(relaxed = true)
     private val authGate = WebAuthGate()
     private val webApi: WebApiStack = mockk()
+    private val networkQualityMonitor: NetworkQualityMonitor = mockk(relaxed = true)
 
     private lateinit var server: StreamingServer
     private var port = 0
@@ -55,7 +58,7 @@ class StreamingServerEmbeddedTest {
         context = context,
         audioStreamingManager = mockk(relaxed = true),
         webApi = webApi,
-        networkQualityMonitor = mockk(relaxed = true),
+        networkQualityMonitor = networkQualityMonitor,
         webAuthGate = authGate,
         encodedStreamActive = { false },
         bindHost = bindHost,
@@ -284,6 +287,140 @@ class StreamingServerEmbeddedTest {
         assertEquals(503, reply.status)
         assertTrue(reply.bodyText.contains("disabled"))
         coVerify(exactly = 0) { streamHandler.ensureWebLive() }
+    }
+
+    @Test
+    fun `a ts viewer whose demand start fails answers 503 instead of hanging`() {
+        coEvery { streamHandler.ensureWebLive() } returns false
+
+        val reply = exchange("GET", "/stream.ts")
+
+        assertEquals(503, reply.status)
+        assertEquals("Web streaming unavailable", reply.bodyText)
+        coVerify(exactly = 1) { streamHandler.ensureWebLive() }
+        assertEquals(0, server.tsStreamClientCount())
+    }
+
+    @Test
+    fun `a disabled web output answers 503 to a ts viewer before any demand start is attempted`() {
+        server.setWebStreamingEnabled(false)
+
+        val reply = exchange("GET", "/stream.ts")
+
+        assertEquals(503, reply.status)
+        assertTrue(reply.bodyText.contains("disabled"))
+        coVerify(exactly = 0) { streamHandler.ensureWebLive() }
+        assertEquals(0, server.tsStreamClientCount())
+    }
+
+    // ── /stream.ts viewer kick dispatch ──
+
+    /**
+     * Opens a `/stream.ts` viewer over a real socket and waits for its
+     * `ts_N` id; the socket stays open (the caller closes it).
+     */
+    private fun connectTsViewer(reuseConnection: Boolean = false): Pair<Socket, String> {
+        val socket = Socket("127.0.0.1", port)
+        socket.soTimeout = 5_000
+        if (reuseConnection) {
+            val status = "GET /api/status HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n"
+            socket.getOutputStream().write(status.toByteArray(StandardCharsets.US_ASCII))
+            val reader = socket.getInputStream().bufferedReader(StandardCharsets.US_ASCII)
+            assertTrue(reader.readLine().contains(" 200 "))
+            val headers = generateSequence { reader.readLine() }.takeWhile { it.isNotEmpty() }.toList()
+            val length = headers.first { it.startsWith("Content-Length:", ignoreCase = true) }
+                .substringAfter(':').trim().toInt()
+            repeat(length) { assertTrue(reader.read() >= 0) }
+        }
+        val request = "GET /stream.ts HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nConnection: close\r\n\r\n"
+        socket.getOutputStream().write(request.toByteArray(StandardCharsets.US_ASCII))
+        socket.getOutputStream().flush()
+
+        // Read the response head; the chunked body then streams live.
+        val head = StringBuilder()
+        val input = socket.getInputStream()
+        while (!head.endsWith("\r\n\r\n")) {
+            val b = input.read()
+            assertTrue("response head never completed", b >= 0)
+            head.append(b.toChar())
+        }
+        assertTrue(head.toString().contains(" 200 "))
+
+        var tsId: String? = null
+        val deadline = System.currentTimeMillis() + 5_000
+        while (tsId == null && System.currentTimeMillis() < deadline) {
+            tsId = server.httpClientIds().firstOrNull { it.startsWith("ts_") }
+            if (tsId == null) Thread.sleep(25)
+        }
+        assertNotNull("the TS viewer registered with the server", tsId)
+        return socket to tsId!!
+    }
+
+    @Test
+    fun `a kick resets the socket even after a previous keep-alive request`() {
+        coEvery { streamHandler.ensureWebLive() } returns true
+        val (socket, id) = connectTsViewer(reuseConnection = true)
+        socket.use {
+            assertTrue(server.kickHttpClient(id))
+            org.junit.Assert.assertThrows(java.net.SocketException::class.java) {
+                socket.getInputStream().read()
+            }
+        }
+    }
+
+    @Test
+    fun `a ts viewer is kicked by its ts id through the server dispatch`() {
+        // The kick path is prefix-dispatched in the server (ts_ → TS pump,
+        // anything else → MJPEG pump): only an end-to-end pass over a real
+        // socket proves a ts_N id lands on the TS pump and terminates the
+        // viewer (the pumps' own kick semantics are pinned at pump level).
+        coEvery { streamHandler.ensureWebLive() } returns true
+
+        val (socket, tsId) = connectTsViewer()
+        socket.use {
+            val input = socket.getInputStream()
+
+            assertTrue("kick by ts id routes to the TS pump", server.kickHttpClient(tsId))
+
+            val dropDeadline = System.currentTimeMillis() + 5_000
+            while (server.tsStreamClientCount() != 0 && System.currentTimeMillis() < dropDeadline) {
+                Thread.sleep(25)
+            }
+            assertEquals(0, server.tsStreamClientCount())
+
+            // The abortive socket close ends the viewer's body: EOF or RST.
+            val terminated = try {
+                input.read() == -1
+            } catch (_: java.io.IOException) {
+                true
+            }
+            assertTrue("the kicked viewer's socket terminated", terminated)
+        }
+    }
+
+    @Test
+    fun `stopping the server ends a connected ts viewer at once`() {
+        // The socket release cannot reach a viewer parked on an empty queue
+        // (no write is attempted, so the handler thread only wakes on the
+        // stale reap — never, with the reap off): stopServer must end the
+        // pump streams itself, or the viewer's slot and monitor entry
+        // outlive the server.
+        coEvery { streamHandler.ensureWebLive() } returns true
+        // The production start path: the fixture's bare start() leaves the
+        // run-state gate stopServer reads at NeverTried.
+        server.stop()
+        server = newServer()
+        assertTrue(server.startServer())
+        port = server.listeningPort
+
+        val (socket, tsId) = connectTsViewer()
+        socket.use {
+            server.stopServer()
+
+            assertEquals("the viewer ended with the server", 0, server.tsStreamClientCount())
+            assertTrue(server.httpClientIds().none { it == tsId })
+            verify { networkQualityMonitor.unregisterClient(tsId) }
+        }
     }
 
     /** Raw-socket GET that reads only the response head — the SSE body never ends. */

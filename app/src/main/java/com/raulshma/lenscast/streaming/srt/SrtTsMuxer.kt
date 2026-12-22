@@ -49,12 +49,12 @@ internal class SrtTsMuxer {
         val prefix = if (psiDue) psi() else ByteArray(0)
         val pes = TsPacketizer.buildPes(
             streamId = 0xE0,
-            payload = buildAnnexB(nalUnits),
+            payload = TsPacketizer.annexB(nalUnits),
             pts90k = pts90k,
             dts90k = pts90k,
         )
         psiDue = false
-        return sliceDatagrams(prefix + tsPackets(TsPacketizer.PID_VIDEO, pes, ::nextVideoCc))
+        return sliceDatagrams(prefix + TsPacketizer.packetizePayload(TsPacketizer.PID_VIDEO, pes, pcr90k = null, ::nextVideoCc))
     }
 
     /** One AAC raw frame → the datagram payloads carrying its TS packets. */
@@ -66,61 +66,32 @@ internal class SrtTsMuxer {
             pts90k = pts90k,
             dts90k = pts90k,
         )
-        return sliceDatagrams(tsPackets(TsPacketizer.PID_AUDIO, pes, ::nextAudioCc))
+        return sliceDatagrams(TsPacketizer.packetizePayload(TsPacketizer.PID_AUDIO, pes, pcr90k = null, ::nextAudioCc))
     }
 
-    /** PAT + PMT packets (the PMT declares H.264 video + AAC audio, the only push codec). */
+    /**
+     * PAT + PMT packets (the PMT declares H.264 video + AAC audio, the only
+     * push codec). The PAT body is the shared [TsPacketizer.patSection]
+     * builder; the per-session continuity counters stay local because each
+     * push session is its own transport stream.
+     */
     private fun psi(): ByteArray =
-        tsPackets(TsPacketizer.PID_PAT, TsPacketizer.sectionWithCrc(patSection()), ::nextPatCc) +
-            tsPackets(TsPacketizer.PID_PMT, TsPacketizer.sectionWithCrc(pmtSection()), ::nextPmtCc)
+        TsPacketizer.packetizePayload(TsPacketizer.PID_PAT, TsPacketizer.sectionWithCrc(TsPacketizer.patSection()), pcr90k = null, ::nextPatCc) +
+            TsPacketizer.packetizePayload(TsPacketizer.PID_PMT, TsPacketizer.sectionWithCrc(pmtSection()), pcr90k = null, ::nextPmtCc)
 
     /**
-     * The PAT section body (before CRC) — program 1 → PMT PID. Same bytes
-     * the HLS muxer writes, rebuilt here so the CC counters stay per-session
-     * (the HLS singleton's CC state belongs to the ring, not to a push).
+     * The PMT section body: video PID (H.264) + audio PID (AAC). Kept local
+     * instead of [TsPacketizer.pmtSection]: it declares PCR_PID 0x1000 (the
+     * PMT PID itself, via the 0xF0 0x00 bytes) but emits no PCR packets —
+     * push receivers clock from arrival, and this framing is
+     * device-validated as-is.
      */
-    private fun patSection(): ByteArray = byteArrayOf(
-        0x00, 0xB0.toByte(), 0x0D, 0x00, 0x01, 0xC1.toByte(), 0x00, 0x00,
-        0x00, 0x01, 0xF0.toByte(), 0x00.toByte(),
-    )
-
-    /** The PMT section body: video PID (H.264) + audio PID (AAC). */
     private fun pmtSection(): ByteArray = byteArrayOf(
         0x02, 0xB0.toByte(), 0x17, 0x00, 0x01, 0xC1.toByte(), 0x00, 0x00,
         0xF0.toByte(), 0x00.toByte(),
         TsPacketizer.STREAM_TYPE_H264.toByte(), 0xE1.toByte(), 0x00.toByte(), 0xF0.toByte(), 0x00.toByte(),
         TsPacketizer.STREAM_TYPE_AAC.toByte(), 0xE1.toByte(), 0x01.toByte(), 0xF0.toByte(), 0x00.toByte(),
     )
-
-    /** One payload (section or PES) → its 188-byte TS packets, CC advancing. */
-    private fun tsPackets(pid: Int, payload: ByteArray, nextCc: () -> Int): ByteArray {
-        val out = java.io.ByteArrayOutputStream(payload.size + 2 * 188)
-        var offset = 0
-        var first = true
-        while (offset < payload.size || first) {
-            val chunk = payload.copyOfRange(offset, minOf(offset + 184, payload.size))
-            out.write(TsPacketizer.tsPacket(pid, chunk, payloadStart = first, cc = nextCc() and 0x0F))
-            offset += chunk.size
-            first = false
-        }
-        return out.toByteArray()
-    }
-
-    private fun buildAnnexB(nalUnits: List<ByteArray>): ByteArray {
-        var size = 0
-        for (nal in nalUnits) size += 4 + nal.size
-        val out = ByteArray(size)
-        var offset = 0
-        for (nal in nalUnits) {
-            out[offset] = 0
-            out[offset + 1] = 0
-            out[offset + 2] = 0
-            out[offset + 3] = 1
-            nal.copyInto(out, offset + 4)
-            offset += 4 + nal.size
-        }
-        return out
-    }
 
     private fun sliceDatagrams(tsBytes: ByteArray): List<ByteArray> {
         if (tsBytes.isEmpty()) return emptyList()

@@ -52,8 +52,15 @@ class HttpAuthFilterTest {
         val filter = HttpAuthFilter(disabledGate(), port = 8080)
         assertTrue(filter.isProtectedRoute("/api/settings"))
         assertTrue(filter.isProtectedRoute("/stream"))
+        assertTrue(filter.isProtectedRoute("/stream.ts"))
         assertTrue(filter.isProtectedRoute("/audio"))
         assertTrue(filter.isProtectedRoute("/snapshot?highres=1"))
+        // Media routes answer a 401 with the WWW-Authenticate Basic shape
+        // (ffmpeg/tinyCam parse that; a bare 401 form-redirect loop would not).
+        assertTrue(filter.isMediaRoute("/stream"))
+        assertTrue(filter.isMediaRoute("/stream.ts"))
+        assertTrue(filter.isMediaRoute("/audio"))
+        assertEquals(false, filter.isMediaRoute("/api/settings"))
         assertEquals(false, filter.isProtectedRoute("/index.html"))
         assertEquals(false, filter.isProtectedRoute("/"))
     }
