@@ -1169,6 +1169,7 @@ fun AppSettingsScreen(
                     val canEdit = capabilities.canEdit
                     SwitchSetting(
                         title = stringResource(R.string.settings_stream_audio),
+                        description = stringResource(R.string.settings_stream_audio_desc),
                         checked = streamAudioEnabled.value,
                         onCheckedChange = { streamAudioEnabled.set(it) },
                         enabled = canEdit,

@@ -531,6 +531,7 @@
     <string name="settings_whip_note">Video wird vom Kamera-Tap codiert, unabhängig vom RTSP-Codec; Audio nutzt eine eigene Mikrofon-Aufnahme nur, solange das Mikrofon frei ist; HTTPS-Endpunkte nutzen die System-Trust-Stores</string>
     <string name="settings_section_audio">Audio</string>
     <string name="settings_stream_audio">Audio im Live-Stream</string>
+    <string name="settings_stream_audio_desc">Für Video mit Ton RTSP /stream oder HLS /hls/playlist.m3u8 verwenden. HTTP(S) /stream liefert nur Video (MJPEG).</string>
     <string name="settings_microphone">Mikrofon</string>
     <string name="settings_audio_default">Standard (automatisch)</string>
     <string name="settings_echo_cancellation">Echounterdrückung &amp; Rauschunterdrückung</string>

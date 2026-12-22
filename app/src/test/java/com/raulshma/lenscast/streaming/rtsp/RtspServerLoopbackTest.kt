@@ -12,6 +12,7 @@ import org.junit.Assert.fail
 import org.junit.Test
 import java.io.BufferedReader
 import java.io.Closeable
+import java.io.DataInputStream
 import java.io.InputStreamReader
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -140,6 +141,14 @@ class RtspServerLoopbackTest {
                 read += n
             }
             return Response(statusLine, headers, String(body))
+        }
+
+        // Called only after both PLAY responses have been read and the test starts feeding AUs.
+        fun readFrame(channel: Int): ByteArray {
+            val input = DataInputStream(socket.getInputStream())
+            assertEquals('$'.code, input.readUnsignedByte())
+            assertEquals(channel, input.readUnsignedByte())
+            return ByteArray(input.readUnsignedShort()).also { input.readFully(it) }
         }
 
         override fun close() {
@@ -573,6 +582,38 @@ class RtspServerLoopbackTest {
             ),
         )
         assertTrue(play.statusLine, play.ok)
+    }
+
+    @Test(timeout = 30_000)
+    fun `two listeners receive the same contiguous AAC sequence`() {
+        val (server, port) = startServer(fakeSource(), audioEnabled = true)
+        try {
+            RawRtspClient(port).use { first ->
+                RawRtspClient(port).use { second ->
+                    runHandshake(first, port) { _, _ -> basicAuthHeader() }
+                    runHandshake(second, port) { _, _ -> basicAuthHeader() }
+                    repeat(3) { index ->
+                        server.feedAudio(byteArrayOf(1, 2, 3))
+                        val report = if (index == 0) first.readFrame(3) else null
+                        if (report != null) {
+                            assertArrayEquals(report, second.readFrame(3))
+                            assertEquals(200, report[1].toInt() and 0xff)
+                        }
+                        val packet = first.readFrame(2)
+                        assertArrayEquals(packet, second.readFrame(2))
+                        assertEquals(97, packet[1].toInt() and 0x7f)
+                        assertEquals(index, ((packet[2].toInt() and 0xff) shl 8) or (packet[3].toInt() and 0xff))
+                        if (report != null) {
+                            // SSRC and RTP timestamp identify the same audio clock.
+                            assertArrayEquals(packet.copyOfRange(8, 12), report.copyOfRange(4, 8))
+                            assertArrayEquals(packet.copyOfRange(4, 8), report.copyOfRange(16, 20))
+                        }
+                    }
+                }
+            }
+        } finally {
+            server.stop()
+        }
     }
 
     @Test(timeout = 30_000)

@@ -418,7 +418,10 @@ describe('CustomSectionPanel streaming and detection bindings', () => {
     fireEvent.click(web)
     expect(panel.updateStreamingAndSave).toHaveBeenCalledWith({ webStreamingEnabled: false })
     expect(quality.disabled).toBe(true)
-    expect(audio.disabled).toBe(true)
+    // Live audio also feeds RTSP when web streaming is off.
+    expect(audio.disabled).toBe(false)
+    fireEvent.click(audio)
+    expect(panel.updateStreamingAndSave).toHaveBeenCalledWith({ streamAudioEnabled: false })
     expect(resolution.disabled).toBe(false)
     fireEvent.input(quality, { target: { value: '90' } })
     expect(panel.updateStreamingDebounced).not.toHaveBeenCalled()
@@ -432,8 +435,6 @@ describe('CustomSectionPanel streaming and detection bindings', () => {
     fireEvent.click(web)
     fireEvent.input(quality, { target: { value: '90' } })
     expect(panel.updateStreamingDebounced).toHaveBeenCalledWith({ jpegQuality: 90 })
-    fireEvent.click(audio)
-    expect(panel.updateStreamingAndSave).toHaveBeenCalledWith({ streamAudioEnabled: false })
   })
 
   it('maps every remaining streaming/detection boolean to the correct immediate or debounced writer', () => {

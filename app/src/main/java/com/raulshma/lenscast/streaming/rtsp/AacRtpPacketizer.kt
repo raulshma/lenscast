@@ -25,6 +25,17 @@ class AacRtpPacketizer {
 
     val currentSeq: Int get() = streamState.currentSeq
 
+    val nextSeq: Int get() = (streamState.sentPacketCount and 0xffff).toInt()
+
+    fun senderReport(timestamp: Long, wallClockMs: Long): ByteArray =
+        RtspSessionProtocol.senderReport(
+            ssrc = streamState.wireSsrc,
+            rtpTimestamp = timestamp,
+            packets = streamState.sentPacketCount,
+            octets = streamState.sentOctetCount,
+            wallClockMs = wallClockMs,
+        )
+
     fun packetize(aacAccessUnit: ByteArray, timestamp: Long): ByteArray {
         val auSize = aacAccessUnit.size
         val packetSize = RTP_HEADER_SIZE + AU_HEADER_SECTION_SIZE + auSize

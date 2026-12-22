@@ -534,6 +534,7 @@
     <string name="settings_whip_note">O vídeo é codificado a partir do tap da câmera, independente do codec RTSP; o áudio usa uma captura dedicada do microfone somente enquanto o microfone está livre; endpoints https usam os repositórios de confiança do sistema</string>
     <string name="settings_section_audio">Áudio</string>
     <string name="settings_stream_audio">Incluir áudio na transmissão ao vivo</string>
+    <string name="settings_stream_audio_desc">Para vídeo com som, use RTSP /stream ou HLS /hls/playlist.m3u8. HTTP(S) /stream transmite apenas vídeo (MJPEG).</string>
     <string name="settings_microphone">Microfone</string>
     <string name="settings_audio_default">Padrão (automático)</string>
     <string name="settings_echo_cancellation">Cancelamento de eco &amp; supressão de ruído</string>

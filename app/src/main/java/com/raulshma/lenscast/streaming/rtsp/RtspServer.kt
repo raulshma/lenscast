@@ -107,6 +107,7 @@ class RtspServer(
 
     @Volatile
     private var lastSenderReportTime = 0L
+    private var lastAudioReportTime = 0L
 
     /**
      * Start with a complete [RtspConfig] — the old "configure via setters,
@@ -128,6 +129,7 @@ class RtspServer(
             audioClock = RtpTimestampClock(config.audioSampleRateHz.toLong(), rtpEpoch)
             firstKeyframeLogged = false
             lastSenderReportTime = 0L
+            lastAudioReportTime = 0L
             distributedAus.set(0)
             distributedPackets.set(0)
             acceptedFrames.set(0)
@@ -300,11 +302,21 @@ class RtspServer(
         if (!running.get()) return
         val audioTimestamp = audioClock.next()
 
+        // All listeners share one SSRC and sequence. Packetize once, only if someone is listening.
+        var packet: ByteArray? = null
+        var report: ByteArray? = null
         for (client in clients.values) {
-            if (client.isPlaying && client.isAudioSetup) {
-                val packet = audioPacketizer.packetize(aacData, audioTimestamp)
-                client.enqueueAudioPacket(packet)
+            if (!client.isPlaying || !client.isAudioSetup) continue
+            if (packet == null) {
+                // Give receivers the same wall-clock reference for AAC as for video.
+                val now = System.currentTimeMillis()
+                if (now - lastAudioReportTime >= RTCP_SR_INTERVAL_MS) {
+                    report = audioPacketizer.senderReport(audioTimestamp, now)
+                    lastAudioReportTime = now
+                }
+                packet = audioPacketizer.packetize(aacData, audioTimestamp)
             }
+            client.enqueueAudioPacket(packet, report)
         }
     }
 
@@ -934,8 +946,8 @@ class RtspServer(
             val audioEntry = if (isAudioSetup && config.audioEnabled) {
                 RtspSessionProtocol.RtpInfoEntry(
                     url = buildAbsoluteRtspUrl("/${RtspUriPolicy.DEFAULT_STREAM_PATH}/trackID=${RtspUriPolicy.AUDIO_TRACK_ID}"),
-                    seq = audioPacketizer.currentSeq,
-                    rtpTime = audioClock.current,
+                    seq = audioPacketizer.nextSeq,
+                    rtpTime = audioClock.peekNext() and 0xFFFFFFFFL,
                 )
             } else {
                 null
@@ -1023,9 +1035,12 @@ class RtspServer(
         }
 
         /** One audio packet — rides the same queue, never counts as a frame. */
-        fun enqueueAudioPacket(packet: ByteArray) {
-            val frame = RtspSessionProtocol.interleavedFrame(audioRtpChannel, packet)
-            enqueueAu(RtspQueuedAu(listOf(frame), isKeyframe = false, isVideoAu = false), isSub = false)
+        fun enqueueAudioPacket(packet: ByteArray, senderReport: ByteArray?) {
+            val frames = buildList {
+                if (senderReport != null) add(RtspSessionProtocol.interleavedFrame(audioRtcpChannel, senderReport))
+                add(RtspSessionProtocol.interleavedFrame(audioRtpChannel, packet))
+            }
+            enqueueAu(RtspQueuedAu(frames, isKeyframe = false, isVideoAu = false), isSub = false)
         }
 
         /** One sub-stream video AU on the sub's own interleaved channel. */

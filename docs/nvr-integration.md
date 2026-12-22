@@ -259,21 +259,28 @@ normal credential prompts / `-rtsp_transport` + URL credentials
 
 ## Agent DVR / tinyCam
 
-Both clients work against a stream-auth-enabled LensCast with the separate
-username/password fields (Agent DVR's Network Camera source, tinyCam's camera
-login section — not userinfo in the URL field):
+For sound, turn on **Include Audio in Live Stream**, grant microphone
+access, and choose a URL that carries audio. Enter the LensCast username
+and password in the camera's login fields when authentication is enabled.
 
-- **Agent DVR**: Network Camera source with your LensCast credentials, Live
-  URL `http://PHONE_IP:8080/stream` (MJPEG — Agent injects the credentials
-  into the FFmpeg URL and answers the Basic challenge) or
-  `rtsp://PHONE_IP:8554/stream` as the Live/Record URL. HTTPS/RTSPS work the
-  same way (leave certificate validation off for the self-signed cert).
-- **tinyCam**: add a Generic camera with your LensCast credentials in the
-  login fields, request URL `http://PHONE_IP:8080/stream` with protocol
-  *Server push (MJPEG)*, or `rtsp://PHONE_IP:8554/stream` with *RTSP over
-  TCP*. Known limitation: `rtsps://` against the self-signed certificate can
-  fail in tinyCam's TLS handling even though the same URL works in other
-  clients — use `rtsp://` (or the HTTPS MJPEG URL) there.
+| Camera URL | What the client receives |
+|---|---|
+| `http://PHONE_IP:8080/stream` or HTTPS | MJPEG video only. The dashboard opens audio separately. |
+| `http://PHONE_IP:8080/hls/playlist.m3u8` or HTTPS | Video and AAC in one playlist, with segment buffering. Use H.264 for compatibility. |
+| `rtsp://PHONE_IP:8554/stream` or RTSPS | Video and AAC over interleaved TCP. Use the main stream for audio. |
+
+- **Agent DVR** — choose Network Camera and use the main RTSP or RTSPS URL
+  for Live/Record. For a video-only feed, use the HTTP or HTTPS MJPEG URL.
+- **tinyCam Monitor Pro** — choose *(Generic) → Generic URL*, enter the main
+  RTSP URL, then explicitly select *RTSP over TCP (H264/H265)* after editing
+  the URL. Tap the speaker in live view. HTTP HLS also supports sound in
+  version 18.1.2. For MJPEG choose *Server push (MJPEG)*.
+- **Missing speaker on RTSPS** ([#48](https://github.com/raulshma/lenscast/issues/48)) —
+  tinyCam 18.1.2 can display live RTSPS video and detect AAC while hiding
+  its speaker control. Check `/api/stream/clients` for a playing RTSP session
+  with both `video` and `audio` in `media`. This confirms track setup only.
+  For encrypted playback use an RTSPS client with AAC support or the HTTPS
+  dashboard. Use plain RTSP or HTTP only on a trusted network or through a VPN.
 
 Match the URL scheme to the RTSP TLS toggle: `rtsp://…:8554/…` needs the
 toggle **off** and `rtsps://…:8554/…` needs it **on** (the listener is

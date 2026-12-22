@@ -527,6 +527,7 @@
     <string name="settings_whip_note">视频从相机信号源编码，与 RTSP 编解码器无关；音频仅在麦克风空闲时通过专用麦克风采集；https 端点使用系统信任存储</string>
     <string name="settings_section_audio">音频</string>
     <string name="settings_stream_audio">在直播中包含音频</string>
+    <string name="settings_stream_audio_desc">如需带声音的视频，请使用 RTSP /stream 或 HLS /hls/playlist.m3u8。HTTP(S) /stream 仅提供视频 (MJPEG)。</string>
     <string name="settings_microphone">麦克风</string>
     <string name="settings_audio_default">默认（自动）</string>
     <string name="settings_echo_cancellation">回声消除 &amp; 降噪</string>

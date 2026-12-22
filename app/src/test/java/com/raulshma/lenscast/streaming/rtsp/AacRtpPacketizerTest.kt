@@ -76,10 +76,12 @@ class AacRtpPacketizerTest {
     @Test
     fun `sequence advances once per access unit and is exposed via currentSeq`() {
         val packetizer = AacRtpPacketizer()
+        assertEquals(0, packetizer.nextSeq)
         packetizer.packetize(ByteArray(100), timestamp = 0)
         packetizer.packetize(ByteArray(50), timestamp = 3_750)
         packetizer.packetize(ByteArray(50), timestamp = 7_500)
 
         assertEquals(2, packetizer.currentSeq)
+        assertEquals(3, packetizer.nextSeq)
     }
 }

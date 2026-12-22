@@ -562,6 +562,7 @@ export const zh: Record<MessageKey, string> = {
   // ── Audio card ──
   'audio.title': '音频',
   'audio.includeLive': '在直播中包含音频',
+  'audio.includeLiveDesc': '如需带声音的视频，请使用 RTSP /stream 或 HLS /hls/playlist.m3u8。HTTP(S) /stream 仅提供视频 (MJPEG)。',
   'audio.echo': '回声消除与降噪',
   'audio.bitrate': '直播音频码率',
   'audio.channels': '直播音频声道',

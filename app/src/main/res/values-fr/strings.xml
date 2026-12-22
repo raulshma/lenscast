@@ -534,6 +534,7 @@
     <string name="settings_whip_note">La vidéo est encodée depuis la sortie caméra, indépendamment du codec RTSP ; l\'audio utilise une capture micro dédiée uniquement quand le micro est libre ; les points de terminaison https s\'appuient sur les magasins de confiance du système</string>
     <string name="settings_section_audio">Audio</string>
     <string name="settings_stream_audio">Inclure l\'audio dans le flux en direct</string>
+    <string name="settings_stream_audio_desc">Pour la vidéo avec son, utilisez RTSP /stream ou HLS /hls/playlist.m3u8. HTTP(S) /stream fournit uniquement la vidéo (MJPEG).</string>
     <string name="settings_microphone">Micro</string>
     <string name="settings_audio_default">Par défaut (auto)</string>
     <string name="settings_echo_cancellation">Annulation d\'écho &amp; réduction du bruit</string>

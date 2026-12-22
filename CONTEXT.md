@@ -3616,7 +3616,11 @@ socket level by `RtspServerLoopbackTest` in both advertised modes),
 `RtspSessionProtocol` (the SETUP transport verdict, the CSeq monotonicity
 ladder, the Session-header parse, PLAY's RTP-Info, the RTCP sender-report
 bytes, and the `$`-interleaved framing — all byte-pinned by test),
-and `SdpBuilder`. ClientSession only reads requests, asks the authorizer,
+and `SdpBuilder`. AAC, like video, is packetized once per access unit across
+all listeners so a second viewer cannot introduce sequence gaps (#48).
+Audio sender reports map its sample clock to the same wall clock as video
+on each listener's negotiated RTCP channel.
+ClientSession only reads requests, asks the authorizer,
 consults the policies, and enqueues frames (its writer thread delivers them)
 — the security surface is JVM-tested without a socket.
 
