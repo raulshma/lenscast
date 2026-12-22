@@ -26,6 +26,7 @@ export function streamPreviewProps(state: NextState) {
     liveAudioStatus: state.liveAudioStatus,
     recordingTimer: state.recordingTimer,
     playerMode: state.playerMode,
+    playerNotice: state.playerNotice,
     setPlayerMode: state.setPlayerMode,
     choosePlayerMode: state.choosePlayerMode,
     handleCapture: state.handleCapture,

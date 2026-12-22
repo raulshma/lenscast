@@ -51,6 +51,7 @@ interface Props {
   liveAudioStatus: () => LiveAudioStatus
   recordingTimer: { formatElapsed: () => string }
   /** The live preview's player rung, owned by useAppState so the P shortcut cycles it. */
+  playerNotice?: () => string
   playerMode: () => PlayerMode
   /** Moves the rung without remembering it — the ladder's own demotions and recoveries. */
   setPlayerMode: (mode: PlayerMode) => void
@@ -788,8 +789,8 @@ export default function StreamPreview(props: Props) {
 
         {/* Degradation hint — in-container so it is visible in native
             fullscreen too (the action bar's message slots are not). */}
-        <Show when={fullscreenMsg()}>
-          <div class="preview-fullscreen-hint" role="status">{fullscreenMsg()}</div>
+        <Show when={props.playerNotice?.() || fullscreenMsg()}>
+          {(message) => <div class="preview-fullscreen-hint" role="status">{message()}</div>}
         </Show>
 
         {/* The adjustment answer (issue #45) — gamma bottom-left, volume

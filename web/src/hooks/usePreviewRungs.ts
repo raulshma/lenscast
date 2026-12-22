@@ -102,11 +102,14 @@ export function usePreviewRungs(deps: PreviewRungsDeps): PreviewRungs {
   })
   onCleanup(() => whep.stop())
 
+  // Firefox closes the socket between beforeunload and pagehide. Treating
+  // that close as a failure starts an MJPEG download in the outgoing page.
+  let leaving = false
   const h264 = createH264Player({
     onStatus: (s) => {
       // Fall down the ladder when the WebSocket or decoder gives up:
       // MJPEG next, HLS beyond it if MJPEG is also out of play.
-      if (s === 'error' && playerMode() === 'h264') {
+      if (s === 'error' && !leaving && playerMode() === 'h264') {
         setPlayerMode(nextPlayerMode('h264', true, true, false, hlsSupported()))
       }
     },
@@ -123,13 +126,37 @@ export function usePreviewRungs(deps: PreviewRungsDeps): PreviewRungs {
   const h264Wanted = modeWanted('h264')
   createEffect(() => {
     const target = h264Canvas()
-    if (h264Wanted() && target) {
-      h264.start(target)
-    } else {
+    if (!h264Wanted() || !target) return
+    let recovery: ReturnType<typeof setTimeout> | undefined
+    const suspend = () => {
+      clearTimeout(recovery)
+      leaving = true
       h264.stop()
     }
+    const resume = () => {
+      if (!leaving) return
+      clearTimeout(recovery)
+      leaving = false
+      h264.start(target)
+    }
+    const beforeUnload = () => {
+      suspend()
+      // A cancelled navigation never sends pagehide or pageshow.
+      recovery = setTimeout(resume, 1500)
+    }
+    window.addEventListener('beforeunload', beforeUnload)
+    window.addEventListener('pagehide', suspend)
+    window.addEventListener('pageshow', resume)
+    h264.start(target)
+    onCleanup(() => {
+      window.removeEventListener('beforeunload', beforeUnload)
+      window.removeEventListener('pagehide', suspend)
+      window.removeEventListener('pageshow', resume)
+      clearTimeout(recovery)
+      leaving = false
+      h264.stop()
+    })
   })
-  onCleanup(() => h264.stop())
 
   // ── HLS rung: native `<video>` on Safari/iOS, hls.js everywhere else. ──
   const [hlsVideo, setHlsVideo] = createSignal<HTMLVideoElement | null>(null)

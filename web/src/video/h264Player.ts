@@ -13,8 +13,8 @@ import {
  * at a fraction of MJPEG's bandwidth. Server protocol (see WsVideoProtocol.kt):
  *   'LCCF' + avcC bytes  → decoder configuration
  *   'LCV1' (delta) or 'LCK1' (key) + AVCC AU     → one decodable access unit
- * WebCodecs is not secure-context-gated, so it works on the plain-HTTP LAN
- * origin; browsers without support fall back to MJPEG (caller decides).
+ * WebCodecs requires a secure context. Probe the decoder itself so trusted
+ * loopback origins work too, and let the caller skip unsupported browsers.
  */
 
 export function h264Supported(): boolean {
