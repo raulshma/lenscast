@@ -4808,6 +4808,15 @@ Main.immediate collectors never touch it uninitialized. Behaviour is locked by
 Android.
 
 ### H.264 Preview Tuning
+On reload Firefox closes the video socket before `pagehide` (#46).
+`usePreviewRungs` stops the active H.264 player on `beforeunload` so the
+outgoing page cannot start a fallback MJPEG fetch. A cancelled navigation
+resumes after 1.5 s, and `pageshow` resumes a restored page. Ordinary socket
+failures still fall back immediately. The player button, P shortcut and
+header badge keep H.264 selectable. If WebCodecs is unavailable,
+`choosePlayerMode` switches to MJPEG for this session and explains why
+in the preview for five seconds, including in fullscreen.
+
 **`web/src/video/h264Tuning.ts`** (the pure rules), **`web/src/lib/h264TuningStore.ts`**
 (the persisted state + benchmark orchestration), **`web/src/video/h264Player.ts`**
 (the consumed profile + counters), **`web/src/hooks/usePreviewRungs.ts`** (the

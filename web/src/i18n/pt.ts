@@ -199,6 +199,8 @@ export const pt: Record<MessageKey, string> = {
   'preview.h264Badge': 'H264 · {profile}',
   'preview.h264BadgeRunning': 'H264 · Medindo…',
   'preview.h264Custom': 'Personalizado',
+  'preview.h264Https': 'A prévia H.264 requer HTTPS. Usando MJPEG.',
+  'preview.h264Unsupported': 'Este navegador não suporta a prévia H.264. Usando MJPEG.',
   'preview.h264BadgeTitle': 'Ver ajuste de H.264',
   'stats.state.auto': 'Automático',
   'stats.state.on': 'Ligado',

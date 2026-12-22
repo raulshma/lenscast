@@ -158,6 +158,42 @@ describe('usePreviewRungs mode gating', () => {
     expect(mjpegSignal.aborted).toBe(true)
   })
 
+  it('Firefox reload closes H.264 before pagehide without starting MJPEG, but a real drop still falls back', () => {
+    const h = mount({ mode: 'h264' })
+    h.rungs().setH264Canvas(document.createElement('canvas'))
+    expect(players.h264Start).toHaveBeenCalledTimes(1)
+    window.dispatchEvent(new Event('beforeunload'))
+    expect(players.h264Stop).toHaveBeenCalled()
+    players.h264OnStatus?.('error')
+    window.dispatchEvent(new Event('pagehide'))
+    expect(h.playerMode()).toBe('h264')
+    expect(players.streamMjpegFrames).not.toHaveBeenCalled()
+
+    window.dispatchEvent(new Event('pageshow'))
+    expect(players.h264Start).toHaveBeenCalledTimes(2)
+    players.h264OnStatus?.('error')
+    expect(h.playerMode()).toBe('mjpeg')
+    expect(players.streamMjpegFrames).toHaveBeenCalledTimes(1)
+  })
+
+  it('resumes H.264 if navigation is cancelled and never revives a discarded player', () => {
+    vi.useFakeTimers()
+    try {
+      const h = mount({ mode: 'h264' })
+      h.rungs().setH264Canvas(document.createElement('canvas'))
+      window.dispatchEvent(new Event('beforeunload'))
+      vi.advanceTimersByTime(2000)
+      expect(players.h264Start).toHaveBeenCalledTimes(2)
+      window.dispatchEvent(new Event('beforeunload'))
+      h.dispose()
+      vi.advanceTimersByTime(2000)
+      window.dispatchEvent(new Event('pageshow'))
+      expect(players.h264Start).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('teardown on unmount stops the live rungs', async () => {
     const h = mount({ mode: 'h264' })
     const canvas = document.createElement('canvas')

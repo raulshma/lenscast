@@ -200,6 +200,8 @@ export const ru: Record<MessageKey, string> = {
   'preview.h264Badge': 'H264 · {profile}',
   'preview.h264BadgeRunning': 'H264 · Замер…',
   'preview.h264Custom': 'Своя',
+  'preview.h264Https': 'Для предпросмотра H.264 нужен HTTPS. Используется MJPEG.',
+  'preview.h264Unsupported': 'Браузер не поддерживает предпросмотр H.264. Используется MJPEG.',
   'preview.h264BadgeTitle': 'Настройки H.264',
   'stats.state.auto': 'Авто',
   'stats.state.on': 'Вкл.',

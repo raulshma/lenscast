@@ -954,6 +954,20 @@ describe('useAppState player mode — the remembered preview stream', () => {
     expect(localStorage.getItem(PLAYER_MODE_STORAGE_KEY)).toBe('mjpeg')
   })
 
+  it.each([false, true])('explains H.264 fallback without remembering MJPEG (secure=%s)', async (secure) => {
+    vi.stubGlobal('VideoDecoder', undefined)
+    vi.stubGlobal('isSecureContext', secure)
+    localStorage.setItem(PLAYER_MODE_STORAGE_KEY, 'whep')
+    resetPlayerModeStoreForTests()
+    const app = await mount()
+    app.choosePlayerMode('h264')
+    expect(app.playerMode()).toBe('mjpeg')
+    expect(app.playerNotice()).toBe(t(secure ? 'preview.h264Unsupported' : 'preview.h264Https'))
+    expect(localStorage.getItem(PLAYER_MODE_STORAGE_KEY)).toBe('whep')
+    app.choosePlayerMode('hls')
+    expect(app.playerNotice()).toBe('')
+  })
+
   it('a remembered rung this browser cannot run gives way to the best one it can', async () => {
     // jsdom has neither Media Source nor native HLS: the choice cannot be honoured.
     localStorage.setItem(PLAYER_MODE_STORAGE_KEY, 'hls')

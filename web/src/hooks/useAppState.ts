@@ -20,6 +20,7 @@ import {
 } from '../lib/recordingSettle'
 import { recordingStartRefusalDisplay } from '../lib/recordingStartRefusal'
 import { hlsSupported, whepSupported, type PlayerMode } from '../video/playerLadder'
+import { flashLater } from '../lib/flashLater'
 import { h264Supported } from '../video/h264Player'
 import { initialPlayerMode, playerModeStore } from '../lib/playerModeStore'
 import { previewAdjustStore } from '../lib/previewAdjustStore'
@@ -71,7 +72,17 @@ export function useAppState() {
   // The operator's own choice — the P key, the player button — is shown now
   // and remembered for the next visit. The ladder's own moves go straight to
   // setPlayerMode and are forgotten with the session.
+  const [playerNotice, setPlayerNotice] = createSignal('')
+  const flashPlayerNotice = flashLater(setPlayerNotice, 5000)
   function choosePlayerMode(mode: PlayerMode) {
+    if (mode === 'h264' && !h264Supported()) {
+      // The button, P key and tuning badge all land here. Don't overwrite
+      // the viewer's saved choice with an automatic fallback.
+      setPlayerMode('mjpeg')
+      flashPlayerNotice(t(window.isSecureContext ? 'preview.h264Unsupported' : 'preview.h264Https'))
+      return
+    }
+    setPlayerNotice('')
     setPlayerMode(mode)
     playerModeStore().remember(mode)
   }
@@ -686,7 +697,7 @@ export function useAppState() {
     settings, status, lenses, error, errorReport, captureMsg, saving,
     previewVisible, setPreviewVisible, streamActionLoading, streamNonce, showGallery, setShowGallery,
     showShortcuts, setShowShortcuts,
-    playerMode, setPlayerMode, choosePlayerMode,
+    playerMode, setPlayerMode, choosePlayerMode, playerNotice,
     connectionLost,
     // Camera
     updateCamera,
