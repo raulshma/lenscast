@@ -533,6 +533,7 @@
     <string name="settings_whip_note">Video encodes from the camera tap independent of the RTSP codec; audio uses a dedicated mic capture only while the microphone is free; https endpoints use the system trust stores</string>
     <string name="settings_section_audio">Audio</string>
     <string name="settings_stream_audio">Include Audio in Live Stream</string>
+    <string name="settings_stream_audio_desc">For video with sound, use RTSP /stream or HLS /hls/playlist.m3u8. HTTP(S) /stream is video only (MJPEG).</string>
     <string name="settings_microphone">Microphone</string>
     <string name="settings_audio_default">Default (auto)</string>
     <string name="settings_echo_cancellation">Echo Cancellation &amp; Noise Suppression</string>

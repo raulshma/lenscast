@@ -833,11 +833,10 @@ export function StreamAudioField(props: StreamingFieldProps) {
   return (
     <ToggleField
       label={t('audio.includeLive')}
+      hint={t('audio.includeLiveDesc')}
       checked={f.streaming()?.streamAudioEnabled ?? API_DEFAULTS.streamAudioEnabled}
-      disabled={f.streamingDisabled() || !f.webEnabled()}
-      onChange={(value) => {
-        if (f.webEnabled()) f.saveStreaming({ streamAudioEnabled: value })
-      }}
+      disabled={f.streamingDisabled()}
+      onChange={(value) => f.saveStreaming({ streamAudioEnabled: value })}
     />
   )
 }

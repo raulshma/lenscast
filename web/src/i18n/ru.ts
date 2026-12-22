@@ -563,6 +563,7 @@ export const ru: Record<MessageKey, string> = {
   // ── Audio card ──
   'audio.title': 'Звук',
   'audio.includeLive': 'Включать звук в трансляцию',
+  'audio.includeLiveDesc': 'Для видео со звуком используйте RTSP /stream или HLS /hls/playlist.m3u8. HTTP(S) /stream передаёт только видео (MJPEG).',
   'audio.echo': 'Эхоподавление и шумоподавление',
   'audio.bitrate': 'Битрейт звука в прямом эфире',
   'audio.channels': 'Каналы звука в прямом эфире',

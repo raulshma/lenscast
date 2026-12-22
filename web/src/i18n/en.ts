@@ -571,6 +571,7 @@ export const en = {
   // ── Audio card ──
   'audio.title': 'Audio',
   'audio.includeLive': 'Include Audio in Live Stream',
+  'audio.includeLiveDesc': 'For video with sound, use RTSP /stream or HLS /hls/playlist.m3u8. HTTP(S) /stream is video only (MJPEG).',
   'audio.echo': 'Echo Cancellation & Noise Suppression',
   'audio.bitrate': 'Live Audio Bitrate',
   'audio.channels': 'Audio Channels',

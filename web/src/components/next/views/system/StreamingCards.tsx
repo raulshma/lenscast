@@ -122,8 +122,6 @@ export function WebStreamCard(props: StreamingCardProps) {
 
 export function AudioCard(props: StreamingCardProps) {
   const { s, readOnly, save, saveDebounced, setRecordingAudio, mediaEncryption } = useToggles(props)
-  const webStreamingEnabled = () => s()?.streaming?.webStreamingEnabled ?? API_DEFAULTS.webStreamingEnabled
-
   return (
     <Panel title={t('audio.title')}>
       <SettingItem id="streaming.audioEnabled">
@@ -139,7 +137,7 @@ export function AudioCard(props: StreamingCardProps) {
       <ToggleField
         label={t('audio.echo')}
         checked={s()?.streaming?.streamAudioEchoCancellation ?? API_DEFAULTS.streamAudioEchoCancellation}
-        disabled={!webStreamingEnabled() || readOnly()}
+        disabled={readOnly()}
         onChange={() => save({ streamAudioEchoCancellation: !(s()?.streaming?.streamAudioEchoCancellation ?? API_DEFAULTS.streamAudioEchoCancellation) })}
       />
 
@@ -149,7 +147,7 @@ export function AudioCard(props: StreamingCardProps) {
         min={API_DEFAULTS.audioBitrateMinKbps}
         max={API_DEFAULTS.audioBitrateMaxKbps}
         step={16}
-        disabled={!webStreamingEnabled() || readOnly()}
+        disabled={readOnly()}
         value={s()?.streaming?.streamAudioBitrateKbps ?? API_DEFAULTS.streamAudioBitrateKbps}
         onChange={(v) => saveDebounced({ streamAudioBitrateKbps: v })}
       />
@@ -161,7 +159,7 @@ export function AudioCard(props: StreamingCardProps) {
             { value: '1', label: t('audio.mono') },
             { value: '2', label: t('audio.stereo') },
           ]}
-          disabled={!webStreamingEnabled() || readOnly()}
+          disabled={readOnly()}
           onChange={(v) => save({ streamAudioChannels: parseInt(v) })}
           ariaLabel={t('audio.channels')}
         />

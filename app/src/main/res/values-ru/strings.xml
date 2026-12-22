@@ -550,6 +550,7 @@
     <string name="settings_whip_note">Видео кодируется с отвода камеры независимо от кодека RTSP; звук записывается отдельным захватом микрофона, только пока микрофон свободен; конечные точки https используют системные хранилища доверия</string>
     <string name="settings_section_audio">Звук</string>
     <string name="settings_stream_audio">Включать звук в трансляцию</string>
+    <string name="settings_stream_audio_desc">Для видео со звуком используйте RTSP /stream или HLS /hls/playlist.m3u8. HTTP(S) /stream передаёт только видео (MJPEG).</string>
     <string name="settings_microphone">Микрофон</string>
     <string name="settings_audio_default">По умолчанию (авто)</string>
     <string name="settings_echo_cancellation">Эхоподавление &amp; шумоподавление</string>

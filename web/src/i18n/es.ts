@@ -562,6 +562,7 @@ export const es: Record<MessageKey, string> = {
   // ── Audio card ──
   'audio.title': 'Audio',
   'audio.includeLive': 'Incluir audio en la transmisión en vivo',
+  'audio.includeLiveDesc': 'Para vídeo con sonido, usa RTSP /stream o HLS /hls/playlist.m3u8. HTTP(S) /stream solo transmite vídeo (MJPEG).',
   'audio.echo': 'Cancelación de eco y supresión de ruido',
   'audio.bitrate': 'Bitrate de audio en vivo',
   'audio.channels': 'Canales de audio en vivo',
