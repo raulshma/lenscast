@@ -1,6 +1,7 @@
 package com.raulshma.lenscast.capture
 
 import android.content.Context
+import com.raulshma.lenscast.streaming.web.AuditEntry
 import com.raulshma.lenscast.streaming.web.AuditLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -75,6 +76,17 @@ class LocalEventsSourceTest {
 
     private fun source() = LocalEventsSource(store = store, scope = scope, auditLog = auditLog)
 
+    // The audit append runs on the source's IO scope after the flow reload
+    // publishes, so poll for the entry instead of racing it — the same
+    // deadline pattern the flow waits above already use. (Without this the
+    // fdroid suite flakes on whichever audit assert loses the race.)
+    private suspend fun awaitAudit(predicate: (AuditEntry) -> Boolean) {
+        withTimeout(5.seconds) {
+            while (auditLog.entries().none(predicate)) delay(25)
+        }
+        assertTrue(auditLog.entries().any(predicate))
+    }
+
     @Test
     fun `the first page is 50 deep and load-older appends the next cursor page`() = runBlocking {
         repeat(60) { index -> store.record(event("e$index")) }
@@ -106,7 +118,7 @@ class LocalEventsSourceTest {
         assertNotNull(acked.first { it.id == "e1" }.acknowledgedAtMs)
         assertNull(acked.first { it.id == "e2" }.acknowledgedAtMs)
         assertEquals(1, withTimeout(5.seconds) { src.unreadCount.first { it == 1 } })
-        assertTrue(auditLog.entries().any { it.action == "local.events.ack" && it.detail.contains("e1") })
+        awaitAudit { it.action == "local.events.ack" && it.detail.contains("e1") }
 
         // Un-ack returns the row to the unread set.
         src.setAcknowledged(listOf("e1"), acknowledged = false)
@@ -128,7 +140,7 @@ class LocalEventsSourceTest {
         val remaining = withTimeout(5.seconds) { src.events.first { it.size == 1 } }
         assertEquals(listOf("e2"), remaining.map { it.id })
         assertEquals(1, src.totalCount.first())
-        assertTrue(auditLog.entries().any { it.action == "local.events.delete" && it.detail.contains("e1") })
+        awaitAudit { it.action == "local.events.delete" && it.detail.contains("e1") }
         Unit
     }
 
@@ -163,7 +175,7 @@ class LocalEventsSourceTest {
         store.record(event("e2"))
         val back = withTimeout(5.seconds) { src.events.first { it.size == 1 } }
         assertEquals("e2", back.single().id)
-        assertTrue(auditLog.entries().any { it.action == "local.events.clear" })
+        awaitAudit { it.action == "local.events.clear" }
         Unit
     }
 
