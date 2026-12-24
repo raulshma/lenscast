@@ -1543,7 +1543,11 @@ multicast lock, answering Probes with a rate-limited ProbeMatch). The XML
 builders are pure and JVM-tested; configuration arrives as live provider
 lambdas, so a port or resolution change needs no restart. The
 `onvifEnabled` toggle runs the responder lifecycle through the Settings
-Applier; the HTTP side is stateless. The responder additionally gates on
+Applier; the HTTP side is stateless. Its dispatch resolves
+`OnvifServer.shared` per request unless a test injects an instance, so
+building the streaming server before MainApplication's lazy compose cannot
+freeze the pre-composition fallback (pinned by
+`StreamingServerEmbeddedTest`'s late-compose case). The responder additionally gates on
 the web bind being `"all"` (issue #44): LAN multicast discovery under a
 loopback/custom bind would advertise a device-service URL no LAN client
 can reach, so the applier's ONVIF rule reads the bind beside the toggle.

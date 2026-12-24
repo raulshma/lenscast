@@ -2,6 +2,7 @@ package com.raulshma.lenscast.streaming
 
 import com.raulshma.lenscast.core.NetworkQualityMonitor
 import com.raulshma.lenscast.core.StreamAuthCrypto
+import com.raulshma.lenscast.streaming.onvif.OnvifServer
 import com.raulshma.lenscast.streaming.web.ApiMethod
 import com.raulshma.lenscast.streaming.web.ApiRequest
 import com.raulshma.lenscast.streaming.web.ApiResponse
@@ -420,6 +421,67 @@ class StreamingServerEmbeddedTest {
             assertEquals("the viewer ended with the server", 0, server.tsStreamClientCount())
             assertTrue(server.httpClientIds().none { it == tsId })
             verify { networkQualityMonitor.unregisterClient(tsId) }
+        }
+    }
+
+    @Test
+    fun `onvif dispatch resolves the composed instance at request time`() {
+        // The constructor default used to capture OnvifServer.shared once, at
+        // construction: a server built before MainApplication's lazy compose
+        // ran kept the pre-composition fallback for its whole lifetime
+        // (firmware "unknown", enabled always true — the HTTP surface answered
+        // while the toggle was off and never saw the composed device's
+        // metadata). Dispatch must resolve the composed instance per request.
+        // Composing here leaves a fake as the process default for the rest of
+        // the JVM run; no other test resolves shared (every other server
+        // injects its own instance), so the pollution is inert.
+        val lateServer = StreamingServer(
+            port = 0,
+            context = context,
+            audioStreamingManager = mockk(relaxed = true),
+            webApi = webApi,
+            networkQualityMonitor = networkQualityMonitor,
+            webAuthGate = authGate,
+            encodedStreamActive = { false },
+            bindHost = ServerBindPolicy.ALL_HOST,
+            whepServer = null,
+        )
+        fun fake(enabled: Boolean, firmware: String) = OnvifServer(
+            ipAddress = { "127.0.0.1" },
+            rtspPort = { 8554 },
+            webPort = { 8080 },
+            audioEnabled = { true },
+            enabled = { enabled },
+            firmwareVersion = firmware,
+            serialNumber = "composed-serial",
+            model = "ComposedModel",
+        )
+        fun soapInfo(serverPort: Int): String {
+            val conn = URL("http://127.0.0.1:$serverPort/onvif/device_service")
+                .openConnection() as HttpURLConnection
+            conn.requestMethod = "POST"
+            conn.connectTimeout = 5_000
+            conn.readTimeout = 5_000
+            conn.setRequestProperty("Content-Type", "application/soap+xml")
+            conn.doOutput = true
+            val body = """<?xml version="1.0"?><s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl"><s:Body><tds:GetDeviceInformation/></s:Body></s:Envelope>"""
+            conn.outputStream.use { it.write(body.toByteArray(StandardCharsets.UTF_8)) }
+            return conn.inputStream.readBytes().toString(StandardCharsets.UTF_8)
+        }
+        OnvifServer.compose(fake(enabled = false, firmware = "first-fw"))
+        lateServer.start(5_000, true)
+        try {
+            val latePort = lateServer.listeningPort
+            assertTrue(latePort > 0)
+            // The composed instance's toggle wins, not the captured fallback's.
+            assertTrue(soapInfo(latePort).contains("The device service is disabled"))
+            // Re-composition after construction takes effect too.
+            OnvifServer.compose(fake(enabled = true, firmware = "second-fw"))
+            val second = soapInfo(latePort)
+            assertTrue(second.contains("<tt:FirmwareVersion>second-fw</tt:FirmwareVersion>"))
+            assertTrue(second.contains("<tt:Model>ComposedModel</tt:Model>"))
+        } finally {
+            lateServer.stop()
         }
     }
 

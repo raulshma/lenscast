@@ -85,10 +85,12 @@ class StreamingServer(
     // ONVIF Profile S device service: composed in MainApplication (the MQTT
     // publisher's pattern) because the manager that builds servers stays free
     // of device-metadata concerns — the transport only translates
-    // /onvif/device_service requests onto it. The default resolves the
-    // composed process instance so the manager's construction site is
-    // untouched; tests inject their own instance here.
-    private val onvifServer: OnvifServer = OnvifServer.shared,
+    // /onvif/device_service requests onto it. Null (the production wiring)
+    // resolves the composed process instance per request (see
+    // resolvedOnvifServer): resolving at dispatch makes the answer
+    // independent of whether this server was built before or after
+    // MainApplication's lazy compose ran; tests inject their own instance.
+    private val onvifServer: OnvifServer? = null,
     // The WHEP viewer endpoint (streaming/whep/), owned by the Streaming
     // Manager and received at construction like the ONVIF service: the
     // transport only translates POST /whep + DELETE /whep/{id} onto it — the
@@ -97,6 +99,13 @@ class StreamingServer(
 ) : NanoWSD(bindHost, port), WebServerHandle {
 
     val isSecure: Boolean = tlsServerSocketFactory != null
+
+    // The ONVIF instance dispatch serves: the injected one, or the process
+    // default resolved now — never a constructor-time capture, which could
+    // freeze the pre-composition fallback when this server is built before
+    // the composed instance registers.
+    private val resolvedOnvifServer: OnvifServer
+        get() = onvifServer ?: OnvifServer.shared
 
     // NanoHTTPD executes every keep-alive request on one handler. Retain
     // the socket through auth retries and clear it when the connection ends.
@@ -507,7 +516,7 @@ class StreamingServer(
 
     /**
      * The ONVIF branch's whole body: read the (possibly absent) SOAP body,
-     * hand it to the injected service, and answer SOAP. A GET with no body
+     * hand it to the resolved service, and answer SOAP. A GET with no body
      * still lands here — the service answers it with the
      * GetSystemDateAndTime response (some clients probe that way, and it is
      * harmless static metadata).
@@ -517,7 +526,7 @@ class StreamingServer(
         return newFixedLengthResponse(
             Response.Status.OK,
             ONVIF_CONTENT_TYPE,
-            onvifServer.handle(body.toString(Charsets.UTF_8)),
+            resolvedOnvifServer.handle(body.toString(Charsets.UTF_8)),
         ).apply { addSecurityHeaders() }
     }
 
