@@ -266,6 +266,22 @@ class StreamingServerEmbeddedTest {
         assertEquals("finite JSON keeps NanoHTTPD's default compression", "gzip", json.header("Content-Encoding"))
     }
 
+    @Test
+    fun `live ts viewers answer uncompressed even when gzip is accepted`() {
+        // /stream.ts carries already-compressed H.264/AAC over an endless
+        // chunked body; keep it identity-encoded even when a client sends
+        // Accept-Encoding: gzip (matching StreamingServer.useGzipWhenAccepted).
+        coEvery { streamHandler.ensureWebLive() } returns true
+
+        val ts = rawHeadersFor("GET", "/stream.ts", acceptEncoding = "gzip")
+
+        assertTrue(ts.statusLine.contains(" 200 "))
+        assertNull(
+            "the TS stream must answer identity-encoded",
+            ts.header("Content-Encoding"),
+        )
+    }
+
     // ── /stream viewer demand ──
 
     @Test
