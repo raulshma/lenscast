@@ -266,8 +266,8 @@ and password in the camera's login fields when authentication is enabled.
 | Camera URL | What the client receives |
 |---|---|
 | `http://PHONE_IP:8080/stream` or HTTPS | MJPEG video only. The dashboard opens audio separately. |
-| `http://PHONE_IP:8080/hls/playlist.m3u8` or HTTPS | Video and AAC in one playlist, with segment buffering. Use H.264 for compatibility. |
-| `http://PHONE_IP:8080/stream.ts` or HTTPS | Video and AAC muxed as continuous MPEG-TS in one HTTP stream, low latency. Use H.264 for widest client support. (tinyCam's *HTTP (H264/H265)* mode times out on the HTTPS variant — see the tinyCam note below.) |
+| `http://PHONE_IP:8080/hls/playlist.m3u8` or HTTPS | Video and AAC in one playlist, with segment buffering. Use H.264 for compatibility. (tinyCam's *HTTP (H264/H265)* mode also fails on the HTTPS variant — see below.) |
+| `http://PHONE_IP:8080/stream.ts` or HTTPS | Video and AAC muxed as continuous MPEG-TS in one HTTP stream, low latency. Use H.264 for widest client support. (tinyCam's *HTTP (H264/H265)* mode fails on the HTTPS variant — see the tinyCam note below.) |
 | `rtsp://PHONE_IP:8554/stream` or RTSPS | Video and AAC over interleaved TCP. Use the main stream for audio. |
 
 - **Agent DVR** — choose Network Camera and use the main RTSP or RTSPS URL
@@ -281,20 +281,25 @@ and password in the camera's login fields when authentication is enabled.
   live video, speaker button, and AAC playback confirmed on 18.1.2
   (Nokia 6.1 Plus); audio can trail the picture by about a second in
   tinyCam's playback even though the muxed timestamps measure aligned
-  (≤30 ms), so treat that lag as player buffering. The HTTPS variant of
-  `/stream.ts` times out in that mode (0 fps, "Video failed (Timeout…)")
-  — reproduced on a Nokia 6.1 Plus and a Redmi K40S with tinyCam 18.1.2
-  while LensCast's HTTPS served the same TS bytes verified to
-  curl/ffmpeg (cert SAN carries the LAN IP; tinyCam's untrusted-cert
-  setting on; SSL/TLS connection type Default/Modern/Obsolete all fail
-  the same way).
+  (≤30 ms) — tinyCam opens two independent parallel `GET /stream.ts`
+  connections (one per audio/video thread), which can join the live
+  stream up to ~1 GOP apart, so treat that lag as client-side buffering
+  and connection skew. The HTTPS variant of `/stream.ts` fails in that
+  mode (0 fps, "Video failed (Timeout…)") — reproduced on a Nokia 6.1
+  Plus and a Redmi K40S with tinyCam 18.1.2 while LensCast's HTTPS
+  served the same TS bytes verified to curl/ffmpeg. tinyCam's bundled
+  FFmpeg (`Lavf/62.3.100`, `transport 3`) never opens a TCP connection
+  for `https://` — failing in ~1–6 ms and retrying every 5 s, even when
+  handed `https://` via an HTTP `302` redirect (while following an
+  HTTP→HTTP `302` and playing cleanly) — and `https://…/hls/playlist.m3u8`
+  hits the same pre-connect failure in that mode.
 - **Missing speaker on RTSPS** ([#48](https://github.com/raulshma/lenscast/issues/48)) —
   tinyCam 18.1.2 can display live RTSPS video and detect AAC while hiding
   its speaker control. Check `/api/stream/clients` for a playing RTSP session
   with both `video` and `audio` in `media`. This confirms track setup only.
   There is currently no encrypted URL that carries sound in tinyCam: the
-  HTTPS `/stream.ts` URL times out in its *HTTP (H264/H265)* mode (above)
-  and HTTPS MJPEG is video-only. For sound in tinyCam use plain RTSP or
+  HTTPS `/stream.ts` and `/hls/playlist.m3u8` URLs fail before dialing
+  in its *HTTP (H264/H265)* mode (above), and HTTPS MJPEG is video-only. For sound in tinyCam use plain RTSP or
   plain-HTTP `/stream.ts` on a trusted network or through a VPN; for
   encrypted playback use an RTSPS client with AAC support or the HTTPS
   dashboard.
