@@ -1392,7 +1392,10 @@ pattern): own continuity counters, PAT/PMT before the first AU, every
 keyframe, and periodically (500 ms) inside a GOP, with the PSI
 pointer_field the HLS muxer writes, PCR on each video AU's first packet,
 ADTS AAC from the shared `TsPacketizer` primitives (PSI sections, the
-payload→packets loop and Annex-B framing are the shared builders there;
+payload→packets loop and Annex-B framing are the shared builders there —
+the framing leads every H.264 VCL access unit with an AUD NAL, without
+which media3's H.264 reader never delimits samples and a live join parks
+in BUFFERING forever;
 only the SRT muxer's PMT — PCR_PID naming its own PMT PID, no PCR packets
 emitted — stays local to it), the PMT video stream type read from the
 manager-owned codec state at PSI time with a version bump when the

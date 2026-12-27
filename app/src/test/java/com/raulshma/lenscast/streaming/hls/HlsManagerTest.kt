@@ -36,11 +36,14 @@ class HlsManagerTest {
     }
 
     @Test
-    fun `large interleaved segments retain the pre-optimization wire bytes for both codecs`() {
-        // Digests from v0.2.7 for a 240 kB keyframe, 59 deltas and interleaved AAC.
+    fun `large interleaved segments pin the complete wire bytes for both codecs`() {
+        // Digests for a 240 kB keyframe, 59 deltas and interleaved AAC.
         // Pin the complete segment, including continuity wrap and the next IDR cut.
+        // The H264 digest moved when AUD NALs were added ahead of VCL access
+        // units (media3 sample delimitation — see TsPacketizer.annexB); the
+        // HEVC bytes are unchanged.
         val expected = mapOf(
-            TsPacketizer.STREAM_TYPE_H264 to "315f80afe7bf43f3d0be9661ae5426f8357ce90ca96173ae8aa77adf9b5866e2",
+            TsPacketizer.STREAM_TYPE_H264 to "dadd416a98ae055b38d008d8b5958c5d63a57d4f24242ab54c40a84773f865dd",
             TsPacketizer.STREAM_TYPE_HEVC to "439470dbb4a0b7440c8f17fd32c0e0e330395171e1b5aaae3eafa8f9a74b17b7",
         )
         try {

@@ -1,6 +1,7 @@
 package com.raulshma.lenscast.companion.playback
 
 import android.content.Context
+import android.util.Log
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -23,6 +24,8 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLPeerUnverifiedException
+
+private const val TAG = "LiveViewerPlayer"
 
 internal enum class ViewerStatus { CONNECTING, PLAYING, RETRYING, AUTH, CERTIFICATE, PIN_MISMATCH }
 
@@ -93,6 +96,7 @@ internal suspend fun playLiveViewer(
             val ended = CompletableDeferred<Throwable?>()
             val listener = object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {
+                    Log.w(TAG, "Live viewer playback error (${error.errorCodeName}): ${error.message}")
                     ended.complete(error)
                 }
 

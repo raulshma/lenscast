@@ -52,10 +52,38 @@ class LiveTsMuxerTest {
         val muxer = LiveTsMuxer()
         val ts = muxer.videoAccessUnit(listOf(sps, pps, idr), pts90k = 9000, isKeyFrame = true)
         val pes = pesPayload(ts, TsPacketizer.PID_VIDEO)
-        val expected = byteArrayOf(0, 0, 0, 1) + sps + byteArrayOf(0, 0, 0, 1) + pps +
-            byteArrayOf(0, 0, 0, 1) + idr
+        val expected = audFramed(sps, pps, idr)
         val body = pes.copyOfRange(19, 19 + expected.size)
         assertTrue(expected.contentEquals(body))
+    }
+
+    @Test
+    fun `every vcl access unit leads with an aud nal`() {
+        // Regression (on-device): without AUDs media3's H.264 reader never
+        // delimits samples from this muxer's PES stream — the companion
+        // viewer parked in BUFFERING forever (buffered=0) while ffmpeg-
+        // muxed bytes of the same elementary stream played at once.
+        val muxer = LiveTsMuxer()
+        val keyPes = pesPayload(muxer.videoAccessUnit(listOf(nal(0x67), nal(0x68), nal(0x65)), 9000, true), TsPacketizer.PID_VIDEO)
+        assertTrue(keyPes.copyOfRange(19, 25).contentEquals(AUD_FRAMED_PREFIX))
+        val pPes = pesPayload(muxer.videoAccessUnit(listOf(nal(0x41)), 18000, false), TsPacketizer.PID_VIDEO)
+        assertTrue(pPes.copyOfRange(19, 25).contentEquals(AUD_FRAMED_PREFIX))
+        // An AU with no VCL NAL carries no delimiter.
+        val spsPes = pesPayload(muxer.videoAccessUnit(listOf(nal(0x67)), 27000, false), TsPacketizer.PID_VIDEO)
+        assertEquals(0x67, spsPes[23].toInt() and 0xFF)
+    }
+
+    @Test
+    fun `no h264 aud is injected under the hevc declaration`() {
+        try {
+            TsPacketizer.setVideoStreamType(TsPacketizer.STREAM_TYPE_HEVC)
+            val ts = LiveTsMuxer().videoAccessUnit(listOf(nal(0x42)), 9000, isKeyFrame = true)
+            val pes = pesPayload(ts, TsPacketizer.PID_VIDEO)
+            // Payload starts straight with the AU's first NAL (0x42), no AUD.
+            assertEquals(0x42, pes[23].toInt() and 0xFF)
+        } finally {
+            TsPacketizer.setVideoStreamType(TsPacketizer.STREAM_TYPE_H264)
+        }
     }
 
     @Test
@@ -69,14 +97,13 @@ class LiveTsMuxerTest {
         val ts = muxer.videoAccessUnit(listOf(sps, pps, idr), pts90k = 9000, isKeyFrame = true)
 
         val videoOffsets = ts.indices.filter { it % 188 == 0 && pid(ts, it) == TsPacketizer.PID_VIDEO }
-        // PES = 19 header + (4+17 + 4+4 + 4+600) framed = 652 bytes → 176 + 184 + 184 + 108.
+        // PES = 19 header + (4+2 AUD + 4+17 + 4+4 + 4+600) framed = 658 bytes → 176 + 184 + 184 + 114.
         assertEquals(4, videoOffsets.size)
         videoOffsets.forEachIndexed { index, offset ->
             assertEquals("video packet $index", index, ts[offset + 3].toInt() and 0x0F)
             assertEquals(0x47.toByte(), ts[offset])
         }
-        val expectedAnnexB = byteArrayOf(0, 0, 0, 1) + sps + byteArrayOf(0, 0, 0, 1) + pps +
-            byteArrayOf(0, 0, 0, 1) + idr
+        val expectedAnnexB = audFramed(sps, pps, idr)
         val expectedPes = TsPacketizer.buildPes(0xE0, expectedAnnexB, pts90k = 9000, dts90k = 9000)
         val reassembled = pesPayload(ts, TsPacketizer.PID_VIDEO)
         assertTrue(expectedPes.contentEquals(reassembled.copyOf(expectedPes.size)))
@@ -314,4 +341,14 @@ class LiveTsMuxerTest {
 
     private fun nal(header: Byte, size: Int = 40): ByteArray =
         ByteArray(size) { index -> if (index == 0) header else 0xAB.toByte() }
+
+    /** Start code + AUD NAL (09 F0) + each NAL start-code framed, as [TsPacketizer.annexB] emits. */
+    private fun audFramed(vararg nals: ByteArray): ByteArray =
+        AUD_FRAMED_PREFIX + nals.fold(ByteArray(0)) { acc, nal ->
+            acc + byteArrayOf(0, 0, 0, 1) + nal
+        }
+
+    private companion object {
+        val AUD_FRAMED_PREFIX = byteArrayOf(0, 0, 0, 1, 0x09, 0xF0.toByte())
+    }
 }

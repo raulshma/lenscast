@@ -36,6 +36,9 @@ object TsPacketizer {
 
     private val annexBStartCode = byteArrayOf(0, 0, 0, 1)
 
+    /** H.264 access-unit delimiter NAL (type 9, primary_pic_type 7) — see [annexB]. */
+    private val AUD_NAL = byteArrayOf(0x09, 0xF0.toByte())
+
     private var patCc = 0
     private var pmtCc = 0
     private var videoCc = 0
@@ -62,15 +65,7 @@ object TsPacketizer {
 
     /** One video access unit (Annex-B NALUs) → TS packets with 90kHz [pts]. */
     fun videoAuToTs(nalus: List<ByteArray>, pts90k: Long): ByteArray {
-        val payloadSize = nalus.sumOf { annexBStartCode.size + it.size }
-        val pes = allocatePes(0xE0, payloadSize, pts90k, pts90k)
-        var offset = PES_HEADER_SIZE
-        for (nal in nalus) {
-            annexBStartCode.copyInto(pes, offset)
-            offset += annexBStartCode.size
-            nal.copyInto(pes, offset)
-            offset += nal.size
-        }
+        val pes = buildPes(0xE0, annexB(nalus), pts90k, pts90k)
         return packetizePes(PID_VIDEO, pes, pts90k)
     }
 
@@ -117,12 +112,30 @@ object TsPacketizer {
         )
     }
 
-    /** Annex-B framing: a 4-byte start code ahead of each NAL unit, concatenated. */
+    /**
+     * Annex-B framing: a 4-byte start code ahead of each NAL unit, concatenated.
+     *
+     * An access-unit delimiter (AUD, NAL type 9) leads every AU that carries a
+     * VCL NAL (slice types 1–5): media3's H.264 reader only delimits samples
+     * reliably with AUDs present — without them a live TS join parks in
+     * BUFFERING forever with zero samples buffered (verified on device against
+     * the companion viewer; ffmpeg's muxer writes AUDs the same way). Skipped
+     * under the HEVC declaration, whose 2-byte NAL header would make the
+     * H.264 AUD a corrupt unit.
+     */
     internal fun annexB(nalUnits: List<ByteArray>): ByteArray {
-        var size = 0
+        val aud = videoStreamType == STREAM_TYPE_H264 &&
+            nalUnits.any { it.isNotEmpty() && (it[0].toInt() and 0x1F) in 1..5 }
+        var size = if (aud) annexBStartCode.size + AUD_NAL.size else 0
         for (nal in nalUnits) size += annexBStartCode.size + nal.size
         val out = ByteArray(size)
         var offset = 0
+        if (aud) {
+            annexBStartCode.copyInto(out, offset)
+            offset += annexBStartCode.size
+            AUD_NAL.copyInto(out, offset)
+            offset += AUD_NAL.size
+        }
         for (nal in nalUnits) {
             annexBStartCode.copyInto(out, offset)
             nal.copyInto(out, offset + annexBStartCode.size)
