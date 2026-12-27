@@ -97,7 +97,7 @@ fun RemotePreviewStage(
     Box(modifier = modifier) {
         when (playback.rung) {
             PlaybackRung.WHEP -> WhepSurface(viewModel, Modifier.fillMaxSize(), gammaHundredths)
-            PlaybackRung.HLS -> HlsSurface(hlsPlayer, Modifier.fillMaxSize(), gammaHundredths)
+            PlaybackRung.HLS -> PlayerSurface(hlsPlayer, Modifier.fillMaxSize(), gammaHundredths)
             PlaybackRung.MJPEG -> MjpegSurface(playback.mjpegFrame, Modifier.fillMaxSize(), gammaHundredths)
         }
 
@@ -179,7 +179,7 @@ private fun WhepSurface(
 }
 
 @Composable
-private fun HlsSurface(
+internal fun PlayerSurface(
     player: androidx.media3.common.Player?,
     modifier: Modifier = Modifier,
     gammaHundredths: Int = PreviewAdjustPolicy.GAMMA_NEUTRAL_HUNDREDTHS,

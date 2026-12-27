@@ -1001,6 +1001,14 @@
     <string name="companion_nav_devices_cd">Devices — view and control paired LensCast cameras</string>
 
     <!-- Roster -->
+    <string name="viewer_welcome_title">How will you use LensCast?</string>
+    <string name="viewer_welcome_body">Stream from this phone or watch another LensCast camera on your Wi-Fi. You can switch modes later in Devices.</string>
+    <string name="viewer_use">Use as viewer</string>
+    <string name="viewer_use_camera">Use this phone as a camera</string>
+    <string name="viewer_dashboard">Camera dashboard</string>
+    <string name="viewer_no_audio">No audio track</string>
+    <string name="viewer_hide_controls">Hide controls</string>
+    <string name="viewer_show_controls">Show controls</string>
     <string name="companion_title">Devices</string>
     <string name="companion_empty">No paired devices yet.\nDiscover a camera on this network or add one manually to start.</string>
     <string name="companion_add">Add device</string>

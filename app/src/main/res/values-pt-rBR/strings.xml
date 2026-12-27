@@ -989,6 +989,14 @@
     <string name="companion_nav_devices_cd">Dispositivos — veja e controle câmeras LensCast emparelhadas</string>
 
     <!-- Roster -->
+    <string name="viewer_welcome_title">Como você quer usar o LensCast?</string>
+    <string name="viewer_welcome_body">Transmita deste telefone ou assista a outra câmera LensCast na sua rede Wi-Fi. Você pode mudar de modo em Dispositivos.</string>
+    <string name="viewer_use">Usar como monitor</string>
+    <string name="viewer_use_camera">Usar este telefone como câmera</string>
+    <string name="viewer_dashboard">Painel da câmera</string>
+    <string name="viewer_no_audio">Sem faixa de áudio</string>
+    <string name="viewer_hide_controls">Ocultar controles</string>
+    <string name="viewer_show_controls">Mostrar controles</string>
     <string name="companion_title">Dispositivos</string>
     <string name="companion_empty">Ainda não há dispositivos emparelhados.\nDescubra uma câmera nesta rede ou adicione uma manualmente para começar.</string>
     <string name="companion_add">Adicionar dispositivo</string>

@@ -16,6 +16,7 @@ import com.raulshma.lenscast.core.StreamWatchdog
 import com.raulshma.lenscast.core.mqtt.MqttAlertPublisher
 import com.raulshma.lenscast.core.mqtt.MqttTopics
 import com.raulshma.lenscast.data.SettingsDataStore
+import com.raulshma.lenscast.data.SettingsDocument
 import com.raulshma.lenscast.data.adaptiveBitrateEnabledPref
 import com.raulshma.lenscast.data.audioDeviceIdPref
 import com.raulshma.lenscast.data.authSettingsPref
@@ -47,6 +48,7 @@ import com.raulshma.lenscast.data.mqttPasswordPref
 import com.raulshma.lenscast.data.mqttTelemetryEnabledPref
 import com.raulshma.lenscast.data.mqttTlsPref
 import com.raulshma.lenscast.data.mqttUsernamePref
+import com.raulshma.lenscast.data.onboardingCompletedPref
 import com.raulshma.lenscast.data.onvifEnabledPref
 import com.raulshma.lenscast.data.overlaySettingsPref
 import com.raulshma.lenscast.data.photoAspectRatioPref
@@ -78,6 +80,7 @@ import com.raulshma.lenscast.data.streamAudioChannelsPref
 import com.raulshma.lenscast.data.streamAudioEchoCancellationPref
 import com.raulshma.lenscast.data.streamAudioEnabledPref
 import com.raulshma.lenscast.data.streamingPortPref
+import com.raulshma.lenscast.data.viewerModePref
 import com.raulshma.lenscast.data.webBindAddressPref
 import com.raulshma.lenscast.data.watchdogCheckIntervalSecondsPref
 import com.raulshma.lenscast.data.watchdogEnabledPref
@@ -215,6 +218,7 @@ class SettingsApplier(
     // process. The window applies the last value once, after the stream
     // settles. 0 applies immediately (tests).
     private val serverApplyDebounceMs: Long = SERVER_APPLY_DEBOUNCE_MS,
+    private val deferServerUntilOnboarded: Boolean = false,
 ) : CameraApplier {
 
     /** Serializes the camera-settings apply against [applyCameraSettingsNow]. */
@@ -286,6 +290,7 @@ class SettingsApplier(
                     port = it[streamingPortPref],
                     bindAddress = it[webBindAddressPref],
                     https = it[httpsEnabledPref],
+                    startServer = it.shouldHostCamera(),
                 )
             }.collectLatest { server ->
                 // One transport restart per settled value, not one per frame:
@@ -295,7 +300,12 @@ class SettingsApplier(
                 streamingManager.setTlsEnabled(server.https)
                 streamingManager.setPort(server.port)
                 streamingManager.setBindAddress(server.bindAddress)
-                streamingManager.ensureServerRunning()
+                if (server.startServer) {
+                    streamingManager.ensureServerRunning()
+                } else {
+                    // Switching the UI must not interrupt a running broadcast.
+                    streamingManager.stopIdleViewerServer()
+                }
             }
         }
 
@@ -725,7 +735,10 @@ class SettingsApplier(
         // HTTP device service itself keeps answering on the bound address.
         scope.launch {
             settingsDataStore.live {
-                OnvifGate(enabled = it[onvifEnabledPref], webBindAddress = it[webBindAddressPref])
+                OnvifGate(
+                    enabled = it[onvifEnabledPref] && it.shouldHostCamera(),
+                    webBindAddress = it[webBindAddressPref],
+                )
             }.collectLatest { gate ->
                 val discoveryAllowed = gate.enabled && ServerBindPolicy.isAllSetting(gate.webBindAddress)
                 if (gate.enabled && !discoveryAllowed) {
@@ -900,7 +913,17 @@ class SettingsApplier(
 
     private data class RotationSetting(val degrees: Int, val locked: Boolean)
 
-    private data class ServerSettings(val port: Int, val bindAddress: String, val https: Boolean)
+    // Mode and completion come from the same disk-backed document. Wait
+    // for the first-run choice before advertising this phone on the LAN.
+    private fun SettingsDocument.shouldHostCamera(): Boolean =
+        !this[viewerModePref] && (!deferServerUntilOnboarded || this[onboardingCompletedPref])
+
+    private data class ServerSettings(
+        val port: Int,
+        val bindAddress: String,
+        val https: Boolean,
+        val startServer: Boolean,
+    )
 
     private data class OnvifGate(val enabled: Boolean, val webBindAddress: String)
 

@@ -1006,6 +1006,14 @@
     <string name="companion_nav_devices_cd">Устройства — просмотр и управление сопряжёнными камерами LensCast</string>
 
     <!-- Roster -->
+    <string name="viewer_welcome_title">Как вы хотите использовать LensCast?</string>
+    <string name="viewer_welcome_body">Ведите трансляцию с этого телефона или смотрите видео с другой камеры LensCast в сети Wi-Fi. Переключить режим можно в разделе «Устройства».</string>
+    <string name="viewer_use">Использовать для просмотра</string>
+    <string name="viewer_use_camera">Использовать телефон как камеру</string>
+    <string name="viewer_dashboard">Панель камеры</string>
+    <string name="viewer_no_audio">Нет звуковой дорожки</string>
+    <string name="viewer_hide_controls">Скрыть элементы управления</string>
+    <string name="viewer_show_controls">Показать элементы управления</string>
     <string name="companion_title">Устройства</string>
     <string name="companion_empty">Сопряжённых устройств пока нет.\nНайдите камеру в этой сети или добавьте её вручную, чтобы начать.</string>
     <string name="companion_add">Добавить устройство</string>

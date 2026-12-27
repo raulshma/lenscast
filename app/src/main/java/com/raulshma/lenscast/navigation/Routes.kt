@@ -24,6 +24,9 @@ import com.raulshma.lenscast.capture.DETECTION_EVENTS_ROUTE
  * settings screens onto that device's remote backends.
  */
 object Routes {
+    const val LIVE_VIEWER = "live-viewer/{device}"
+    fun liveViewer(deviceId: String): String = "live-viewer/$deviceId"
+
     /**
      * The camera dashboard — the NavHost's registration pattern. Its single
      * optional query argument `device` selects the backend: null (the
@@ -37,7 +40,7 @@ object Routes {
     const val CAMERA = "camera?device={device}"
 
     /**
-     * The no-argument local form of [CAMERA] — the NavHost's start
+     * The no-argument local form of [CAMERA] — the camera-mode start
      * destination (the destination pattern matches it, with `device` null).
      */
     const val CAMERA_LOCAL = "camera"

@@ -637,7 +637,7 @@ class LenscastApiClient(
     fun snapshotUrl(highres: Boolean = false): String =
         url(if (highres) "/snapshot?highres=1" else "/snapshot")
 
-    /** The live audio feed (AAC/ADTS). */
+    /** The live audio feed (raw PCM). */
     fun audioUrl(): String = url("/audio")
 
     /** The HLS muxed-A/V playlist the player lane segments from. */

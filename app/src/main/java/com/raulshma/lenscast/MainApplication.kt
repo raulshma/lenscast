@@ -568,6 +568,7 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
             mqttAlertPublisher, onvifServer, fsiResumeController,
             BootReceiverGate.create(this),
             lightSensorMonitor,
+            deferServerUntilOnboarded = isFreshInstall(),
         )
     }
     // The graph's view of the applier: the automation executor and the

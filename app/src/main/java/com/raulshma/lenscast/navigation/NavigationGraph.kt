@@ -14,9 +14,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
@@ -32,6 +34,7 @@ import com.raulshma.lenscast.companion.ui.DevicesScreen
 import com.raulshma.lenscast.capture.CaptureScreen
 import com.raulshma.lenscast.capture.DetectionEventDetailScreen
 import com.raulshma.lenscast.capture.DetectionEventsScreen
+import com.raulshma.lenscast.companion.ui.LiveViewerScreen
 import com.raulshma.lenscast.gallery.GalleryScreen
 import com.raulshma.lenscast.gallery.GalleryViewModel
 import com.raulshma.lenscast.gallery.MediaViewerScreen
@@ -46,6 +49,9 @@ import com.raulshma.lenscast.ui.animation.LocalAnimatedVisibilityScope
 import com.raulshma.lenscast.ui.animation.LocalSharedTransitionScope
 import com.raulshma.lenscast.update.UpdateNotifier
 import androidx.compose.foundation.pager.rememberPagerState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private const val ENTER_DURATION = 300
 private const val EXIT_DURATION = 200
@@ -100,10 +106,25 @@ private val ViewerSyncSaver: Saver<ViewerSync, Boolean> = Saver(
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-fun NavigationGraph() {
+fun NavigationGraph(viewerMode: Boolean, onSelectMode: (Boolean) -> Unit) {
     val navController = rememberNavController()
     val context = LocalContext.current
     val app = context.applicationContext as AppGraph
+
+    // Only a fresh task auto-opens a camera. Returning to the roster or
+    // restoring the navigation stack must never push another player.
+    var resumeViewer by rememberSaveable { mutableStateOf(viewerMode) }
+    LaunchedEffect(Unit) {
+        if (resumeViewer) {
+            val id = app.settingsDataStore.viewerDeviceFromDisk()
+            if (id != null && withContext(Dispatchers.IO) { app.companion.roster.find(id) != null } &&
+                navController.currentDestination?.route == Routes.DEVICES
+            ) {
+                navController.navigate(Routes.liveViewer(id))
+            }
+            resumeViewer = false
+        }
+    }
 
     // Handle notification deep links
     val activity = context as? MainActivity
@@ -117,7 +138,7 @@ fun NavigationGraph() {
         CompositionLocalProvider(LocalSharedTransitionScope provides this@SharedTransitionLayout) {
             NavHost(
                 navController = navController,
-                startDestination = Routes.CAMERA_LOCAL,
+                startDestination = if (viewerMode) Routes.DEVICES else Routes.CAMERA_LOCAL,
                 enterTransition = {
                     fadeIn(tween(ENTER_DURATION, easing = DecelerateEasing)) +
                         slideInHorizontally(tween(ENTER_DURATION, easing = DecelerateEasing)) { it }
@@ -164,6 +185,7 @@ fun NavigationGraph() {
                             onNavigateToEvents = remoteDeviceId?.let { id ->
                                 { navController.navigate(Routes.detectionEvents(id)) }
                             },
+                            onUseViewer = { onSelectMode(true) },
                             onNavigateToDevices = {
                                 // Remote: the roster is the screen this route
                                 // came from — pop back to it (no duplicate
@@ -202,15 +224,28 @@ fun NavigationGraph() {
                     OnboardingScreen(onFinished = { navController.popBackStack() })
                 }
 
+                composable(Routes.LIVE_VIEWER) { entry ->
+                    val id = requireNotNull(entry.arguments?.getString("device"))
+                    LiveViewerScreen(
+                        deviceId = id,
+                        onBack = { navController.popBackStack() },
+                        onDashboard = { navController.navigate(Routes.camera(id)) },
+                    )
+                }
+
                 composable(Routes.DEVICES) {
                     CompositionLocalProvider(LocalAnimatedVisibilityScope provides this@composable) {
                         DevicesScreen(
                             onBack = { navController.popBackStack() },
-                            // A row tap lands the device in the camera
-                            // dashboard over its remote console — the paired
-                            // device gets the main UI, not a bespoke shell.
+                            viewerMode = viewerMode,
+                            onSwitchMode = { onSelectMode(!viewerMode) },
                             onOpenDevice = { deviceId ->
-                                navController.navigate(Routes.camera(deviceId))
+                                if (viewerMode) {
+                                    app.appScope.launch { app.settingsDataStore.saveViewerDevice(deviceId) }
+                                    navController.navigate(Routes.liveViewer(deviceId)) { launchSingleTop = true }
+                                } else {
+                                    navController.navigate(Routes.camera(deviceId))
+                                }
                             },
                         )
                     }

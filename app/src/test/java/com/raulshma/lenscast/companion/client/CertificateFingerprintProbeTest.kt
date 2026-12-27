@@ -1,6 +1,11 @@
 package com.raulshma.lenscast.companion.client
 
 import com.raulshma.lenscast.companion.discovery.NsdDiscoveryFilter
+import kotlinx.coroutines.runBlocking
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.tls.HandshakeCertificates
+import okhttp3.tls.HeldCertificate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -9,12 +14,32 @@ import org.junit.Test
  * The TOFU probe's pure seam: the digest must land in exactly the shape
  * [PinnedTrustManager] compares (lowercase hex, colon-free —
  * [normalizeFingerprint]'s canonical form), and a QR-payload fingerprint
- * and a probed digest must normalize to byte-identical strings. No TLS
- * handshake runs here — the full connect path is a loopback-checklist item
- * (it needs a real PKI pair); these pin the normalization contract the
- * handshake path composes.
+ * and a probed digest must normalize to byte-identical strings. A real
+ * loopback TLS handshake also covers self-signed cameras without HEAD.
  */
 class CertificateFingerprintProbeTest {
+
+    @Test
+    fun `probe reads the original self-signed leaf even when HEAD is unsupported or redirected`() = runBlocking {
+        val camera = HeldCertificate.Builder().commonName("Camera").build()
+        val tls = HandshakeCertificates.Builder().heldCertificate(camera).build()
+        val expected = CertificateFingerprintProbe.Result.Digest(sha256Fingerprint(camera.certificate))
+        MockWebServer().use { server ->
+            server.useHttps(tls.sslSocketFactory(), false)
+            server.start()
+            server.enqueue(MockResponse().setResponseCode(501))
+            server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "/other"))
+            server.enqueue(MockResponse().setResponseCode(200))
+            repeat(2) {
+                assertEquals(expected, CertificateFingerprintProbe().probe(server.url("/").toString()))
+                val request = server.takeRequest()
+                assertEquals("HEAD", request.method)
+                assertEquals("/", request.path)
+                assertEquals(null, request.getHeader("Authorization"))
+            }
+            assertEquals(2, server.requestCount)
+        }
+    }
 
     /** The SHA-256 of the bytes "abc" (FIPS 180 test vector), canonical form. */
     private val abcDigest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"

@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -85,6 +86,7 @@ data class DevicesActions(
     /** The dialog was confirmed for one device id — execute the removal. */
     val onConfirmRemove: (deviceId: String) -> Unit,
     val onAddDevice: () -> Unit,
+    val onSwitchMode: (() -> Unit)? = null,
 )
 
 /**
@@ -99,6 +101,8 @@ data class DevicesActions(
  */
 @Composable
 fun DevicesScreen(
+    viewerMode: Boolean,
+    onSwitchMode: () -> Unit,
     onBack: () -> Unit,
     onOpenDevice: (deviceId: String) -> Unit,
 ) {
@@ -155,10 +159,12 @@ fun DevicesScreen(
     var showAddSheet by remember { mutableStateOf(false) }
 
     DevicesContent(
+        viewerMode = viewerMode,
         state = state,
         snackbarHostState = snackbarHostState,
         actions = DevicesActions(
             onBack = onBack,
+            onSwitchMode = onSwitchMode,
             onOpenDevice = onOpenDevice,
             onRefresh = viewModel::refresh,
             onCaptureAll = viewModel::captureAll,
@@ -191,17 +197,18 @@ fun DevicesContent(
     snackbarHostState: SnackbarHostState,
     actions: DevicesActions,
     modifier: Modifier = Modifier,
+    viewerMode: Boolean = false,
 ) {
     Scaffold(
         modifier = modifier.fillMaxSize(),
         topBar = {
             LensCastTopBar(
                 title = stringResource(R.string.companion_title),
-                onNavigateBack = actions.onBack,
+                onNavigateBack = if (viewerMode) null else actions.onBack,
                 actions = {
                     // The capture-all volley: only meaningful once rows carry
                     // probe verdicts — inert while the volley is in flight.
-                    if (state is DevicesUiState.Ready) {
+                    if (!viewerMode && state is DevicesUiState.Ready) {
                         IconButton(
                             onClick = actions.onCaptureAll,
                             enabled = !state.capturingAll,
@@ -223,84 +230,89 @@ fun DevicesContent(
         },
         snackbarHost = { SnackbarHost(snackbarHostState) },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = actions.onAddDevice,
-                icon = {
-                    Icon(
-                        Icons.Filled.Add,
-                        contentDescription = stringResource(R.string.companion_add_cd),
-                    )
-                },
-                text = { Text(stringResource(R.string.companion_add)) },
-            )
+            if (state !is DevicesUiState.Empty) {
+                AddDeviceButton(actions.onAddDevice)
+            }
         },
     ) { padding ->
-        when (val current = state) {
-            DevicesUiState.Loading -> Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding),
-                contentAlignment = Alignment.Center,
-            ) {
-                LoadingIndicator()
-            }
-
-            DevicesUiState.Empty -> Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .padding(32.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = stringResource(R.string.companion_empty),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    ExtendedFloatingActionButton(
-                        onClick = actions.onAddDevice,
-                        icon = {
-                            Icon(
-                                Icons.Filled.Add,
-                                contentDescription = stringResource(R.string.companion_add_cd),
-                            )
-                        },
-                        text = { Text(stringResource(R.string.companion_add)) },
-                    )
+        Column(Modifier.fillMaxSize().padding(padding)) {
+            actions.onSwitchMode?.let { switch ->
+                TextButton(onClick = switch, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                    Text(stringResource(if (viewerMode) R.string.viewer_use_camera else R.string.viewer_use))
                 }
             }
+            RosterBody(state, actions)
+        }
+    }
+    RemovalDialog(state, actions)
+}
 
-            is DevicesUiState.Ready -> {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(padding),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                        start = 16.dp,
-                        end = 16.dp,
-                        top = 8.dp,
-                        bottom = 96.dp,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(
-                        items = current.rows,
-                        key = { it.device.id },
-                        contentType = { "device-card" },
-                    ) { row ->
-                        DeviceCard(
-                            row = row,
-                            onOpen = { actions.onOpenDevice(row.device.id) },
-                            onRequestRemove = { actions.onRequestRemove(row.device.id) },
-                        )
-                    }
+@Composable
+private fun AddDeviceButton(onClick: () -> Unit) {
+    ExtendedFloatingActionButton(
+        onClick = onClick,
+        icon = { Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.companion_add_cd)) },
+        text = { Text(stringResource(R.string.companion_add)) },
+    )
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun RosterBody(state: DevicesUiState, actions: DevicesActions) {
+    when (val current = state) {
+        DevicesUiState.Loading -> Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center,
+        ) {
+            LoadingIndicator()
+        }
+
+        DevicesUiState.Empty -> Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(32.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = stringResource(R.string.companion_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(16.dp))
+                AddDeviceButton(actions.onAddDevice)
+            }
+        }
+
+        is DevicesUiState.Ready -> {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 8.dp,
+                    bottom = 96.dp,
+                ),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(
+                    items = current.rows,
+                    key = { it.device.id },
+                    contentType = { "device-card" },
+                ) { row ->
+                    DeviceCard(
+                        row = row,
+                        onOpen = { actions.onOpenDevice(row.device.id) },
+                        onRequestRemove = { actions.onRequestRemove(row.device.id) },
+                    )
                 }
             }
         }
     }
+}
 
+@Composable
+private fun RemovalDialog(state: DevicesUiState, actions: DevicesActions) {
     // The remove confirmation — armed from the card's overflow, confirmed
     // against the snapshot the state still carries.
     if (state is DevicesUiState.Ready && state.pendingRemovalId != null) {
@@ -388,7 +400,11 @@ private fun DeviceCard(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(modifier = Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    ProbeChip(status = row.status)
                     TlsBadge(device = row.device)
                     RoleBadge(role = row.device.role)
                     if (row.device.lastSeenMs != null) {
@@ -403,7 +419,6 @@ private fun DeviceCard(
                     }
                 }
             }
-            ProbeChip(status = row.status)
             Box {
                 IconButton(onClick = { menuOpen = true }) {
                     Icon(

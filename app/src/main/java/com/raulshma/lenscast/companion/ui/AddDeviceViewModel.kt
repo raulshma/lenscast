@@ -5,11 +5,9 @@ import androidx.lifecycle.ViewModelProvider
 import com.raulshma.lenscast.companion.client.CertificateFingerprintProbe
 import com.raulshma.lenscast.companion.client.CompanionApiException
 import com.raulshma.lenscast.companion.client.LenscastApiClient
-import com.raulshma.lenscast.companion.model.StoredCredentials
 import com.raulshma.lenscast.companion.di.CompanionGraph
 import com.raulshma.lenscast.companion.discovery.NsdDiscoveryClient
 import com.raulshma.lenscast.companion.discovery.NsdDiscoveryFilter
-import com.raulshma.lenscast.companion.model.CompanionDevice
 import com.raulshma.lenscast.companion.model.CompanionAuthKind
 import com.raulshma.lenscast.companion.model.DiscoveredService
 import com.raulshma.lenscast.companion.roster.CompanionCredentialStore
@@ -17,6 +15,7 @@ import com.raulshma.lenscast.companion.roster.DeviceRosterStore
 import com.raulshma.lenscast.companion.ui.pairing.AssembledPairing
 import com.raulshma.lenscast.companion.ui.pairing.PairingAssembler
 import com.raulshma.lenscast.companion.ui.pairing.PairingForm
+import com.raulshma.lenscast.companion.ui.pairing.PairingInput
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -134,6 +133,8 @@ sealed interface AddDeviceUiState {
         val mode: AddDeviceMode,
         val form: PairingForm,
         val role: String?,
+        /** Includes the pin accepted during this test, even for a pasted URL. */
+        val input: PairingInput,
     ) : AddDeviceUiState
 
     /** The probe chain failed; the form is intact for another attempt. */
@@ -210,9 +211,6 @@ class AddDeviceViewModel(
 
     /** The TOFU verdict hand-off between the ConfirmTofu state and the chain. */
     private var tofuDecision: CompletableDeferred<Boolean>? = null
-
-    /** The role the login probe revealed during the current chain, if any. */
-    private var revealedRole: String? = null
 
     /**
      * A fresh Editing draft: the default mode with the radar already pending,
@@ -338,7 +336,16 @@ class AddDeviceViewModel(
         _state.update { current ->
             when (current) {
                 is AddDeviceUiState.Editing -> current.copy(form = transform(current.form))
-                is AddDeviceUiState.Tested -> current.copy(form = transform(current.form))
+                is AddDeviceUiState.Tested -> {
+                    val form = transform(current.form)
+                    // A display name is local. Any connection change needs
+                    // its own test before the address and pin can be saved.
+                    if (form == current.form.copy(name = form.name)) {
+                        current.copy(form = form, input = current.input.copy(name = form.name.trim()))
+                    } else {
+                        AddDeviceUiState.Editing(mode = current.mode, form = form)
+                    }
+                }
                 is AddDeviceUiState.Failed ->
                     AddDeviceUiState.Editing(
                         mode = current.mode,
@@ -388,7 +395,6 @@ class AddDeviceViewModel(
             else -> return
         }
         pairJob?.cancel()
-        revealedRole = null
         pairJob = scope.launch {
             runChain(form, mode)
         }
@@ -411,19 +417,13 @@ class AddDeviceViewModel(
      */
     fun onSaveClicked() {
         val tested = _state.value as? AddDeviceUiState.Tested ?: return
-        val input = PairingAssembler.inputFromForm(tested.form) ?: run {
-            _state.update {
-                AddDeviceUiState.Failed(tested.mode, tested.form, PairingFailure.INVALID_INPUT)
-            }
-            return
-        }
         pairJob?.cancel()
         pairJob = scope.launch {
             val assembled: AssembledPairing = PairingAssembler.assemble(
-                input = input,
+                input = tested.input,
                 newId = newId(),
                 nowMs = nowMs(),
-                revealedRole = revealedRole,
+                revealedRole = tested.role,
             )
             roster.upsert(assembled.device)
             credentials.put(assembled.device.id, assembled.credentials)
@@ -443,7 +443,6 @@ class AddDeviceViewModel(
     fun onSheetOpened() {
         val current = _state.value
         if (current is AddDeviceUiState.Saved) {
-            revealedRole = null
             _state.value = freshDraft()
         }
         val reopened = _state.value
@@ -527,21 +526,12 @@ class AddDeviceViewModel(
             }
         }
 
-        // The probe client rides the engine the pinned device will use —
-        // after a TOFU confirm that is the freshly pinned trust decision —
-        // and presents the FORM's credentials live: the store still holds
-        // nothing for this device (saving happens at step 4), so the graph's
-        // store-backed client factory would dial unauthenticated and every
-        // auth-required probe would misread. One-shot client, form facts.
-        val trialDevice = deviceForProbe(input, effectiveFingerprint)
-        val client = LenscastApiClient(trialDevice) {
-            StoredCredentials(
-                kind = input.authKind,
-                token = input.token,
-                username = input.username,
-                password = input.password,
-            )
-        }
+        // Use the same input for the trial client and Save. Reparsing the
+        // original form would discard a fingerprint confirmed above.
+        val testedInput = input.copy(tlsFingerprint = effectiveFingerprint)
+        val trial = PairingAssembler.assemble(testedInput, newId = "pairing-probe", nowMs = nowMs())
+        val client = LenscastApiClient(trial.device) { trial.credentials }
+        var revealedRole: String? = null
 
         // Step 1 — does the remote require a sign-in?
         _state.update { AddDeviceUiState.Testing(mode, form, PairingStep.AUTH_STATUS) }
@@ -608,7 +598,7 @@ class AddDeviceViewModel(
                         authFailure = null,
                         genericFailure = PairingFailure.NETWORK_UNREACHABLE,
                     ) { client.authSession() }) {
-                        is ProbeStepOutcome.Value -> revealedRole = null
+                        is ProbeStepOutcome.Value -> Unit
                         ProbeStepOutcome.AuthIgnored -> Unit
                         is ProbeStepOutcome.Failed -> return
                     }
@@ -636,7 +626,9 @@ class AddDeviceViewModel(
             ProbeStepOutcome.AuthIgnored -> return
         }
 
-        _state.update { AddDeviceUiState.Tested(mode = mode, form = form, role = revealedRole) }
+        _state.update {
+            AddDeviceUiState.Tested(mode = mode, form = form, role = revealedRole, input = testedInput)
+        }
     }
 
     /** The verdict of one [probeStep] — see its KDoc for the mapping. */
@@ -716,7 +708,7 @@ class AddDeviceViewModel(
     }
 
     /** The probe URL for the TOFU step, bracketed like the client's base URL. */
-    private fun probeUrl(input: com.raulshma.lenscast.companion.ui.pairing.PairingInput): String {
+    private fun probeUrl(input: PairingInput): String {
         val host = if (input.host.contains(':') && !input.host.startsWith("[")) {
             "[${input.host}]"
         } else {
@@ -724,23 +716,6 @@ class AddDeviceViewModel(
         }
         return "https://$host:${input.port}/"
     }
-
-    /** The trial roster snapshot the probe engine is built around. */
-    private fun deviceForProbe(
-        input: com.raulshma.lenscast.companion.ui.pairing.PairingInput,
-        fingerprint: String?,
-    ): CompanionDevice = CompanionDevice(
-        id = "pairing-probe", // never persisted; a placeholder for the engine builder
-        name = PairingAssembler.defaultName(input),
-        host = input.host,
-        port = input.port,
-        useTls = input.useTls,
-        tlsFingerprint = fingerprint,
-        auth = input.authKind,
-        role = null,
-        addedAtMs = nowMs(),
-        lastSeenMs = null,
-    )
 
     class Factory(
         private val companion: CompanionGraph,

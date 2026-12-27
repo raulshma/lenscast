@@ -979,6 +979,14 @@
     <string name="companion_nav_devices_cd">设备 — 查看和控制已配对的 LensCast 相机</string>
 
     <!-- Roster -->
+    <string name="viewer_welcome_title">您想如何使用 LensCast？</string>
+    <string name="viewer_welcome_body">使用此手机直播，或查看同一 Wi-Fi 网络中的其他 LensCast 摄像机。您可以稍后在“设备”中切换模式。</string>
+    <string name="viewer_use">用作查看器</string>
+    <string name="viewer_use_camera">将此手机用作摄像机</string>
+    <string name="viewer_dashboard">摄像机控制面板</string>
+    <string name="viewer_no_audio">无音轨</string>
+    <string name="viewer_hide_controls">隐藏控件</string>
+    <string name="viewer_show_controls">显示控件</string>
     <string name="companion_title">设备</string>
     <string name="companion_empty">尚无已配对设备。\n在此网络上发现相机，或手动添加一台以开始使用。</string>
     <string name="companion_add">添加设备</string>

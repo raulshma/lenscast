@@ -113,6 +113,16 @@ LensCast is an Android camera application with live video/audio streaming to web
 - Optional read-only viewer role: a second username/password pair (configured with the main credentials) logs family/guests into a dedicated monitoring screen — the live picture under six labelled keys (Preview, Stats, Full Screen, Snap, Share, Talk; a double tap toggles full screen), plus read-only Media and Detection tabs — while every write (settings, capture, recording, stream control) is refused; the only viewer-writable routes are their own logout and the talkback pair (`/api/audio/uplink` and its WebSocket twin `/ws/talkback` — the doorbell-intercom use), and each HTTP denial lands on the audit trail as `access.denied`
 - Cinematic dark-themed glassmorphism design with micro-animations
 
+### Viewer mode
+
+To watch another LensCast camera, install the same app on the viewing phone and choose **Use as viewer** on the welcome screen. On an existing install, open **Devices → Use as viewer**. The camera permission and camera error screens also offer this option.
+
+1. On the camera phone, enable web streaming. For sound, grant microphone access on that phone and turn on **Include Audio in Live Stream**.
+2. On the viewing phone, select **Add device**. Choose a discovered camera, enter its address manually, or scan its Connect QR code. Only QR scanning needs the viewing phone’s camera. For HTTPS, check the fingerprint against the camera’s Connect screen.
+3. Open a camera and tap the speaker to listen. Tap the picture to hide or show the controls. The sliders icon opens the full remote dashboard.
+
+Viewer mode reopens the last camera you watched on launch and reconnects after network interruptions. Press Back to choose another camera or select **Use this phone as a camera** to switch back. Changing modes leaves active broadcasts and configured automations alone.
+
 ### Companion mode
 - Turn any second Android phone into a remote control for this camera: a roster of paired LensCast devices (network discovery first, or manual entry / the device's QR code), and a row tap opens the paired device in the SAME dashboard the phone's own camera uses — one interface, two backends, so the companion experience is the main app (live viewfinder, capture tools, gallery, event log, interval/scheduled capture, automation editor, camera + app settings) talking to the device's HTTP API instead of the local pipeline
 - The dashboard renders over a `CameraConsole` seam with capability verdicts (`ConsoleCapabilities`): what the paired backend can't honor simply doesn't render — and each companion screen rides its own source seam (gallery/events/capture/automation/settings) with local and remote implementations, so no screen carries an `if (remote)` branch; the remote App-settings screen folds in the device's diagnostics (system info, connected clients with kick, audit trail, restart/reset-camera maintenance, settings export/import)
@@ -263,7 +273,7 @@ early testing, and install on your existing LensCast:
 
 - Android 6.0 (API 23) or later (ML object detection and sound classification require Android 7.0 / API 24+; the Wear companion requires Android 8.0 / API 26+)
 - WiFi connection for streaming
-- Camera and microphone permissions
+- Camera access for local capture or QR scanning, microphone access for transmitting audio. Watching and listening require neither.
 - Node.js 22+ and npm (for building the web UI)
 - JDK 21 (for building the Android app — matches the Gradle daemon toolchain in `gradle/gradle-daemon-jvm.properties`)
 
@@ -332,7 +342,7 @@ The [beta workflow](.github/workflows/beta.yml) publishes up to **32 betas** bet
 
 | Permission | Purpose |
 |---|---|
-| `CAMERA` | Camera preview and capture |
+| `CAMERA` | Camera preview, capture and optional QR pairing |
 | `RECORD_AUDIO` | Live audio streaming and video recording with audio |
 | `INTERNET` | Serving the HTTP/RTSP streams |
 | `ACCESS_NETWORK_STATE` / `ACCESS_WIFI_STATE` | Detecting network connectivity and IP address |

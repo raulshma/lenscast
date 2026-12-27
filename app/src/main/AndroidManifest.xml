@@ -20,7 +20,10 @@
     -->
     <uses-sdk tools:overrideLibrary="com.google.mediapipe.tasks.vision,com.google.mediapipe.tasks.audio,com.google.mediapipe.tasks.core,androidx.compose.material3,androidx.compose.material3.ripple" />
 
-    <uses-feature android:name="android.hardware.camera" android:required="true" />
+    <!-- Viewer mode can pair manually or by discovery without either sensor. -->
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />

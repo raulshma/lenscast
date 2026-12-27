@@ -400,6 +400,7 @@ class SettingsApplierTest {
         debounceMs: Long = 0,
         seeded: Boolean = true,
         started: Boolean = true,
+        freshInstall: Boolean = false,
         body: suspend TestScope.(Rig) -> Unit,
     ) = runTest {
         val storeLane = CoroutineScope(coroutineContext + SupervisorJob(coroutineContext.job))
@@ -426,6 +427,7 @@ class SettingsApplierTest {
                 mqttAlertPublisher, onvifServer, fsiResumeController,
                 bootReceiverGate, lightSensorMonitor,
                 serverApplyDebounceMs = debounceMs,
+                deferServerUntilOnboarded = freshInstall,
             ),
             rules = rules,
             scheduler = testScheduler,
@@ -460,6 +462,38 @@ class SettingsApplierTest {
     // The shared flows still replay the descriptor defaults (the share-in
     // scope is parked), so the one act each rule made came from the file: it
     // carries the persisted value, and the default-valued call never happened.
+
+    @Test
+    fun `a new viewer never publishes a camera server and switching back starts it`() =
+        applierTest(seeded = false, freshInstall = true) { rig ->
+            verify(exactly = 0) { streamingManager.ensureServerRunning() }
+            rig.store.saveViewerMode(true)
+            rig.drain()
+            assertEquals(true, rig.store.viewerModeFromDisk())
+            assertEquals(true, rig.store.onboardingCompletedFromDisk())
+            assertEquals(null, rig.store.viewerDeviceFromDisk())
+            rig.store.saveViewerDevice("cam-2")
+            rig.drain()
+            assertEquals("cam-2", rig.store.viewerDeviceFromDisk())
+            verify(exactly = 0) { streamingManager.ensureServerRunning() }
+            rig.store.saveViewerMode(false)
+            rig.drain()
+            verify(exactly = 1) { streamingManager.ensureServerRunning() }
+            assertEquals(false, rig.store.viewerModeFromDisk())
+            rig.store.saveViewerMode(true)
+            rig.drain()
+            verify(exactly = 2) { streamingManager.stopIdleViewerServer() }
+        }
+
+    @Test
+    fun `persisted viewer mode suppresses server start before any UI attaches`() =
+        applierTest(started = false) { rig ->
+            rig.store.saveViewerMode(true)
+            rig.start()
+            rig.drain()
+            verify(exactly = 0) { streamingManager.ensureServerRunning() }
+            verify(exactly = 0) { onvifServer.start() }
+        }
 
     @Test
     fun `the web server starts on the persisted port and TLS mode, never on the default port`() = applierTest { rig ->

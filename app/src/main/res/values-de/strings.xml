@@ -985,6 +985,14 @@
     <string name="companion_nav_devices_cd">Geräte — gekoppelte LensCast-Kameras ansehen und steuern</string>
 
     <!-- Roster -->
+    <string name="viewer_welcome_title">Wie möchten Sie LensCast nutzen?</string>
+    <string name="viewer_welcome_body">Streamen Sie von diesem Smartphone oder sehen Sie sich eine andere LensCast-Kamera im WLAN an. Sie können den Modus später unter „Geräte“ wechseln.</string>
+    <string name="viewer_use">Als Monitor verwenden</string>
+    <string name="viewer_use_camera">Dieses Telefon als Kamera verwenden</string>
+    <string name="viewer_dashboard">Kameraübersicht</string>
+    <string name="viewer_no_audio">Keine Audiospur</string>
+    <string name="viewer_hide_controls">Bedienelemente ausblenden</string>
+    <string name="viewer_show_controls">Bedienelemente anzeigen</string>
     <string name="companion_title">Geräte</string>
     <string name="companion_empty">Noch keine gekoppelten Geräte.\nSuchen Sie eine Kamera in diesem Netzwerk oder fügen Sie eine manuell hinzu, um loszulegen.</string>
     <string name="companion_add">Gerät hinzufügen</string>

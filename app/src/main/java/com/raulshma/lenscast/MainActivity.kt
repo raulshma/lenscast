@@ -8,8 +8,14 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -21,6 +27,7 @@ import com.raulshma.lenscast.update.UpdateNotifier
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -83,6 +90,16 @@ class MainActivity : ComponentActivity() {
             // null while the gate's disk read is in flight: the themed
             // surface holds the frame, and nothing of the app composes.
             val onboardingPending by app.onboardingGate.pending.collectAsState()
+            var viewerMode by remember { mutableStateOf<Boolean?>(null) }
+            LaunchedEffect(app) { viewerMode = app.settingsDataStore.viewerModeFromDisk() }
+            val scope = rememberCoroutineScope()
+            val selectMode: (Boolean) -> Unit = { viewer ->
+                scope.launch {
+                    app.settingsDataStore.saveViewerMode(viewer)
+                    viewerMode = viewer
+                    if (onboardingPending == true) app.onboardingGate.complete()
+                }
+            }
             LensCastTheme(dynamicColor = dynamicTheming) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
@@ -92,8 +109,14 @@ class MainActivity : ComponentActivity() {
                         // The guide or the app — never both: the camera
                         // screen's own permission flow only starts once the
                         // user has made an informed choice here.
-                        true -> OnboardingScreen(onFinished = { app.onboardingGate.complete() })
-                        false -> NavigationGraph()
+                        true -> OnboardingScreen(
+                            onFinished = { app.onboardingGate.complete() },
+                            onViewer = { selectMode(true) },
+                        )
+                        false -> viewerMode?.let { viewer ->
+                            // A mode switch replaces the root, including its Back history.
+                            key(viewer) { NavigationGraph(viewer, selectMode) }
+                        }
                         else -> Unit
                     }
                 }

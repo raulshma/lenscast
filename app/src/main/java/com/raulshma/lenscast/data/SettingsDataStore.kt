@@ -283,6 +283,8 @@ private object Keys {
     val AUTOMATION_RULES = stringPreferencesKey("automation_rules")
     val KEEP_AWAKE_ENABLED = stringPreferencesKey("keep_awake_enabled")
     val TORCH_STRENGTH = intPreferencesKey("torch_strength")
+    val VIEWER_MODE = stringPreferencesKey("viewer_mode")
+    val VIEWER_DEVICE = stringPreferencesKey("viewer_device")
     val ONBOARDING_COMPLETED = stringPreferencesKey("onboarding_completed")
     val SETUP_CARD_DISMISSED = stringPreferencesKey("setup_card_dismissed")
     val CAMERA_PERMISSION_ASKED = intPreferencesKey("camera_permission_asked")
@@ -1009,6 +1011,8 @@ internal val detectionNotificationsEnabledPref =
  * flow, whose default-first replay would show the guide to every upgrade.
  */
 internal val onboardingCompletedPref = boolPref(Keys.ONBOARDING_COMPLETED, defaultTrue = false)
+internal val viewerModePref = boolPref(Keys.VIEWER_MODE, defaultTrue = false)
+internal val viewerDevicePref = stringPref(Keys.VIEWER_DEVICE, "")
 
 /** The Finish-setup card's dismissal — one persisted "stop reminding me". */
 internal val setupCardDismissedPref = boolPref(Keys.SETUP_CARD_DISMISSED, defaultTrue = false)
@@ -2117,6 +2121,19 @@ class SettingsDataStore(
      * every upgrade for the length of the race.
      */
     suspend fun onboardingCompletedFromDisk(): Boolean = disk(onboardingCompletedPref)
+
+    // Local launch preferences only. The camera's remote settings document
+    // must never be able to change what this phone opens on launch.
+    internal suspend fun viewerModeFromDisk(): Boolean = disk(viewerModePref)
+
+    internal suspend fun viewerDeviceFromDisk(): String? = disk(viewerDevicePref).ifBlank { null }
+
+    internal suspend fun saveViewerMode(enabled: Boolean) {
+        // One transaction so completing the guide cannot briefly start the server.
+        saveEntries(listOf(SettingEntry(viewerModePref, enabled), SettingEntry(onboardingCompletedPref, true)))
+    }
+
+    internal suspend fun saveViewerDevice(id: String) = viewerDevicePref.save(id)
 
     val setupCardDismissed: StateFlow<Boolean> = shared(setupCardDismissedPref)
 

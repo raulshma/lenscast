@@ -82,6 +82,7 @@ class OnboardingScreenTest {
         var next = 0
         var back = 0
         var skip = 0
+        var viewer = 0
         var allowCamera = 0
         var allowLocalNetwork = 0
         var retryCamera = 0
@@ -136,6 +137,7 @@ class OnboardingScreenTest {
                     onNext = { recorder.next++ },
                     onBack = { recorder.back++ },
                     onSkip = { recorder.skip++ },
+                    onViewer = { recorder.viewer++ },
                     onAllowCamera = { recorder.allowCamera++ },
                     onAllowLocalNetwork = { recorder.allowLocalNetwork++ },
                     onRetryCamera = { recorder.retryCamera++ },
@@ -198,16 +200,26 @@ class OnboardingScreenTest {
     }
 
     @Test
+    fun `viewer leaves the welcome page without requesting camera permission`() {
+        val recorder = Recorder()
+        showGuide(GuideState(welcome), recorder)
+        composeRule.onNodeWithText("Use as viewer").assertIsDisplayed().performClick()
+        assertEquals(1, recorder.viewer)
+        assertEquals(0, recorder.allowCamera)
+        assertEquals(0, recorder.next)
+    }
+
+    @Test
     fun `the welcome page states the value and starts the walk`() {
         val recorder = Recorder()
         showGuide(GuideState(welcome), recorder)
 
-        composeRule.onNodeWithText("Turn your phone into a camera station").assertIsDisplayed()
+        composeRule.onNodeWithText("How will you use LensCast?").assertIsDisplayed()
         composeRule.onNodeWithText("How it works").assertExists()
         composeRule.onNodeWithText("Streams stay on your Wi-Fi unless you add an external destination.").assertExists()
         composeRule.onNodeWithText("Allow camera").assertDoesNotExist()
 
-        composeRule.onNodeWithText("Get started").performClick()
+        composeRule.onNodeWithText("Use this phone as a camera").performClick()
 
         assertEquals(1, recorder.next)
     }

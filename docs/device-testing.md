@@ -7,6 +7,35 @@ watch the results from the host — no manual tapping. This page is the
 drive-and-observe recipe: the facts every on-device validation session
 needs before its first `curl`.
 
+## Check Viewer mode
+
+Use a second Android device with camera and microphone access denied. On
+a fresh install choose **Use as viewer**. The Devices screen should open
+without either permission dialog, and the viewing phone should have no
+local camera listener on port 8080. On a phone already set up as a camera,
+switch modes from **Devices**. An existing broadcast should continue.
+
+1. On the camera enable HTTPS, web streaming and live audio. Pair from the
+   viewing phone by discovery or manual address. Leave the fingerprint
+   field empty to exercise automatic detection. Compare the displayed
+   fingerprint with Connect on the camera before accepting. Tap **Save**.
+   Check that **Certificate pinned** and the role fit on the device card.
+   Repeat with a pasted HTTPS URL that has no fingerprint. Both entries
+   should still show **Certificate pinned** after restarting the app.
+2. Open the device. Check for one `/stream.ts` connection on the camera,
+   no separate `/audio`, and muted playback. Tap the speaker and clap in
+   frame. Check sync on a fresh join, after more than 12 seconds and after
+   a reconnect. Tap the picture twice to hide and show controls. With a
+   camera version that returns 404 for `/stream.ts`, check that the viewer
+   loads `/hls/playlist.m3u8` and the speaker still controls the audio.
+3. Interrupt Wi-Fi, restore it, and confirm playback resumes. A credential
+   refusal or changed certificate should stop automatic retries. Press
+   Back to reach Devices. Open the camera again, stop the viewing app and
+   relaunch it. The same picture should open muted. Remove the camera
+   and relaunch again to verify that Devices stays open.
+4. Switch back with **Use this phone as a camera**. Check that the camera
+   setup or dashboard opens and the web server starts.
+
 ## Reach the server
 
 ```bash

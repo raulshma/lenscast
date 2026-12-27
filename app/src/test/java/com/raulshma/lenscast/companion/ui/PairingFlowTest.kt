@@ -1,6 +1,7 @@
 package com.raulshma.lenscast.companion.ui
 
 import com.raulshma.lenscast.companion.client.CertificateFingerprintProbe
+import com.raulshma.lenscast.companion.client.sha256Fingerprint
 import com.raulshma.lenscast.companion.model.CompanionAuthKind
 import com.raulshma.lenscast.companion.roster.CompanionCredentialCipher
 import com.raulshma.lenscast.companion.roster.CompanionCredentialStore
@@ -16,6 +17,8 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.tls.HandshakeCertificates
+import okhttp3.tls.HeldCertificate
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -27,8 +30,7 @@ import org.junit.Test
 /**
  * The add-device pairing probe chain, one MockWebServer round trip per
  * rule (plain JVM: the roster/credential stores are file+Moshi, the VM's
- * scope attaches to the test's runBlocking job, and the fingerprint probe
- * is faked — the TLS connect itself is a loopback item):
+ * scope attaches to the test's runBlocking job, and TLS runs on loopback):
  *
  * - BASIC + auth required → login rides, the answer's role lands on the
  *   saved device; a 401 login ends the chain as LOGIN_FAILED.
@@ -316,7 +318,65 @@ class PairingFlowTest {
         assertEquals(PairingFailure.NETWORK_UNREACHABLE, awaitFailure(vm).failure)
     }
 
-    // ── TLS/TOFU path (probe faked; the chain parks before any request) ──
+    @Test
+    fun `changing the address invalidates a successful test before save`() = runBlocking {
+        server.enqueue(ok("""{"required":false}"""))
+        server.enqueue(ok(statusJson))
+        val vm = viewModel(this)
+        editManual(vm, tokenForm())
+        vm.onTestClicked()
+        awaitTested(vm)
+
+        vm.onHostChange("another-camera.local")
+        val editing = vm.state.value as AddDeviceUiState.Editing
+        assertEquals("another-camera.local", editing.form.host)
+        vm.onSaveClicked()
+        assertNull(roster.find("pair-1"))
+    }
+
+    // ── TLS/TOFU path ──
+
+    @Test
+    fun `save persists the confirmed pin for a manual HTTPS camera`() = verifySavedPin(pasteUrl = false)
+
+    @Test
+    fun `save persists the confirmed pin for a pasted HTTPS URL`() = verifySavedPin(pasteUrl = true)
+
+    private fun verifySavedPin(pasteUrl: Boolean) = runBlocking {
+        val camera = HeldCertificate.Builder().commonName("Camera").build()
+        val tls = HandshakeCertificates.Builder().heldCertificate(camera).build()
+        val expected = sha256Fingerprint(camera.certificate)
+        MockWebServer().use { secure ->
+            secure.useHttps(tls.sslSocketFactory(), false)
+            secure.start()
+            secure.enqueue(MockResponse().setResponseCode(501)) // HEAD /
+            secure.enqueue(ok("""{"required":false}"""))
+            secure.enqueue(ok(statusJson))
+
+            val vm = viewModel(this, fingerprintProbe = { CertificateFingerprintProbe().probe(it) })
+            val form = if (pasteUrl) {
+                PairingForm(host = "https://127.0.0.1:${secure.port}/")
+            } else {
+                PairingForm(host = "127.0.0.1", port = secure.port.toString(), useTls = true)
+            }
+            editManual(vm, form)
+            vm.onTestClicked()
+            val prompt = awaitState(vm) { it is AddDeviceUiState.ConfirmTofu }
+            assertEquals(expected, (prompt as AddDeviceUiState.ConfirmTofu).fingerprint)
+            vm.onTofuConfirmed()
+            awaitTested(vm)
+            assertNull(roster.find("pair-1"))
+
+            vm.onNameChange("  Front door  ")
+            vm.onSaveClicked()
+            val saved = awaitSaved(vm)
+            val device = checkNotNull(DeviceRosterStore(filesDir, AppJson).find(saved.deviceId))
+            assertEquals("Front door", device.name)
+            assertEquals(expected, device.tlsFingerprint)
+            assertTrue(device.useTls)
+            assertEquals(secure.port, device.port)
+        }
+    }
 
     @Test
     fun `tls with no pinned digest parks on the TOFU confirm with the probed digest`() = runBlocking {

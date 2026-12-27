@@ -86,20 +86,26 @@ class CertificateFingerprintProbe {
             .url(url)
             .head()
             .build()
+        // Read the leaf seen in this socket's TLS handshake. OkHttp's
+        // cleaned peer chain can be empty for a self-signed camera, even
+        // after the handshake completed and the server answered HEAD.
+        val recorder = RecordingTrustManager()
         val client = OkHttpClient.Builder()
+            .followRedirects(false)
             .connectTimeout(PROBE_CONNECT_TIMEOUT_S, TimeUnit.SECONDS)
             .readTimeout(PROBE_READ_TIMEOUT_S, TimeUnit.SECONDS)
             .writeTimeout(PROBE_READ_TIMEOUT_S, TimeUnit.SECONDS)
             .callTimeout(PROBE_CALL_TIMEOUT_S, TimeUnit.SECONDS)
-            .sslSocketFactory(trustAllContext().socketFactory, RecordingTrustManager())
+            .sslSocketFactory(trustAllContext(recorder).socketFactory, recorder)
             // The pin IS the hostname check everywhere else in this package;
             // here no pin exists yet, so the (meaningless for a self-issued
             // cert) SAN comparison is bypassed too. See the class KDoc.
             .hostnameVerifier(TrustAllHostnameVerifier)
             .build()
         try {
-            client.newCall(request).await().use { response ->
-                val leaf = response.handshake?.peerCertificates?.firstOrNull() as? X509Certificate
+            client.newCall(request).await().use {
+                // Even a 405/501 carries the certificate of the original host.
+                val leaf = recorder.lastChain?.firstOrNull()
                     ?: return@use Result.Unreachable(
                         SSLException("TLS handshake carried no X.509 leaf certificate"),
                     )
@@ -158,9 +164,9 @@ internal object TrustAllHostnameVerifier : HostnameVerifier {
 }
 
 /** One trust-all SSL context; cheap enough to rebuild per probe. */
-private fun trustAllContext(): SSLContext =
+private fun trustAllContext(recorder: RecordingTrustManager): SSLContext =
     SSLContext.getInstance("TLS").apply {
-        init(null, arrayOf<TrustManager>(RecordingTrustManager()), SecureRandom())
+        init(null, arrayOf<TrustManager>(recorder), SecureRandom())
     }
 
 /**

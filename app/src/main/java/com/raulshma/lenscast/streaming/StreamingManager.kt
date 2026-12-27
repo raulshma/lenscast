@@ -1598,6 +1598,13 @@ class StreamingManager internal constructor(
         Log.d(TAG, "Streaming stopped")
     }
 
+    /** Viewer mode has no need for an idle camera listener. Leave live outputs alone. */
+    internal fun stopIdleViewerServer() {
+        if (isLiveStreaming() || !webTransport.isRunning()) return
+        webTransport.stop()
+        unregisterMdnsService()
+    }
+
     /** Stops every output but keeps the server running (recovery's pause leg). */
     fun pauseStreaming() {
         outputSet.pauseAll()

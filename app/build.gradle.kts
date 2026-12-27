@@ -459,6 +459,7 @@ dependencies {
     implementation(libs.okhttp.sse)
     implementation(libs.media3.datasource.okhttp)
     testImplementation(libs.mockwebserver)
+    testImplementation(libs.okhttp.tls)
 
     testImplementation(libs.junit)
     testImplementation(libs.mockk)

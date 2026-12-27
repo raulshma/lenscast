@@ -11,6 +11,9 @@ import android.util.Rational
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.OutlinedButton
 import androidx.core.content.ContextCompat
 import androidx.camera.core.CameraSelector
 import androidx.camera.view.PreviewView
@@ -293,6 +296,7 @@ fun CameraScreen(
     onNavigateToCapture: () -> Unit,
     onNavigateToGallery: () -> Unit,
     onNavigateToDevices: () -> Unit,
+    onUseViewer: () -> Unit,
     /** The Setup & permissions checklist — the Finish-setup card's way in (the card is local-only). */
     onNavigateToSetup: () -> Unit,
     /**
@@ -531,6 +535,7 @@ fun CameraScreen(
     when (cameraState) {
         is CameraState.RequestPermission -> CameraPermissionRequest(
             verdict = cameraVerdict,
+            onUseViewer = onUseViewer,
             onRequestPermission = {
                 // The ask is recorded the moment it launches — the marker
                 // is what later tells "never asked" from "don't ask again".
@@ -542,7 +547,8 @@ fun CameraScreen(
         is CameraState.Initializing -> CameraInitializingScreen()
         is CameraState.Error -> ErrorDisplay(
             message = (cameraState as CameraState.Error).message,
-            onRetry = { console.retryCameraInit() }
+            onRetry = { console.retryCameraInit() },
+            onUseViewer = if (remote == null) onUseViewer else null,
         )
         is CameraState.Ready -> {
             ImmersiveCameraView(
@@ -2385,6 +2391,7 @@ internal fun CameraPermissionRequest(
     verdict: SetupVerdict,
     onRequestPermission: () -> Unit,
     onOpenSettings: () -> Unit,
+    onUseViewer: (() -> Unit)? = null,
 ) {
     val permanentlyDenied = verdict == SetupVerdict.PERMANENTLY_DENIED
     val explanation = when (verdict) {
@@ -2404,6 +2411,8 @@ internal fun CameraPermissionRequest(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .safeDrawingPadding()
+                .verticalScroll(rememberScrollState())
                 .padding(32.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
@@ -2449,6 +2458,7 @@ internal fun CameraPermissionRequest(
                     modifier = Modifier.padding(horizontal = 8.dp)
                 )
             }
+            ViewerButton(onUseViewer)
         }
     }
 }
@@ -2868,6 +2878,7 @@ private fun CameraInitializingScreen() {
 @Composable
 private fun ErrorDisplay(
     message: String,
+    onUseViewer: (() -> Unit)?,
     onRetry: () -> Unit,
 ) {
     Surface(
@@ -2877,6 +2888,8 @@ private fun ErrorDisplay(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .safeDrawingPadding()
+                .verticalScroll(rememberScrollState())
                 .padding(32.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
@@ -2919,7 +2932,16 @@ private fun ErrorDisplay(
             ) {
                 Text(stringResource(R.string.camera_retry))
             }
+            ViewerButton(onUseViewer)
         }
+    }
+}
+
+@Composable
+private fun ViewerButton(onUseViewer: (() -> Unit)?) {
+    if (onUseViewer != null) {
+        Spacer(Modifier.height(12.dp))
+        OutlinedButton(onClick = onUseViewer) { Text(stringResource(R.string.viewer_use)) }
     }
 }
 

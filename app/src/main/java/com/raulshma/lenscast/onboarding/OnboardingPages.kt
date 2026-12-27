@@ -64,14 +64,18 @@ import kotlinx.coroutines.delay
 internal typealias CameraPreviewSlot = @Composable (retryKey: Any?) -> Unit
 
 @Composable
-internal fun WelcomePage(onNext: () -> Unit) {
+internal fun WelcomePage(onNext: () -> Unit, onViewer: (() -> Unit)? = null) {
     val scheme = MaterialTheme.colorScheme
     OnboardingPageScaffold(
-        title = stringResource(R.string.onboarding_welcome_title),
-        subtitle = stringResource(R.string.onboarding_welcome_body),
+        title = stringResource(if (onViewer == null) R.string.onboarding_welcome_title else R.string.viewer_welcome_title),
+        subtitle = stringResource(if (onViewer == null) R.string.onboarding_welcome_body else R.string.viewer_welcome_body),
         emblem = { StepEmblem(Icons.Default.PhotoCamera) },
         primaryButton = {
-            WideButton(stringResource(R.string.onboarding_get_started), onNext)
+            val label = if (onViewer == null) R.string.onboarding_get_started else R.string.viewer_use_camera
+            WideButton(stringResource(label), onNext)
+        },
+        secondaryButton = {
+            if (onViewer != null) WideOutlinedButton(stringResource(R.string.viewer_use), onViewer)
         },
     ) {
         Card(

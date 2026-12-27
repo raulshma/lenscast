@@ -6,6 +6,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.raulshma.lenscast.companion.model.CompanionAuthKind
@@ -84,6 +85,7 @@ class DevicesContentTest {
     private fun setContent(
         state: DevicesUiState,
         actions: DevicesActions = actions(),
+        viewerMode: Boolean = false,
     ) {
         composeRule.setContent {
             LensCastTheme {
@@ -91,6 +93,7 @@ class DevicesContentTest {
                     state = state,
                     snackbarHostState = SnackbarHostState(),
                     actions = actions,
+                    viewerMode = viewerMode,
                 )
             }
         }
@@ -107,8 +110,7 @@ class DevicesContentTest {
             .onAllNodesWithText("No paired devices yet.", substring = true)
             .onFirst()
             .assertExists()
-        // The add affordance renders twice here — the Scaffold FAB plus the
-        // empty state's own CTA — hence the collection form. Material3's
+        // The empty state supplies the only Add action here. Material3's
         // ExtendedFloatingActionButton hides its label text from the
         // semantics tree (clearAndSetSemantics), so the affordance surfaces
         // through the icon's content description (companion_add_cd — the
@@ -120,6 +122,19 @@ class DevicesContentTest {
         // …and no roster cards.
         composeRule.onNodeWithText("Garage Cam").assertDoesNotExist()
         composeRule.onNodeWithText("192.168.1.5:8443").assertDoesNotExist()
+    }
+
+    @Test
+    fun `viewer root offers the camera switch and omits capture all`() {
+        var switched = false
+        setContent(
+            DevicesUiState.Ready(listOf(DeviceRow(testDevice(), DeviceProbeStatus.ONLINE))),
+            actions = actions().copy(onSwitchMode = { switched = true }),
+            viewerMode = true,
+        )
+        composeRule.onNodeWithContentDescription("Capture a photo on every online device").assertDoesNotExist()
+        composeRule.onNodeWithText("Use this phone as a camera").performClick()
+        assertEquals(true, switched)
     }
 
     @Test

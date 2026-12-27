@@ -46,7 +46,7 @@ import com.raulshma.lenscast.ui.animation.rememberReducedMotion
  * ask has a "continue without" exit.
  */
 @Composable
-fun OnboardingScreen(onFinished: () -> Unit) {
+fun OnboardingScreen(onFinished: () -> Unit, onViewer: (() -> Unit)? = null) {
     val context = LocalContext.current
     val app = context.applicationContext as AppGraph
     // Per composition, never held by the ViewModel: a rationale query
@@ -110,6 +110,7 @@ fun OnboardingScreen(onFinished: () -> Unit) {
         onNext = { if (!viewModel.nextPage()) onFinished() },
         onBack = { viewModel.previousPage() },
         onSkip = onFinished,
+        onViewer = onViewer,
         onAllowCamera = { viewModel.request(SetupAccess.CAMERA) { cameraLauncher.launch(it) } },
         onAllowLocalNetwork = { viewModel.request(SetupAccess.LOCAL_NETWORK) { localNetworkLauncher.launch(it) } },
         onRetryCamera = viewModel::retryCamera,
@@ -175,6 +176,7 @@ internal fun OnboardingContent(
     onSwitchCamera: (() -> Unit)? = null,
     onSetupAction: (SetupItemState) -> Unit = {},
     onResumeStreamsOnBootChange: (Boolean) -> Unit = {},
+    onViewer: (() -> Unit)? = null,
 ) {
     val index = page.coerceIn(0, pages.lastIndex)
     val reducedMotion = rememberReducedMotion()
@@ -212,7 +214,7 @@ internal fun OnboardingContent(
                 label = "onboarding-page",
             ) { current ->
                 when (pages[current]) {
-                    OnboardingPage.WELCOME -> WelcomePage(onNext = onNext)
+                    OnboardingPage.WELCOME -> WelcomePage(onNext = onNext, onViewer = onViewer)
                     OnboardingPage.HIGHLIGHTS -> HighlightsPage(onNext = onNext)
                     OnboardingPage.CAMERA -> CameraPage(
                         items = items,

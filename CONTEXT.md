@@ -6074,6 +6074,29 @@ its manifest INTERNET-only), `WearRemoteController` drives the
 stream/recording lifecycle actions, and `WearSettingsStore` holds the phone
 base URL and credentials locally on the watch.
 
+### Viewer Mode
+**`companion/ui/LiveViewerScreen.kt` + `companion/playback/LiveViewerPlayer.kt`** —
+the viewing phone's optional launch mode. It is independent of the paired
+account's permissions (Viewer Role Gate). MainActivity waits for
+`viewerModeFromDisk()` before mounting a navigation graph. The first-run
+choice writes the mode and onboarding completion in one edit. Settings
+Applier reads that same document for the HTTP and ONVIF startup decision.
+A fresh install waits for the guide, an upgrade keeps camera mode by
+default, and switching to Viewer leaves any live broadcast alone. Explicit
+automation, detection and boot-resume settings still apply.
+
+The Devices roster is the viewer root. Once per new task the graph reads
+`viewerDeviceFromDisk()` and opens the saved id only if it is still paired.
+Back returns to Devices. Discovery and manual pairing require no camera
+access. The dashboard action opens the existing remote console with its
+own role checks. The fullscreen viewer owns one Media3 player only while
+resumed. MPEG-TS video and audio share a timeline and a single authenticated
+`/stream.ts` request. An older camera without this endpoint can fall back
+to muxed HLS. Both use the paired engine, reject cross-origin media, and
+keep finite read timeouts. A stall, disconnect or end reopens at the live
+edge with capped backoff. Credential and certificate failures require
+user action. The speaker starts muted on each new visit.
+
 ### Companion Mode
 **`companion/`** — the phone-app remote that VIEWs and CONTROLs other
 LensCast devices by serving them the MAIN UI over the device's HTTP API:
@@ -6089,9 +6112,11 @@ fallback, never logged or exported), `DeviceSessionManager` (one cached
 status SSE/poll ladder + the detection-event feed), and
 `LenscastApiClient` (JSON + SSE over a shared engine; `CertificateFingerprintProbe`
 is the ONLY trust-all TLS path — user-confirmed TOFU at pairing; pinned
-fingerprints ride `DevicePinning` thereafter). The surviving UI is the
-roster: `DevicesScreen` (probes, capture-all volley, removal) whose row tap
-navigates `Routes.camera(deviceId)`, and pairing is `ui/pairing/` over the
+fingerprints ride `DevicePinning` thereafter). The pairing probe records the
+original handshake leaf before chain cleaning, ignores the HEAD status
+and never follows redirects. `DevicesScreen` is the shared roster. In camera
+mode a row opens `Routes.camera(deviceId)` and the header offers capture-all.
+In Viewer mode a row opens `Routes.liveViewer(deviceId)`. Pairing runs over the
 probe chain (TLS → auth → sign-in). Playback is the ladder `PlayerLadder`
 (WHEP → HLS → MJPEG) in `playback/`, driven by the console backend.
 
@@ -6112,7 +6137,12 @@ stopped (the fall-through is deliberate: the reset no longer skips the
 start). A half-typed manual draft survives dismissal and reopens as it was.
 SCAN stays a full mode — its decode → prefill → jump-to-MANUAL flow is
 untouched — and every mode still funnels into the one confirm-and-test
-probe chain with the TOFU step. Steps 1–3 of that chain ride the one
+probe chain with the TOFU step. The successful test keeps the exact
+`PairingInput` used for the connection, including the certificate pin
+approved during the test. Save uses that input and the observed role.
+Reparsing a manual form or pasted HTTPS link would lose the approved pin.
+Editing connection details requires a new test. A local rename keeps the pin.
+Steps 1–3 of that chain ride the one
 `probeStep` verdict ladder in the ViewModel (the pairing twin of the
 console's `runCommand`): pin-mismatch, cancellation, and plain-IO failures
 are fixed there, and each step's Auth and generic-API verdicts are
