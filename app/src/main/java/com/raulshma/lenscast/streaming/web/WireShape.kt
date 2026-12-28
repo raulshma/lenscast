@@ -990,7 +990,7 @@ internal object WireShape {
                                   + "stored value; an explicit null resets an optional field).",
         "StreamingSettingsDto.rtspTlsEnabled" to "The RTSP listener's own TLS setting (rtsps://), "
                                                  + "independent of httpsEnabled",
-        "StreamingSettingsDto.rtspResolution" to "`480p` | `720p` | `720p43` | `1080p` | `1080p43`",
+        "StreamingSettingsDto.rtspResolution" to "`480p` | `720p` | `720p43` | `1080p` | `1080p43` | `1440p` | `2160p`",
         "StreamingSettingsDto.rtspVideoCodec" to "`h264` | `h265`",
         "StreamingSettingsDto.rtmpUrl" to "Write-only: responses are blank",
         "StreamingSettingsDto.whipToken" to "Write-only: responses are blank",
@@ -1023,6 +1023,8 @@ internal object WireShape {
 
         // StatusResponseDto
         "StatusResponseDto.thermal" to "`NORMAL` | `LIGHT` | `MODERATE` | `SEVERE` | `CRITICAL`",
+        "StatusResponseDto.sessionMaxFps" to "Upper end of the bound camera session target range in fps",
+        "StatusResponseDto.analysisSize" to "Bound CameraX analysis dimensions before rotation and scaling",
         "StatusResponseDto.illuminanceLux" to "Smoothed ambient illuminance in lux; null while unsampled",
         "StatusResponseDto.lightSensorAvailable" to "Whether the device exposes an ambient-light sensor",
         "StatusResponseDto.rawCaptureSupported" to "Whether the bound camera supports RAW+JPEG still "
@@ -2377,6 +2379,8 @@ internal object WireShape {
         torchOn = false,
         mediaCount = 19,
         latestMediaTimestamp = 1788826333333L,
+        sessionMaxFps = 30,
+        analysisSize = "1920x1080",
         illuminanceLux = 320,
         lightSensorAvailable = true,
         rawCaptureSupported = true,

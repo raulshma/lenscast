@@ -202,6 +202,8 @@ internal class RtspOutput(
     @Volatile
     private var config = RtspConfig()
 
+    val configuredVideoBitrate: Int get() = config.videoBitrate
+
     // The two audio-wanted inputs: the user's stream-audio toggle and the
     // recording pipeline's claim on the microphone.
     @Volatile
@@ -337,7 +339,11 @@ internal class RtspOutput(
         val unchanged = config.videoWidth == resolution.width && config.videoHeight == resolution.height
         if (unchanged) return
         update(RestartTrigger.WHILE_ACTIVE) {
-            it.copy(videoWidth = resolution.width, videoHeight = resolution.height)
+            it.copy(
+                videoWidth = resolution.width,
+                videoHeight = resolution.height,
+                videoBitrate = resolution.videoBitrate,
+            )
         }
     }
 

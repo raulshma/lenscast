@@ -21,6 +21,18 @@ function makeSettings(overrides: Partial<AllSettings['streaming']> = {}): AllSet
 }
 
 describe('StreamingCards aspect ratio / resolution controls', () => {
+  it('warns about upscaling at high resolutions', () => {
+    render(() => (
+      <WebStreamCard
+        settings={() => makeSettings({ rtspResolution: '2160p' })}
+        updateStreamingAndSave={vi.fn()}
+        updateStreamingDebounced={vi.fn()}
+        setRecordingConfigAudio={vi.fn()}
+      />
+    ))
+    expect(screen.getByText(/may upscale a smaller camera input/)).toBeTruthy()
+  })
+
   it('exposes the 4:3 / 16:9 stream resolution selector in WebStreamCard even when RTSP is disabled', () => {
     const updateStreamingAndSave = vi.fn()
     const settings = () => makeSettings({ rtspEnabled: false, webStreamingEnabled: true, rtspResolution: '720p' })
@@ -45,7 +57,7 @@ describe('StreamingCards aspect ratio / resolution controls', () => {
     const select = screen.getByLabelText('Stream Resolution & Aspect Ratio') as HTMLSelectElement
     expect(select.disabled).toBe(false)
     expect(select.value).toBe('720p')
-    expect([...select.options].map((o) => o.value)).toEqual(['480p', '720p', '720p43', '1080p', '1080p43'])
+    expect([...select.options].map((o) => o.value)).toEqual(['480p', '720p', '720p43', '1080p', '1080p43', '1440p', '2160p'])
 
     fireEvent.change(select, { target: { value: '720p43' } })
     expect(updateStreamingAndSave).toHaveBeenCalledWith({ rtspResolution: '720p43' })

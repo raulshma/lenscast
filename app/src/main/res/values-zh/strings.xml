@@ -1356,6 +1356,8 @@
     <string name="viewer_record">录像</string>
     <string name="viewer_led">手电筒</string>
     <string name="viewer_saved_remote">已保存到摄像端</string>
+    <string name="viewer_analysis_size">相机输入 %1$s</string>
+    <string name="viewer_camera_rates">请求 %1$d fps · 会话上限 %2$d fps</string>
     <string name="viewer_stats">输入 %1$d fps · 已呈现 %2$d fps\n已接收 %3$d · 丢帧 %4$d</string>
     <string name="viewer_secure">已加密</string>
     <string name="viewer_clear">未加密</string>

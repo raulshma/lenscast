@@ -1,5 +1,7 @@
 package com.raulshma.lenscast.streaming.rtsp
 
+import java.nio.ByteBuffer
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -11,6 +13,24 @@ class EncoderFormatPolicyTest {
     private val packedSemiPlanar = EncoderFormatPolicy.COLOR_FORMAT_YUV420_PACKED_SEMI_PLANAR
     private val semiPlanar = EncoderFormatPolicy.COLOR_FORMAT_YUV420_SEMI_PLANAR
     private val flexible = EncoderFormatPolicy.COLOR_FORMAT_YUV420_FLEXIBLE
+
+    @Test
+    fun `codec input writes exact luma and chroma without leaking oversized scratch`() {
+        val nv21 = byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8, 21, 11, 22, 12)
+        val scratch = ByteArray(32) { -1 }
+        for (format in RtspInputFormat.entries) {
+            val target = ByteBuffer.allocateDirect(12)
+            putEncoderFrame(target, nv21.copyOf(), 8, format, if (format == RtspInputFormat.NV21) ByteArray(0) else scratch)
+            assertEquals(12, target.position())
+            val expected = when (format) {
+                RtspInputFormat.NV21 -> nv21
+                RtspInputFormat.NV12, RtspInputFormat.AUTO -> nv21.copyOf(8) + byteArrayOf(11, 21, 12, 22)
+                RtspInputFormat.I420 -> nv21.copyOf(8) + byteArrayOf(11, 12, 21, 22)
+            }
+            target.flip()
+            assertArrayEquals(expected, ByteArray(12).also { target.get(it) })
+        }
+    }
 
     @Test
     fun `auto follows the preference order semi-planar planar flexible packed`() {

@@ -472,6 +472,22 @@ class RtspOutputTest {
         assertEquals("u", config.auth?.username)
     }
 
+    @Test
+    fun `high resolution targets reach the shared hub while stopped and reset on downgrade`() {
+        val h = Harness()
+        h.output.setResolution(RtspResolution.P1440)
+        assertEquals(4_000_000, h.output.configuredVideoBitrate)
+        h.output.setResolution(RtspResolution.P2160)
+        h.output.setResolution(RtspResolution.P2160)
+        assertEquals(8_000_000, h.output.configuredVideoBitrate)
+        assertEquals(listOf(4_000_000, 8_000_000), h.hubBitrateCalls)
+        assertEquals(8_000_000, h.startEnabled().startCalls.single().videoBitrate)
+        h.output.setResolution(RtspResolution.P1080)
+        assertEquals(2_000_000, h.output.configuredVideoBitrate)
+        assertEquals(2_000_000, h.servers.last().startCalls.single().videoBitrate)
+        assertEquals(listOf(4_000_000, 8_000_000, 2_000_000), h.hubBitrateCalls)
+    }
+
     // ── the update() diff routing ──
 
     @Test

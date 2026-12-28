@@ -10,6 +10,8 @@ class RtspResolutionTest {
 
     @Test
     fun `every wire name maps to its documented dimensions`() {
+        assertEquals(2560 to 1440, RtspResolution.fromWireName("1440p").let { it.width to it.height })
+        assertEquals(3840 to 2160, RtspResolution.fromWireName("2160p").let { it.width to it.height })
         assertEquals(640 to 480, RtspResolution.P480.width to RtspResolution.P480.height)
         assertEquals(
             StreamDefaults.RTSP_VIDEO_WIDTH to StreamDefaults.RTSP_VIDEO_HEIGHT,

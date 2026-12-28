@@ -1301,6 +1301,31 @@ placeholder (the thumbnail decoder needs real mp4 bytes at rest), photos
 are served from a decrypted cache file for Coil, and backups upload the
 *decrypted* capture so the remote copy is readable evidence.
 
+### NEON Rotation
+**`core/NeonRotation.kt` and `app/src/main/jni/rotation.c`** implement
+the arm64 NV21 → NV12 quarter-turn used by `YuvConverter.rotateNv21ToNv12`.
+Each 8×8 luma tile corresponds to 4×4 chroma pairs. Both frame dimensions
+must be divisible by eight. The JNI boundary checks lengths and rejects
+aliased buffers. Unsupported layouts and missing native libraries use the
+Kotlin implementation. The hub still selects the NV21 path for privacy
+masks, text, scaling and sub-streams. Run `scripts/device/check-neon.sh`
+to verify the library from an APK with synthetic frames.
+
+The same library packs chroma directly into the pending NV21 frame when
+luma is packed, dimensions are even and the two direct chroma planes
+have pixel stride two and equal row strides. CameraService passes cropped
+slices while the ImageProxy is open. The packer reads each plane separately,
+so it also works when U and V do not share storage. The conversion worker
+detaches the completed frame before dispatch just as it does for Kotlin
+conversion. Other layouts keep the raw-plane copy and conversion path.
+
+### Frame Timing Probe
+**`core/FrameTimingProbe.kt`** — opt-in debug timing for the camera, frame
+lanes, encoded hub and codec input. Each serial stage owns a separate
+two-second window of monotonic elapsed times. Queue wait covers consumed
+frames only. The codec stages are nested inside encoded submit. See
+`docs/device-testing.md` for activation and interpretation.
+
 ### Encoded Stream Hub
 **`streaming/EncodedStreamHub.kt`** — the shared video/AAC encode pipeline:
 camera YUV in, encoded access units out to every registered sink — the RTSP
@@ -1324,6 +1349,21 @@ WS sidecar opens with a self-describing config message (`LCCF` + avcC for
 H.264, `LCHC` + hvcC for HEVC) so legacy WS clients fail cleanly instead of
 misconfiguring a decoder (the shipped web player reads `LCCF` only; a
 Chromium-side hvcC path is future work).
+
+For even frames with tightly packed luma, `CameraService` copies the Y
+plane straight into the eventual NV21 array. The conversion worker fills
+in the chroma and detaches the array from its raw slot before any listener
+can retain it. Padded or strided luma still takes the packing path.
+
+The serial encoded frame lane reuses a private rotation buffer through
+synchronous main and sub encoder input, releasing it on stop. Quarter-turns
+at 2560×1440 and above split source columns at a VU pair boundary and join
+both halves before compositing. Encoders must copy any input they retain.
+For a single, unscaled quarter-turn with an active NV12 codec input and
+no text or privacy pass, the rotation writes UV pairs directly into that
+buffer. The codec accepts it in one bulk copy, rechecking the configured
+format in case the session changed during rotation. All other paths keep
+NV21 through the compositor and any sub-stream scaling.
 
 The frame path also applies privacy masks and stamps the configured text
 overlay just before encode. `EncodedOverlayCompositor` paints zones in list
@@ -1364,9 +1404,12 @@ VLC/ffmpeg) where MJPEG's containerless multipart cannot carry an audio
 track. It packetizes each AU once through `LiveTsMuxer` — one continuity
 sequence, one shared-epoch PTS timeline (the RTSP clocks at 90 kHz / sample
 rate) — and fans TS chunks into per-client bounded queues with a
-drop-oldest live policy (chunk count and byte budget both bound the queue),
-so a slow viewer resyncs at the next keyframe instead of stalling the hub
-drain. Client bookkeeping mirrors the MJPEG pump (enabled flag on the web
+limit on both chunk count and bytes. Each admitted viewer requests a
+keyframe from the shared encoder and starts at its PAT/PMT burst. Joins
+share an outstanding request for up to 500 ms or until a keyframe arrives.
+On overflow only the affected viewer discards its backlog, finishes any
+partially read chunk and resumes at the next keyframe. Client bookkeeping
+mirrors the MJPEG pump (enabled flag on the web
 toggle, viewer cap, `ts_N` roster ids the kick path dispatches by prefix,
 quality-monitor registration — each video AU is one "frame" for its window
 and audio bytes ride the throughput only, so a TS viewer's fps reads its
@@ -1448,7 +1491,9 @@ production adapter wraps MediaCodec), so the invariants — start idempotence,
 stop-after-failed-start safety, drain-exit classification, the original
 timings — are JVM-tested with a fake codec. `H264Encoder`/`H265Encoder`
 keep only their codec knowledge (CSD interpretation, keyframe NAL verdict)
-behind the shared `MediaCodecVideoEncoder`, which rides this harness;
+behind the shared `MediaCodecVideoEncoder`, which rides this harness.
+Its input path writes luma straight to the codec buffer, staging only
+chroma for NV12 and I420. NV21 goes through in one bulk transfer.
 `AacEncoder` keeps its format construction and input feeding;
 `RtspServer`'s call sites are unchanged.
 
@@ -3630,7 +3675,8 @@ browser subscriptions — is pinned as exactly the POST rows left off).
 **`streaming/FramePipeline.kt`** — the web frame path: YUV in, overlaid JPEG
 out. Owns the frame-interval throttle (thermal + adaptive), JPEG quality
 resolution, YUV→JPEG conversion with reusable buffers, the conflated queue,
-and the processed/dropped counters. StreamingManager gates activity and feeds
+and the processed/dropped counters. Its single worker reuses a private NV21
+rotation buffer through synchronous JPEG compression. StreamingManager gates activity and feeds
 `server.updateFrame` through the pipeline's listener; the pixel work sits
 behind `push()` without dragging in lifecycle. The accept/reject tick itself
 is the shared `FramePacer`, and the fps→interval derivation is
@@ -3760,10 +3806,14 @@ verdict (`rtsps` only when TLS is active AND the TLS factory is present).
 ### RTSP Resolution
 **`streaming/rtsp/RtspResolution.kt`** — the RTSP output's resolution choices
 as the one pure wire-name → (width, height, aspect) mapper: 480p (4:3),
-720p (the default), 720p43, 1080p, 1080p43, with the tolerant
+720p (the default), 720p43, 1080p, 1080p43, 1440p and 2160p, with the tolerant
 `fromWireName` fallback-to-default decode. Persisted as `rtsp_resolution`
 and applied by the Settings Applier onto the encoded-stream hub's retained
-dimensions; a width/height change is NEEDS_RESTART because MediaCodec
+dimensions and main video bitrate. The RTSP config supplies the hub target
+and the adaptive ceiling even when only HTTP viewers are connected. Tiers
+through 1080p use 2 Mbps, 1440p uses 4 Mbps and 2160p uses 8 Mbps. Switching
+back resets the ceiling. The separate sub-stream and WebRTC retain their
+own bitrate policies. A width/height change is NEEDS_RESTART because MediaCodec
 dimensions are set at `configure`. The entries deliberately do not use the
 camera `Resolution` enum — the RTSP output encodes a fixed-size stream of
 its own choosing, independent of the preview's capture resolution. The
@@ -3778,7 +3828,12 @@ preview rungs consume the same analysis frames, a 1080p encode setting
 raises MJPEG/WHEP with the hub instead of leaving them behind. Incoming
 frames are aspect-filled onto the configured size
 (`YuvConverter.scaleNv21`), so the stream is exactly that size whatever
-the camera analysis produces. Two accepted crops: a sensor without a 4:3
+the camera analysis produces. The CameraX selector prioritizes 16:9 for
+wide targets before applying the size fallback. The status snapshot exposes
+the bound analysis size before scaling (`analysisSize`) and the upper end
+of the session target range (`sessionMaxFps`) when known. These can differ
+from the encoded dimensions and measured `encodedStream.fps`.
+Two accepted crops: a sensor without a 4:3
 analysis mode falls back (CameraX closest-lower-then-higher) to a 16:9
 frame that aspect-fills with a centered horizontal crop, and a small
 capture (SD_480P's 720×480) passes through unchanged and aspect-fills the
@@ -3943,7 +3998,9 @@ analysis frames WHIP consumes, plus one shared 16 kHz mono
 `JavaAudioDeviceModule` when WHIP's mic-arbitration verdict allows audio)
 under per-viewer `PeerConnection`s, each with its own libwebrtc encoder —
 the wire codec is whatever libwebrtc negotiates per viewer (VP8 or H.264,
-device-dependent; H.265 is not offered), independent of the RTSP codec. The
+device-dependent; H.265 is not offered), independent of the RTSP codec.
+Each peer starts with a 2 Mbps bitrate hint and adapts without a forced
+minimum or maximum. The
 handshake is one-shot ICE like WHIP (answer after the ~3 s capped gather,
 candidates inline, no trickle), answered `201` with `Location:
 /whep/{id}`; `DELETE /whep/{id}` (or endpoint stop) disposes the session,
@@ -6099,6 +6156,10 @@ to muxed HLS. Both use the paired engine, reject cross-origin media, and
 keep finite read timeouts. A stall, disconnect or end reopens at the live
 edge with capped backoff. Credential and certificate failures require
 user action. The speaker starts muted on each new visit.
+TS starts with a 125 ms playback threshold. Fullscreen HLS, including
+fallback, targets five seconds behind live to cover two whole segments
+and playlist refresh jitter. The dashboard retains its own HLS offsets.
+Debug builds log first-frame timing, rebuffer events and decoder counts.
 
 ### Viewer Controls
 **`companion/ui/ViewerControls.kt`** — the fullscreen view and each visible
@@ -6108,7 +6169,9 @@ only for MJPEG or WHEP. Other playback modes belong to LiveViewerPlayer.
 Automatic mode alone falls back from TS to HLS. The RTSP modes require an
 active plain RTSP endpoint and use the paired host with the advertised port.
 Grid pages own three portrait or four landscape tiles, and one speaker id.
-Stream details sample the receiving player. A codec choice after a pairing
+Stream details sample the receiving player and show the remote analysis
+size and requested/session FPS pair from existing settings and status
+feeds when available. A codec choice after a pairing
 test is an explicit camera-wide settings write, separate from local playback
 preferences. Editing preserves the device id and creation time. Saved secrets
 stay out of the form and are reused only for an unchanged connection.

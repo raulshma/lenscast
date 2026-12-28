@@ -429,7 +429,7 @@ describe('CustomSectionPanel streaming and detection bindings', () => {
     fireEvent.change(resolution, { target: { value: '1080p43' } })
     expect(panel.updateStreamingAndSave).toHaveBeenCalledWith({ rtspResolution: '1080p43' })
     expect([...resolution.options].map((option) => option.value)).toEqual([
-      '480p', '720p', '720p43', '1080p', '1080p43',
+      '480p', '720p', '720p43', '1080p', '1080p43', '1440p', '2160p',
     ])
 
     fireEvent.click(web)

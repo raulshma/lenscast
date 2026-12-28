@@ -354,6 +354,9 @@ export const zh: Record<MessageKey, string> = {
   // ── Zoom & frame card ──
   'zoomframe.title': '变焦与画面',
   'zoomframe.zoom': '变焦',
+  'zoomframe.sessionLimit': '会话上限 {fps} fps',
+  'zoomframe.encoded': '编码 {fps} fps',
+  'zoomframe.input': '相机输入 {size}',
   'zoomframe.frameRate': '帧率',
   'zoomframe.rotation': '输出旋转',
   'zoomframe.orientationLocked': '锁定方向',
@@ -553,6 +556,7 @@ export const zh: Record<MessageKey, string> = {
   'webstream.adaptiveDesc': '根据网络状况自动调整画质和帧率。',
   'webstream.showPreview': '在设备上显示相机预览',
   'webstream.resolution': '推流分辨率与宽高比',
+  'webstream.highResolutionHint': '主编码器在 1440p 下的目标码率为 4 Mbps，在 4K 下为 8 Mbps。1440p 和 4K 可能会放大较低分辨率的相机画面并降低帧率。请在 Viewer 详情中查看输入尺寸。',
   'webstream.resolutionHint': '为 Web、WHEP、HLS、WHIP 和 RTSP 设定分辨率与 16:9 或 4:3 宽高比（运行中的 RTSP 将重启）。',
   'webstream.mdns': '网络发现 (mDNS)',
   'webstream.mdnsDesc': '在本地网络中广播直播，方便客户端自动发现。',

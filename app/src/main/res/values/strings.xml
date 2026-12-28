@@ -1378,6 +1378,8 @@
     <string name="viewer_record">Record</string>
     <string name="viewer_led">Torch</string>
     <string name="viewer_saved_remote">Saved on camera</string>
+    <string name="viewer_analysis_size">Camera input %1$s</string>
+    <string name="viewer_camera_rates">Requested %1$d fps · Session max %2$d fps</string>
     <string name="viewer_stats">Input %1$d fps · Rendered %2$d fps\nReceived %3$d · Dropped %4$d</string>
     <string name="viewer_secure">Encrypted</string>
     <string name="viewer_clear">Unencrypted</string>

@@ -174,7 +174,7 @@ data class StreamingSettings(
     val rtspBasicAuthCompat: Boolean = true,
     /** `AUTO` | `NV21` | `NV12` | `I420`. */
     val rtspInputFormat: String = "AUTO",
-    /** `480p` | `720p` | `720p43` | `1080p` | `1080p43`. */
+    /** `480p` | `720p` | `720p43` | `1080p` | `1080p43` | `1440p` | `2160p`. */
     val rtspResolution: String = "720p",
     /** `h264` | `h265`. */
     val rtspVideoCodec: String = "h264",

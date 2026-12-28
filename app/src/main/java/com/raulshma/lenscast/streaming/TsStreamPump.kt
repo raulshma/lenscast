@@ -7,8 +7,6 @@ import com.raulshma.lenscast.streaming.rtsp.EncodedNalUnit
 import com.raulshma.lenscast.streaming.rtsp.RtpTimestampClock
 import com.raulshma.lenscast.streaming.rtsp.RtpEpoch
 import java.io.IOException
-import java.util.concurrent.ArrayBlockingQueue
-import java.util.concurrent.TimeUnit
 
 internal data class TsAudioFormat(val sampleRateHz: Int, val channelCount: Int)
 
@@ -18,7 +16,7 @@ internal data class TsAudioFormat(val sampleRateHz: Int, val channelCount: Int)
  * one continuity-counter sequence and one PTS timeline shared by every
  * viewer (the RTSP audio fan-out's lesson from issue #48) — and fans the
  * resulting TS chunks to per-client bounded queues, so a slow viewer drops
- * old chunks and resyncs at the next keyframe instead of stalling the hub
+ * its backlog and resyncs at the next keyframe instead of stalling the hub
  * drain or the other viewers.
  *
  * Timestamps ride the RTSP lane's shared-epoch clocks: one wall-clock
@@ -40,15 +38,15 @@ internal data class TsAudioFormat(val sampleRateHz: Int, val channelCount: Int)
  * the program (the HLS ring's discipline): the shared stream never
  * packetizes audio ahead of its first PMT, and a codec flip re-arms the
  * hold so no AU of the old codec is packetized under the new PMT
- * declaration. The hold is pump-global, not per-viewer — a viewer joining
- * mid-GOP may receive shared PES up to one periodic-PSI interval (500 ms)
- * before its first PAT/PMT, which players discard.
+ * declaration. Each new viewer also waits for its own first keyframe so
+ * its response begins with PAT/PMT and independently decodable video.
  */
 internal class TsStreamPump(
     private val audioSampleRateHz: () -> Int,
     private val audioChannelCount: () -> Int,
     private val networkQualityMonitor: NetworkQualityMonitor,
     private val audioEnabled: () -> Boolean = { true },
+    private val requestKeyFrame: () -> Unit = {},
     private val nowMs: () -> Long = { android.os.SystemClock.elapsedRealtime() },
 ) : EncodedSink {
 
@@ -78,11 +76,12 @@ internal class TsStreamPump(
      */
     private var awaitingKeyframe = true
 
+    // Joins before the same IDR share a request. Expire it if the encoder
+    // wasn't running yet or ignored the request. Guarded by feedLock.
+    private var pendingRequestMs: Long? = null
+
     /** The stale reap follows the MJPEG pump's persisted toggle, landed here by the server. */
     @Volatile private var staleReapEnabled = StreamDefaults.MJPEG_STALE_REAP_ENABLED_DEFAULT
-
-    /** Stamp of the newest AU fanned out — the stale reap's reference. */
-    @Volatile private var lastFeedMs = 0L
 
     fun setEnabled(enabled: Boolean) {
         this.enabled = enabled
@@ -135,7 +134,10 @@ internal class TsStreamPump(
             val chunk = muxer.videoAccessUnit(nalUnits.map { it.data }, pts90k, isKeyFrame)
             // A discarded keyframe cannot open the program for audio or dependent frames.
             awaitingKeyframe = chunk.size > QUEUE_MAX_BYTES
-            if (!awaitingKeyframe) fanOut(chunk, video = true)
+            if (!awaitingKeyframe) {
+                if (isKeyFrame) pendingRequestMs = null
+                fanOut(chunk, video = true, keyFrame = isKeyFrame)
+            }
         }
     }
 
@@ -164,13 +166,13 @@ internal class TsStreamPump(
         }
     }
 
-    /** Caller holds [feedLock]. Drop-oldest per client: live viewers resync at the next keyframe. */
-    private fun fanOut(chunk: ByteArray, video: Boolean) {
+    /** Caller holds [feedLock]. Each viewer resyncs independently. */
+    private fun fanOut(chunk: ByteArray, video: Boolean, keyFrame: Boolean = false) {
         if (chunk.isEmpty()) return
-        lastFeedMs = nowMs()
-        val wrapped = TsChunk(chunk, video)
+        val timestamp = nowMs()
+        val wrapped = TsChunk(chunk, video, keyFrame)
         for (client in registry.viewers) {
-            client.enqueueLive(wrapped)
+            client.enqueueLive(wrapped, timestamp)
         }
     }
 
@@ -191,12 +193,25 @@ internal class TsStreamPump(
         if (!enabled) {
             return HttpResult.streamingDisabled()
         }
-        return registry.open(maxClients, "video/mp2t") { id, release ->
+        val result = registry.open(maxClients, "video/mp2t") { id, release ->
             TsClientStream(id, remoteAddress, onTerminate, release)
         }
+        if (result.statusCode == 200) {
+            val request = synchronized(feedLock) {
+                val now = nowMs()
+                val pending = pendingRequestMs
+                if (pending == null || now - pending >= REQUEST_TIMEOUT_MS) {
+                    pendingRequestMs = now
+                    true
+                } else false
+            }
+            // Publish the viewer first. Never call MediaCodec under a pump lock.
+            if (request) requestKeyFrame()
+        }
+        return result
     }
 
-    private class TsChunk(val bytes: ByteArray, val video: Boolean)
+    private class TsChunk(val bytes: ByteArray, val video: Boolean, val keyFrame: Boolean)
 
     private inner class TsClientStream(
         clientId: String,
@@ -204,32 +219,31 @@ internal class TsStreamPump(
         onTerminate: () -> Unit,
         onClose: () -> Unit,
     ) : HttpViewerStream(clientId, remoteAddress, onTerminate, onClose) {
-        private val queue = ArrayBlockingQueue<TsChunk>(QUEUE_CHUNKS)
-
-        // Bytes currently queued (the reader's in-hand chunk excluded); the
-        // byte budget binds alongside the chunk count so a viewer parked on
-        // keyframe-sized chunks cannot accumulate unboundedly. Guarded by
-        // byteLock together with the drop-oldest loop; the reader's poll
-        // decrement takes the same lock briefly.
-        private val byteLock = Object()
+        // One reader per HTTP body. Keep dequeue, byte accounting and
+        // overflow resets atomic, even when a reader wakes during a reset.
+        private val queue = ArrayDeque<TsChunk>(QUEUE_CHUNKS)
+        private val queueLock = Object()
         private var queuedBytes = 0
+        private var needsKeyFrame = true
         private var current: ByteArray? = null
         private var currentOffset = 0
-        private val openedAtMs = nowMs()
+        @Volatile private var lastAcceptedMs = nowMs()
 
-        /**
-         * Live enqueue: when the queue is full the oldest chunk is dropped
-         * (the reader resyncs at the next keyframe's PSI) rather than ever
-         * blocking the hub's fan-out thread behind one slow viewer.
-         */
-        fun enqueueLive(chunk: TsChunk) {
-            synchronized(byteLock) {
-                while (queue.isNotEmpty() &&
-                    (queue.size >= QUEUE_CHUNKS || queuedBytes + chunk.bytes.size > QUEUE_MAX_BYTES)
-                ) {
-                    queue.poll()?.let { queuedBytes -= it.bytes.size }
+        fun enqueueLive(chunk: TsChunk, timestamp: Long) {
+            synchronized(queueLock) {
+                if (queue.size >= QUEUE_CHUNKS || queuedBytes + chunk.bytes.size > QUEUE_MAX_BYTES) {
+                    // Once a reference frame is lost, sending the remaining
+                    // backlog delays recovery. Finish only the in-flight AU.
+                    queue.clear()
+                    queuedBytes = 0
+                    needsKeyFrame = true
                 }
-                if (queue.offer(chunk)) queuedBytes += chunk.bytes.size
+                if (needsKeyFrame && !chunk.keyFrame) return
+                needsKeyFrame = false
+                lastAcceptedMs = timestamp
+                if (queue.isEmpty()) queueLock.notify()
+                queue.addLast(chunk)
+                queuedBytes += chunk.bytes.size
             }
         }
 
@@ -243,7 +257,7 @@ internal class TsStreamPump(
 
             var totalRead = 0
             while (totalRead < len) {
-                if (!ensureCurrentChunk()) {
+                if (!ensureCurrentChunk(waitForData = totalRead == 0)) {
                     if (abruptTerminate.get()) {
                         throw IOException("TS stream terminated by server (kick/stale reap)")
                     }
@@ -257,21 +271,24 @@ internal class TsStreamPump(
                 if (currentOffset >= chunk.size) {
                     current = null
                     currentOffset = 0
-                    // Never wait for another AU after delivering available data.
-                    if (queue.isEmpty()) break
                 }
             }
             return totalRead
         }
 
-        private fun ensureCurrentChunk(): Boolean {
+        private fun ensureCurrentChunk(waitForData: Boolean): Boolean {
             val chunk = current
             if (chunk != null && currentOffset < chunk.size) return true
 
             while (!closed.get()) {
-                val next = queue.poll(250, TimeUnit.MILLISECONDS)
+                val next = synchronized(queueLock) {
+                    if (queue.isEmpty()) {
+                        if (!waitForData) return false
+                        queueLock.wait(250)
+                    }
+                    queue.removeFirstOrNull()?.also { queuedBytes -= it.bytes.size }
+                }
                 if (next != null) {
-                    synchronized(byteLock) { queuedBytes -= next.bytes.size }
                     // Record on dequeue rather than enqueue so dropped chunks
                     // for a stalled viewer are never reported as sent, and so
                     // feedLock is not held across the monitor's locks. One
@@ -287,14 +304,9 @@ internal class TsStreamPump(
                     currentOffset = 0
                     return true
                 }
-                // Stale reap (the MJPEG pump's discipline, behind the same
-                // persisted toggle): no new chunk within the timeout — the
-                // encoder source is dead or stalled and this viewer would
-                // otherwise park here forever, its disconnect unnoticeable
-                // because no write is ever attempted. Floored at open time
-                // so a viewer joining mid-stall gets a full timeout of grace.
-                val reference = maxOf(lastFeedMs, openedAtMs)
-                if (staleReapEnabled && nowMs() - reference > StreamDefaults.HTTP_STALE_CLIENT_TIMEOUT_MS) {
+                // A stream of dependent frames cannot keep a viewer
+                // waiting for its first decodable frame alive forever.
+                if (staleReapEnabled && nowMs() - lastAcceptedMs > StreamDefaults.HTTP_STALE_CLIENT_TIMEOUT_MS) {
                     Log.w(
                         TAG,
                         "Reaping stale TS client $clientId: no new chunk within " +
@@ -314,9 +326,11 @@ internal class TsStreamPump(
         /** Video PTS clock rate — the 90 kHz transport clock every TS timestamp derives from. */
         private const val VIDEO_PTS_CLOCK_HZ = 90_000L
 
+        private const val REQUEST_TIMEOUT_MS = 500L
+
         // Per-viewer chunk buffer: at the usual ~77 AU/s (30 fps video +
         // ~47 AAC/s) this is roughly three seconds of headroom before the
-        // drop-oldest live policy engages.
+        // viewer resyncs.
         private const val QUEUE_CHUNKS = 256
 
         // The byte budget binds alongside the chunk count: keyframe-sized

@@ -26,6 +26,7 @@ import org.junit.Test
 class EncodedStreamHubOverlayTest {
 
     private class FakeVideoEncoder : VideoEncoder {
+        override var nv12Input: VideoEncoder.Nv12Input? = null
         val encodedFrames = mutableListOf<ByteArray>()
         var configuredWidth = 0
         var configuredHeight = 0
@@ -148,6 +149,62 @@ class EncodedStreamHubOverlayTest {
         enabled = enabled,
         showTimestamp = true,
     )
+
+    @Test
+    fun `NV12 input preserves timestamps and yields to masks text scaling and sub-streams`() {
+        val encoder = FakeVideoEncoder()
+        val timestamps = mutableListOf<Long>()
+        val camera = ByteArray(64 * 64 * 3 / 2) { (it + 1).toByte() }
+        encoder.nv12Input = VideoEncoder.Nv12Input { data, time ->
+            timestamps.add(time)
+            val rotated = YuvConverter.rotateNv21(camera, 64, 64, 90)
+            assertArrayEquals(YuvConverter.nv21ToNv12(rotated, 64, 64), data)
+        }
+        val hub = hubWith(encoder, FakeVideoEncoder(), EncodedOverlayCompositor(CountingRasterizer()))
+        hub.setVideoResolution(64, 64)
+        hub.setOverlaySettings(overlaySettings(false))
+        hub.pushFrame(camera, 64, 64, 90, 1_000_000_000L)
+        assertEquals(listOf(1_000_000_000L), timestamps)
+        assertTrue(encoder.encodedFrames.isEmpty())
+
+        hub.setOverlaySettings(
+            OverlaySettings(
+                enabled = false,
+                maskingEnabled = true,
+                maskingZones = listOf(MaskingZone(x = 0.25f, y = 0.25f, width = 0.25f, height = 0.25f)),
+            ),
+        )
+        hub.pushFrame(camera, 64, 64, 90, 2_000_000_000L)
+        assertEquals(0, encoder.encodedFrames.single()[20 * 64 + 20].toInt())
+        hub.setOverlaySettings(overlaySettings(true))
+        hub.pushFrame(camera, 64, 64, 90, 3_000_000_000L)
+        hub.setOverlaySettings(overlaySettings(false))
+        hub.pushFrame(ByteArray(32 * 32 * 3 / 2), 32, 32, 90, 4_000_000_000L)
+        hub.setSubStreamEnabled(true)
+        hub.refresh()
+        hub.pushFrame(camera, 64, 64, 90, 5_000_000_000L)
+        assertEquals(4, encoder.encodedFrames.size)
+        assertEquals(listOf(1_000_000_000L), timestamps)
+    }
+
+    @Test
+    fun `portrait encoder reuses its buffer without carrying over the previous overlay`() {
+        val encoder = FakeVideoEncoder()
+        val hub = hubWith(encoder, FakeVideoEncoder(), EncodedOverlayCompositor(CountingRasterizer()))
+        val camera = ByteArray(1280 * 720 * 3 / 2)
+        hub.setOverlaySettings(overlaySettings(enabled = true))
+        hub.pushFrame(camera, 1280, 720, rotation = 90, timestampNs = 1_000_000_000L)
+        val first = encoder.encodedFrames.single()
+        assertEquals(200, first[16 * 720 + 16].toInt() and 0xFF)
+        assertNotSame(camera, first)
+
+        hub.setOverlaySettings(overlaySettings(enabled = false))
+        hub.pushFrame(camera, 1280, 720, rotation = 270, timestampNs = 2_000_000_000L)
+        assertEquals(2, encoder.encodedFrames.size)
+        assertSame(first, encoder.encodedFrames.last())
+        assertArrayEquals(ByteArray(camera.size), first)
+        assertArrayEquals(ByteArray(camera.size), camera)
+    }
 
     @Test
     fun `overlay stamps the main encode and never touches the camera array`() {

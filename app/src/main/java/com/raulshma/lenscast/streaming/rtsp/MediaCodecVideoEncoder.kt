@@ -5,6 +5,7 @@ import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.os.Build
 import android.util.Log
+import com.raulshma.lenscast.core.FrameTimingProbe
 import com.raulshma.lenscast.core.StreamDefaults
 import com.raulshma.lenscast.core.YuvConverter
 import java.nio.ByteBuffer
@@ -27,10 +28,18 @@ internal interface VideoEncoder {
 
     fun submitBlackFrame()
 
+    /** Input is borrowed until this call returns, including the timestamped overload. */
     fun encodeFrame(nv21Data: ByteArray)
 
     /** Encodes a frame using the camera's monotonic sensor timestamp (ns) when available. */
     fun encodeFrame(nv21Data: ByteArray, presentationTimeNs: Long) = encodeFrame(nv21Data)
+
+    /** Optional synchronous input for frames already in the active codec layout. */
+    fun interface Nv12Input {
+        fun encodeNv12(data: ByteArray, presentationTimeNs: Long)
+    }
+
+    val nv12Input: Nv12Input? get() = null
 
     fun isEncoderLagged(): Boolean
 
@@ -69,14 +78,14 @@ internal abstract class MediaCodecVideoEncoder(
     private val encoderName: String,
     /** The MediaCodec MIME type this encoder creates its codec for. */
     private val mimeType: String,
-) : VideoEncoder {
+) : VideoEncoder, VideoEncoder.Nv12Input {
 
     private var width = StreamDefaults.RTSP_VIDEO_WIDTH
     private var height = StreamDefaults.RTSP_VIDEO_HEIGHT
     private var bitrate = StreamDefaults.RTSP_VIDEO_BITRATE
     private var frameRate = StreamDefaults.STREAM_FPS
     private var preferredInputFormat = RtspInputFormat.AUTO
-    private var activeInputFormat = RtspInputFormat.NV12
+    @Volatile private var activeInputFormat = RtspInputFormat.NV12
     private var inputColorFormat = MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420SemiPlanar
 
     private val pendingFrames = AtomicInteger(0)
@@ -86,9 +95,9 @@ internal abstract class MediaCodecVideoEncoder(
     @Volatile
     override var onEncodedFrame: ((List<EncodedNalUnit>) -> Unit)? = null
 
-    // Reusable per-encoder scratch buffer for NV21→NV12/I420 conversion; touched
+    // Reusable chroma scratch for NV21→NV12/I420 conversion; touched
     // exclusively by the caller feeding encodeFrame (single encode thread).
-    private var conversionScratch: ByteArray? = null
+    private var conversionScratch = ByteArray(0)
 
     private val harness = MediaCodecEncoderHarness(
         tag = tag,
@@ -108,6 +117,9 @@ internal abstract class MediaCodecVideoEncoder(
         onOutput = { outputBuffer, info -> onOutputBuffer(outputBuffer, info) },
     )
 
+    private val dequeueTime = FrameTimingProbe("codec.dequeue")
+    private val copyTime = FrameTimingProbe("codec.copy")
+    private val queueTime = FrameTimingProbe("codec.queue")
     private val tag: String get() = "${encoderName}Encoder"
 
     /** The latest SPS as sent on the wire, from the subclass's assembler. */
@@ -189,9 +201,28 @@ internal abstract class MediaCodecVideoEncoder(
     }
 
     override fun encodeFrame(nv21Data: ByteArray, presentationTimeNs: Long) {
+        submitFrame(nv21Data, presentationTimeNs, isNv12 = false)
+    }
+
+    override val nv12Input: VideoEncoder.Nv12Input?
+        get() = if (activeInputFormat == RtspInputFormat.NV12) this else null
+
+    override fun encodeNv12(data: ByteArray, presentationTimeNs: Long) {
+        submitFrame(data, presentationTimeNs, isNv12 = true)
+    }
+
+    private fun submitFrame(data: ByteArray, presentationTimeNs: Long, isNv12: Boolean) {
         val codec = harness.activeCodec ?: return
         if (!harness.isRunning) return
+        val format = activeInputFormat
 
+        val ySize = width * height
+        val frameByteSize = ySize + ySize / 2
+        // A frame from the previous resolution can race a codec reconfiguration.
+        if (data.size != frameByteSize || (isNv12 && format != RtspInputFormat.NV12)) {
+            droppedFrames++
+            return
+        }
         val pending = pendingFrames.getAndIncrement()
         if (pending >= MAX_PENDING_FRAMES) {
             pendingFrames.decrementAndGet()
@@ -203,7 +234,9 @@ internal abstract class MediaCodecVideoEncoder(
         }
 
         try {
+            val dequeueStart = FrameTimingProbe.start()
             val inputBufferIndex = codec.dequeueInputBuffer(5_000)
+            dequeueTime.finish(dequeueStart)
             if (inputBufferIndex < 0) {
                 pendingFrames.decrementAndGet()
                 droppedFrames++
@@ -217,16 +250,23 @@ internal abstract class MediaCodecVideoEncoder(
                 pendingFrames.decrementAndGet()
                 return
             }
-            val frameData = convertInputFrame(nv21Data, width, height)
-            val frameByteSize = expectedInputByteSize(nv21Data, width, height)
             if (frameByteSize > inputBuffer.capacity()) {
                 pendingFrames.decrementAndGet()
                 Log.w(tag, "Frame data ($frameByteSize) exceeds input buffer capacity (${inputBuffer.capacity()})")
                 return
             }
+            val copyStart = FrameTimingProbe.start()
             inputBuffer.clear()
-            inputBuffer.put(frameData, 0, frameByteSize)
-
+            if (isNv12) {
+                inputBuffer.put(data)
+            } else {
+                if (format != RtspInputFormat.NV21 && conversionScratch.size < ySize / 2) {
+                    conversionScratch = ByteArray(ySize / 2)
+                }
+                putEncoderFrame(inputBuffer, data, ySize, format, conversionScratch)
+            }
+            copyTime.finish(copyStart)
+            val queueStart = FrameTimingProbe.start()
             val ptsUs = if (presentationTimeNs > 0L) presentationTimeNs / 1_000L else System.nanoTime() / 1_000L
             codec.queueInputBuffer(
                 inputBufferIndex,
@@ -235,6 +275,7 @@ internal abstract class MediaCodecVideoEncoder(
                 ptsUs,
                 0,
             )
+            queueTime.finish(queueStart)
         } catch (e: Exception) {
             pendingFrames.decrementAndGet()
             Log.e(tag, "Encode frame failed", e)
@@ -366,36 +407,6 @@ internal abstract class MediaCodecVideoEncoder(
         return flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
     }
 
-    private fun expectedInputByteSize(nv21: ByteArray, width: Int, height: Int): Int =
-        when (activeInputFormat) {
-            RtspInputFormat.NV21 -> nv21.size
-            RtspInputFormat.I420 -> {
-                val ySize = width * height
-                ySize + (ySize / 4) * 2
-            }
-            RtspInputFormat.NV12, RtspInputFormat.AUTO -> nv21.size
-        }
-
-    private fun convertInputFrame(nv21: ByteArray, width: Int, height: Int): ByteArray {
-        return when (activeInputFormat) {
-            RtspInputFormat.NV21 -> nv21
-            RtspInputFormat.I420 -> {
-                val required = expectedInputByteSize(nv21, width, height)
-                val dst = conversionScratch?.takeIf { it.size >= required }
-                    ?: ByteArray(required).also { conversionScratch = it }
-                YuvConverter.nv21ToI420Into(nv21, width, height, dst)
-                dst
-            }
-            RtspInputFormat.NV12, RtspInputFormat.AUTO -> {
-                val required = nv21.size
-                val dst = conversionScratch?.takeIf { it.size >= required }
-                    ?: ByteArray(required).also { conversionScratch = it }
-                YuvConverter.nv21ToNv12Into(nv21, width, height, dst)
-                dst
-            }
-        }
-    }
-
     /** Feeds a codec-config output buffer into the subclass assembler's CSD state. */
     protected abstract fun updateCsdFromConfigBuffer(buffer: ByteBuffer, offset: Int, size: Int)
 
@@ -413,4 +424,24 @@ internal abstract class MediaCodecVideoEncoder(
         // hiccups (reconfigure, HW contention) without starving the stream to zero.
         private const val MAX_PENDING_FRAMES = 6
     }
+}
+
+/** Luma is identical in all three layouts. Only the chroma needs staging. */
+internal fun putEncoderFrame(
+    input: ByteBuffer,
+    nv21: ByteArray,
+    ySize: Int,
+    format: RtspInputFormat,
+    scratch: ByteArray,
+) {
+    when (format) {
+        RtspInputFormat.I420 -> YuvConverter.writeI420Chroma(nv21, ySize, scratch, 0)
+        RtspInputFormat.NV12, RtspInputFormat.AUTO -> YuvConverter.writeNv12Chroma(nv21, ySize, scratch, 0)
+        RtspInputFormat.NV21 -> {
+            input.put(nv21)
+            return
+        }
+    }
+    input.put(nv21, 0, ySize)
+    input.put(scratch, 0, ySize / 2)
 }

@@ -1385,6 +1385,8 @@
     <string name="viewer_record">Запись</string>
     <string name="viewer_led">Фонарик</string>
     <string name="viewer_saved_remote">Сохранено на камере</string>
+    <string name="viewer_analysis_size">Вход камеры %1$s</string>
+    <string name="viewer_camera_rates">Запрошено %1$d fps · Предел сеанса %2$d fps</string>
     <string name="viewer_stats">Вход %1$d кадр/с · Показ %2$d кадр/с\nПолучено %3$d · Пропущено %4$d</string>
     <string name="viewer_secure">Зашифровано</string>
     <string name="viewer_clear">Без шифрования</string>

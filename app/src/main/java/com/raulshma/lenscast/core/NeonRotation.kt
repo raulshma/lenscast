@@ -1,0 +1,34 @@
+package com.raulshma.lenscast.core
+
+import java.nio.ByteBuffer
+
+/** Optional arm64 camera chroma packing and NV21 quarter-turns with NV12 output. */
+internal object NeonRotation {
+    private val loaded = try {
+        System.loadLibrary("lenscast_rotation")
+        true
+    } catch (_: UnsatisfiedLinkError) {
+        false
+    }
+
+    fun tryRotate(src: ByteArray, dst: ByteArray, width: Int, height: Int, clockwise: Boolean): Boolean =
+        loaded && width % 8 == 0 && height % 8 == 0 && rotate(src, dst, width, height, clockwise)
+
+    // Slices bound JNI access to the cropped planes without changing CameraX positions.
+    fun tryPackChroma(
+        u: ByteBuffer, uStart: Int, v: ByteBuffer, vStart: Int,
+        target: ByteArray, width: Int, height: Int, stride: Int,
+    ): Boolean = loaded && u.isDirect && v.isDirect && packChroma(
+        u.duplicate().apply { position(uStart) }.slice(),
+        v.duplicate().apply { position(vStart) }.slice(),
+        target, width, height, stride,
+    )
+
+    private external fun packChroma(
+        u: ByteBuffer, v: ByteBuffer, target: ByteArray, width: Int, height: Int, stride: Int,
+    ): Boolean
+
+    private external fun rotate(
+        src: ByteArray, dst: ByteArray, width: Int, height: Int, clockwise: Boolean,
+    ): Boolean
+}

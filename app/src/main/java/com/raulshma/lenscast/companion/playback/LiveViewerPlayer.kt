@@ -1,6 +1,10 @@
 package com.raulshma.lenscast.companion.playback
 
 import android.content.Context
+import android.os.SystemClock
+import androidx.media3.exoplayer.DecoderCounters
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import com.raulshma.lenscast.BuildConfig
 import com.raulshma.lenscast.companion.model.PlaybackMode
 import androidx.media3.exoplayer.rtsp.RtspMediaSource
 import android.util.Log
@@ -79,6 +83,15 @@ internal fun viewerEngine(api: LenscastApiClient): okhttp3.OkHttpClient {
         }.build()
 }
 
+// Allow two nominal segments plus playlist refresh jitter. The camera
+// publishes whole segments, so a single one can drain before the next poll.
+internal fun viewerHlsConfig() = HlsRungConfig.live().copy(
+    targetOffsetMs = 5_000,
+    minOffsetMs = 4_000,
+    bufferForPlaybackMs = 3_000,
+    bufferForPlaybackAfterRebufferMs = 3_000,
+)
+
 /** One clock and one audio sink for the whole view. Never open the separate PCM feed. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal suspend fun playLiveViewer(
@@ -90,22 +103,55 @@ internal suspend fun playLiveViewer(
 ) {
     val dataSource = OkHttpDataSource.Factory(viewerEngine(api))
         .setDefaultRequestProperties(api.sharedAuthHeaders())
-    val player = ExoPlayer.Builder(context, DefaultMediaSourceFactory(dataSource))
-        .setLoadControl(
-            DefaultLoadControl.Builder()
-                .setBufferDurationsMs(1_000, 4_000, 250, 500)
-                .build(),
-        ).build()
+    val hls = viewerHlsConfig()
+    fun createPlayer(source: ViewerSource): ExoPlayer {
+        val buffers = DefaultLoadControl.Builder()
+        when (source) {
+            // Three frames at 24 fps. Keep the larger cushion after a stall.
+            ViewerSource.TS -> buffers.setBufferDurationsMs(1_000, 4_000, 125, 500)
+            ViewerSource.RTSP -> buffers.setBufferDurationsMs(1_000, 4_000, 250, 500)
+            ViewerSource.HLS -> buffers.setBufferDurationsMs(
+                hls.minBufferMs.toInt(), hls.maxBufferMs.toInt(),
+                hls.bufferForPlaybackMs.toInt(), hls.bufferForPlaybackAfterRebufferMs.toInt(),
+            )
+        }
+        return ExoPlayer.Builder(context, DefaultMediaSourceFactory(dataSource))
+            .setLoadControl(buffers.build()).build().also { player ->
+                if (BuildConfig.DEBUG) player.addAnalyticsListener(object : AnalyticsListener {
+                    override fun onVideoDisabled(eventTime: AnalyticsListener.EventTime, decoderCounters: DecoderCounters) {
+                        decoderCounters.ensureUpdated()
+                        Log.d(TAG, "$source rendered=${decoderCounters.renderedOutputBufferCount} " +
+                            "dropped=${decoderCounters.droppedBufferCount} skipped=${decoderCounters.skippedOutputBufferCount}")
+                    }
+                })
+            }
+    }
     var source = when {
         rtspUri != null -> ViewerSource.RTSP
         api.device().playbackMode == PlaybackMode.HLS -> ViewerSource.HLS
         else -> ViewerSource.TS
     }
+    var player = createPlayer(source)
     var retryMs = 1_000L
     try {
         while (currentCoroutineContext().isActive) {
+            val startedMs = SystemClock.elapsedRealtime()
             val ended = CompletableDeferred<Throwable?>()
             val listener = object : Player.Listener {
+                private var firstFrame = false
+
+                override fun onRenderedFirstFrame() {
+                    if (firstFrame) return
+                    firstFrame = true
+                    if (BuildConfig.DEBUG) Log.d(TAG, "$source firstFrameMs=${SystemClock.elapsedRealtime() - startedMs}")
+                }
+
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (BuildConfig.DEBUG && firstFrame && playbackState == Player.STATE_BUFFERING) {
+                        Log.d(TAG, "$source rebufferMsSinceStart=${SystemClock.elapsedRealtime() - startedMs}")
+                    }
+                }
+
                 override fun onPlayerError(error: PlaybackException) {
                     com.raulshma.lenscast.companion.ui.ViewerLog.record(
                         api.device().playbackMode, api.device().useTls, ViewerStatus.RETRYING, error.errorCode,
@@ -139,7 +185,9 @@ internal suspend fun playLiveViewer(
                     .setMimeType(MimeTypes.APPLICATION_M3U8)
                     .setLiveConfiguration(
                         MediaItem.LiveConfiguration.Builder()
-                            .setTargetOffsetMs(HlsRungConfig.live().targetOffsetMs).build(),
+                            .setTargetOffsetMs(hls.targetOffsetMs)
+                            .setMinOffsetMs(hls.minOffsetMs)
+                            .setMaxOffsetMs(hls.maxOffsetMs).build(),
                     )
             }
             player.volume = if (audible()) 1f else 0f
@@ -169,6 +217,8 @@ internal suspend fun playLiveViewer(
             if (status != ViewerStatus.RETRYING) return
             if (api.device().playbackMode == PlaybackMode.AUTO && source == ViewerSource.TS && viewerFallback(failure)) {
                 source = ViewerSource.HLS
+                player.release()
+                player = createPlayer(source)
                 continue
             }
             delay(retryMs)

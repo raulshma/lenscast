@@ -145,7 +145,7 @@ data class StreamingSettingsDto(
      */
     val rtspBindAddress: String = StreamDefaults.RTSP_BIND_DEFAULT,
     val rtspInputFormat: String = StreamDefaults.RTSP_INPUT_FORMAT_AUTO,
-    /** The RTSP output resolution wire name: "480p" | "720p" | "720p43" | "1080p" | "1080p43". */
+    /** The RTSP output resolution wire name: "480p" | "720p" | "720p43" | "1080p" | "1080p43" | "1440p" | "2160p". */
     val rtspResolution: String = RtspResolution.DEFAULT_WIRE_NAME,
     /**
      * The RTSP video codec wire name: "h264" | "h265". Persisted as
@@ -656,6 +656,9 @@ data class StatusResponseDto(
      * reported stats. Absent on pre-issue-25 firmware.
      */
     val whepStream: WhepStreamStatusDto? = null,
+    /** Upper bound of the target range applied at bind, independent of measured encoder throughput. */
+    val sessionMaxFps: Int? = null,
+    val analysisSize: String? = null,
     /** Smoothed ambient illuminance; absent while no demand gate is active or no sample has arrived. */
     val illuminanceLux: Int? = null,
     /**

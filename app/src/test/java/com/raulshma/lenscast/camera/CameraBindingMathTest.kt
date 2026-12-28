@@ -8,6 +8,13 @@ import org.junit.Test
 class CameraBindingMathTest {
 
     @Test
+    fun `high resolution streaming uses the requested window up to the capture size`() {
+        assertEquals(2560 to 1440, analysisSizeFor(3840, 2160, 2560, 1440))
+        assertEquals(3840 to 2160, analysisSizeFor(3840, 2160, 3840, 2160))
+        assertEquals(1920 to 1080, analysisSizeFor(1920, 1080, 3840, 2160))
+    }
+
+    @Test
     fun `ladder starts with the full set plus extra`() {
         val combos = orderedCombinations(listOf("p", "c", "a"), extra = "v")
         assertEquals(listOf("p", "c", "a", "v"), combos.first())

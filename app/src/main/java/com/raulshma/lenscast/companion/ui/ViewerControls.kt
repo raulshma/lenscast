@@ -256,7 +256,14 @@ internal fun StreamDetails(
                 if (audio != null) appendLine("${audio.sampleMimeType} · ${audio.sampleRate} Hz")
                 if (frame != null) appendLine("${frame.bitmap.width}×${frame.bitmap.height}")
                 if (rtc != null) appendLine("${rtc["codec"]} · ${metric("frameWidth")}×${metric("frameHeight")}")
-                if (input > 0) append(resources.getString(R.string.viewer_stats, rate(input - lastInput),
+                val camera = console.viewerCameraStatus
+                camera?.analysisSize?.let { appendLine(resources.getString(R.string.viewer_analysis_size, it)) }
+                val requested = console.viewerRequestedFps
+                val limit = camera?.sessionMaxFps
+                if (requested != null && limit != null) {
+                    appendLine(resources.getString(R.string.viewer_camera_rates, requested, limit))
+                }
+                if (input > 0 && previous != 0L) append(resources.getString(R.string.viewer_stats, rate(input - lastInput),
                     rate(rendered - lastRendered), input, drops))
             }
             previous = now

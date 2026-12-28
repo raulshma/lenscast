@@ -67,6 +67,8 @@ import com.raulshma.lenscast.camera.model.TorchConvergencePolicy
 import com.raulshma.lenscast.camera.model.TorchState
 import com.raulshma.lenscast.camera.model.TorchStrengthPolicy
 import com.raulshma.lenscast.camera.model.ControlsApplyPolicy
+import com.raulshma.lenscast.core.FrameTimingProbe
+import com.raulshma.lenscast.core.NeonRotation
 import com.raulshma.lenscast.core.YuvConverter
 import com.raulshma.lenscast.camera.model.WhiteBalance
 import com.raulshma.lenscast.camera.model.HdrMode
@@ -1698,10 +1700,20 @@ class CameraService internal constructor(
                     }
                 )
                 .build()
+            val analysisTarget = getStreamingAnalysisResolution(currentResolution)
+            // CameraX sorts by aspect before size. Its default 4:3 preference
+            // can select 1280x960 even when a 1920x1080 stream was requested.
             val analysisResolutionSelector = ResolutionSelector.Builder()
+                .setAspectRatioStrategy(
+                    if (analysisTarget.width * 9 == analysisTarget.height * 16) {
+                        AspectRatioStrategy.RATIO_16_9_FALLBACK_AUTO_STRATEGY
+                    } else {
+                        AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
+                    }
+                )
                 .setResolutionStrategy(
                     ResolutionStrategy(
-                        getStreamingAnalysisResolution(currentResolution),
+                        analysisTarget,
                         ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER
                     )
                 )
@@ -1821,6 +1833,12 @@ class CameraService internal constructor(
             // Both variants bind a live session — the writeBack=false
             // caller (bindRecording) must route its control applies and
             // observations at this instance too, not the dead predecessor.
+            val analysis = useCases.filterIsInstance<ImageAnalysis>().firstOrNull()
+            val size = analysis?.resolutionInfo?.resolution
+            streamBinding = StreamBinding(
+                appliedSessionFps?.upper,
+                size?.let { "${it.width}x${it.height}" },
+            )
             liveCamera = camera
             bindGeneration++
             cameraRebindListener?.invoke()
@@ -2215,6 +2233,7 @@ class CameraService internal constructor(
         preview = null
         imageCapture = null
         imageAnalysis = null
+        streamBinding = null
         liveCamera = null
         boundFpsRange = null
         boundPhotoConfig = null
@@ -2341,6 +2360,7 @@ class CameraService internal constructor(
         var uPixelStride = 0
         var vRowStride = 0
         var vPixelStride = 0
+        var nv21Ready = false
         var yBytes = ByteArray(0)
         var uBytes = ByteArray(0)
         var vBytes = ByteArray(0)
@@ -2350,6 +2370,7 @@ class CameraService internal constructor(
     // raw plane slices + closes ImageProxy immediately), FrameConvert owns
     // readSlotIdx, and pendingSlotIdx bridges them under rawSlotLock.
     private val rawSlotLock = Any()
+    private val emptyPlane = ByteArray(0)
     private val rawSlots = Array(3) { RawFrameSlot() }
     private var writeSlotIdx = 0
     private var pendingSlotIdx = 1
@@ -2359,6 +2380,9 @@ class CameraService internal constructor(
 
     private var consecutiveFrameErrors = 0
     private var lastFrameErrorTime = 0L
+
+    private val planeCopyTime = FrameTimingProbe("camera.copy")
+    private val conversionTime = FrameTimingProbe("camera.nv21")
 
     private fun processFrame(imageProxy: ImageProxy) {
         try {
@@ -2373,7 +2397,9 @@ class CameraService internal constructor(
             // display's own rotation is not what the mount suggests.
             lastSensorRotationDegrees = rotation
 
+            val copyStart = FrameTimingProbe.start()
             if (width >= 2 && height >= 2 && copyPlanesIntoPendingSlot(imageProxy, crop, width, height, rotation, timestampNs)) {
+                planeCopyTime.finish(copyStart)
                 return
             }
 
@@ -2431,21 +2457,35 @@ class CameraService internal constructor(
         }
 
         val slot = rawSlots[writeSlotIdx]
-        if (slot.yBytes.size < yNeeded) slot.yBytes = ByteArray(yNeeded)
-        if (slot.uBytes.size < uNeeded) slot.uBytes = ByteArray(uNeeded)
-        if (slot.vBytes.size < vNeeded) slot.vBytes = ByteArray(vNeeded)
-
+        // Fill the final NV21 luma directly. A superseded pending frame can reuse
+        // its storage, but a published buffer must never return to the slot pool.
+        val packedY = yPixelStride == 1 && yRowStride == width && width % 2 == 0 && height % 2 == 0
+        if (packedY) {
+            val frameSize = yNeeded + yNeeded / 2
+            if (slot.yBytes.size != frameSize) slot.yBytes = ByteArray(frameSize)
+        } else if (slot.yBytes.size < yNeeded) {
+            slot.yBytes = ByteArray(yNeeded)
+        }
         val yDup = yBuf.duplicate()
         yDup.position(yStart)
         yDup.get(slot.yBytes, 0, yNeeded)
 
-        val uDup = uBuf.duplicate()
-        uDup.position(uStart)
-        uDup.get(slot.uBytes, 0, uNeeded)
+        // Consume direct planes before closing the proxy. Reset on every slot reuse.
+        slot.nv21Ready = packedY && uPixelStride == 2 && vPixelStride == 2 &&
+            uRowStride == vRowStride && NeonRotation.tryPackChroma(
+                uBuf, uStart, vBuf, vStart, slot.yBytes, width, height, uRowStride,
+            )
+        if (!slot.nv21Ready) {
+            if (slot.uBytes.size < uNeeded) slot.uBytes = ByteArray(uNeeded)
+            if (slot.vBytes.size < vNeeded) slot.vBytes = ByteArray(vNeeded)
+            val uDup = uBuf.duplicate()
+            uDup.position(uStart)
+            uDup.get(slot.uBytes, 0, uNeeded)
 
-        val vDup = vBuf.duplicate()
-        vDup.position(vStart)
-        vDup.get(slot.vBytes, 0, vNeeded)
+            val vDup = vBuf.duplicate()
+            vDup.position(vStart)
+            vDup.get(slot.vBytes, 0, vNeeded)
+        }
 
         slot.width = width
         slot.height = height
@@ -2488,7 +2528,8 @@ class CameraService internal constructor(
                 slot = rawSlots[readSlotIdx]
             }
             try {
-                val yuvData = YuvConverter.rawPlanesToNv21(
+                val convertStart = FrameTimingProbe.start()
+                val yuvData = if (slot.nv21Ready) slot.yBytes else YuvConverter.rawPlanesToNv21(
                     yBytes = slot.yBytes,
                     uBytes = slot.uBytes,
                     vBytes = slot.vBytes,
@@ -2500,8 +2541,11 @@ class CameraService internal constructor(
                     vPixelStride = slot.vPixelStride,
                     width = slot.width,
                     height = slot.height,
+                    takeYBuffer = slot.width % 2 == 0 && slot.height % 2 == 0,
                 )
+                conversionTime.finish(convertStart)
                 if (yuvData != null) {
+                    if (yuvData === slot.yBytes) slot.yBytes = emptyPlane
                     dispatchNv21Frame(yuvData, slot.width, slot.height, slot.rotation, slot.timestampNs)
                 }
             } catch (e: Exception) {
@@ -2593,6 +2637,13 @@ class CameraService internal constructor(
 
     private var pendingResolution: Size? = null
     private var currentResolution: Size = Size(1920, 1080)
+    // Publish one immutable snapshot from the bind thread. Status requests
+    // must never query a mutable CameraX use case on the HTTP worker.
+    internal data class StreamBinding(val targetMaxFps: Int?, val analysisSize: String?)
+
+    @Volatile internal var streamBinding: StreamBinding? = null
+        private set
+
     internal var boundFpsRange: Range<Int>? = null
 
     /** The analysis stream's latest sensor-to-display rotation (degrees); the default covers the pre-first-frame bind. */

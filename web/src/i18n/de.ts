@@ -354,6 +354,9 @@ export const de: Record<MessageKey, string> = {
   // ── Zoom & frame card ──
   'zoomframe.title': 'Zoom & Bildraum',
   'zoomframe.zoom': 'Zoom',
+  'zoomframe.sessionLimit': 'Sitzungslimit {fps} fps',
+  'zoomframe.encoded': 'Kodiert {fps} fps',
+  'zoomframe.input': 'Kameraeingang {size}',
   'zoomframe.frameRate': 'Bildrate',
   'zoomframe.rotation': 'Ausgaberotation',
   'zoomframe.orientationLocked': 'Ausrichtung fixieren',
@@ -552,6 +555,7 @@ export const de: Record<MessageKey, string> = {
   'webstream.encryptCapturesDesc': 'Fotos und Aufnahmen werden verschlüsselt gespeichert; für die Wiedergabe braucht es diese App (oder das Dashboard) mit dem Schlüssel.',
   'webstream.adaptiveDesc': 'Passt Qualität und Bildrate automatisch an die Netzbedingungen an.',
   'webstream.resolution': 'Stream-Auflösung & Seitenverhältnis',
+  'webstream.highResolutionHint': 'Der Hauptencoder nutzt als Ziel 4 Mbit/s bei 1440p und 8 Mbit/s bei 4K. 1440p und 4K können ein kleineres Kamerabild hochskalieren und die Bildrate senken. Prüfe die Eingangsgröße in den Viewer-Details.',
   'webstream.resolutionHint': 'Legt Auflösung und 16:9- oder 4:3-Seitenverhältnis für Web, WHEP, HLS, WHIP und RTSP fest (aktives RTSP startet neu).',
   'webstream.showPreview': 'Kameravorschau auf dem Gerät anzeigen',
   'webstream.mdns': 'Netzwerkerkennung (mDNS)',

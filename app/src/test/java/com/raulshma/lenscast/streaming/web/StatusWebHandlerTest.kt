@@ -166,6 +166,7 @@ class StatusWebHandlerTest {
         every { power.isChargingNow() } returns false
         every { power.isPowerSaveMode } returns MutableStateFlow(true)
 
+        every { camera.streamBinding } returns CameraService.StreamBinding(30, "1920x1080")
         every { camera.cameraState } returns MutableStateFlow<CameraState>(
             CameraState.Error("handler camera boom"),
         )
@@ -327,6 +328,8 @@ class StatusWebHandlerTest {
         assertEquals(3, streamingDto.whepClients)
 
         // ── thermal / camera / battery ──
+        assertEquals(30, response.sessionMaxFps)
+        assertEquals("1920x1080", response.analysisSize)
         assertEquals("SEVERE", response.thermal)
         assertEquals("Error(message=handler camera boom)", response.camera)
         assertEquals(64, response.battery.level)

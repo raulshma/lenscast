@@ -1367,6 +1367,8 @@
     <string name="viewer_record">Enregistrer</string>
     <string name="viewer_led">Lampe</string>
     <string name="viewer_saved_remote">Enregistré sur la caméra</string>
+    <string name="viewer_analysis_size">Entrée caméra %1$s</string>
+    <string name="viewer_camera_rates">Demande %1$d fps · Max. session %2$d fps</string>
     <string name="viewer_stats">Entrée %1$d i/s · Affichage %2$d i/s\nImages reçues %3$d · Ignorées %4$d</string>
     <string name="viewer_secure">Chiffré</string>
     <string name="viewer_clear">En clair</string>

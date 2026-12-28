@@ -9,6 +9,7 @@ import com.raulshma.lenscast.camera.model.OverlaySettings
 import com.raulshma.lenscast.capture.MotionArmingPolicy
 import com.raulshma.lenscast.capture.motion.MotionEpisodeFacts
 import com.raulshma.lenscast.capture.motion.MotionSampleView
+import com.raulshma.lenscast.core.FrameTimingProbe
 import com.raulshma.lenscast.core.NetworkQualityMonitor
 import com.raulshma.lenscast.core.NetworkUtils
 import com.raulshma.lenscast.core.EcoIdlePolicy
@@ -442,6 +443,7 @@ class StreamingManager internal constructor(
         val height: Int,
         val rotation: Int,
         val timestampNs: Long,
+        val offeredNs: Long,
     )
 
     /**
@@ -454,12 +456,14 @@ class StreamingManager internal constructor(
         private val name: String,
         private val consumer: (TapFrame) -> Unit,
     ) {
+        private val waitTime = FrameTimingProbe("$name.wait")
         private val queue = Channel<TapFrame>(capacity = Channel.CONFLATED)
 
         init {
             monitorScope.launch(Dispatchers.Default.limitedParallelism(1)) {
                 for (frame in queue) {
                     try {
+                        waitTime.finish(frame.offeredNs)
                         consumer(frame)
                     } catch (e: Exception) {
                         Log.w(TAG, "$name frame lane error", e)
@@ -469,7 +473,7 @@ class StreamingManager internal constructor(
         }
 
         fun offer(yuvData: ByteArray, width: Int, height: Int, rotation: Int, timestampNs: Long) {
-            queue.trySend(TapFrame(yuvData, width, height, rotation, timestampNs))
+            queue.trySend(TapFrame(yuvData, width, height, rotation, timestampNs, FrameTimingProbe.start()))
         }
 
         fun close() {
@@ -1447,13 +1451,9 @@ class StreamingManager internal constructor(
     private val encodedAdaptiveEnabled = AtomicBoolean(false)
     private var encodedAdaptiveMonitorJob: Job? = null
 
-    /**
-     * The adaptation ceiling — the configured bitrate the ladder starts from
-     * and falls back to. No persisted bitrate setting exists yet, so this is
-     * the StreamDefaults default; the ladder can lower the live value but
-     * never above this.
-     */
-    @Volatile private var configuredVideoBitrate = StreamDefaults.RTSP_VIDEO_BITRATE
+    // Adapt and restore against the same retained tier advertised by RTSP,
+    // including when only HTTP viewers are using the encoder.
+    private val configuredVideoBitrate: Int get() = rtspOutput.configuredVideoBitrate
 
     /** The persisted encoded-adaptive toggle (Settings Applier). */
     fun setEncodedAdaptiveBitrateEnabled(enabled: Boolean) {
@@ -2414,6 +2414,7 @@ class StreamingManager internal constructor(
         return StreamingServer(
             port, context, audioStreamingManager, webApiStack, networkQualityMonitor, webAuthGate,
             encodedStreamActive = { encodedHub.isRunning() },
+            requestTsKeyFrame = encodedHub::requestKeyFrame,
             hlsRingEnabled = { HlsManager.isEnabled() },
             streamAudioWanted = micArbiter::streamAudioWantedNow,
             trustForwardedClientIp = { trustForwardedClientIp.get() },

@@ -96,6 +96,7 @@ class StreamingServer(
     // transport only translates POST /whep + DELETE /whep/{id} onto it — the
     // SDP offer/answer and the session registry live behind the seam.
     private val whepServer: com.raulshma.lenscast.streaming.whep.WhepServer? = null,
+    requestTsKeyFrame: () -> Unit = {},
 ) : NanoWSD(bindHost, port), WebServerHandle {
 
     val isSecure: Boolean = tlsServerSocketFactory != null
@@ -197,6 +198,7 @@ class StreamingServer(
         audioChannelCount = { audioStreamingManager.getChannelCount() },
         networkQualityMonitor = networkQualityMonitor,
         audioEnabled = { streamAudioWanted() },
+        requestKeyFrame = requestTsKeyFrame,
     )
     private val sseStatusStream = SseStatusStream(
         webApi.status,

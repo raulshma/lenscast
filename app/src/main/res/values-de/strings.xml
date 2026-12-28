@@ -1363,6 +1363,8 @@
     <string name="viewer_record">Aufnehmen</string>
     <string name="viewer_led">Taschenlampe</string>
     <string name="viewer_saved_remote">Auf der Kamera gespeichert</string>
+    <string name="viewer_analysis_size">Kameraeingang %1$s</string>
+    <string name="viewer_camera_rates">Angefordert %1$d fps · Sitzungslimit %2$d fps</string>
     <string name="viewer_stats">Eingang %1$d fps · Anzeige %2$d fps\nEmpfangen %3$d · Verworfen %4$d</string>
     <string name="viewer_secure">Verschlüsselt</string>
     <string name="viewer_clear">Unverschlüsselt</string>

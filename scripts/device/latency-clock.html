@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LensCast latency clock</title>
+<style>
+body { margin:0; background:#101517; color:#f5fff7; font: 3vmin system-ui; text-align:center; }
+main { min-height:100dvh; display:grid; align-content:center; gap:3vmin; }
+output { font: bold 17vw monospace; letter-spacing:-.04em; }
+p { margin:0; color:#a4e6c9; }
+</style>
+<main>
+<p>Elapsed milliseconds</p>
+<output aria-live="off">00000000</output>
+<p>Subtract the viewer reading from the live reading</p>
+</main>
+<script>
+const clock = document.querySelector('output')
+function tick(now) {
+  clock.textContent = Math.floor(now).toString().padStart(8, '0')
+  requestAnimationFrame(tick)
+}
+requestAnimationFrame(tick)
+</script>
+</html>

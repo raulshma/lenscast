@@ -354,6 +354,9 @@ export const fr: Record<MessageKey, string> = {
   // ── Zoom & frame card ──
   'zoomframe.title': 'Zoom et cadrage',
   'zoomframe.zoom': 'Zoom',
+  'zoomframe.sessionLimit': 'Limite de session {fps} fps',
+  'zoomframe.encoded': 'Encodage {fps} fps',
+  'zoomframe.input': 'Entrée caméra {size}',
   'zoomframe.frameRate': "Fréquence d'images",
   'zoomframe.rotation': 'Rotation de sortie',
   'zoomframe.orientationLocked': 'Verrouiller l’orientation',
@@ -553,6 +556,7 @@ export const fr: Record<MessageKey, string> = {
   'webstream.adaptiveDesc': "Ajuste automatiquement la qualité et la fréquence d'images selon l'état du réseau.",
   'webstream.showPreview': "Afficher l'aperçu sur l'appareil",
   'webstream.resolution': 'Résolution et format du flux',
+  'webstream.highResolutionHint': 'Le débit cible de l’encodeur principal est de 4 Mbit/s en 1440p et de 8 Mbit/s en 4K. Les modes 1440p et 4K peuvent agrandir une image plus petite et réduire la cadence. Vérifiez la taille d’entrée dans les détails de Viewer.',
   'webstream.resolutionHint': 'Définit la résolution et le format 16:9 ou 4:3 pour les flux Web, WHEP, HLS, WHIP et RTSP (un RTSP actif redémarre).',
   'webstream.mdns': 'Découverte réseau (mDNS)',
   'webstream.mdnsDesc': 'Annonce le flux sur le réseau local pour que les clients puissent le découvrir.',

@@ -355,6 +355,9 @@ export const ru: Record<MessageKey, string> = {
   // ── Zoom & frame card ──
   'zoomframe.title': 'Зум и кадр',
   'zoomframe.zoom': 'Зум',
+  'zoomframe.sessionLimit': 'Предел сеанса {fps} fps',
+  'zoomframe.encoded': 'Кодирование {fps} fps',
+  'zoomframe.input': 'Вход камеры {size}',
   'zoomframe.frameRate': 'Частота кадров',
   'zoomframe.rotation': 'Поворот выхода',
   'zoomframe.orientationLocked': 'Фиксировать ориентацию',
@@ -553,6 +556,7 @@ export const ru: Record<MessageKey, string> = {
   'webstream.encryptCapturesDesc': 'Фото и записи шифруются при хранении; для воспроизведения нужно это приложение (или панель) с ключом.',
   'webstream.adaptiveDesc': 'Автоматически подстраивает качество и частоту кадров под условия сети.',
   'webstream.resolution': 'Разрешение и соотношение сторон',
+  'webstream.highResolutionHint': 'Целевой битрейт основного кодировщика составляет 4 Мбит/с для 1440p и 8 Мбит/с для 4K. При 1440p и 4K изображение с камеры может растягиваться, а частота кадров снижаться. Проверьте разрешение входа в сведениях Viewer.',
   'webstream.resolutionHint': 'Задаёт разрешение и соотношение сторон 16:9 или 4:3 для Web, WHEP, HLS, WHIP и RTSP (активный RTSP перезапустится).',
   'webstream.showPreview': 'Показывать предпросмотр на камере',
   'webstream.mdns': 'Обнаружение в сети (mDNS)',

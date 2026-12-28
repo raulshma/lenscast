@@ -35,12 +35,23 @@ enum class RtspResolution(
     /** 720p 4:3 — the native-sensor aspect at the 720-line tier. */
     P720_43("720p43", 960, 720, StreamAspect.STANDARD_4_3),
 
-    /** 1080p — the full-HD ceiling. */
+    /** 1080p — Full HD. */
     P1080("1080p", 1920, 1080),
 
     /** 1080p 4:3 — the native-sensor aspect at the 1080-line tier. */
     P1080_43("1080p43", 1440, 1080, StreamAspect.STANDARD_4_3),
+
+    P1440("1440p", 2560, 1440),
+    P2160("2160p", 3840, 2160),
     ;
+
+    /** Shared main encoder target and adaptive ceiling, in bits per second. */
+    val videoBitrate: Int
+        get() = when (this) {
+            P1440 -> 4_000_000
+            P2160 -> 8_000_000
+            else -> StreamDefaults.RTSP_VIDEO_BITRATE
+        }
 
     companion object {
         const val DEFAULT_WIRE_NAME = "720p"

@@ -1363,6 +1363,8 @@
     <string name="viewer_record">Grabar</string>
     <string name="viewer_led">Linterna</string>
     <string name="viewer_saved_remote">Guardado en la cámara</string>
+    <string name="viewer_analysis_size">Entrada de cámara %1$s</string>
+    <string name="viewer_camera_rates">Solicitud %1$d fps · Máx. de sesión %2$d fps</string>
     <string name="viewer_stats">Entrada %1$d fps · Visualización %2$d fps\nRecibidos %3$d · Descartados %4$d</string>
     <string name="viewer_secure">Cifrado</string>
     <string name="viewer_clear">Sin cifrar</string>

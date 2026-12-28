@@ -19,7 +19,9 @@ the domain from source.
   criteria checks.
 - **Node.js 20+ with npm** — the web UI is built from source during the
   Gradle build (Vite output lands in `app/src/main/assets/webui/`).
-- Android SDK (Android Studio or command-line tools); `compileSdk = 36`.
+- Android SDK with platform 37.
+- Android NDK `27.0.12077973` for arm64 and universal builds. The rotation
+  library builds with the bundled `ndk-build` tool.
 
 ## Build
 

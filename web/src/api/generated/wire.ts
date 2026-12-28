@@ -21,7 +21,7 @@ export const VOCABULARY = {
   OutputRotation: [0, 90, 180, 270],
   MaskingType: ["BLACKOUT", "PIXELATE", "BLUR"],
   RtspInputFormat: ["AUTO", "NV21", "NV12", "I420"],
-  RtspResolution: ["480p", "720p", "720p43", "1080p", "1080p43"],
+  RtspResolution: ["480p", "720p", "720p43", "1080p", "1080p43", "1440p", "2160p"],
   RtspVideoCodec: ["h264", "h265"],
   BackupTarget: ["webdav", "telegram"],
   OverlayPosition: ["TOP_LEFT", "TOP_RIGHT", "BOTTOM_LEFT", "BOTTOM_RIGHT"],
@@ -538,7 +538,7 @@ export interface StreamingSettingsDto {
   rtspPort: number
   rtspBindAddress: string
   rtspInputFormat: RtspInputFormat
-/** `480p` | `720p` | `720p43` | `1080p` | `1080p43` */
+/** `480p` | `720p` | `720p43` | `1080p` | `1080p43` | `1440p` | `2160p` */
   rtspResolution: RtspResolution
 /** `h264` | `h265` */
   rtspVideoCodec: RtspVideoCodec
@@ -697,6 +697,10 @@ export interface StatusResponseDto {
   encodedVideoBitrate?: number
   encodedStream?: EncodedStreamStatusDto | null
   whepStream?: WhepStreamStatusDto | null
+/** Upper end of the bound camera session target range in fps */
+  sessionMaxFps?: number | null
+/** Bound CameraX analysis dimensions before rotation and scaling */
+  analysisSize?: string | null
 /** Smoothed ambient illuminance in lux; null while unsampled */
   illuminanceLux?: number | null
 /** Whether the device exposes an ambient-light sensor */

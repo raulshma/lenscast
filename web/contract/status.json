@@ -107,6 +107,8 @@
     "packetLossPercent": 0.4,
     "qualityLevel": "EXCELLENT"
   },
+  "sessionMaxFps": 30,
+  "analysisSize": "1920x1080",
   "illuminanceLux": 320,
   "lightSensorAvailable": true,
   "rawCaptureSupported": true,

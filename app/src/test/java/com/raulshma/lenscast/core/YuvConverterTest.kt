@@ -356,6 +356,53 @@ class YuvConverterTest {
     }
 
     @Test
+    fun `reuse across strip boundaries overwrites all chroma and never aliases the camera`() {
+        val src = patternNv21(46, 70)
+        val original = src.copyOf()
+        val scratch = ByteArray(src.size)
+        for (angle in listOf(90, 270, 180, 90)) {
+            val dst = YuvConverter.rotateNv21(src, 46, 70, angle, scratch)
+            org.junit.Assert.assertSame(scratch, dst)
+            val expected = when (angle) {
+                90 -> expectedRotate90(original, 46, 70)
+                270 -> expectedRotate270(original, 46, 70)
+                else -> YuvConverter.rotateNv21(original, 46, 70, angle)
+            }
+            assertArrayEquals(expected, dst)
+            assertArrayEquals(expected, YuvConverter.rotateNv21(src, 46, 70, angle, src))
+            assertArrayEquals(original, src)
+        }
+    }
+
+    @Test
+    fun `fused quarter turns match rotation then NV12 conversion across worker and strip boundaries`() {
+        for ((w, h) in listOf(2 to 4, 46 to 70, 72 to 40, 1920 to 1080, 2562 to 1442)) {
+            val src = patternNv21(w, h)
+            val original = src.copyOf()
+            val scratch = ByteArray(src.size)
+            for (angle in listOf(90, 270)) {
+                val rotated = if (angle == 90) expectedRotate90(src, w, h) else expectedRotate270(src, w, h)
+                val expected = YuvConverter.nv21ToNv12(rotated, h, w)
+                val actual = YuvConverter.rotateNv21ToNv12(src, w, h, angle, scratch)
+                org.junit.Assert.assertSame(scratch, actual)
+                assertArrayEquals(expected, actual)
+                assertArrayEquals(expected, YuvConverter.rotateNv21ToNv12(src, w, h, angle, src))
+                assertArrayEquals(original, src)
+            }
+        }
+    }
+
+    @Test
+    fun `large quarter turns preserve chroma across uneven worker halves and partial strips`() {
+        val w = 2562
+        val h = 1442
+        val src = patternNv21(w, h)
+        val scratch = ByteArray(src.size)
+        assertArrayEquals(expectedRotate90(src, w, h), YuvConverter.rotateNv21(src, w, h, 90, scratch))
+        assertArrayEquals(expectedRotate270(src, w, h), YuvConverter.rotateNv21(src, w, h, 270, scratch))
+    }
+
+    @Test
     fun `rotation 90 matches a clockwise transform for square and non-square frames`() {
         for (dims in listOf(4 to 4, 4 to 2, 2 to 4)) {
             val (w, h) = dims
@@ -585,6 +632,26 @@ class YuvConverterTest {
             width = width, height = height, cropLeft = 0, cropTop = 0,
         )
         assertArrayEquals(expectedNv21(width, height), result)
+    }
+
+    @Test
+    fun `only a transferred packed luma buffer becomes the published frame`() {
+        val packed = byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8, -1, -1, -1, -1)
+        val padded = byteArrayOf(1, 2, 3, 4, 0, 0, 5, 6, 7, 8, 0, 0)
+        val expected = byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8, 21, 11, 22, 12)
+        fun convert(y: ByteArray, stride: Int, transfer: Boolean) =
+            YuvConverter.rawPlanesToNv21(
+                y, byteArrayOf(11, 0, 12), byteArrayOf(21, 0, 22),
+                stride, 1, 4, 2, 4, 2, 4, 2, takeYBuffer = transfer,
+            )
+        val copy = convert(packed, 4, false)
+        org.junit.Assert.assertNotSame(packed, copy)
+        assertArrayEquals(expected, copy)
+        val cropped = convert(padded, 6, true)
+        org.junit.Assert.assertNotSame(padded, cropped)
+        assertArrayEquals(expected, cropped)
+        org.junit.Assert.assertSame(packed, convert(packed, 4, true))
+        assertArrayEquals(expected, packed)
     }
 
     @Test

@@ -110,6 +110,22 @@ adb logcat -d | grep -E 'AndroidRuntime|FATAL'   # crash sweep at the end
   the SPS from an RTSP `DESCRIBE` with `scripts/device/sps_dimensions.py`.
 - **HLS reconfigures**: poll the playlist for `#EXT-X-DISCONTINUITY` — it
   lands at the first keyframe after an encoder reconfigure.
+- **Input vs output** — compare `camera.frameRate` in settings with
+  `sessionMaxFps` in status (the bound target range ceiling) and measured
+  `encodedStream.fps`. Compare `analysisSize` with the encoded dimensions,
+  allowing for rotation. A 2160p encoder can upscale a smaller camera input.
+  Check `encodedStream.targetBitrateKbps` with encoded adaptation off.
+  Expect 8000 for 2160p, 4000 for 1440p and 2000 on returning to 1080p
+  or lower. Compare `measuredBitrateKbps` after startup. The network
+  rating measures delivery and cannot establish visual fidelity.
+  Use UHD capture for 1440p and 2160p tests. Check rendered FPS and drops
+  in Viewer details as well, since the decoder may have a lower limit.
+  On the POCO F1, native UHD required `camera.resolution=UHD_4K` with
+  `streaming.rtspResolution=2160p`, `streaming.photoResolution=MATCH_STREAM`
+  and `streaming.photoAspectRatio=R16_9`. Verify `analysisSize=3840x2160`
+  during playback. The 1440p tier still used 1920×1080 input on this phone.
+  Restore the original photo settings afterward, since Match Stream also
+  limits still photo resolution.
 - **MJPEG fps**: count frames over a timed window:
   `curl -s --max-time 10 http://<ip>:8080/stream | grep -c 'Content-Length'`
 - **Torch**: `torchOn` in `/api/status`; hardware flips surface in logcat
@@ -204,3 +220,79 @@ fixture with its sidecar:
 ./gradlew -q :app:deriveMotionFixture -PmotionCapture=night-door.lcmo \
     -Pfixture=app/src/test/resources/motion/night-door.lcmf -Pfrom=12 -Pto=25
 ```
+
+## Measure viewer performance
+
+Use the same camera, scene, network, frame rate and output tier for each
+run. Test an idle camera and a second join to a running encoder separately.
+For TS, HLS and RTSP, collect debug viewer logs from before opening the
+feed until after closing it.
+
+```bash
+adb -s "$viewer" logcat -v time LiveViewerPlayer:D '*:S'
+```
+
+`firstFrameMs` measures one player attempt through Media3's first rendered
+frame callback. A fallback starts a new attempt. Each rebuffer log gives
+elapsed time since the attempt started. Decoder shutdown reports rendered,
+dropped and skipped buffers for that decoder. A decoder change starts
+another set of counters. UI redraws can differ from decoded video frames.
+
+For glass-to-glass delay, open [the local clock](../scripts/device/latency-clock.html)
+on a display facing the camera. Place the viewer next to that display,
+outside the camera's view. Read both clocks at the same instant using a
+third camera in slow motion, framing only the digits. Subtract the delayed
+reading from the live one. Repeat at least ten times and report the median
+and range. Refresh, exposure and rolling shutter limit precision. Avoid
+comparing independently started clocks on separate devices.
+
+For a thermal run, sample both devices before, during and after playback.
+Record the camera's `/api/status` thermal field, encoded FPS and bitrate
+alongside the viewer counters. Android versions that support thermalservice
+also report the device thermal status. Battery temperature is in tenths of
+a degree Celsius and is a separate measurement from processor temperature.
+
+```bash
+for phone in "$camera" "$viewer"; do
+  adb -s "$phone" shell 'date; dumpsys thermalservice | grep "Thermal Status"; dumpsys battery | grep temperature'
+done
+```
+
+Keep power and charging conditions consistent. Stop the stream after the
+run and verify idle status. Short samples establish a baseline only.
+
+## Profile the camera frame path
+
+On a debug camera build, run this in Bash before starting playback.
+Press Ctrl+C after closing the feed. The subshell restores the log setting.
+
+```bash
+(
+  previous=$(adb -s "$camera" shell getprop log.tag.LensFrameTime) || exit 1
+  trap 'adb -s "$camera" shell "setprop log.tag.LensFrameTime \"$previous\""' EXIT
+  adb -s "$camera" shell setprop log.tag.LensFrameTime DEBUG || exit 1
+  adb -s "$camera" logcat -T 1 -v threadtime LensFrameTime:D '*:S'
+)
+```
+
+Use a single main stream with the sub-stream off. Keep the input size,
+rotation and encoded tier fixed during each sample. Each stage reports its
+own sample count, window length in milliseconds, and mean and maximum
+wall time in microseconds. Ignore windows spanning startup or a rebind.
+Weight means by sample count when combining windows.
+
+- `camera.copy` times successful plane copies into the pending slot.
+  This includes direct chroma packing on compatible arm64 cameras.
+  `camera.nv21` times remaining conversion on the separate worker and
+  should be near zero when the slot already contains a complete frame.
+- `encoded.wait` measures time from offer to consumption for surviving
+  frames. The queue replaces older pending frames under load.
+- `encoded.transform` covers rotation and scaling. `encoded.overlay`
+  appears only when compositing runs.
+- `encoded.submit` includes `codec.dequeue`, `codec.copy` (including
+  input format conversion) and `codec.queue`. Hardware output arrives
+  asynchronously.
+
+Compare the serial transform, overlay and submit times with the frame
+budget (33.3 ms at 30 fps). Camera work can overlap them. Use viewer
+counters separately to check playback.

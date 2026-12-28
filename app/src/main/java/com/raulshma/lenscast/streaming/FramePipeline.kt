@@ -83,6 +83,8 @@ class FramePipeline(
         },
     )
 
+    // Only the single queue worker touches this. JPEG compression is synchronous.
+    private var rotationScratch: ByteArray? = null
     private val maxBufferSize = 4 * 1024 * 1024
     private var reusableBuffer = ByteArrayOutputStream(256 * 1024)
     private val bufferLock = Any()
@@ -147,7 +149,8 @@ class FramePipeline(
             val outWidth = if (frame.rotation == 90 || frame.rotation == 270) frame.height else frame.width
             val outHeight = if (frame.rotation == 90 || frame.rotation == 270) frame.width else frame.height
             var nv21 = if (frame.rotation != 0) {
-                YuvConverter.rotateNv21(frame.yuvData, frame.width, frame.height, frame.rotation)
+                YuvConverter.rotateNv21(frame.yuvData, frame.width, frame.height, frame.rotation, rotationScratch)
+                    .also { if (it !== frame.yuvData) rotationScratch = it }
             } else {
                 frame.yuvData
             }

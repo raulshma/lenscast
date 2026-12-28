@@ -119,6 +119,19 @@ describe('shared camera fields — device-range divergences resolved in the buil
     expect(panel.updateCamera).toHaveBeenLastCalledWith({ exposureTime: 100_000 })
   })
 
+  it('shows the bound limit separately from the measured encoder rate and keeps the request', () => {
+    const settings = cloneSettings()
+    settings.camera.frameRate = 60
+    const status = cloneStatus()
+    status.sessionMaxFps = 30
+    status.analysisSize = '1920x1080'
+    const panel = mountCameraPanel((p) => <ZoomFramePanel {...p} />, { settings, status })
+    expect(panel.view.getByText('Session limit 30 fps · Encoded 23.5 fps')).toBeTruthy()
+    expect(panel.view.getByText('Camera input 1920x1080')).toBeTruthy()
+    expect((panel.view.getByLabelText('Frame Rate') as HTMLSelectElement).value).toBe('60')
+    expect(panel.updateCamera).not.toHaveBeenCalled()
+  })
+
   it('zoom: the device zoomRange.max wins over the old hardcoded max 10', () => {
     const settings = cloneSettings()
     settings.camera.zoomRatio = 99

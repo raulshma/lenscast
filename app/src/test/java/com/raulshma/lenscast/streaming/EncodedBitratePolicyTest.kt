@@ -3,6 +3,7 @@ package com.raulshma.lenscast.streaming
 import com.raulshma.lenscast.core.NetworkQualityMonitor
 import com.raulshma.lenscast.core.StreamDefaults
 import com.raulshma.lenscast.core.ThermalState
+import com.raulshma.lenscast.streaming.rtsp.RtspResolution
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -16,6 +17,15 @@ import org.junit.Test
 class EncodedBitratePolicyTest {
 
     private val configured = StreamDefaults.RTSP_VIDEO_BITRATE // 2 Mbps
+
+    @Test
+    fun `4K adaptation steps down and recovers to its own ceiling`() {
+        val ceiling = RtspResolution.P2160.videoBitrate
+        fun adapt(level: NetworkQualityMonitor.NetworkQualityLevel, current: Int) =
+            EncodedBitratePolicy.targetBitrate(true, level, ThermalState.NORMAL, ceiling, current)
+        assertEquals(6_000_000, adapt(NetworkQualityMonitor.NetworkQualityLevel.FAIR, ceiling))
+        assertEquals(8_000_000, adapt(NetworkQualityMonitor.NetworkQualityLevel.EXCELLENT, 6_000_000))
+    }
 
     @Test
     fun `disabled policy never moves the target`() {

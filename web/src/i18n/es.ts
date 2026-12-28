@@ -354,6 +354,9 @@ export const es: Record<MessageKey, string> = {
   // ── Zoom & frame card ──
   'zoomframe.title': 'Zoom y encuadre',
   'zoomframe.zoom': 'Zoom',
+  'zoomframe.sessionLimit': 'Límite de sesión {fps} fps',
+  'zoomframe.encoded': 'Codificado {fps} fps',
+  'zoomframe.input': 'Entrada de cámara {size}',
   'zoomframe.frameRate': 'Frecuencia de fotogramas',
   'zoomframe.rotation': 'Rotación de salida',
   'zoomframe.orientationLocked': 'Bloquear orientación',
@@ -553,6 +556,7 @@ export const es: Record<MessageKey, string> = {
   'webstream.adaptiveDesc': 'Ajusta automáticamente la calidad y la frecuencia de fotogramas según las condiciones de la red.',
   'webstream.showPreview': 'Mostrar vista previa en el dispositivo',
   'webstream.resolution': 'Resolución y relación de aspecto',
+  'webstream.highResolutionHint': 'El codificador principal apunta a 4 Mbps en 1440p y a 8 Mbps en 4K. 1440p y 4K pueden ampliar una imagen de menor resolución y reducir los fps. Consulta el tamaño de entrada en los detalles de Viewer.',
   'webstream.resolutionHint': 'Define la resolución y la relación de aspecto 16:9 o 4:3 para Web, WHEP, HLS, WHIP y RTSP (RTSP activo se reinicia).',
   'webstream.mdns': 'Descubrimiento de red (mDNS)',
   'webstream.mdnsDesc': 'Anuncia la transmisión en la red local para que los clientes puedan descubrirla.',

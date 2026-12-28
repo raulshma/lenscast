@@ -173,6 +173,13 @@ android {
     namespace = "com.raulshma.lenscast"
     compileSdk = 37
 
+    // Only arm64 guarantees NEON. Other ABIs use the Kotlin rotation path.
+    if ((project.findProperty("abiFilter") ?: "arm64-v8a") == "arm64-v8a") {
+        ndkVersion = "27.0.12077973"
+        externalNativeBuild.ndkBuild.path = file("src/main/jni/Android.mk")
+        defaultConfig.externalNativeBuild.ndkBuild.abiFilters += "arm64-v8a"
+    }
+
     signingConfigs {
         create("release") {
             val keystorePath = rootProject.file("lenscast-release.jks")

@@ -555,6 +555,11 @@ class WhepServer internal constructor(
             )
             val answer = WebRtcPlumbing.awaitCreateAnswer(pc, "WHEP")
             WebRtcPlumbing.awaitSetDescription(pc, local = true, description = answer, label = "WHEP")
+            // Give the first frames the normal camera bitrate budget. Leave both
+            // bounds unset so WebRTC can reduce or raise it on receiver feedback.
+            if (!pc.setBitrate(null, StreamDefaults.RTSP_VIDEO_BITRATE, null)) {
+                Log.w(TAG, "WHEP starting bitrate hint declined")
+            }
             val gathered = observer.awaitGatheringComplete(WebRtcPlumbing.GATHER_TIMEOUT_MS)
             answerSdp = WhipOfferBuilder.injectCandidates(
                 pc.localDescription.description,

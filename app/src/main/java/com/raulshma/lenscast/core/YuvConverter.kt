@@ -1,6 +1,7 @@
 package com.raulshma.lenscast.core
 
 import java.nio.ByteBuffer
+import java.util.concurrent.ForkJoinTask
 
 /**
  * Pure YUV_420_888 → NV21 conversion, extracted from CameraService so it can
@@ -179,15 +180,22 @@ object YuvConverter {
         vPixelStride: Int,
         width: Int,
         height: Int,
+        // The caller relinquishes this exact-size packed buffer before publishing it.
+        takeYBuffer: Boolean = false,
     ): ByteArray? {
         if (width <= 0 || height <= 0) return null
 
         val ySize = width * height
         val uvSize = ySize / 2
-        val nv21 = ByteArray(ySize + uvSize)
+        val packed = yPixelStride == 1 && yRowStride == width
+        val nv21 = if (takeYBuffer && packed && yBytes.size == ySize + uvSize) {
+            yBytes
+        } else {
+            ByteArray(ySize + uvSize)
+        }
 
-        if (yPixelStride == 1 && yRowStride == width) {
-            System.arraycopy(yBytes, 0, nv21, 0, ySize)
+        if (packed) {
+            if (nv21 !== yBytes) System.arraycopy(yBytes, 0, nv21, 0, ySize)
         } else if (yPixelStride == 1) {
             var yOut = 0
             for (row in 0 until height) {
@@ -246,75 +254,21 @@ object YuvConverter {
      * NV21 rotation for the encode paths (90/180/270). Moved here from the
      * RTSP transport so all pixel logic lives in one testable module.
      */
-    fun rotateNv21(src: ByteArray, width: Int, height: Int, rotation: Int): ByteArray {
-        return when (rotation) {
-            180 -> rotateNv21_180(src, width, height)
-            90 -> rotateNv21_90(src, width, height)
-            270 -> rotateNv21_270(src, width, height)
-            else -> src
-        }
-    }
+    fun rotateNv21(src: ByteArray, width: Int, height: Int, rotation: Int): ByteArray =
+        rotateNv21(src, width, height, rotation, null)
 
-    private fun rotateNv21_90(src: ByteArray, width: Int, height: Int): ByteArray {
-        val dstW = height
-        val dstH = width
+    /** A synchronous consumer can reuse its private output after the previous frame is consumed. */
+    internal fun rotateNv21(
+        src: ByteArray, width: Int, height: Int, rotation: Int, scratch: ByteArray?,
+    ): ByteArray {
+        if (rotation != 90 && rotation != 180 && rotation != 270) return src
         val ySize = width * height
-        val dst = ByteArray(dstW * dstH * 3 / 2)
-
-        for (y in 0 until height) {
-            for (x in 0 until width) {
-                val dstX = dstW - 1 - y
-                val dstY = x
-                dst[dstY * dstW + dstX] = src[y * width + x]
-            }
+        val size = ySize * 3 / 2
+        val dst = scratch?.takeIf { it !== src && it.size == size } ?: ByteArray(size)
+        if (rotation != 180) {
+            rotateQuarterTurn(src, dst, width, height, rotation == 90, swapUv = false)
+            return dst
         }
-
-        val dstUvStart = ySize
-        for (y in 0 until height / 2) {
-            for (x in 0 until width / 2) {
-                val srcVIdx = ySize + y * width + x * 2
-                val srcUIdx = ySize + y * width + x * 2 + 1
-                val dstX = dstW / 2 - 1 - y
-                val dstY = x
-                val dstIdx = dstUvStart + dstY * dstW + dstX * 2
-                dst[dstIdx] = src[srcVIdx]
-                dst[dstIdx + 1] = src[srcUIdx]
-            }
-        }
-
-        return dst
-    }
-
-    private fun rotateNv21_270(src: ByteArray, width: Int, height: Int): ByteArray {
-        val dstW = height
-        val dstH = width
-        val ySize = width * height
-        val dst = ByteArray(dstW * dstH * 3 / 2)
-
-        for (y in 0 until height) {
-            for (x in 0 until width) {
-                dst[(width - 1 - x) * dstW + y] = src[y * width + x]
-            }
-        }
-
-        for (y in 0 until height / 2) {
-            for (x in 0 until width / 2) {
-                val srcVIdx = ySize + y * width + x * 2
-                val srcUIdx = ySize + y * width + x * 2 + 1
-                val dstX = y
-                val dstY = width / 2 - 1 - x
-                val dstIdx = ySize + dstY * dstW + dstX * 2
-                dst[dstIdx] = src[srcVIdx]
-                dst[dstIdx + 1] = src[srcUIdx]
-            }
-        }
-
-        return dst
-    }
-
-    private fun rotateNv21_180(src: ByteArray, width: Int, height: Int): ByteArray {
-        val ySize = width * height
-        val dst = ByteArray(ySize * 3 / 2)
 
         for (i in 0 until ySize) {
             dst[i] = src[ySize - 1 - i]
@@ -327,6 +281,79 @@ object YuvConverter {
         }
 
         return dst
+    }
+
+    /** Quarter-turn directly into the encoder's UV order, without a second chroma pass. */
+    internal fun rotateNv21ToNv12(
+        src: ByteArray, width: Int, height: Int, rotation: Int, scratch: ByteArray?,
+    ): ByteArray {
+        require(rotation == 90 || rotation == 270)
+        val size = width * height * 3 / 2
+        val dst = scratch?.takeIf { it !== src && it.size == size } ?: ByteArray(size)
+        if (!NeonRotation.tryRotate(src, dst, width, height, rotation == 90)) {
+            rotateQuarterTurn(src, dst, width, height, rotation == 90, swapUv = true)
+        }
+        return dst
+    }
+
+    private fun rotateQuarterTurn(
+        src: ByteArray, dst: ByteArray, width: Int, height: Int, clockwise: Boolean, swapUv: Boolean,
+    ) {
+        val ySize = width * height
+        if (ySize >= 2560 * 1440) {
+            // Each half writes separate output rows. Keep VU pairs together even
+            // when width / 2 is odd, and join before the caller reuses either array.
+            val split = (width / 2) and -2
+            val otherHalf = ForkJoinTask.adapt(Runnable {
+                rotateColumns(src, dst, width, height, clockwise, swapUv, split, width)
+            }).fork()
+            try {
+                rotateColumns(src, dst, width, height, clockwise, swapUv, 0, split)
+            } finally {
+                otherHalf.join()
+            }
+        } else {
+            rotateColumns(src, dst, width, height, clockwise, swapUv, 0, width)
+        }
+    }
+
+    private fun rotateColumns(
+        src: ByteArray, dst: ByteArray, width: Int, height: Int,
+        clockwise: Boolean, swapUv: Boolean, startX: Int, endX: Int,
+    ) {
+        val ySize = width * height
+        val first = if (swapUv) 1 else 0
+        val second = 1 - first
+        // Work on a strip of source rows at a time. Adjacent output rows
+        // reuse the same cache lines, and destination writes are contiguous.
+        val step = if (clockwise) -1 else 1
+        for (top in 0 until height step 32) {
+            val end = minOf(top + 32, height)
+            val column = if (clockwise) height - 1 - top else top
+            for (x in startX until endX) {
+                val row = if (clockwise) x else width - 1 - x
+                var out = row * height + column
+                var input = top * width + x
+                repeat(end - top) {
+                    dst[out] = src[input]
+                    input += width
+                    out += step
+                }
+            }
+            // Chroma samples are interleaved VU pairs at half resolution.
+            val uvColumn = if (clockwise) height - 2 - top else top
+            for (x in startX / 2 until endX / 2) {
+                val row = if (clockwise) x else width / 2 - 1 - x
+                var out = ySize + row * height + uvColumn
+                var input = ySize + top / 2 * width + x * 2
+                repeat((end - top) / 2) {
+                    dst[out] = src[input + first]
+                    dst[out + 1] = src[input + second]
+                    input += width
+                    out += step * 2
+                }
+            }
+        }
     }
 
     /**
@@ -540,11 +567,16 @@ object YuvConverter {
     fun nv21ToNv12Into(nv21: ByteArray, width: Int, height: Int, dst: ByteArray) {
         val ySize = width * height
         System.arraycopy(nv21, 0, dst, 0, ySize)
-        val uvEnd = ySize + (ySize / 2 and (Int.MAX_VALUE xor 1))
+        writeNv12Chroma(nv21, ySize, dst, ySize)
+    }
+
+    internal fun writeNv12Chroma(nv21: ByteArray, ySize: Int, dst: ByteArray, offset: Int) {
+        val uvEnd = ySize + ySize / 2
         var i = ySize
+        var out = offset
         while (i + 1 < uvEnd) {
-            dst[i] = nv21[i + 1]
-            dst[i + 1] = nv21[i]
+            dst[out++] = nv21[i + 1]
+            dst[out++] = nv21[i]
             i += 2
         }
     }
@@ -688,13 +720,16 @@ object YuvConverter {
     /** Writes I420 into caller-owned [dst] with zero allocation. */
     fun nv21ToI420Into(nv21: ByteArray, width: Int, height: Int, dst: ByteArray) {
         val ySize = width * height
-        val uvPlaneSize = ySize / 4
         System.arraycopy(nv21, 0, dst, 0, ySize)
+        writeI420Chroma(nv21, ySize, dst, ySize)
+    }
 
+    internal fun writeI420Chroma(nv21: ByteArray, ySize: Int, dst: ByteArray, offset: Int) {
+        val uvPlaneSize = ySize / 4
         var src = ySize
-        var uDst = ySize
-        var vDst = ySize + uvPlaneSize
-        while (src + 1 < nv21.size) {
+        var uDst = offset
+        var vDst = offset + uvPlaneSize
+        while (uDst < offset + uvPlaneSize) {
             val v = nv21[src]
             val u = nv21[src + 1]
             dst[uDst++] = u

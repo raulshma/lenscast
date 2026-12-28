@@ -59,6 +59,7 @@ class StatusWebHandler(
         // between the two halves would report a count from one snapshot
         // against a timestamp from the next.
         val media = mediaSignal()
+        val binding = cameraService.streamBinding
         val response = StatusSnapshotBuilder.build(
             streaming = StatusSnapshotBuilder.StreamingInputs(
                 isActive = streamingManager.isLiveStreaming(),
@@ -171,6 +172,8 @@ class StatusWebHandler(
             },
             sirenActive = streamingManager.sirenController().isRunning(),
             cameraBlockedByLock = streamingManager.isCameraBlockedByLock(),
+            sessionMaxFps = binding?.targetMaxFps,
+            analysisSize = binding?.analysisSize,
             illuminanceLux = lightSensorMonitor.illuminanceLux.value,
             lightSensorAvailable = lightSensorMonitor.sensorAvailable,
             mediaCount = media.first,

@@ -15,6 +15,17 @@ import org.junit.Test
 class HlsRungConfigTest {
 
     @Test
+    fun `fullscreen viewer allows a playlist refresh beyond one segment`() {
+        val config = viewerHlsConfig()
+        config.validate()
+        val segmentMs = HlsRungConfig.live().bufferForPlaybackMs
+        assertTrue(config.minOffsetMs >= 2 * segmentMs)
+        assertTrue(config.bufferForPlaybackMs > segmentMs)
+        assertTrue(config.bufferForPlaybackAfterRebufferMs >= config.bufferForPlaybackMs)
+        assertTrue(config.bufferForPlaybackAfterRebufferMs <= config.minBufferMs)
+    }
+
+    @Test
     fun `defaults translate the streampreview hls tuning`() {
         val config = HlsRungConfig.live()
         // backBufferLength: 10 — seconds kept behind, converted to ms.

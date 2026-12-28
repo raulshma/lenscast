@@ -15,7 +15,7 @@ import java.util.concurrent.atomic.AtomicLong
 /**
  * The muxed-TS pump behind `/stream.ts`: disabled/cap refusals, one shared
  * packetization fanned identically to every viewer, kick/stale termination,
- * and the slow-viewer drop-oldest policy that must never block the feed.
+ * and the slow-viewer resync policy that must never block the feed.
  */
 class TsStreamPumpTest {
 
@@ -207,25 +207,94 @@ class TsStreamPumpTest {
         assertEquals(0, pump.getClientCount())
     }
 
-    @Test
+    @Test(timeout = 5_000)
+    fun `dependent frames cannot keep a viewer without a keyframe alive`() {
+        val now = AtomicLong()
+        val pump = pump(now)
+        pump.openStream()
+        pump.feedVideo(keyFrame())
+        val waiting = streamOf(pump.openStream())
+        now.addAndGet(StreamDefaults.HTTP_STALE_CLIENT_TIMEOUT_MS + 1)
+        pump.feedVideo(pFrame())
+        assertThrows(IOException::class.java) { waiting.read() }
+        assertEquals(1, pump.getClientCount())
+    }
+
+    @Test(timeout = 5_000)
+    fun `byte overflow preserves the partial chunk and only resets the slow viewer`() {
+        val pump = pump()
+        val slow = streamOf(pump.openStream())
+        val fast = streamOf(pump.openStream())
+        pump.feedVideo(keyFrame())
+        val burst = readQueued(fast, 3 * 188)
+        assertEquals(burst.first().toInt(), slow.read())
+        val large = listOf(EncodedNalUnit(ByteArray(2 * 1024 * 1024), isKeyFrame = false))
+        val buffer = ByteArray(3 * 1024 * 1024)
+        repeat(2) {
+            pump.feedVideo(large)
+            assertTrue(fast.read(buffer) > large.single().data.size)
+        }
+        pump.feedAudio(ByteArray(50))
+        pump.feedVideo(pFrame())
+        assertEquals(2 * 188, fast.read(buffer))
+        assertArrayEquals(burst.copyOfRange(1, burst.size), readQueued(slow, burst.size - 1))
+        pump.feedVideo(keyFrame())
+        assertArrayEquals(readQueued(fast, burst.size), readQueued(slow, burst.size))
+    }
+
+    @Test(timeout = 5_000)
     fun `a slow viewer drops old chunks instead of blocking the feed`() {
         val pump = pump()
         val stream = streamOf(pump.openStream())
         pump.feedVideo(keyFrame())
         readQueued(stream, 188 * 3)
         // Far more AUs than the queue holds (256 chunks): the feed must
-        // complete without a reader draining the queue, dropping oldest.
+        // complete without a reader draining the queue.
         repeat(400) { pump.feedVideo(pFrame()) }
         pump.feedVideo(keyFrame())
-        // The queue keeps the newest 256 chunks: 255 surviving P-frame
-        // packets, then the keyframe burst (PAT, PMT, IDR) intact at the
-        // tail. Drop-newest would have discarded the burst unseen.
-        val queued = readQueued(stream, 188 * 255 + 188 * 3)
-        assertEquals(0x47.toByte(), queued[0])
-        assertEquals(0x0100, pidAt(queued, 254))
-        assertEquals(0x0000, pidAt(queued, 255))
-        assertEquals(0x1000, pidAt(queued, 256))
-        assertEquals(0x0100, pidAt(queued, 257))
+        val queued = ByteArray(188 * 260)
+        assertEquals(3 * 188, stream.read(queued))
+        assertEquals(0x0000, pidAt(queued, 0))
+        assertEquals(0x1000, pidAt(queued, 1))
+        assertEquals(0x0100, pidAt(queued, 2))
+    }
+
+    @Test(timeout = 5_000)
+    fun `mid GOP join starts with fresh PSI and keyframe without interrupting existing viewer`() {
+        val pump = pump()
+        val first = streamOf(pump.openStream())
+        pump.feedVideo(keyFrame())
+        readQueued(first, 188 * 3)
+        val second = streamOf(pump.openStream())
+        pump.feedAudio(ByteArray(50))
+        pump.feedVideo(pFrame())
+        pump.feedVideo(keyFrame())
+        val all = readQueued(first, 188 * 5)
+        val joined = ByteArray(188 * 5)
+        assertEquals(188 * 3, second.read(joined))
+        assertEquals(0, pidAt(joined, 0))
+        assertArrayEquals(all.copyOfRange(376, all.size), joined.copyOf(188 * 3))
+    }
+
+    @Test
+    fun `only admitted viewers request a keyframe and simultaneous joins share one request`() {
+        var requests = 0
+        val now = AtomicLong()
+        val pump = TsStreamPump(
+            { 48_000 }, { 1 }, NetworkQualityMonitor(),
+            requestKeyFrame = { requests++ }, nowMs = now::get,
+        )
+        pump.openStream()
+        pump.openStream()
+        assertEquals(1, requests)
+        pump.feedVideo(keyFrame())
+        assertEquals(503, pump.openStream(maxClients = 2).statusCode)
+        assertEquals(1, requests)
+        pump.openStream()
+        assertEquals(2, requests)
+        now.addAndGet(501)
+        pump.openStream()
+        assertEquals(3, requests)
     }
 
     @Test(timeout = 5_000)

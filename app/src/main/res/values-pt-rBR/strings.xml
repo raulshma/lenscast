@@ -1367,6 +1367,8 @@
     <string name="viewer_record">Gravar</string>
     <string name="viewer_led">Lanterna</string>
     <string name="viewer_saved_remote">Salvo na câmera</string>
+    <string name="viewer_analysis_size">Entrada da câmera %1$s</string>
+    <string name="viewer_camera_rates">Solicitado %1$d fps · Máx. da sessão %2$d fps</string>
     <string name="viewer_stats">Entrada %1$d fps · Exibição %2$d fps\nRecebidos %3$d · Descartados %4$d</string>
     <string name="viewer_secure">Criptografado</string>
     <string name="viewer_clear">Sem criptografia</string>

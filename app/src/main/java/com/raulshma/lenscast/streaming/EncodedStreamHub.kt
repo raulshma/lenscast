@@ -3,6 +3,7 @@ package com.raulshma.lenscast.streaming
 import com.raulshma.lenscast.streaming.rtsp.EncodedNalUnit
 import android.util.Log
 import com.raulshma.lenscast.camera.model.OverlaySettings
+import com.raulshma.lenscast.core.FrameTimingProbe
 import com.raulshma.lenscast.core.StreamDefaults
 import com.raulshma.lenscast.core.YuvConverter
 import com.raulshma.lenscast.streaming.hls.HlsVideoSink
@@ -213,6 +214,9 @@ internal class EncodedStreamHub(
     @Volatile private var configuredChannelCount = -1
     @Volatile private var configuredAudioBitrateKbps = -1
 
+    // Only the serial encoded frame lane writes pixels. Stop may release the reference.
+    @Volatile private var rotationScratch: ByteArray? = null
+
     private val framePacer = FramePacer(
         intervalNs = { FrameTiming.frameIntervalNs(frameRate) },
     )
@@ -301,6 +305,7 @@ internal class EncodedStreamHub(
 
     private fun stopLocked() {
         if (running.getAndSet(false)) {
+            rotationScratch = null
             activeEncoder?.stop()
             // The stopped encoder must not keep serving sps/pps/vps (an SDP
             // for a dead stream) or gate the next build: null it, so before
@@ -427,6 +432,10 @@ internal class EncodedStreamHub(
         portraitOrientation = EncodedOrientationPolicy.isPortraitRotation(rotation)
     }
 
+    private val transformTime = FrameTimingProbe("encoded.transform")
+    private val overlayTime = FrameTimingProbe("encoded.overlay")
+    private val submitTime = FrameTimingProbe("encoded.submit")
+
     /**
      * One camera frame into the pipeline. Re-evaluates the policy at a
      * bounded rate, so a sink becoming active (a WS video client joining,
@@ -497,6 +506,13 @@ internal class EncodedStreamHub(
         val overlayActive = overlayCompositor.overlayEnabled()
         val needsScale = effectiveWidth != encodeW || effectiveHeight != encodeH
 
+        // Masks, text, scaling and the sub-stream all consume NV21.
+        val nv12Input = if (sub == null && !overlayActive && !needsScale && (rotation == 90 || rotation == 270)) {
+            encoder.nv12Input
+        } else {
+            null
+        }
+        val transformStart = FrameTimingProbe.start()
         var frameData: ByteArray
         val rotated: ByteArray
         if (sub == null && rotation != 0 && needsScale) {
@@ -506,7 +522,15 @@ internal class EncodedStreamHub(
             rotated = frameData
         } else {
             rotated = if (rotation == 90 || rotation == 180 || rotation == 270) {
-                YuvConverter.rotateNv21(yuvData, width, height, rotation)
+                val buffer = if (nv12Input != null) {
+                    YuvConverter.rotateNv21ToNv12(yuvData, width, height, rotation, rotationScratch)
+                } else {
+                    YuvConverter.rotateNv21(yuvData, width, height, rotation, rotationScratch)
+                }
+                synchronized(stateLock) {
+                    if (running.get()) rotationScratch = buffer
+                }
+                buffer
             } else {
                 yuvData
             }
@@ -520,15 +544,20 @@ internal class EncodedStreamHub(
             }
         }
 
+        transformTime.finish(transformStart)
         acceptedFrames.incrementAndGet()
-        encoder.encodeFrame(
-            if (overlayActive) {
-                overlayCompositor.applyTo(frameData, encodeW, encodeH, now, frameData === yuvData)
-            } else {
-                frameData
-            },
-            timestampNs,
-        )
+        if (overlayActive) {
+            val overlayStart = FrameTimingProbe.start()
+            frameData = overlayCompositor.applyTo(frameData, encodeW, encodeH, now, frameData === yuvData)
+            overlayTime.finish(overlayStart)
+        }
+        val submitStart = FrameTimingProbe.start()
+        if (nv12Input != null) {
+            nv12Input.encodeNv12(frameData, timestampNs)
+        } else {
+            encoder.encodeFrame(frameData, timestampNs)
+        }
+        submitTime.finish(submitStart)
 
         // The sub-stream's feed: the rotated frame aspect-filled onto the
         // orientation-matched VGA (640×480 or 480×640) size, encoded by its own

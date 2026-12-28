@@ -167,6 +167,8 @@ const STREAM_RESOLUTIONS: readonly SelectOption[] = [
   { value: '720p43', label: '720p (4:3)' },
   { value: '1080p', label: '1080p' },
   { value: '1080p43', label: '1080p (4:3)' },
+  { value: '1440p', label: '1440p (QHD)' },
+  { value: '2160p', label: '2160p (4K UHD)' },
 ]
 
 /**
@@ -490,12 +492,24 @@ export function ZoomRatioField(props: CameraFieldProps) {
   )
 }
 
+function frameRateHint(status?: DeviceStatus | null, requested?: number): string | undefined {
+  const limit = status?.sessionMaxFps
+  const fps = status?.encodedStream?.fps
+  const parts = []
+  if (limit != null && requested != null && requested > limit) {
+    parts.push(t('zoomframe.sessionLimit', { fps: limit }))
+  }
+  if (fps != null) parts.push(t('zoomframe.encoded', { fps: fps.toFixed(1) }))
+  return parts.join(' · ') || undefined
+}
+
 export function FrameRateField(props: CameraFieldProps) {
   const f = useFields(props)
   return (
     <SelectField
       variant={props.variant}
       label={t('zoomframe.frameRate')}
+      hint={frameRateHint(props.status?.(), f.camera()?.frameRate)}
       disabled={f.cameraDisabled()}
       value={String(f.camera()?.frameRate ?? API_DEFAULTS.cameraFrameRate)}
       options={FRAME_RATE_OPTIONS.map((rate) => ({ value: String(rate), label: `${rate} fps` }))}
@@ -506,12 +520,17 @@ export function FrameRateField(props: CameraFieldProps) {
 }
 
 export function CameraResolutionField(props: CameraFieldProps) {
+  const inputHint = () => {
+    const size = props.status?.()?.analysisSize
+    return size ? t('zoomframe.input', { size }) : undefined
+  }
   const f = useFields(props)
   return (
     <SelectField
       variant={props.variant}
       label={t('common.resolution')}
       disabled={f.cameraDisabled()}
+      hint={inputHint()}
       value={f.camera()?.resolution ?? API_DEFAULTS.cameraResolution}
       options={Object.keys(RESOLUTION_LABELS).map((key) => ({ value: key, label: RESOLUTION_LABELS[key as Resolution] }))}
       ariaLabel={t('common.resolution')}
@@ -805,7 +824,9 @@ export function StreamResolutionField(props: StreamingFieldProps) {
     <SelectField
       variant={props.variant}
       label={t('webstream.resolution')}
-      hint={t('webstream.resolutionHint')}
+      hint={['1440p', '2160p'].includes(f.streaming()?.rtspResolution ?? '')
+        ? t('webstream.resolutionHint') + ' ' + t('webstream.highResolutionHint')
+        : t('webstream.resolutionHint')}
       disabled={f.streamingDisabled()}
       value={f.streaming()?.rtspResolution ?? API_DEFAULTS.rtspResolution}
       options={STREAM_RESOLUTIONS}

@@ -328,6 +328,12 @@ class DeviceConsoleViewModel(
     // The GET-derived device snapshot (null until the first CONNECTED fetch
     // lands); the published flow is withLiveFacts(doc, torch, zoom).
     private val _settingsDoc = MutableStateFlow<CameraSettings?>(null)
+
+    // Stream details sample the existing remote feeds. Do not present the
+    // local placeholder as the remote camera's requested frame rate.
+    internal val viewerRequestedFps: Int? get() = _settingsDoc.value?.frameRate
+    internal val viewerCameraStatus: DeviceStatus? get() = session.status.value
+
     private val _settings = MutableStateFlow(CameraSettings())
     override val settings: StateFlow<CameraSettings> = _settings.asStateFlow()
 

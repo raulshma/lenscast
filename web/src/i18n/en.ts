@@ -357,6 +357,9 @@ export const en = {
   // ── Zoom & frame card ──
   'zoomframe.title': 'Zoom & Frame',
   'zoomframe.zoom': 'Zoom',
+  'zoomframe.sessionLimit': 'Session limit {fps} fps',
+  'zoomframe.encoded': 'Encoded {fps} fps',
+  'zoomframe.input': 'Camera input {size}',
   'zoomframe.frameRate': 'Frame Rate',
   'zoomframe.rotation': 'Output Rotation',
   'zoomframe.orientationLocked': 'Lock orientation',
@@ -554,6 +557,7 @@ export const en = {
   'webstream.enable': 'Enable Web Streaming',
   'webstream.independent': 'Web Stream and RTSP are independent. You can keep RTSP enabled while Web Stream is off.',
   'webstream.resolution': 'Stream Resolution & Aspect Ratio',
+  'webstream.highResolutionHint': 'Main encoder targets 4 Mbps at 1440p and 8 Mbps at 4K. 1440p and 4K may upscale a smaller camera input and reduce FPS. Check the input size in Viewer details.',
   'webstream.resolutionHint': 'Sets resolution and 16:9 or 4:3 aspect ratio for Web, WHEP, HLS, WHIP, and RTSP streams (active RTSP restarts).',
   'webstream.jpegQuality': 'JPEG Quality',
   'webstream.adaptive': 'Adaptive Bitrate',

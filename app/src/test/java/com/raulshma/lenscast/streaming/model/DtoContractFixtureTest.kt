@@ -90,6 +90,8 @@ class DtoContractFixtureTest {
         // No viewer session has reported: not a key on the wire, exactly like encodedStream.
         val unmeasuredWire = adapter.toJson(unmeasured)
         assertFalse(unmeasuredWire.contains("whepStream"))
+        assertFalse(unmeasuredWire.contains("sessionMaxFps"))
+        assertFalse(unmeasuredWire.contains("analysisSize"))
         assertFalse(unmeasuredWire.contains("illuminanceLux"))
         // No sensor answer either: the capability is null (omitted), never the false claim.
         assertFalse(unmeasuredWire.contains("lightSensorAvailable"))
