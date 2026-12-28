@@ -665,6 +665,11 @@ class LenscastApiClient(
     /** The encoded-hub WebSocket video fan-out (`ws(s)://…/ws/video`). */
     fun videoWsUrl(): String = wsUrl("/ws/video")
 
+    /** The Basic-auth alternative to the cookie-only WebSocket. */
+    internal suspend fun sendTalkback(pcm: ByteArray) {
+        send(Verb.POST, "/api/audio/uplink", pcm.toRequestBody("application/octet-stream".toMediaType()))
+    }
+
     /** The talkback uplink WebSocket (`ws(s)://…/ws/talkback`). */
     fun talkbackWsUrl(): String = wsUrl("/ws/talkback")
 
@@ -854,6 +859,12 @@ class LenscastApiClient(
     /** GET /api/settings — the whole settings document (camera + streaming). */
     suspend fun getSettings(): AllSettings =
         decode(send(Verb.GET, "/api/settings"))
+
+    suspend fun setCameraCodec(codec: String): CommandResponse {
+        require(codec == "h264" || codec == "h265")
+        val patch = """{"streaming":{"rtspVideoCodec":"$codec"}}"""
+        return decode(send(Verb.PUT, "/api/settings", patch.toRequestBody(jsonMediaType)))
+    }
 
     /**
      * PUT /api/settings — persists every section present in [update]

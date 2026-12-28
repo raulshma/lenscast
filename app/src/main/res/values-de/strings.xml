@@ -1352,4 +1352,25 @@
     <string name="option_snow">Schnee</string>
     <string name="option_sports">Sport</string>
     <string name="option_theatre">Theater</string>
+    <string name="viewer_grid">Raster</string>
+    <string name="viewer_edit">Gerät bearbeiten</string>
+    <string name="viewer_modes">Automatisch|MPEG-TS|HLS|WebRTC (geringe Latenz)|MJPEG|RTSP|RTSP-Substream (geringe Bandbreite, ohne Ton)</string>
+    <string name="viewer_playback">Wiedergabe · %1$s</string>
+    <string name="viewer_mode_note">Der Hauptstream verwendet H.264 oder H.265 gemäß Kameraeinstellung. Unverschlüsseltes RTSP erfordert einen aktiven RTSP-Server in einem vertrauenswürdigen Netzwerk.</string>
+    <string name="viewer_details">Streamdetails</string>
+    <string name="viewer_talk">Zum Sprechen halten</string>
+    <string name="viewer_photo">Foto aufnehmen</string>
+    <string name="viewer_record">Aufnehmen</string>
+    <string name="viewer_led">Taschenlampe</string>
+    <string name="viewer_saved_remote">Auf der Kamera gespeichert</string>
+    <string name="viewer_stats">Eingang %1$d fps · Anzeige %2$d fps\nEmpfangen %3$d · Verworfen %4$d</string>
+    <string name="viewer_secure">Verschlüsselt</string>
+    <string name="viewer_clear">Unverschlüsselt</string>
+    <string name="viewer_browse">Galerie</string>
+    <string name="viewer_logs">Diagnoseprotokolle exportieren</string>
+    <string name="viewer_download">Kopie speichern</string>
+    <string name="viewer_downloaded">%1$s gespeichert</string>
+    <string name="viewer_save_failed">Datei konnte nicht gespeichert werden</string>
+    <string name="viewer_codec_note">Optionale Kameraänderung. Wenn du einen Codec auswählst und speicherst, startet der Hauptstream für alle neu. Ohne Auswahl bleibt der aktuelle Codec erhalten.</string>
+    <string name="viewer_rtsp_unavailable">Aktiviere unverschlüsseltes RTSP in einem vertrauenswürdigen Netzwerk oder wähle Automatisch für HTTP oder HTTPS.</string>
 </resources>

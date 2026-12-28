@@ -166,6 +166,77 @@ class PairingFlowTest {
         token = "tok-123",
     )
 
+    @Test
+    fun `editing a local preference preserves identity and never exposes or retests the secret`() = runBlocking {
+        server.enqueue(ok("""{"required":false}"""))
+        server.enqueue(ok(statusJson))
+        val vm = viewModel(CoroutineScope(coroutineContext))
+        editManual(vm, tokenForm())
+        vm.onTestClicked()
+        awaitTested(vm)
+        vm.onSaveClicked()
+        awaitSaved(vm)
+        val before = roster.all().single()
+        vm.editDevice(before.id)
+        val draft = (vm.state.value as AddDeviceUiState.Editing).form
+        assertEquals("", draft.token)
+        vm.onNameChange("Kitchen")
+        val mode = com.raulshma.lenscast.companion.model.PlaybackMode.MJPEG
+        vm.onSaveClicked(mode)
+        awaitSaved(vm)
+        assertEquals(before.copy(name = "Kitchen", playbackMode = mode), DeviceRosterStore(filesDir, AppJson).all().single())
+        assertEquals("tok-123", credentials.get(before.id)?.token)
+        assertEquals(2, server.requestCount)
+        vm.editDevice(before.id)
+        vm.onHostChange("other.example")
+        vm.onSaveClicked()
+        assertEquals(before.host, roster.all().single().host)
+    }
+
+    @Test
+    fun `an explicit codec selection sends only the codec key`() = runBlocking {
+        server.enqueue(ok("""{"required":false}"""))
+        server.enqueue(ok(statusJson))
+        server.enqueue(ok("""{"success":true}"""))
+        val vm = viewModel(CoroutineScope(coroutineContext))
+        editManual(vm, tokenForm().copy(token = ""))
+        vm.onTestClicked()
+        awaitTested(vm)
+        vm.onSaveClicked(codec = "h265")
+        awaitSaved(vm)
+        repeat(2) { server.takeRequest() }
+        val request = server.takeRequest()
+        assertEquals("PUT", request.method)
+        assertEquals("/api/settings", request.path)
+        assertEquals("""{"streaming":{"rtspVideoCodec":"h265"}}""", request.body.readUtf8())
+    }
+
+    @Test
+    fun `a changed endpoint never gets the old password and a failed edit retains the pairing`() = runBlocking {
+        val vm = viewModel(CoroutineScope(coroutineContext))
+        server.enqueue(ok("""{"required":false}"""))
+        server.enqueue(ok(statusJson))
+        editManual(vm, basicForm())
+        vm.onTestClicked()
+        awaitTested(vm)
+        vm.onSaveClicked()
+        awaitSaved(vm)
+        val original = roster.all().single()
+        MockWebServer().use { other ->
+            other.start()
+            other.enqueue(ok("""{"required":true}"""))
+            vm.editDevice(original.id)
+            vm.onPortChange(other.port.toString())
+            vm.onTestClicked()
+            assertEquals(PairingFailure.NO_CREDENTIALS, awaitFailure(vm).failure)
+            assertEquals(1, other.requestCount)
+            val header = other.takeRequest().getHeader("Authorization")
+            assertFalse(header.orEmpty().contains(okhttp3.Credentials.basic("admin", "pw")))
+            assertEquals(original, roster.all().single())
+            assertEquals("pw", credentials.get(original.id)?.password)
+        }
+    }
+
     // ── BASIC path ──
 
     @Test

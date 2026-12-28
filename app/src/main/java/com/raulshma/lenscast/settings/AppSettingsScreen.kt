@@ -319,6 +319,11 @@ fun AppSettingsScreen(
     val remoteAuditExport = diagnostics?.let { rememberRemoteAuditExport(it) }
     val localAuditExport = audit?.let { rememberLocalAuditExport(it) }
 
+    var showAudit by rememberSaveable { mutableStateOf(false) }
+    if (showAudit) AuditWindow(close = { showAudit = false }) {
+        if (audit != null && localAuditExport != null) LocalAuditSection(audit, localAuditExport)
+        if (diagnostics?.canManage == true && remoteAuditExport != null) RemoteAuditSection(diagnostics, remoteAuditExport)
+    }
     val listState = rememberLazyListState()
     // The landing happens once per visit and is saved across recreation:
     // a rotation must not undo the user's own scrolling by landing again.
@@ -693,17 +698,14 @@ fun AppSettingsScreen(
                 )
             }
 
-            // This phone's LOCAL audit section: visible always on-device
-            // (the route's null device argument built the seam) — the
-            // on-device trail, reusing the remote card's surface.
-            if (audit != null && localAuditExport != null) {
+            if (audit != null || diagnostics?.canManage == true) {
                 item {
-                    LocalAuditSection(
-                        audit = audit,
-                        export = localAuditExport,
-                    )
+                    TextButton(onClick = { showAudit = true }) {
+                        Text(stringResource(R.string.companion_system_audit_title))
+                    }
                 }
             }
+            if (audit != null) item { com.raulshma.lenscast.companion.ui.DiagnosticExport() }
 
             // The folded diagnostics section: remote-only (the route's device
             // argument built the seam), rendered beneath the settings so the
@@ -713,7 +715,6 @@ fun AppSettingsScreen(
                     RemoteDiagnosticsSection(
                         diagnostics = diagnostics,
                         export = export,
-                        auditExport = remoteAuditExport,
                     )
                 }
             }

@@ -1,6 +1,11 @@
 package com.raulshma.lenscast.companion.ui
 
 import androidx.activity.compose.LocalActivity
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -42,49 +47,41 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
 import com.raulshma.lenscast.AppGraph
 import com.raulshma.lenscast.R
-import com.raulshma.lenscast.companion.console.PlayerSurface
 import com.raulshma.lenscast.companion.playback.ViewerPlayback
 import com.raulshma.lenscast.companion.playback.ViewerStatus
-import com.raulshma.lenscast.companion.playback.playLiveViewer
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 
 @Composable
-internal fun LiveViewerScreen(deviceId: String, onBack: () -> Unit, onDashboard: () -> Unit) {
+internal fun LiveViewerScreen(deviceId: String, onBack: () -> Unit, onDashboard: () -> Unit, onGallery: () -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext as AppGraph
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var name by remember(deviceId) { mutableStateOf("") }
+    val device = remember(deviceId) { app.companion.roster.find(deviceId) }
+    if (device == null) {
+        LaunchedEffect(Unit) { onBack() }
+        return
+    }
+    val name = device.name
+    val console = rememberViewerConsole(device)
     var playback by remember(deviceId) { mutableStateOf(ViewerPlayback()) }
     var audible by rememberSaveable(deviceId) { mutableStateOf(false) }
     var retry by remember { mutableIntStateOf(0) }
     var controls by rememberSaveable { mutableStateOf(true) }
-
-    LaunchedEffect(deviceId, lifecycle, retry) {
-        // Stop as soon as navigation leaves this entry, even if the
-        // transition keeps its composition alive behind the dashboard.
-        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            val api = withContext(Dispatchers.IO) {
-                app.companion.roster.find(deviceId)?.let { device ->
-                    // Prime the encrypted credential cache off the main thread.
-                    app.companion.credentials.get(deviceId)
-                    app.companion.apiClient(device)
+    var info by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(console) {
+        kotlinx.coroutines.coroutineScope {
+            launch {
+                console.consoleEvents.collect { event ->
+                    if (event is com.raulshma.lenscast.companion.console.ConsoleEvent.Notice) {
+                        android.widget.Toast.makeText(context, event.resId, android.widget.Toast.LENGTH_SHORT).show()
+                    }
                 }
             }
-            if (api == null) {
-                onBack()
-                return@repeatOnLifecycle
-            }
-            name = api.device().name
-            try {
-                playLiveViewer(context.applicationContext, api, { audible }) { playback = it }
-            } finally {
-                playback = playback.copy(player = null)
+            launch {
+                console.captureFlashEvents.collect {
+                    android.widget.Toast.makeText(context, R.string.viewer_saved_remote, android.widget.Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }
@@ -107,9 +104,16 @@ internal fun LiveViewerScreen(deviceId: String, onBack: () -> Unit, onDashboard:
         }
     }
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        PlayerSurface(playback.player, Modifier.fillMaxSize())
+        ViewerFeed(device, console, audible, retry) { playback = it }
+        if (info) StreamDetails(device, playback, console, Modifier.align(Alignment.CenterStart))
         Box(
-            Modifier.fillMaxSize().clickable(
+            Modifier.fillMaxSize().pointerInput(console) {
+                detectTransformGestures { _, _, factor, _ ->
+                    if (factor != 1f && console.capabilities.value.canControl) {
+                        console.updateZoom(console.settings.value.zoomRatio * factor)
+                    }
+                }
+            }.clickable(
                 enabled = playing,
                 onClickLabel = stringResource(if (visible) R.string.viewer_hide_controls else R.string.viewer_show_controls),
             ) { controls = !controls },
@@ -126,6 +130,9 @@ internal fun LiveViewerScreen(deviceId: String, onBack: () -> Unit, onDashboard:
                     name, Modifier.weight(1f), color = Color.White, style = MaterialTheme.typography.titleMedium,
                     maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
+                IconButton(onClick = { info = !info }) {
+                    Icon(Icons.Default.Info, stringResource(R.string.viewer_details), tint = Color.White)
+                }
                 IconButton(onClick = onDashboard) {
                     Icon(Icons.Default.Tune, stringResource(R.string.viewer_dashboard), tint = Color.White)
                 }
@@ -140,6 +147,7 @@ internal fun LiveViewerScreen(deviceId: String, onBack: () -> Unit, onDashboard:
                         ViewerStatus.AUTH -> R.string.companion_live_control_auth
                         ViewerStatus.PIN_MISMATCH -> R.string.companion_pair_error_pin
                         ViewerStatus.CERTIFICATE -> R.string.companion_pair_error_tls
+                        ViewerStatus.UNAVAILABLE -> R.string.viewer_rtsp_unavailable
                         ViewerStatus.RETRYING -> R.string.companion_reconnecting
                         else -> R.string.companion_connecting
                     }
@@ -150,7 +158,7 @@ internal fun LiveViewerScreen(deviceId: String, onBack: () -> Unit, onDashboard:
                 }
             } else {
                 Row(
-                    Modifier.align(Alignment.BottomEnd).safeDrawingPadding().padding(16.dp)
+                    Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(8.dp).horizontalScroll(rememberScrollState())
                         .background(Color.Black.copy(alpha = 0.66f), CircleShape),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -168,6 +176,7 @@ internal fun LiveViewerScreen(deviceId: String, onBack: () -> Unit, onDashboard:
                             )
                         }
                     }
+                    ViewerActions(console, onGallery)
                 }
             }
         }

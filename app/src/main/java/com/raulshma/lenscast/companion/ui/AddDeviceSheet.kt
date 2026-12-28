@@ -89,6 +89,7 @@ import com.raulshma.lenscast.AppGraph
 import com.raulshma.lenscast.R
 import com.raulshma.lenscast.companion.client.CertificateFingerprintProbe
 import com.raulshma.lenscast.companion.model.CompanionAuthKind
+import com.raulshma.lenscast.companion.model.PlaybackMode
 import com.raulshma.lenscast.companion.model.DiscoveredService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -107,16 +108,23 @@ import kotlinx.coroutines.flow.MutableStateFlow
 fun AddDeviceSheet(
     onDismiss: () -> Unit,
     onPaired: (deviceId: String) -> Unit,
+    editing: com.raulshma.lenscast.companion.model.CompanionDevice? = null,
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as AppGraph
     val viewModel: AddDeviceViewModel = viewModel(
+        key = if (editing == null) "add" else "edit",
         factory = AddDeviceViewModel.Factory(app.companion),
     )
     val state by viewModel.state.collectAsStateWithLifecycle()
 
+    val existing = editing
+    var codec by remember(state) { mutableStateOf<String?>(null) }
+    var preference by androidx.compose.runtime.saveable.rememberSaveable(existing?.id) {
+        androidx.compose.runtime.mutableStateOf(existing?.playbackMode ?: PlaybackMode.AUTO)
+    }
     LaunchedEffect(viewModel) {
-        viewModel.onSheetOpened()
+        if (existing == null) viewModel.onSheetOpened() else viewModel.editDevice(existing.id)
     }
 
     DisposableEffect(viewModel) {
@@ -209,7 +217,24 @@ fun AddDeviceSheet(
                         onUsernameChange = viewModel::onUsernameChange,
                         onPasswordChange = viewModel::onPasswordChange,
                         onTest = viewModel::onTestClicked,
-                        onSave = viewModel::onSaveClicked,
+                        onSave = { viewModel.onSaveClicked(preference, codec) },
+                        localEdit = current is AddDeviceUiState.Editing && viewModel.localEdit(editing.form),
+                        playbackPicker = {
+                            PlaybackPicker(preference) { preference = it; codec = null }
+                            if (current is AddDeviceUiState.Tested && current.role != "viewer" &&
+                                current.input.token == null && preference !in listOf(PlaybackMode.SUB, PlaybackMode.WHEP, PlaybackMode.MJPEG)) {
+                                Text(stringResource(R.string.viewer_codec_note))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf("h264", "h265").forEach { choice ->
+                                        androidx.compose.material3.FilterChip(
+                                            selected = codec == choice,
+                                            onClick = { codec = if (codec == choice) null else choice },
+                                            label = { Text(if (choice == "h264") "H.264" else "H.265") },
+                                        )
+                                    }
+                                }
+                            }
+                        },
                     )
                 }
             }
@@ -277,6 +302,8 @@ internal fun AddDevicePane(
     onTest: () -> Unit,
     onSave: () -> Unit,
     modifier: Modifier = Modifier,
+    localEdit: Boolean = false,
+    playbackPicker: @Composable () -> Unit = {},
 ) {
     Column(
         modifier = modifier
@@ -369,6 +396,7 @@ internal fun AddDevicePane(
         // The test/save action row — only meaningful once address fields
         // exist, i.e. in the manual pane.
         if (editing.mode == AddDeviceMode.MANUAL) {
+            playbackPicker()
             HorizontalDivider()
             failure?.let { reason ->
                 Text(
@@ -413,7 +441,7 @@ internal fun AddDevicePane(
                         onClick = onSave,
                         // Save requires a passed test — the probe chain is
                         // the proof the address + credentials work.
-                        enabled = tested != null,
+                        enabled = tested != null || localEdit,
                     ) {
                         Text(stringResource(R.string.companion_save))
                     }

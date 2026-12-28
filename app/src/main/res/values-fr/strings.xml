@@ -1356,4 +1356,25 @@
     <string name="option_snow">Neige</string>
     <string name="option_sports">Sport</string>
     <string name="option_theatre">Théâtre</string>
+    <string name="viewer_grid">Grille</string>
+    <string name="viewer_edit">Modifier l’appareil</string>
+    <string name="viewer_modes">Automatique|MPEG-TS|HLS|WebRTC (faible latence)|MJPEG|RTSP|Flux secondaire RTSP (faible débit, sans son)</string>
+    <string name="viewer_playback">Lecture · %1$s</string>
+    <string name="viewer_mode_note">Le flux principal utilise H.264 ou H.265 selon la caméra. RTSP en clair nécessite un serveur RTSP actif sur un réseau de confiance.</string>
+    <string name="viewer_details">Détails du flux</string>
+    <string name="viewer_talk">Maintenir pour parler</string>
+    <string name="viewer_photo">Prendre une photo</string>
+    <string name="viewer_record">Enregistrer</string>
+    <string name="viewer_led">Lampe</string>
+    <string name="viewer_saved_remote">Enregistré sur la caméra</string>
+    <string name="viewer_stats">Entrée %1$d i/s · Affichage %2$d i/s\nImages reçues %3$d · Ignorées %4$d</string>
+    <string name="viewer_secure">Chiffré</string>
+    <string name="viewer_clear">En clair</string>
+    <string name="viewer_browse">Galerie</string>
+    <string name="viewer_logs">Exporter les journaux de diagnostic</string>
+    <string name="viewer_download">Enregistrer une copie</string>
+    <string name="viewer_downloaded">%1$s enregistré</string>
+    <string name="viewer_save_failed">Impossible d’enregistrer le fichier</string>
+    <string name="viewer_codec_note">Modification facultative de la caméra. Choisir un codec et enregistrer redémarre le flux principal pour tous. Ne rien cocher pour conserver le codec actuel.</string>
+    <string name="viewer_rtsp_unavailable">Activez RTSP en clair sur un réseau de confiance ou choisissez Automatique pour HTTP ou HTTPS.</string>
 </resources>

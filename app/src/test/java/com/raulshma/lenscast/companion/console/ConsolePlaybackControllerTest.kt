@@ -174,6 +174,22 @@ class ConsolePlaybackControllerTest {
     }
 
     @Test
+    fun `explicit viewer modes retry only the selected transport`() {
+        val h = Harness()
+        h.pauseGate = CompletableDeferred()
+        h.controller.start(PlaybackRung.WHEP)
+        h.failCurrentWhep("offline")
+        assertEquals(PlaybackRung.WHEP, h.controller.playback.value.rung)
+        assertEquals(0, h.hlsFactoryCalls)
+        h.controller.stopAll()
+        h.controller.start(PlaybackRung.MJPEG)
+        h.pauseGate?.complete(Unit)
+        assertEquals(PlaybackRung.MJPEG, h.controller.playback.value.rung)
+        assertEquals(1, h.wheps.size)
+        assertEquals(1, h.mjpegs.size)
+    }
+
+    @Test
     fun `demote chain walks whep to hls to mjpeg and a failure burst collapses`() {
         val h = Harness()
         h.controller.start()

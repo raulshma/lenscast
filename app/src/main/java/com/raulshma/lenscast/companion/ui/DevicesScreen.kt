@@ -86,6 +86,8 @@ data class DevicesActions(
     /** The dialog was confirmed for one device id — execute the removal. */
     val onConfirmRemove: (deviceId: String) -> Unit,
     val onAddDevice: () -> Unit,
+    val onEdit: (CompanionDevice) -> Unit = {},
+    val onGrid: () -> Unit = {},
     val onSwitchMode: (() -> Unit)? = null,
 )
 
@@ -158,6 +160,13 @@ fun DevicesScreen(
 
     var showAddSheet by remember { mutableStateOf(false) }
 
+    var editing by remember { mutableStateOf<CompanionDevice?>(null) }
+    var grid by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    val rows = (state as? DevicesUiState.Ready)?.rows.orEmpty()
+    if (grid && rows.isNotEmpty()) {
+        CameraGrid(rows.map { it.device }, { grid = false }, onOpenDevice)
+        return
+    }
     DevicesContent(
         viewerMode = viewerMode,
         state = state,
@@ -170,16 +179,20 @@ fun DevicesScreen(
             onCaptureAll = viewModel::captureAll,
             onRequestRemove = viewModel::setPendingRemoval,
             onConfirmRemove = viewModel::remove,
-            onAddDevice = { showAddSheet = true },
+            onAddDevice = { editing = null; showAddSheet = true },
+            onEdit = { editing = it; showAddSheet = true },
+            onGrid = { grid = true },
         ),
     )
 
     if (showAddSheet) {
         AddDeviceSheet(
-            onDismiss = { showAddSheet = false },
+            editing = editing,            onDismiss = { showAddSheet = false },
             onPaired = { deviceId ->
                 showAddSheet = false
-                onOpenDevice(deviceId)
+                if (editing != null) app.companion.sessions.release(deviceId)
+                viewModel.refresh()
+                if (editing == null) onOpenDevice(deviceId)
             },
         )
     }
@@ -219,6 +232,9 @@ fun DevicesContent(
                             )
                         }
                     }
+                    if (viewerMode && state is DevicesUiState.Ready && state.rows.size > 1) {
+                        TextButton(onClick = actions.onGrid) { Text(stringResource(R.string.viewer_grid)) }
+                    }
                     IconButton(onClick = actions.onRefresh) {
                         Icon(
                             Icons.Filled.Refresh,
@@ -236,6 +252,7 @@ fun DevicesContent(
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
+            if (viewerMode) DiagnosticExport()
             actions.onSwitchMode?.let { switch ->
                 TextButton(onClick = switch, modifier = Modifier.align(Alignment.CenterHorizontally)) {
                     Text(stringResource(if (viewerMode) R.string.viewer_use_camera else R.string.viewer_use))
@@ -302,6 +319,7 @@ private fun RosterBody(state: DevicesUiState, actions: DevicesActions) {
                 ) { row ->
                     DeviceCard(
                         row = row,
+                        onEdit = { actions.onEdit(row.device) },
                         onOpen = { actions.onOpenDevice(row.device.id) },
                         onRequestRemove = { actions.onRequestRemove(row.device.id) },
                     )
@@ -350,6 +368,7 @@ private fun RemovalDialog(state: DevicesUiState, actions: DevicesActions) {
 private fun DeviceCard(
     row: DeviceRow,
     onOpen: () -> Unit,
+    onEdit: () -> Unit,
     onRequestRemove: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -430,6 +449,10 @@ private fun DeviceCard(
                     )
                 }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(R.string.viewer_edit)) },
+                        onClick = { menuOpen = false; onEdit() },
+                    )
                     DropdownMenuItem(
                         text = { Text(stringResource(R.string.companion_remove)) },
                         leadingIcon = {

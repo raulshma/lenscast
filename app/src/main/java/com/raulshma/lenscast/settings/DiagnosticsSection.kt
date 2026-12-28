@@ -3,6 +3,10 @@ package com.raulshma.lenscast.settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -61,13 +65,13 @@ import kotlinx.coroutines.withContext
 fun RemoteDiagnosticsSection(
     diagnostics: SettingsDiagnostics,
     export: RemoteSettingsExport,
-    auditExport: RemoteAuditExport,
+
     modifier: Modifier = Modifier,
 ) {
     val info by diagnostics.info.collectAsState()
     val lenses by diagnostics.lenses.collectAsState()
     val clients by diagnostics.clients.collectAsState()
-    val audit by diagnostics.audit.collectAsState()
+
 
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // ── Device info (the System tab's card) ──
@@ -96,36 +100,6 @@ fun RemoteDiagnosticsSection(
             } else {
                 ClientsRows(currentClients, canKick = diagnostics.canManage) { id ->
                     diagnostics.kickClient(id)
-                }
-            }
-        }
-
-        // ── Audit trail (the System tab's card + paging) ──
-        val currentAudit = audit
-        SettingsSection(title = stringResource(R.string.companion_system_audit_title)) {
-            if (currentAudit == null) {
-                Text(
-                    text = stringResource(R.string.companion_system_audit_unavailable),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                // Clear/export are admin verbs (the card hides them without
-                // the callbacks): a viewer pairing reads the trail only.
-                AuditCard(
-                    block = currentAudit,
-                    onLoadMore = { diagnostics.loadMoreAudit() },
-                    onClear = if (diagnostics.canClearAudit) ({ diagnostics.clearAudit() }) else null,
-                    onExport = if (diagnostics.canManage) auditExport.start else null,
-                    onApplyAuditFilter = { diagnostics.applyAuditFilter(it) },
-                )
-                auditExport.noteRes?.let { res ->
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = stringResource(res),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
             }
         }
@@ -728,4 +702,55 @@ fun LocalAuditSection(
             }
         }
     }
+}
+
+
+@Composable
+internal fun AuditWindow(close: () -> Unit, content: @Composable () -> Unit) {
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = close,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        androidx.compose.material3.Surface(Modifier.fillMaxSize()) {
+            Column(Modifier.safeDrawingPadding().padding(16.dp)) {
+                TextButton(onClick = close) { Text(stringResource(R.string.nav_back)) }
+                Column(Modifier.verticalScroll(rememberScrollState())) { content() }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun RemoteAuditSection(diagnostics: SettingsDiagnostics, auditExport: RemoteAuditExport) {
+    val audit by diagnostics.audit.collectAsState()
+    // ── Audit trail (the System tab's card + paging) ──
+    val currentAudit = audit
+    SettingsSection(title = stringResource(R.string.companion_system_audit_title)) {
+        if (currentAudit == null) {
+            Text(
+                text = stringResource(R.string.companion_system_audit_unavailable),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            // Clear/export are admin verbs (the card hides them without
+            // the callbacks): a viewer pairing reads the trail only.
+            AuditCard(
+                block = currentAudit,
+                onLoadMore = { diagnostics.loadMoreAudit() },
+                onClear = if (diagnostics.canClearAudit) ({ diagnostics.clearAudit() }) else null,
+                onExport = if (diagnostics.canManage) auditExport.start else null,
+                onApplyAuditFilter = { diagnostics.applyAuditFilter(it) },
+            )
+            auditExport.noteRes?.let { res ->
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = stringResource(res),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+
 }

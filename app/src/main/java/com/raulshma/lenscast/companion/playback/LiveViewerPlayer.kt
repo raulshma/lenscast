@@ -1,6 +1,8 @@
 package com.raulshma.lenscast.companion.playback
 
 import android.content.Context
+import com.raulshma.lenscast.companion.model.PlaybackMode
+import androidx.media3.exoplayer.rtsp.RtspMediaSource
 import android.util.Log
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -27,19 +29,23 @@ import javax.net.ssl.SSLPeerUnverifiedException
 
 private const val TAG = "LiveViewerPlayer"
 
-internal enum class ViewerStatus { CONNECTING, PLAYING, RETRYING, AUTH, CERTIFICATE, PIN_MISMATCH }
+internal enum class ViewerStatus { CONNECTING, PLAYING, RETRYING, AUTH, CERTIFICATE, PIN_MISMATCH, UNAVAILABLE }
 
 internal data class ViewerPlayback(
     val player: Player? = null,
     val status: ViewerStatus = ViewerStatus.CONNECTING,
     val hasAudio: Boolean = false,
+    val source: String = "",
 )
 
-private enum class ViewerSource { TS, HLS }
+private enum class ViewerSource { TS, HLS, RTSP }
 
 // No retry with different credentials or a different scheme. Old cameras
 // without /stream.ts can serve their muxed HLS playlist on the same origin.
 internal fun viewerFailure(error: Throwable?): ViewerStatus {
+    if (error is com.raulshma.lenscast.companion.client.CompanionApiException.PinMismatch) return ViewerStatus.PIN_MISMATCH
+    if (error is com.raulshma.lenscast.companion.client.CompanionApiException.Auth ||
+        error is com.raulshma.lenscast.companion.client.CompanionApiException.Forbidden) return ViewerStatus.AUTH
     val causes = generateSequence(error) { it.cause }
     return when {
         error?.hasPinMismatchCause() == true -> ViewerStatus.PIN_MISMATCH
@@ -79,6 +85,7 @@ internal suspend fun playLiveViewer(
     context: Context,
     api: LenscastApiClient,
     audible: () -> Boolean,
+    rtspUri: android.net.Uri? = null,
     publish: (ViewerPlayback) -> Unit,
 ) {
     val dataSource = OkHttpDataSource.Factory(viewerEngine(api))
@@ -89,14 +96,21 @@ internal suspend fun playLiveViewer(
                 .setBufferDurationsMs(1_000, 4_000, 250, 500)
                 .build(),
         ).build()
-    var source = ViewerSource.TS
+    var source = when {
+        rtspUri != null -> ViewerSource.RTSP
+        api.device().playbackMode == PlaybackMode.HLS -> ViewerSource.HLS
+        else -> ViewerSource.TS
+    }
     var retryMs = 1_000L
     try {
         while (currentCoroutineContext().isActive) {
             val ended = CompletableDeferred<Throwable?>()
             val listener = object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {
-                    Log.w(TAG, "Live viewer playback error (${error.errorCodeName}): ${error.message}")
+                    com.raulshma.lenscast.companion.ui.ViewerLog.record(
+                        api.device().playbackMode, api.device().useTls, ViewerStatus.RETRYING, error.errorCode,
+                    )
+                    Log.w(TAG, "Live viewer playback error (${error.errorCodeName})")
                     ended.complete(error)
                 }
 
@@ -110,11 +124,13 @@ internal suspend fun playLiveViewer(
                             player,
                             if (playing) ViewerStatus.PLAYING else ViewerStatus.CONNECTING,
                             player.currentTracks.isTypeSelected(C.TRACK_TYPE_AUDIO),
+                            source.name,
                         ),
                     )
                 }
             }
             val item = when (source) {
+                ViewerSource.RTSP -> MediaItem.Builder().setUri(checkNotNull(rtspUri))
                 ViewerSource.TS -> MediaItem.Builder()
                     .setUri(api.tsStreamUrl())
                     .setMimeType(MimeTypes.VIDEO_MP2T)
@@ -129,7 +145,11 @@ internal suspend fun playLiveViewer(
             player.volume = if (audible()) 1f else 0f
             player.addListener(listener)
             publish(ViewerPlayback(player))
-            player.setMediaItem(item.build())
+            if (source == ViewerSource.RTSP) {
+                player.setMediaSource(RtspMediaSource.Factory().setForceUseRtpTcp(true).createMediaSource(item.build()))
+            } else {
+                player.setMediaItem(item.build())
+            }
             player.prepare()
             player.play()
             // A silent BUFFERING stall need not produce a player error.
@@ -147,7 +167,7 @@ internal suspend fun playLiveViewer(
             val status = viewerFailure(failure)
             publish(ViewerPlayback(status = status))
             if (status != ViewerStatus.RETRYING) return
-            if (source == ViewerSource.TS && viewerFallback(failure)) {
+            if (api.device().playbackMode == PlaybackMode.AUTO && source == ViewerSource.TS && viewerFallback(failure)) {
                 source = ViewerSource.HLS
                 continue
             }

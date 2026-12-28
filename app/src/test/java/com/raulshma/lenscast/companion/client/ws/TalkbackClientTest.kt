@@ -1,5 +1,9 @@
 package com.raulshma.lenscast.companion.client.ws
 
+import com.raulshma.lenscast.companion.client.LenscastApiClient
+import com.raulshma.lenscast.companion.model.CompanionAuthKind
+import com.raulshma.lenscast.companion.model.CompanionDevice
+import com.raulshma.lenscast.companion.model.StoredCredentials
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -115,6 +119,22 @@ class TalkbackClientTest {
             if (message == expected) return message
         }
         throw AssertionError("'$expected' never arrived on the server socket")
+    }
+
+    @Test
+    fun `Basic pairing sends PCM to the authenticated HTTP uplink only during the hold`() = runBlocking {
+        val camera = CompanionDevice("id", "Door", "127.0.0.1", server.port, auth = CompanionAuthKind.BASIC, addedAtMs = 0)
+        val api = LenscastApiClient(camera) { StoredCredentials(CompanionAuthKind.BASIC, "viewer", "pw") }
+        val session = HttpTalkbackSession(api)
+        server.enqueue(MockResponse().setBody("{}"))
+        session.sendPcm(shortArrayOf(0x1234, -1))
+        val request = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+        assertEquals("/api/audio/uplink", request.path)
+        assertEquals(okhttp3.Credentials.basic("viewer", "pw"), request.getHeader("Authorization"))
+        assertEquals("3412ffff", request.body.readByteString().hex())
+        session.stop()
+        session.sendPcm(shortArrayOf(7))
+        assertEquals(1, server.requestCount)
     }
 
     @Test

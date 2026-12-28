@@ -1367,4 +1367,27 @@
     <string name="option_snow">Snow</string>
     <string name="option_sports">Sports</string>
     <string name="option_theatre">Theatre</string>
+    <string name="viewer_grid">Grid</string>
+    <string name="viewer_edit">Edit device</string>
+    <string name="viewer_modes">Automatic|MPEG-TS|HLS|WebRTC (low latency)|MJPEG|RTSP|RTSP sub-stream (low bandwidth, silent)</string>
+    <string name="viewer_playback">Playback · %1$s</string>
+    <string name="viewer_mode_note">Main stream uses the camera’s H.264 or H.265 setting. Plain RTSP requires an enabled RTSP server on a trusted network.</string>
+    <string name="viewer_details">Stream details</string>
+    <string name="viewer_talk">Hold to talk</string>
+    <string name="viewer_photo">Capture photo</string>
+    <string name="viewer_record">Record</string>
+    <string name="viewer_led">Torch</string>
+    <string name="viewer_saved_remote">Saved on camera</string>
+    <string name="viewer_stats">Input %1$d fps · Rendered %2$d fps\nReceived %3$d · Dropped %4$d</string>
+    <string name="viewer_secure">Encrypted</string>
+    <string name="viewer_clear">Unencrypted</string>
+    <string name="viewer_browse">Gallery</string>
+    <string name="viewer_logs">Export diagnostic logs</string>
+    <string name="viewer_download">Save a copy</string>
+    <string name="viewer_downloaded">Saved %1$s</string>
+    <string name="viewer_save_failed">Could not save the file</string>
+    <string name="viewer_codec_note">Optional camera change. Selecting a codec and saving restarts the main stream for everyone. Leave both unchecked to keep the current codec.</string>
+    <string name="viewer_rtsp_unavailable">Enable plain RTSP on a trusted network, or choose Automatic for HTTP or HTTPS.</string>
+    <string name="viewer_zoom_format" translatable="false">%1$.1f×</string>
+    <string name="viewer_time_format" translatable="false">%1$02d:%2$02d</string>
 </resources>

@@ -3,6 +3,7 @@ package com.raulshma.lenscast.companion.playback
 import android.app.Application
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException
+import com.raulshma.lenscast.companion.client.CompanionApiException
 import com.raulshma.lenscast.companion.client.LenscastApiClient
 import com.raulshma.lenscast.companion.client.PinVerificationException
 import com.raulshma.lenscast.companion.model.CompanionAuthKind
@@ -45,6 +46,9 @@ class LiveViewerPlayerTest {
             assertEquals(ViewerStatus.AUTH, viewerFailure(refusal(code)))
             assertFalse(viewerFallback(refusal(code)))
         }
+        assertEquals(ViewerStatus.AUTH, viewerFailure(CompanionApiException.Auth()))
+        assertEquals(ViewerStatus.AUTH, viewerFailure(CompanionApiException.Forbidden("viewer")))
+        assertEquals(ViewerStatus.PIN_MISMATCH, viewerFailure(CompanionApiException.PinMismatch("test")))
         val tls = SSLHandshakeException("handshake")
         assertEquals(ViewerStatus.CERTIFICATE, viewerFailure(tls))
         tls.initCause(PinVerificationException("a", "b"))

@@ -230,6 +230,7 @@ fun NavigationGraph(viewerMode: Boolean, onSelectMode: (Boolean) -> Unit) {
                         deviceId = id,
                         onBack = { navController.popBackStack() },
                         onDashboard = { navController.navigate(Routes.camera(id)) },
+                        onGallery = { navController.navigate(Routes.gallery(id)) },
                     )
                 }
 
@@ -513,6 +514,7 @@ fun NavigationGraph(viewerMode: Boolean, onSelectMode: (Boolean) -> Unit) {
                             initialMediaId = mediaId,
                             pagerState = pagerState,
                             source = gallerySource,
+                            remoteDeviceId = remoteDeviceId,
                             onNavigateBack = { navController.popBackStack() },
                             onDelete = { id ->
                                 // The dialog confirmed against its snapshotted

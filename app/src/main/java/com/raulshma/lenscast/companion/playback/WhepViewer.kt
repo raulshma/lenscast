@@ -153,6 +153,8 @@ interface WhepPeer {
      * the caller owns the renderer's Android lifecycle (compose dispose
      * releases it); this peer only init()s and binds it.
      */
+    fun setAudible(enabled: Boolean) {}
+    fun requestVideoStats(receive: (Map<String, Any>) -> Unit) {}
     fun attachRenderer(renderer: VideoSink?)
 
     /**
@@ -291,6 +293,12 @@ class WhepViewer(
     }
 
     /** Unbind the surface (e.g. the composable left composition); media keeps flowing. */
+    fun setAudible(enabled: Boolean) { peer?.setAudible(enabled) }
+
+    fun requestVideoStats(receive: (Map<String, Any>) -> Unit) {
+        peer?.requestVideoStats(receive)
+    }
+
     fun detachRenderer() {
         peer?.attachRenderer(null)
     }
@@ -558,6 +566,23 @@ class AndroidWhepPeer(
     private var factory: PeerConnectionFactory? = null
     private var adm: AudioDeviceModule? = null
     private var peerConnection: PeerConnection? = null
+    @Volatile private var audible = false
+    @Volatile private var audioTrack: org.webrtc.AudioTrack? = null
+
+    override fun requestVideoStats(receive: (Map<String, Any>) -> Unit) {
+        peerConnection?.getStats { report ->
+            val inbound = report.statsMap.values.firstOrNull {
+                it.type == "inbound-rtp" && it.members["kind"] == "video"
+            } ?: return@getStats
+            val codec = report.statsMap[inbound.members["codecId"] as? String]?.members?.get("mimeType")
+            receive(inbound.members + ("codec" to (codec ?: "WebRTC")))
+        }
+    }
+
+    override fun setAudible(enabled: Boolean) {
+        audible = enabled
+        audioTrack?.setEnabled(enabled)
+    }
 
     /** The video track captured from onTrack, bound to the surface when both exist. */
     private var videoTrack: VideoTrack? = null
@@ -594,6 +619,10 @@ class AndroidWhepPeer(
 
         override fun onTrack(transceiver: RtpTransceiver) {
             val track = transceiver.receiver.track() ?: return
+            if (track is org.webrtc.AudioTrack) {
+                audioTrack = track
+                track.setEnabled(audible)
+            }
             if (track.kind() == MediaStreamTrack.VIDEO_TRACK_KIND && track is VideoTrack) {
                 videoTrack = track
                 bindTrackToRenderer()
@@ -720,6 +749,7 @@ class AndroidWhepPeer(
         val surface = renderer
         renderer = null
         runCatching { videoTrack?.removeSink(surface) }
+        audioTrack = null
         videoTrack = null
         boundRenderer = null
         firstFrameRendered = false

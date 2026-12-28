@@ -1374,4 +1374,25 @@
     <string name="option_snow">Снег</string>
     <string name="option_sports">Спорт</string>
     <string name="option_theatre">Театр</string>
+    <string name="viewer_grid">Сетка</string>
+    <string name="viewer_edit">Изменить устройство</string>
+    <string name="viewer_modes">Автоматически|MPEG-TS|HLS|WebRTC (малая задержка)|MJPEG|RTSP|Дополнительный поток RTSP (низкий битрейт, без звука)</string>
+    <string name="viewer_playback">Воспроизведение · %1$s</string>
+    <string name="viewer_mode_note">Основной поток использует H.264 или H.265 согласно настройкам камеры. Для RTSP без шифрования нужен активный сервер RTSP в доверенной сети.</string>
+    <string name="viewer_details">Сведения о потоке</string>
+    <string name="viewer_talk">Удерживайте, чтобы говорить</string>
+    <string name="viewer_photo">Сделать фото</string>
+    <string name="viewer_record">Запись</string>
+    <string name="viewer_led">Фонарик</string>
+    <string name="viewer_saved_remote">Сохранено на камере</string>
+    <string name="viewer_stats">Вход %1$d кадр/с · Показ %2$d кадр/с\nПолучено %3$d · Пропущено %4$d</string>
+    <string name="viewer_secure">Зашифровано</string>
+    <string name="viewer_clear">Без шифрования</string>
+    <string name="viewer_browse">Галерея</string>
+    <string name="viewer_logs">Экспорт журналов диагностики</string>
+    <string name="viewer_download">Сохранить копию</string>
+    <string name="viewer_downloaded">Сохранено %1$s</string>
+    <string name="viewer_save_failed">Не удалось сохранить файл</string>
+    <string name="viewer_codec_note">Необязательная настройка камеры. При сохранении выбранного кодека основной поток перезапустится для всех. Чтобы оставить текущий кодек, ничего не выбирайте.</string>
+    <string name="viewer_rtsp_unavailable">Включите RTSP без шифрования в доверенной сети или выберите автоматический режим для HTTP или HTTPS.</string>
 </resources>

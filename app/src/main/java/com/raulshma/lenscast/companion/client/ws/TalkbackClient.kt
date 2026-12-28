@@ -232,3 +232,27 @@ class TalkbackClient(
         }
     }
 }
+
+/** Paired Basic accounts use the same authenticated PCM endpoint as the web fallback. */
+internal class HttpTalkbackSession(
+    private val api: com.raulshma.lenscast.companion.client.LenscastApiClient,
+) : TalkbackSession {
+    override val state = MutableStateFlow(TalkbackState.LIVE)
+    override val failureCause = MutableStateFlow<Throwable?>(null)
+
+    override suspend fun sendPcm(samples: ShortArray) {
+        if (state.value != TalkbackState.LIVE) return
+        val bytes = ByteBuffer.allocate(samples.size * 2).order(ByteOrder.LITTLE_ENDIAN)
+        bytes.asShortBuffer().put(samples)
+        try {
+            api.sendTalkback(bytes.array())
+        } catch (failure: java.io.IOException) {
+            failureCause.value = failure
+            state.compareAndSet(TalkbackState.LIVE, TalkbackState.FAILED)
+        }
+    }
+
+    override fun stop() {
+        state.value = TalkbackState.CLOSED
+    }
+}

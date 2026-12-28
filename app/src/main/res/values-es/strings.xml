@@ -1352,4 +1352,25 @@
     <string name="option_snow">Nieve</string>
     <string name="option_sports">Deportes</string>
     <string name="option_theatre">Teatro</string>
+    <string name="viewer_grid">Cuadrícula</string>
+    <string name="viewer_edit">Editar dispositivo</string>
+    <string name="viewer_modes">Automático|MPEG-TS|HLS|WebRTC (baja latencia)|MJPEG|RTSP|Flujo secundario RTSP (bajo consumo, sin audio)</string>
+    <string name="viewer_playback">Reproducción · %1$s</string>
+    <string name="viewer_mode_note">El flujo principal usa H.264 o H.265 según la cámara. RTSP sin cifrar requiere un servidor RTSP activo en una red de confianza.</string>
+    <string name="viewer_details">Detalles de la transmisión</string>
+    <string name="viewer_talk">Mantén pulsado para hablar</string>
+    <string name="viewer_photo">Hacer foto</string>
+    <string name="viewer_record">Grabar</string>
+    <string name="viewer_led">Linterna</string>
+    <string name="viewer_saved_remote">Guardado en la cámara</string>
+    <string name="viewer_stats">Entrada %1$d fps · Visualización %2$d fps\nRecibidos %3$d · Descartados %4$d</string>
+    <string name="viewer_secure">Cifrado</string>
+    <string name="viewer_clear">Sin cifrar</string>
+    <string name="viewer_browse">Galería</string>
+    <string name="viewer_logs">Exportar registros de diagnóstico</string>
+    <string name="viewer_download">Guardar una copia</string>
+    <string name="viewer_downloaded">Se guardó %1$s</string>
+    <string name="viewer_save_failed">No se pudo guardar el archivo</string>
+    <string name="viewer_codec_note">Cambio opcional en la cámara. Elegir un códec y guardar reinicia el flujo principal para todos. Deja ambos sin marcar para conservar el códec actual.</string>
+    <string name="viewer_rtsp_unavailable">Activa RTSP sin cifrar en una red de confianza o elige Automático para HTTP o HTTPS.</string>
 </resources>

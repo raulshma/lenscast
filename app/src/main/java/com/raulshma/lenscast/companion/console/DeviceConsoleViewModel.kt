@@ -1,5 +1,7 @@
 package com.raulshma.lenscast.companion.console
 
+import com.raulshma.lenscast.companion.model.PlaybackMode
+import com.raulshma.lenscast.companion.playback.PlaybackRung
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
@@ -685,6 +687,14 @@ class DeviceConsoleViewModel(
      * lanes. Mirrors `session.setVisible` so the session's own polls and
      * ladder freeze exactly with the console's.
      */
+    private var viewerMode: PlaybackMode? = null
+
+    fun activateViewer(mode: PlaybackMode) {
+        viewerMode = mode
+        if (session.connectionState.value == ConnectionState.IDLE) session.start()
+        setActive(true)
+    }
+
     fun setActive(isActive: Boolean) {
         if (active.get() == isActive) return
         active.set(isActive)
@@ -695,7 +705,7 @@ class DeviceConsoleViewModel(
             // affordance renders or command guards run.
             refreshCanControl()
             if (currentApi() == null) return
-            playbackController.start()
+            startPreviewPlayback()
             startPolls()
             // The connect-time truth fetches, in case the CONNECTED edge
             // fired before this console went active (or was missed).
@@ -761,7 +771,7 @@ class DeviceConsoleViewModel(
                     // [setActive] activation.
                     refreshCanControl()
                     if (active.get()) {
-                        playbackController.start()
+                        startPreviewPlayback()
                         // The polls ride the active console: a console
                         // activated while the link was down ([setActive]
                         // found no client and returned early) has no poll
@@ -1395,7 +1405,8 @@ class DeviceConsoleViewModel(
     }
 
     /** The torch flip: optimistic mirror, POST, status-lane reconciliation. */
-    private fun toggleTorch(next: Boolean) {
+    internal fun toggleTorch(next: Boolean) {
+        if (!canControlResolver()) return
         currentApi() ?: return
         // Fence any demand confirmation already in flight (see updateZoom).
         torchCommandGeneration.incrementAndGet()
@@ -1454,7 +1465,9 @@ class DeviceConsoleViewModel(
     private suspend fun capturePhoto() {
         val client = currentApi() ?: return
         if (!canControlResolver()) return
-        val ok = runCommand(revert = {}) { client.capturePhoto() } != null
+        val answer = runCommand(revert = {}) { client.capturePhoto() } ?: return
+        val ok = answer.success
+        if (!ok) notice(R.string.companion_live_control_failed)
         // The flash rides FIRE time only — a failed capture flashes nothing.
         if (ok) _captureFlashEvents.tryEmit(Unit)
     }
@@ -1499,7 +1512,9 @@ class DeviceConsoleViewModel(
             startConfig = RecordingConfig(),
         )) {
             is RecordingToggle.ToggleDecision.Start -> {
-                val ok = runCommand(revert = {}) { client.recordingStart() } != null
+                val response = runCommand(revert = {}) { client.recordingStart() } ?: return
+                val ok = response.success
+                if (!ok) notice(R.string.companion_live_control_failed)
                 if (ok) {
                     // Invalidate any poll that DIALED while this command
                     // was in flight (past the first bump, reading the
@@ -1771,7 +1786,16 @@ class DeviceConsoleViewModel(
     // and observePreviewAdjust's collectors touch the controller — on the
     // production Main.immediate scope that touch lands during construction.
 
-    /** The manual toggle: one rung down, wrapping MJPEG → WHEP, cooldown-blind. */
+    private fun startPreviewPlayback() {
+        // Fullscreen Media3 owns both tracks for the other modes.
+        when (viewerMode) {
+            null -> playbackController.start()
+            PlaybackMode.WHEP -> playbackController.start(PlaybackRung.WHEP)
+            PlaybackMode.MJPEG -> playbackController.start(PlaybackRung.MJPEG)
+            else -> Unit
+        }
+    }
+
     fun onCycleRung() = playbackController.cycle()
 
     /** Detaches the active WHEP viewer's render sink — the preview stage's teardown seam. */
@@ -2094,8 +2118,12 @@ class DeviceConsoleViewModel(
                 mjpegFactory = { api -> MjpegPlayer(MjpegPlayer.transport(api), scope = playerScope) },
                 audioFactory = { api -> AudioListener(api, scope = playerScope) },
                 talkbackConnect = { api ->
-                    TalkbackClient(api.sharedEngine())
-                        .connect(api.talkbackWsUrl(), api.sharedAuthHeaders())
+                    val headers = api.sharedAuthHeaders()
+                    if ("Authorization" in headers) {
+                        com.raulshma.lenscast.companion.client.ws.HttpTalkbackSession(api)
+                    } else {
+                        TalkbackClient(api.sharedEngine()).connect(api.talkbackWsUrl(), headers)
+                    }
                 },
                 micFactory = { MicTalkbackSource(scope = playerScope) },
                 hasStoredCredential = companion.credentials.get(session.deviceId) != null,

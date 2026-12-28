@@ -11,6 +11,8 @@ import com.squareup.moshi.JsonClass
  */
 enum class CompanionAuthKind { TOKEN, BASIC }
 
+enum class PlaybackMode { AUTO, TS, HLS, WHEP, MJPEG, RTSP, SUB }
+
 /**
  * One device's secrets, as the pairing flow captured them. These are the
  * only credentials the companion mode ever keeps: the object is persisted
@@ -57,6 +59,7 @@ data class CompanionDevice(
     val role: String? = null,
     val addedAtMs: Long,
     val lastSeenMs: Long? = null,
+    val playbackMode: PlaybackMode = PlaybackMode.AUTO,
 )
 
 /**

@@ -443,6 +443,7 @@ dependencies {
     // DefaultMediaSourceFactory — absent from the classpath the rung
     // ClassNotFoundErrors into an instant demote (found on-device).
     implementation(libs.media3.exoplayer.hls)
+    implementation(libs.media3.exoplayer.rtsp)
     implementation(libs.media3.ui)
 
     implementation(libs.zxing.core)

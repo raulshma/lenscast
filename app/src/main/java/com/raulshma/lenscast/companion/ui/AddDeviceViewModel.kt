@@ -9,6 +9,7 @@ import com.raulshma.lenscast.companion.di.CompanionGraph
 import com.raulshma.lenscast.companion.discovery.NsdDiscoveryClient
 import com.raulshma.lenscast.companion.discovery.NsdDiscoveryFilter
 import com.raulshma.lenscast.companion.model.CompanionAuthKind
+import com.raulshma.lenscast.companion.model.PlaybackMode
 import com.raulshma.lenscast.companion.model.DiscoveredService
 import com.raulshma.lenscast.companion.roster.CompanionCredentialStore
 import com.raulshma.lenscast.companion.roster.DeviceRosterStore
@@ -410,23 +411,62 @@ class AddDeviceViewModel(
         tofuDecision?.complete(false)
     }
 
-    /**
-     * Persists the tested pair (roster + credentials) and fires the paired
-     * effect. Only valid from [AddDeviceUiState.Tested] — the sheet's Save
-     * button is only rendered in that state.
-     */
-    fun onSaveClicked() {
+    private var editingId: String? = null
+    private var original: PairingForm? = null
+
+    fun editDevice(id: String) {
+        val device = roster.find(id) ?: return
+        discovery.stop()
+        editingId = id
+        val secret = credentials.get(id)
+        val form = PairingForm(
+            name = device.name, host = device.host, port = device.port.toString(),
+            useTls = device.useTls, tlsFingerprint = device.tlsFingerprint.orEmpty(),
+            authKind = device.auth, username = secret?.username.orEmpty(),
+        )
+        original = form
+        _state.value = AddDeviceUiState.Editing(AddDeviceMode.MANUAL, form)
+    }
+
+    fun localEdit(form: PairingForm) = original?.copy(name = form.name) == form
+
+    /** A local edit preserves credentials. Only a tested connection can replace them. */
+    fun onSaveClicked(
+        mode: PlaybackMode = PlaybackMode.AUTO,
+        codec: String? = null,
+    ) {
+        val old = editingId?.let { roster.find(it) ?: return }
+        val draft = _state.value as? AddDeviceUiState.Editing
+        if (old != null && draft != null && localEdit(draft.form)) {
+            roster.upsert(old.copy(name = draft.form.name.trim().ifEmpty { old.name }, playbackMode = mode))
+            _state.value = AddDeviceUiState.Saved(old.id)
+            _effects.trySend(AddDeviceEffect.Paired(old.id))
+            return
+        }
         val tested = _state.value as? AddDeviceUiState.Tested ?: return
         pairJob?.cancel()
         pairJob = scope.launch {
             val assembled: AssembledPairing = PairingAssembler.assemble(
                 input = tested.input,
-                newId = newId(),
-                nowMs = nowMs(),
+                newId = old?.id ?: newId(),
+                nowMs = old?.addedAtMs ?: nowMs(),
                 revealedRole = tested.role,
             )
-            roster.upsert(assembled.device)
+            if (codec != null) {
+                if (tested.role == "viewer" || tested.input.token != null) return@launch
+                _state.value = AddDeviceUiState.Testing(tested.mode, tested.form, PairingStep.STATUS)
+                val client = LenscastApiClient(assembled.device) { assembled.credentials }
+                val result = probeStep(tested.mode, tested.form, PairingFailure.AUTH_REQUIRED, PairingFailure.REQUEST_FAILED) {
+                    client.setCameraCodec(codec)
+                }
+                if (result !is ProbeStepOutcome.Value) return@launch
+                if (!result.value.success) {
+                    fail(tested.mode, tested.form, PairingFailure.REQUEST_FAILED)
+                    return@launch
+                }
+            }
             credentials.put(assembled.device.id, assembled.credentials)
+            roster.upsert(assembled.device.copy(lastSeenMs = old?.lastSeenMs, playbackMode = mode))
             _state.update { AddDeviceUiState.Saved(assembled.device.id) }
             _effects.trySend(AddDeviceEffect.Paired(assembled.device.id))
         }
@@ -493,7 +533,13 @@ class AddDeviceViewModel(
     // ── The chain body ──
 
     private suspend fun runChain(form: PairingForm, mode: AddDeviceMode) {
-        val input = PairingAssembler.inputFromForm(form)
+        // Never carry a stored secret to an edited endpoint or a newly trusted certificate.
+        val saved = original
+        val reuse = saved != null && saved.copy(name = form.name) == form
+        val secret = if (reuse) editingId?.let(credentials::get) else null
+        val input = PairingAssembler.inputFromForm(
+            if (secret == null) form else form.copy(password = secret.password.orEmpty(), token = secret.token.orEmpty()),
+        )
         if (input == null) {
             fail(mode, form, PairingFailure.INVALID_INPUT)
             return

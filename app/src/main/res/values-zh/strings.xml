@@ -1345,4 +1345,25 @@
     <string name="option_snow">雪地</string>
     <string name="option_sports">运动</string>
     <string name="option_theatre">剧场</string>
+    <string name="viewer_grid">多画面</string>
+    <string name="viewer_edit">编辑设备</string>
+    <string name="viewer_modes">自动|MPEG-TS|HLS|WebRTC（低延迟）|MJPEG|RTSP|RTSP 子码流（低带宽，无音频）</string>
+    <string name="viewer_playback">播放方式 · %1$s</string>
+    <string name="viewer_mode_note">主码流使用摄像端的 H.264 或 H.265 设置。明文 RTSP 需要开启 RTSP 服务，请仅在可信网络上使用。</string>
+    <string name="viewer_details">连接详情</string>
+    <string name="viewer_talk">按住对讲</string>
+    <string name="viewer_photo">拍照</string>
+    <string name="viewer_record">录像</string>
+    <string name="viewer_led">手电筒</string>
+    <string name="viewer_saved_remote">已保存到摄像端</string>
+    <string name="viewer_stats">输入 %1$d fps · 已呈现 %2$d fps\n已接收 %3$d · 丢帧 %4$d</string>
+    <string name="viewer_secure">已加密</string>
+    <string name="viewer_clear">未加密</string>
+    <string name="viewer_browse">相册</string>
+    <string name="viewer_logs">导出诊断日志</string>
+    <string name="viewer_download">保存到本机</string>
+    <string name="viewer_downloaded">已保存 %1$s</string>
+    <string name="viewer_save_failed">无法保存文件</string>
+    <string name="viewer_codec_note">可选。选择编码并保存将为所有用户重启主码流。不选择则保留当前编码。</string>
+    <string name="viewer_rtsp_unavailable">请在可信网络上启用明文 RTSP，或选择自动以使用 HTTP 或 HTTPS。</string>
 </resources>

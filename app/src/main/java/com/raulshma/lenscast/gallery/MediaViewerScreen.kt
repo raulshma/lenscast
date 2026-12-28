@@ -90,6 +90,7 @@ fun MediaViewerScreen(
     onDelete: (String) -> Unit,
     onToggleFavorite: (String) -> Unit = {},
     onNavigateBack: () -> Unit,
+    remoteDeviceId: String? = null,
 ) {
     if (allItems.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
@@ -162,7 +163,7 @@ fun MediaViewerScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onNavigateBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.nav_back), tint = Color.White)
                     }
@@ -181,6 +182,9 @@ fun MediaViewerScreen(
                 }
                 IconButton(onClick = { detailsExpanded = !detailsExpanded }) {
                     Icon(Icons.Default.Info, contentDescription = stringResource(R.string.gallery_toggle_details_cd), tint = Color.White)
+                }
+                if (remoteDeviceId != null) {
+                    com.raulshma.lenscast.companion.ui.DownloadCapture(remoteDeviceId, mediaItem)
                 }
                 // Share / open-externally hand local bytes to other apps —
                 // hidden where the backend's media has none (remote items).

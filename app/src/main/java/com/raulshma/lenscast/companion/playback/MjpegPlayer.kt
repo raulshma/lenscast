@@ -32,7 +32,7 @@ import kotlin.coroutines.resumeWithException
  * [sequence] is the source's cross-reconnect counter, so the UI can tell a
  * fresh frame from a conflated repeat; [atMs] is the decode wall-clock.
  */
-data class DecodedFrame(val bitmap: Bitmap, val sequence: Long, val atMs: Long)
+data class DecodedFrame(val bitmap: Bitmap, val sequence: Long, val atMs: Long, val decodedCount: Long = sequence + 1)
 
 /**
  * The decode seam — the only Android-bound step of the MJPEG rung, so the
@@ -224,6 +224,7 @@ class MjpegPlayer(
             // The source reconnects instantly and never completes on its own;
             // the pacing lives in the closure below. The flow ends only
             // through cancellation or the terminal budget exhaustion.
+            var decodedCount = 0L
             source.frames { pacedOpenStream() }.collect { raw ->
                 budget.recordSuccess() // a frame arrived: the budget resets (StreamPreview onLoad)
                 if (_state.value != MjpegState.Live) _state.value = MjpegState.Live
@@ -233,7 +234,7 @@ class MjpegPlayer(
                 }
                 if (decoded != null) {
                     pool = decoded.bitmap
-                    _frame.value = decoded
+                    _frame.value = decoded.copy(decodedCount = ++decodedCount)
                 }
             }
         } catch (ce: CancellationException) {

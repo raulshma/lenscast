@@ -12,6 +12,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -249,22 +250,9 @@ class RemoteDiagnosticsSource(
     /** Monotonic beat tick, the other sources' conflation guard. */
     private val beat: Flow<Long> = flow {
         var tick = 0L
-        // The beat restarts from scratch on every activation (the shareIn
-        // grace expiry cancels the upstream; the next subscribe re-runs the
-        // cold flow), so this flag marks "the audit refresh has not landed
-        // in this activation": it fires on the first tick — an exhausted
-        // non-null page must not pin a stale trail across activations — and
-        // STAYS set while the read keeps failing, so a transient failure on
-        // the activation's first page retries on the next beat instead of
-        // pinning a null audit forever (load-more cannot even start on a
-        // null page to recover it).
-        var auditRefreshPending = true
         while (true) {
             fetchInfo()
             fetchClients()
-            if (auditRefreshPending) {
-                auditRefreshPending = !refreshAudit(_audit.value?.limit ?: SYSTEM_AUDIT_PAGE_LIMIT)
-            }
             emit(++tick)
             delay(timings.settingsPollMs)
         }
@@ -295,7 +283,14 @@ class RemoteDiagnosticsSource(
         poll.map { _clients.value }.stateIn(scope, SharingStarted.WhileSubscribed(SUBSCRIBE_GRACE_MS), null)
 
     override val audit: StateFlow<AuditBlock?> =
-        poll.map { _audit.value }.stateIn(scope, SharingStarted.WhileSubscribed(SUBSCRIBE_GRACE_MS), null)
+        flow {
+            if (canManage) {
+                while (!refreshAudit(_audit.value?.limit ?: SYSTEM_AUDIT_PAGE_LIMIT)) {
+                    delay(timings.settingsPollMs)
+                }
+                emitAll(_audit)
+            }
+        }.stateIn(scope, SharingStarted.WhileSubscribed(SUBSCRIBE_GRACE_MS), null)
 
     private suspend fun fetchInfo() {
         val client = api ?: return

@@ -98,8 +98,11 @@ class ConsolePlaybackController(
      * from the top of the ladder (cooldowns honored), then start it. The
      * owner's activation and reconnect edges call this.
      */
-    fun start() {
-        ladder.reset(PlaybackRung.WHEP)
+    private var fixedRung: PlaybackRung? = null
+
+    fun start(preferred: PlaybackRung? = null) {
+        fixedRung = preferred
+        ladder.reset(preferred ?: PlaybackRung.WHEP)
         startActiveRung()
     }
 
@@ -278,7 +281,7 @@ class ConsolePlaybackController(
         if (!demoteGate.compareAndSet(false, true)) return
         try {
             val before = ladder.current
-            ladder.demote()
+            if (fixedRung == null) ladder.demote()
             Log.w(TAG, "onRungFailed: $before → ${ladder.current}")
             if (ladder.current == before) {
                 // Terminal rung: schedule the slow auto-retry, stamped with

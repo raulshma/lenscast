@@ -6092,13 +6092,35 @@ The Devices roster is the viewer root. Once per new task the graph reads
 `viewerDeviceFromDisk()` and opens the saved id only if it is still paired.
 Back returns to Devices. Discovery and manual pairing require no camera
 access. The dashboard action opens the existing remote console with its
-own role checks. The fullscreen viewer owns one Media3 player only while
+own role checks. In Automatic mode the fullscreen viewer owns one Media3 player only while
 resumed. MPEG-TS video and audio share a timeline and a single authenticated
 `/stream.ts` request. An older camera without this endpoint can fall back
 to muxed HLS. Both use the paired engine, reject cross-origin media, and
 keep finite read timeouts. A stall, disconnect or end reopens at the live
 edge with capped backoff. Credential and certificate failures require
 user action. The speaker starts muted on each new visit.
+
+### Viewer Controls
+**`companion/ui/ViewerControls.kt`** — the fullscreen view and each visible
+grid tile share ViewerFeed. A composition-scoped console supplies role-aware
+commands, status and talkback. Its activation starts a fixed console player
+only for MJPEG or WHEP. Other playback modes belong to LiveViewerPlayer.
+Automatic mode alone falls back from TS to HLS. The RTSP modes require an
+active plain RTSP endpoint and use the paired host with the advertised port.
+Grid pages own three portrait or four landscape tiles, and one speaker id.
+Stream details sample the receiving player. A codec choice after a pairing
+test is an explicit camera-wide settings write, separate from local playback
+preferences. Editing preserves the device id and creation time. Saved secrets
+stay out of the form and are reused only for an unchanged connection.
+
+### Viewer Export
+**`companion/ui/ViewerExport.kt`** — diagnostic export builds a bounded
+in-memory history of typed viewer events plus app, OS and local stream facts.
+The audit CSV remains separate. Remote gallery copies stream the selected
+media id over the paired same-origin client. Downloads use pending MediaStore
+rows on API 29+ and the system document picker on earlier Android versions.
+App Settings opens local and authorized remote audit cards in dedicated
+dialogs. Only observing the remote audit flow starts its activation fetch.
 
 ### Companion Mode
 **`companion/`** — the phone-app remote that VIEWs and CONTROLs other
