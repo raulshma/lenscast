@@ -155,7 +155,13 @@ class GammaTextureRenderer(context: Context) :
         return true
     }
 
-    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
+    @Volatile
+    var displayedFrames = 0
+        private set
+
+    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {
+        displayedFrames++
+    }
 
     private companion object {
         const val TAG = "GammaTextureRenderer"

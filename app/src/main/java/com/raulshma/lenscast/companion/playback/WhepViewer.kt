@@ -575,7 +575,8 @@ class AndroidWhepPeer(
                 it.type == "inbound-rtp" && it.members["kind"] == "video"
             } ?: return@getStats
             val codec = report.statsMap[inbound.members["codecId"] as? String]?.members?.get("mimeType")
-            receive(inbound.members + ("codec" to (codec ?: "WebRTC")))
+            val displayed = (renderer as? GammaTextureRenderer)?.displayedFrames ?: 0
+            receive(inbound.members + ("codec" to (codec ?: "WebRTC")) + ("displayedFrames" to displayed))
         }
     }
 
@@ -584,7 +585,7 @@ class AndroidWhepPeer(
         audioTrack?.setEnabled(enabled)
     }
 
-    /** The video track captured from onTrack, bound to the surface when both exist. */
+    /** The video track obtained from the negotiated receiver, bound to the surface when both exist. */
     private var videoTrack: VideoTrack? = null
 
     /** The renderer currently bound as a sink (addSink twice would double-render). */
@@ -616,18 +617,6 @@ class AndroidWhepPeer(
                 PeerConnection.IceConnectionState.CLOSED -> WhepPeerLinkState.CLOSED
             }
         }
-
-        override fun onTrack(transceiver: RtpTransceiver) {
-            val track = transceiver.receiver.track() ?: return
-            if (track is org.webrtc.AudioTrack) {
-                audioTrack = track
-                track.setEnabled(audible)
-            }
-            if (track.kind() == MediaStreamTrack.VIDEO_TRACK_KIND && track is VideoTrack) {
-                videoTrack = track
-                bindTrackToRenderer()
-            }
-        }
     }
 
     /** The renderer's first-frame beat: the watchdog's cancel signal. */
@@ -639,15 +628,17 @@ class AndroidWhepPeer(
         override fun onFrameResolutionChanged(videoWidth: Int, videoHeight: Int, rotation: Int) = Unit
     }
 
+    @Synchronized
     override fun attachRenderer(surface: VideoSink?) {
         val old = renderer
+        if (old === surface) return
         renderer = surface
         firstFrameRendered = false
         // Unbind the previous surface (the caller owns its release lifecycle);
         // a fresh one is init()ed and any flowing track bound to it.
         val track = videoTrack
         if (old != null && track != null) runCatching { track.removeSink(old) }
-        if (boundRenderer != surface) boundRenderer = null
+        boundRenderer = null
         if (surface != null) {
             // webrtc's init() throws "Already initialized" on a second call
             // over the same surface — a real race here: a restart can land an
@@ -682,7 +673,8 @@ class AndroidWhepPeer(
         if (boundRenderer == surface) return
         // The renderer IS a VideoSink; addSink fans the decoded frames in.
         runCatching { track.addSink(surface) }
-        boundRenderer = surface
+            .onSuccess { boundRenderer = surface }
+            .onFailure { Log.w(TAG, "Unable to attach WHEP video sink", it) }
     }
 
     override suspend fun open(): String {
@@ -738,6 +730,16 @@ class AndroidWhepPeer(
             description = SessionDescription(SessionDescription.Type.ANSWER, answerSdp),
             label = "WHEP",
         )
+        // WHEP negotiates once. Keep the peer-owned receivers rather than the
+        // transient transceiver wrappers supplied to onTrack. Query only once:
+        // getReceivers() disposes the wrappers returned by its previous call.
+        val tracks = pc.receivers.mapNotNull { it.track() }
+        synchronized(this) {
+            audioTrack = tracks.filterIsInstance<org.webrtc.AudioTrack>().firstOrNull()
+            audioTrack?.setEnabled(audible)
+            videoTrack = tracks.filterIsInstance<VideoTrack>().firstOrNull()
+            bindTrackToRenderer()
+        }
     }
 
     override fun hasFirstFrameSignal(): Boolean =
@@ -745,6 +747,7 @@ class AndroidWhepPeer(
 
     override fun linkState(): WhepPeerLinkState = linkState
 
+    @Synchronized
     override fun close() {
         val surface = renderer
         renderer = null

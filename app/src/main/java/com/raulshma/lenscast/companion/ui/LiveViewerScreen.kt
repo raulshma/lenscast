@@ -2,8 +2,7 @@ package com.raulshma.lenscast.companion.ui
 
 import androidx.activity.compose.LocalActivity
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.background
@@ -16,7 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
@@ -157,10 +156,11 @@ internal fun LiveViewerScreen(deviceId: String, onBack: () -> Unit, onDashboard:
                     }
                 }
             } else {
-                Row(
-                    Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(8.dp).horizontalScroll(rememberScrollState())
-                        .background(Color.Black.copy(alpha = 0.66f), CircleShape),
-                    verticalAlignment = Alignment.CenterVertically,
+                FlowRow(
+                    Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(8.dp)
+                        .background(Color.Black.copy(alpha = 0.66f), RoundedCornerShape(24.dp)),
+                    horizontalArrangement = Arrangement.Center,
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (!playback.hasAudio) {
                         Text(stringResource(R.string.viewer_no_audio), Modifier.padding(16.dp), color = Color.White)

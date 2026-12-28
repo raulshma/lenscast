@@ -174,18 +174,22 @@ internal fun ViewerActions(console: DeviceConsoleViewModel, onGallery: () -> Uni
         Icon(Icons.Default.Mic, stringResource(R.string.viewer_talk), tint = if (talking) Color.Green else Color.White)
     }
     if (capabilities.canControl) {
-        IconButton(onClick = { console.updateZoom(settings.zoomRatio / 1.2f) }) {
-            Icon(Icons.Default.ZoomOut, "−", tint = Color.White)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { console.updateZoom(settings.zoomRatio / 1.2f) }) {
+                Icon(Icons.Default.ZoomOut, "−", tint = Color.White)
+            }
+            Text(stringResource(R.string.viewer_zoom_format, settings.zoomRatio), color = Color.White)
+            IconButton(onClick = { console.updateZoom(settings.zoomRatio * 1.2f) }) {
+                Icon(Icons.Default.ZoomIn, "+", tint = Color.White)
+            }
         }
-        Text(stringResource(R.string.viewer_zoom_format, settings.zoomRatio), color = Color.White)
-        IconButton(onClick = { console.updateZoom(settings.zoomRatio * 1.2f) }) {
-            Icon(Icons.Default.ZoomIn, "+", tint = Color.White)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = console::toggleRecording) {
+                Icon(if (recording) Icons.Default.Stop else Icons.Default.FiberManualRecord,
+                    stringResource(R.string.viewer_record), tint = Color.Red)
+            }
+            if (recording) Text(stringResource(R.string.viewer_time_format, seconds / 60, seconds % 60), color = Color.White)
         }
-        IconButton(onClick = console::toggleRecording) {
-            Icon(if (recording) Icons.Default.Stop else Icons.Default.FiberManualRecord,
-                stringResource(R.string.viewer_record), tint = Color.Red)
-        }
-        if (recording) Text(stringResource(R.string.viewer_time_format, seconds / 60, seconds % 60), color = Color.White)
         IconButton(onClick = console::onShutterPress) {
             Icon(Icons.Default.PhotoCamera, stringResource(R.string.viewer_photo), tint = Color.White)
         }
@@ -234,7 +238,7 @@ internal fun StreamDetails(
             val input = counters?.queuedInputBufferCount ?: frame?.let { it.sequence.toInt() + 1 }
                 ?: metric("framesReceived") ?: 0
             val rendered = counters?.renderedOutputBufferCount ?: frame?.decodedCount?.toInt()
-                ?: metric("framesDecoded") ?: 0
+                ?: metric("displayedFrames") ?: 0
             val drops = counters?.droppedBufferCount ?: metric("framesDropped") ?: (input - rendered).coerceAtLeast(0)
             val now = android.os.SystemClock.elapsedRealtime()
             val elapsed = (now - previous).coerceAtLeast(1)

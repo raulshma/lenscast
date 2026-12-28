@@ -143,38 +143,20 @@ private fun WhepSurface(
     gammaHundredths: Int = PreviewAdjustPolicy.GAMMA_NEUTRAL_HUNDREDTHS,
 ) {
     val context = LocalContext.current
-    val viewer by viewModel.whepViewer.collectAsStateWithLifecycle()
-    // The surface's lifetime is scoped to ONE viewer: this flow re-emits on
-    // every rung (re)start (reconnect edge, auto-retry, cycle back), and the
-    // replacement's attach must never land on the still-mounted surface —
-    // the peer's double-init guard is per-instance
-    // (AndroidWhepPeer.initializedRenderer), so a new peer cannot tell the
-    // surface was already init()ed by the outgoing peer, against the EglBase
-    // that peer's close() releases. The key remounts the surface with the
-    // viewer, and Compose disposes the old subtree (detach + release) before
-    // composing the new one — release is ordered before re-init, and the new
-    // peer always inits a fresh surface.
+    // Capture this composition's viewer by value. When the flow switches,
+    // disposing the old surface must never detach the replacement's sink.
+    val viewer = viewModel.whepViewer.collectAsStateWithLifecycle().value ?: return
     key(viewer) {
         val renderer = remember(context) { GammaTextureRenderer(context) }
         SideEffect { GammaRenderEffect.applyTo(renderer, gammaHundredths) }
-        // The renderer's ownership lives entirely HERE: created for this
-        // composition and released with it. The sink binds to the viewer
-        // published for this subtree.
-        DisposableEffect(renderer) {
+        DisposableEffect(viewer, renderer) {
+            viewer.attachRenderer(renderer)
             onDispose {
-                // Detach from whatever viewer is active NOW (a composition-stale
-                // capture would miss it), then release — the sink never outlives
-                // the stage's ownership, without relying on ViewModel disposal
-                // ordering.
-                viewModel.detachWhepSurface()
+                viewer.detachRenderer()
                 renderer.release()
             }
         }
-        AndroidView(
-            factory = { renderer },
-            modifier = modifier,
-            update = { viewer?.attachRenderer(it) },
-        )
+        AndroidView(factory = { renderer }, modifier = modifier)
     }
 }
 
