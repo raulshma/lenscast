@@ -1,5 +1,6 @@
 #include <arm_neon.h>
 #include <jni.h>
+#include <pthread.h>
 #include <stdint.h>
 
 // Transpose 8x8 luma bytes. Reading bottom-up gives a clockwise turn;
@@ -39,23 +40,57 @@ static inline void chroma_tile(const uint8_t *src, int step, uint8_t *dst, int s
     }
 }
 
-static void rotate_plane(const uint8_t *src, uint8_t *dst, int w, int h, int cw, int chroma) {
+static void rotate_plane(const uint8_t *src, uint8_t *dst, int w, int h, int cw, int chroma,
+                         int begin, int end) {
     const int step = cw ? -w : w;
     const int stride = cw ? h : -h;
     const int bytes = chroma ? 2 : 1;
-    // Keep a small block of destination rows hot while walking source strips.
-    for (int left = 0; left < w; left += 64) {
-        for (int y = 0; y < h; y += 8) {
-            int sy = (cw ? y + 8 - bytes : y) / bytes;
-            int dx = cw ? h - y - 8 : y;
-            for (int x = left; x < left + 64 && x < w; x += 8) {
-                int dy = (cw ? x : w - x - bytes) / bytes;
-                const uint8_t *in = src + sy*w + x;
-                uint8_t *out = dst + dy*h + dx;
-                if (chroma) chroma_tile(in, step, out, stride);
-                else luma_tile(in, step, out, stride);
+    // Bound the source working set instead of revisiting every camera
+    // row for each 64-byte strip. Each worker owns whole destination rows.
+    for (int top = 0; top < h; top += 128) {
+        for (int left = begin; left < end; left += 64) {
+            for (int y = top; y < top + 128 && y < h; y += 8) {
+                int sy = (cw ? y + 8 - bytes : y) / bytes;
+                int dx = cw ? h - y - 8 : y;
+                for (int x = left; x < left + 64 && x < end; x += 8) {
+                    int dy = (cw ? x : w - x - bytes) / bytes;
+                    const uint8_t *in = src + sy*w + x;
+                    uint8_t *out = dst + dy*h + dx;
+                    if (chroma) chroma_tile(in, step, out, stride);
+                    else luma_tile(in, step, out, stride);
+                }
             }
         }
+    }
+}
+
+typedef struct {
+    const uint8_t *src;
+    uint8_t *dst;
+    int w, h, cw, begin, end;
+} Rotation;
+
+static void *rotate_strip(void *arg) {
+    const Rotation *r = arg;
+    int pixels = r->w * r->h;
+    rotate_plane(r->src, r->dst, r->w, r->h, r->cw, 0, r->begin, r->end);
+    rotate_plane(r->src + pixels, r->dst + pixels, r->w, r->h, r->cw, 1, r->begin, r->end);
+    return NULL;
+}
+
+static void rotate_frame(const uint8_t *src, uint8_t *dst, int w, int h, int cw) {
+    Rotation main = {src, dst, w, h, cw, 0, w};
+    pthread_t worker;
+    Rotation other = main;
+    other.begin = w / 128 * 64;
+    // Share one JNI acquisition. The worker only touches raw pixels and
+    // must finish before either Java array is released.
+    if (w * h >= 3840 * 2160 && other.begin && !pthread_create(&worker, NULL, rotate_strip, &other)) {
+        main.end = other.begin;
+        rotate_strip(&main);
+        pthread_join(worker, NULL);
+    } else {
+        rotate_strip(&main);
     }
 }
 
@@ -109,10 +144,12 @@ Java_com_raulshma_lenscast_core_NeonRotation_rotate(
     if (!src) return JNI_FALSE;
     jbyte *dst = (*env)->GetByteArrayElements(env, target, NULL);
     if (dst) {
-        void (*transform)(const uint8_t *, uint8_t *, int, int, int, int) =
-            expand ? rotate_expand : rotate_plane;
-        transform((uint8_t *)src, (uint8_t *)dst, w, h, cw, 0);
-        transform((uint8_t *)src + pixels, (uint8_t *)dst + output, w, h, cw, 1);
+        if (expand) {
+            rotate_expand((uint8_t *)src, (uint8_t *)dst, w, h, cw, 0);
+            rotate_expand((uint8_t *)src + pixels, (uint8_t *)dst + output, w, h, cw, 1);
+        } else {
+            rotate_frame((uint8_t *)src, (uint8_t *)dst, w, h, cw);
+        }
         (*env)->ReleaseByteArrayElements(env, target, dst, 0);
     }
     (*env)->ReleaseByteArrayElements(env, source, src, JNI_ABORT);

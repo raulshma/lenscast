@@ -299,7 +299,7 @@ class CameraViewModel(
         viewModelScope.launch {
             Log.d(TAG, "initializeCamera: starting...")
             _cameraState.value = CameraState.Initializing
-            val result = cameraService.initialize()
+            val result = cameraService.initialize(allowPreviewReuse = true)
             Log.d(TAG, "initializeCamera: result=${result.isSuccess}, exception=${result.exceptionOrNull()?.message}")
             if (result.isSuccess) {
                 // A successful init refills the retry budget: the budget caps

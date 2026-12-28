@@ -3,9 +3,13 @@ package com.raulshma.lenscast.camera
 import android.os.Looper
 import android.util.Range
 import androidx.camera.core.CameraState as CameraXCameraState
+import androidx.camera.core.Preview
 import androidx.camera.core.SessionConfig
 import androidx.camera.core.UseCase
 import androidx.camera.view.PreviewView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleRegistry
 import androidx.lifecycle.LifecycleOwner
 import com.raulshma.lenscast.camera.model.CameraErrorPolicy
 import com.raulshma.lenscast.camera.model.CameraSettings
@@ -18,9 +22,12 @@ import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -65,6 +72,174 @@ class CameraServiceLifecycleTest {
 
     private fun setSessionDemand(demand: SessionDemand) {
         fixture.service.sessionDemand = demand
+    }
+
+    private fun bindForegroundPreview(): LifecycleRegistry {
+        val owner = object : LifecycleOwner {
+            override val lifecycle = LifecycleRegistry(this)
+        }
+        owner.lifecycle.currentState = Lifecycle.State.RESUMED
+        fixture.service.setLifecycleOwner(owner)
+        fixture.service.onActivityResume()
+        fixture.service.startPreview(mockk<PreviewView>(relaxed = true))
+        fixture.cameraState.value = CameraXCameraState.create(CameraXCameraState.Type.OPEN)
+        return owner.lifecycle
+    }
+
+    @Test
+    fun `open preview transfers to streaming without a stop even when activity is destroyed`() {
+        val activity = bindForegroundPreview()
+        val camera = fixture.binding.boundOwner.lifecycle
+        val events = mutableListOf<Lifecycle.Event>()
+        camera.addObserver(LifecycleEventObserver { _, event -> events.add(event) })
+        fixture.service.acquireKeepAlive()
+        assertTrue(fixture.service.retainPreviewForStream())
+        activity.currentState = Lifecycle.State.DESTROYED
+        fixture.service.onActivityStop()
+        assertEquals(Lifecycle.State.STARTED, camera.currentState)
+        assertTrue(Lifecycle.Event.ON_STOP !in events)
+        fixture.service.releaseKeepAlive()
+        assertEquals(Lifecycle.State.CREATED, camera.currentState)
+        assertEquals(1, events.count { it == Lifecycle.Event.ON_STOP })
+    }
+
+    private fun stopStreamingPreview() {
+        bindForegroundPreview()
+        fixture.service.acquireKeepAlive()
+        assertTrue(fixture.service.retainPreviewForStream())
+        fixture.service.onActivityStop()
+    }
+
+    @Test
+    fun `resuming the same streaming preview twice keeps the camera bound`() {
+        stopStreamingPreview()
+        val owner = fixture.binding.boundOwner
+        val unbinds = fixture.binding.unbindCalls
+        val preview = fixture.binding.binds.last().filterIsInstance<Preview>().single()
+        val provider = requireNotNull(fixture.service.sessionDemand.currentPreviewView).surfaceProvider
+        assertNull(preview.surfaceProvider)
+        fixture.service.onActivityResume()
+        assertSame(provider, preview.surfaceProvider)
+        fixture.service.onActivityStop()
+        assertNull(preview.surfaceProvider)
+        fixture.service.onActivityResume()
+        assertSame(provider, preview.surfaceProvider)
+        assertSame(owner, fixture.binding.boundOwner)
+        assertEquals(unbinds, fixture.binding.unbindCalls)
+    }
+
+    @Test
+    fun `disposing the view in background preserves the stream across activity recreation`() {
+        stopStreamingPreview()
+        val unbinds = fixture.binding.unbindCalls
+        val preview = fixture.binding.binds.last().filterIsInstance<Preview>().single()
+        fixture.service.stopPreview()
+        assertNull(fixture.service.sessionDemand.currentPreviewView)
+        assertFalse(fixture.service.sessionDemand.previewRequested)
+        fixture.service.setLifecycleOwner(mockk<LifecycleOwner>(relaxed = true))
+        fixture.service.onActivityResume()
+        assertNull(preview.surfaceProvider)
+        val init = CoroutineScope(Dispatchers.Main).async { fixture.service.initialize(allowPreviewReuse = true) }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(init.isCompleted)
+        runBlocking { init.await().getOrThrow() }
+        val replacement = mockk<PreviewView>(relaxed = true)
+        fixture.service.startPreview(replacement)
+        assertSame(replacement.surfaceProvider, preview.surfaceProvider)
+        assertEquals(unbinds, fixture.binding.unbindCalls)
+    }
+
+    @Test
+    fun `a replacement view supplied before resume stays detached until foreground`() {
+        stopStreamingPreview()
+        val unbinds = fixture.binding.unbindCalls
+        val preview = fixture.binding.binds.last().filterIsInstance<Preview>().single()
+        fixture.service.stopPreview()
+        val replacement = mockk<PreviewView>(relaxed = true)
+        fixture.service.startPreview(replacement)
+        assertNull(preview.surfaceProvider)
+        fixture.service.onActivityResume()
+        assertSame(replacement.surfaceProvider, preview.surfaceProvider)
+        assertEquals(unbinds, fixture.binding.unbindCalls)
+    }
+
+    @Test
+    fun `releasing the stream after disposal requires a new preview bind`() {
+        stopStreamingPreview()
+        fixture.service.stopPreview()
+        val unbinds = fixture.binding.unbindCalls
+        fixture.service.releaseKeepAlive()
+        fixture.service.onActivityResume()
+        fixture.service.startPreview(mockk<PreviewView>(relaxed = true))
+        assertTrue(fixture.binding.unbindCalls > unbinds)
+    }
+
+    @Test
+    fun `resume rebuilds a streaming preview after activity replacement`() {
+        stopStreamingPreview()
+        val unbinds = fixture.binding.unbindCalls
+        fixture.service.setLifecycleOwner(mockk<LifecycleOwner>(relaxed = true))
+        fixture.service.onActivityResume()
+        assertTrue(fixture.binding.unbindCalls > unbinds)
+    }
+
+    @Test
+    fun `exclusive use while stopped invalidates preview reuse`() {
+        stopStreamingPreview()
+        val unbinds = fixture.binding.unbindCalls
+        fixture.service.beginExclusiveSession()
+        fixture.service.onActivityResume()
+        assertEquals(unbinds, fixture.binding.unbindCalls)
+        fixture.service.endExclusiveSession()
+        fixture.service.onActivityResume()
+        assertTrue(fixture.binding.unbindCalls > unbinds)
+    }
+
+    @Test
+    fun `resume rebuilds a closing streaming camera`() {
+        stopStreamingPreview()
+        val unbinds = fixture.binding.unbindCalls
+        fixture.cameraState.value = CameraXCameraState.create(CameraXCameraState.Type.CLOSING)
+        fixture.service.onActivityResume()
+        assertTrue(fixture.binding.unbindCalls > unbinds)
+    }
+
+    @Test
+    fun `a preview without a stream follows activity stop and cannot be retained while stopped`() {
+        val activity = bindForegroundPreview()
+        activity.currentState = Lifecycle.State.CREATED
+        fixture.service.acquireKeepAlive()
+        assertFalse(fixture.service.retainPreviewForStream())
+        assertEquals(Lifecycle.State.CREATED, fixture.binding.boundOwner.lifecycle.currentState)
+    }
+
+    @Test
+    fun `replacing the activity invalidates the old preview and rebind removes its observer`() {
+        val previous = bindForegroundPreview()
+        val camera = fixture.binding.boundOwner.lifecycle
+        fixture.service.setLifecycleOwner(mockk<LifecycleOwner>(relaxed = true))
+        fixture.service.acquireKeepAlive()
+        assertFalse(fixture.service.retainPreviewForStream())
+        assertTrue(fixture.service.rebindUseCases())
+        assertEquals(0, previous.observerCount)
+        assertEquals(Lifecycle.State.DESTROYED, camera.currentState)
+        assertEquals(Lifecycle.State.STARTED, fixture.binding.boundOwner.lifecycle.currentState)
+    }
+
+    @Test
+    fun `a preview with another keep alive holder cannot switch owners`() {
+        bindForegroundPreview()
+        fixture.service.acquireKeepAlive()
+        fixture.service.acquireKeepAlive()
+        assertFalse(fixture.service.retainPreviewForStream())
+    }
+
+    @Test
+    fun `a closing preview requires a fresh bind`() {
+        bindForegroundPreview()
+        fixture.cameraState.value = CameraXCameraState.create(CameraXCameraState.Type.CLOSING)
+        fixture.service.acquireKeepAlive()
+        assertFalse(fixture.service.retainPreviewForStream())
     }
 
     @Test

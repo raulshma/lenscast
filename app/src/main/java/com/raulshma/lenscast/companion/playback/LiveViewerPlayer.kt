@@ -139,6 +139,7 @@ internal suspend fun playLiveViewer(
             val ended = CompletableDeferred<Throwable?>()
             val listener = object : Player.Listener {
                 private var firstFrame = false
+                private var bufferingSinceMs: Long? = null
 
                 override fun onRenderedFirstFrame() {
                     if (firstFrame) return
@@ -147,8 +148,17 @@ internal suspend fun playLiveViewer(
                 }
 
                 override fun onPlaybackStateChanged(playbackState: Int) {
-                    if (BuildConfig.DEBUG && firstFrame && playbackState == Player.STATE_BUFFERING) {
-                        Log.d(TAG, "$source rebufferMsSinceStart=${SystemClock.elapsedRealtime() - startedMs}")
+                    if (!BuildConfig.DEBUG || !firstFrame) return
+                    val now = SystemClock.elapsedRealtime()
+                    when (playbackState) {
+                        Player.STATE_BUFFERING -> {
+                            bufferingSinceMs = now
+                            Log.d(TAG, "$source rebufferMsSinceStart=${now - startedMs} bufferedMs=${player.totalBufferedDuration}")
+                        }
+                        Player.STATE_READY -> bufferingSinceMs?.let { start ->
+                            Log.d(TAG, "$source recoveredMs=${now - start} bufferedMs=${player.totalBufferedDuration}")
+                            bufferingSinceMs = null
+                        }
                     }
                 }
 

@@ -50,6 +50,7 @@ import com.raulshma.lenscast.AppGraph
 import com.raulshma.lenscast.R
 import com.raulshma.lenscast.companion.playback.ViewerPlayback
 import com.raulshma.lenscast.companion.playback.ViewerStatus
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -84,8 +85,8 @@ internal fun LiveViewerScreen(deviceId: String, onBack: () -> Unit, onDashboard:
             }
         }
     }
-    val playing = playback.status == ViewerStatus.PLAYING
-    val visible = controls || !playing
+    val showControls = showPlaybackControls(playback)
+    val visible = controls || !showControls
     val view = LocalView.current
     val window = LocalActivity.current?.window
     DisposableEffect(view, window, visible) {
@@ -113,7 +114,7 @@ internal fun LiveViewerScreen(deviceId: String, onBack: () -> Unit, onDashboard:
                     }
                 }
             }.clickable(
-                enabled = playing,
+                enabled = showControls,
                 onClickLabel = stringResource(if (visible) R.string.viewer_hide_controls else R.string.viewer_show_controls),
             ) { controls = !controls },
         )
@@ -136,7 +137,7 @@ internal fun LiveViewerScreen(deviceId: String, onBack: () -> Unit, onDashboard:
                     Icon(Icons.Default.Tune, stringResource(R.string.viewer_dashboard), tint = Color.White)
                 }
             }
-            if (!playing) {
+            if (!showControls) {
                 Column(
                     Modifier.align(Alignment.Center).safeDrawingPadding().padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -181,4 +182,17 @@ internal fun LiveViewerScreen(deviceId: String, onBack: () -> Unit, onDashboard:
             }
         }
     }
+}
+
+@Composable
+internal fun showPlaybackControls(playback: ViewerPlayback): Boolean {
+    // A short buffer underrun should not reveal the system bars and resize the video.
+    val playing = playback.status == ViewerStatus.PLAYING
+    if (playback.player == null) return playing
+    var keepControls by remember(playback.player) { mutableStateOf(false) }
+    LaunchedEffect(playback.player, playback.status) {
+        if (keepControls && playback.status == ViewerStatus.CONNECTING) delay(650)
+        keepControls = playing
+    }
+    return playing || (keepControls && playback.status == ViewerStatus.CONNECTING)
 }

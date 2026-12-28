@@ -30,6 +30,7 @@ import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import android.hardware.camera2.CaptureRequest
@@ -114,6 +115,48 @@ class CameraService internal constructor(
 ) {
     /** The production shape — the capture-request write rides CameraX. */
     constructor(context: Context) : this(context, DefaultCaptureOptionsSubmitter)
+
+    // CameraX binds to one owner for the lifetime of a session. A foreground
+    // preview follows its activity until a stream takes over. Mirror the
+    // current state (not each replayed event) so switching between two
+    // started owners never delivers ON_STOP to the camera.
+    private class PreviewLifecycle(owner: LifecycleOwner) : LifecycleOwner, LifecycleEventObserver {
+        override val lifecycle = LifecycleRegistry(this)
+        var source = owner
+            private set
+
+        init {
+            lifecycle.currentState = owner.lifecycle.currentState
+            owner.lifecycle.addObserver(this)
+        }
+
+        override fun onStateChanged(source: LifecycleOwner, event: Lifecycle.Event) {
+            if (source === this.source) lifecycle.currentState = source.lifecycle.currentState
+        }
+
+        fun follow(owner: LifecycleOwner) {
+            source.lifecycle.removeObserver(this)
+            source = owner
+            owner.lifecycle.addObserver(this)
+        }
+
+        fun dispose() {
+            source.lifecycle.removeObserver(this)
+            lifecycle.currentState = Lifecycle.State.DESTROYED
+        }
+    }
+
+    private var previewLifecycle: PreviewLifecycle? = null
+
+    // Main only. The bound Preview can accept another surface until session teardown.
+    // A retained view belongs to its owner, but a released view can be replaced.
+    private var surfaceDetachedForStream = false
+
+    private fun clearPreviewLifecycle() {
+        surfaceDetachedForStream = false
+        previewLifecycle?.dispose()
+        previewLifecycle = null
+    }
 
     private class KeepAliveLifecycle : LifecycleOwner {
         private val registry = LifecycleRegistry(this)
@@ -520,6 +563,7 @@ class CameraService internal constructor(
         .stateIn(derivedFlowsScope, SharingStarted.Eagerly, _selectedLens.value.index)
 
     fun setLifecycleOwner(owner: LifecycleOwner) {
+        if (lifecycleOwner !== owner && sessionDemand.currentPreviewView != null) surfaceDetachedForStream = false
         lifecycleOwner = owner
     }
 
@@ -532,9 +576,31 @@ class CameraService internal constructor(
         Log.d(TAG, "Keep-alive ref count: ${updated.keepAliveRefCount}")
     }
 
+    /** Called on Main immediately after the stream acquired its first ref. */
+    internal fun retainPreviewForStream(): Boolean {
+        val relay = previewLifecycle ?: return false
+        val demand = sessionDemand
+        if (demand.keepAliveRefCount != 1 || demand.exclusiveSessionRefCount != 0 ||
+            !demand.previewRequested || !demand.isActivityForeground || relay.source !== lifecycleOwner ||
+            !relay.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) ||
+            !keepAliveLifecycle.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) ||
+            !hasOpenAnalysisSession()
+        ) return false
+        relay.follow(keepAliveLifecycle)
+        Log.d(TAG, "Streaming retained open preview session")
+        return true
+    }
+
+    private fun hasOpenAnalysisSession(): Boolean {
+        if (pendingResolution != null || imageAnalysis == null || cameraState.value != CameraState.Ready) return false
+        val state = liveCamera?.cameraInfo?.cameraState?.value ?: return false
+        return state.type == CameraXCameraState.Type.OPEN && state.error == null
+    }
+
     fun releaseKeepAlive() {
         val updated = updateDemand { it.copy(keepAliveRefCount = max(0, it.keepAliveRefCount - 1)) }
         if (updated.keepAliveRefCount == 0) {
+            surfaceDetachedForStream = false
             keepAliveLifecycle.deactivate()
             Log.d(TAG, "Keep-alive lifecycle deactivated")
         }
@@ -549,6 +615,7 @@ class CameraService internal constructor(
     val keepAliveRefCount: Int get() = sessionDemand.keepAliveRefCount
 
     fun beginExclusiveSession() {
+        surfaceDetachedForStream = false
         val updated = updateDemand {
             it.copy(exclusiveSessionRefCount = it.exclusiveSessionRefCount + 1)
         }
@@ -1055,8 +1122,14 @@ class CameraService internal constructor(
             PhotoCapturePlan.effective(photoConfig, _isRawCaptureSupported.value)
         ) == PhotoCapturePlan.PhotoOutputFormat.RAW_JPEG
 
-    suspend fun initialize(): Result<Unit> = withContext(Dispatchers.Main) {
+    suspend fun initialize(allowPreviewReuse: Boolean = false): Result<Unit> = withContext(Dispatchers.Main) {
         try {
+            // Recreating the camera screen must not reset the lens selection
+            // to the default back camera while the old lens is still streaming.
+            if (allowPreviewReuse && surfaceDetachedForStream && canKeepStreamingPreview()) {
+                Log.d(TAG, "initialize: kept open streaming camera")
+                return@withContext Result.success(Unit)
+            }
             Log.d(TAG, "Starting camera initialization...")
             publishCameraState(CameraState.Initializing, StateClaim.PROVIDER)
             var provider = awaitProvider()
@@ -1820,6 +1893,7 @@ class CameraService internal constructor(
             cameraRebindListener?.invoke()
             stopTorchObservation()
             stopCameraOpenObservation()
+            clearPreviewLifecycle()
         }
 
         override fun sessionUnbound() = clearBoundUseCases()
@@ -2058,6 +2132,7 @@ class CameraService internal constructor(
         // One atomic demand write (the old two-statement write of the view and
         // the flag is one copy now): the view surface exists and the preview is
         // requested land together.
+        val replacingReleasedView = sessionDemand.currentPreviewView == null && surfaceDetachedForStream
         updateDemand { it.copy(currentPreviewView = previewView, previewRequested = true) }
         Log.d(TAG, "startPreview: requested with selector=${_selectedLens.value.selector}, resolution=$currentResolution")
 
@@ -2078,7 +2153,16 @@ class CameraService internal constructor(
                     )
                     true
                 }
-                is CameraSessionArbiter.BindingAction -> bindUseCases(provider, owner)
+                is CameraSessionArbiter.BindingAction -> {
+                    // Composition may supply the new view before ON_RESUME.
+                    // Leave it detached until the activity is foreground again.
+                    if (replacingReleasedView && canKeepStreamingPreview()) {
+                        if (shouldAttachPreview()) attachStreamingSurface(previewView, "startPreview")
+                        true
+                    } else {
+                        bindUseCases(provider, owner)
+                    }
+                }
                 else -> true
             }
         }
@@ -2100,7 +2184,17 @@ class CameraService internal constructor(
                     Log.d(TAG, "stopPreview: preview released while exclusive session remains active")
                     true
                 }
-                is CameraSessionArbiter.BindingAction -> executeBinding(action)
+                is CameraSessionArbiter.BindingAction -> {
+                    if (canKeepStreamingPreview()) {
+                        // The view is gone. Dropping the bound Preview as well can
+                        // renegotiate ImageAnalysis down to 1080p mid-stream.
+                        surfaceDetachedForStream = true
+                        Log.d(TAG, "stopPreview: kept streaming session without a view")
+                        true
+                    } else {
+                        executeBinding(action)
+                    }
+                }
                 else -> true
             }
         }
@@ -2204,9 +2298,16 @@ class CameraService internal constructor(
 
         val effects = SessionBindEffects(provider)
         val executor = SessionBindExecutor { bindingFactory(provider) { _selectedLens.value.selector } }
+        val relay = if (owner !== keepAliveLifecycle && sessionDemand.previewRequested &&
+            owner.lifecycle.currentState in listOf(Lifecycle.State.STARTED, Lifecycle.State.RESUMED)
+        ) PreviewLifecycle(owner) else null
         val bound = try {
-            executor.run(BindChoreography.sessionBindPlan(BindChoreography.SessionKind.STANDARD), owner, effects)
+            val plan = BindChoreography.sessionBindPlan(BindChoreography.SessionKind.STANDARD)
+            executor.run(plan, relay ?: owner, effects).also { success ->
+                if (success) previewLifecycle = relay else relay?.dispose()
+            }
         } catch (e: Exception) {
+            relay?.dispose()
             Log.e(TAG, "bindUseCases: failed to bind camera", e)
             publishCameraState(CameraState.Error("Failed to start camera: ${e.message}"), StateClaim.BIND_CLAIM)
             return false
@@ -2227,6 +2328,7 @@ class CameraService internal constructor(
     }
 
     private fun clearBoundUseCases() {
+        clearPreviewLifecycle()
         stopTorchObservation()
         stopCameraOpenObservation()
         preview?.surfaceProvider = null
@@ -3272,6 +3374,16 @@ class CameraService internal constructor(
         }
     }
 
+    private fun canKeepStreamingPreview(): Boolean =
+        preview != null && previewLifecycle?.source === keepAliveLifecycle &&
+            keepAliveRefCount > 0 && sessionDemand.exclusiveSessionRefCount == 0 && hasOpenAnalysisSession()
+
+    private fun attachStreamingSurface(view: PreviewView, caller: String) {
+        surfaceDetachedForStream = false
+        checkNotNull(preview).surfaceProvider = view.surfaceProvider
+        Log.d(TAG, "$caller: reattached streaming preview surface")
+    }
+
     fun onActivityResume() {
         updateDemand { it.copy(isActivityForeground = true) }
         val recoverPolicyDenied = CameraErrorPolicy.shouldRecoverOnResume(
@@ -3292,8 +3404,12 @@ class CameraService internal constructor(
                     true
                 }
                 is CameraSessionArbiter.BindingAction -> {
-                    executeBinding(action).also {
-                        Log.d(TAG, "onActivityResume: restored preview")
+                    val view = sessionDemand.currentPreviewView
+                    if (surfaceDetachedForStream && view != null && canKeepStreamingPreview()) {
+                        attachStreamingSurface(view, "onActivityResume")
+                        true
+                    } else {
+                        executeBinding(action)
                     }
                 }
                 else -> {
@@ -3324,6 +3440,7 @@ class CameraService internal constructor(
         updateDemand { it.copy(isActivityForeground = false) }
         runVerdict(CameraSessionArbiter.Trigger.ActivityStopping, "onActivityStop") { action ->
             if (action is CameraSessionArbiter.CameraSessionAction.DetachSurface) {
+                surfaceDetachedForStream = previewLifecycle?.source === keepAliveLifecycle && preview != null
                 preview?.surfaceProvider = null
                 Log.d(TAG, "onActivityStop: detached preview surface for background operation")
             }

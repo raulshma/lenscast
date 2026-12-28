@@ -53,6 +53,9 @@ internal class RecordingCameraBinding(
     /** Every successful session-config bind, in bind order. */
     val sessionConfigs = ArrayList<SessionConfig>()
 
+    lateinit var boundOwner: LifecycleOwner
+        private set
+
     var bindAttempts = 0
         private set
 
@@ -85,6 +88,7 @@ internal class RecordingCameraBinding(
             throw IllegalArgumentException("SessionConfig frame rate rejected by mock HAL")
         }
         onBind?.invoke()
+        boundOwner = owner
         binds += useCases
         if (sessionFps != null) {
             sessionConfigs += SessionConfig.Builder(useCases).setFrameRateRange(sessionFps).build()

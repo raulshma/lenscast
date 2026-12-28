@@ -29,6 +29,12 @@ the one MICROPHONE-type fact (the shared mic capture, which covers SRT
 indirectly through the encoded hub, *or* RTSP/RTMP/WHIP audio live — a capture
 without the MICROPHONE type is silenced by the OS) — and re-asserts it when a
 second output starts late.
+On first stream attach, a ready, open foreground preview with analysis
+and no pending resolution change can transfer to the keep-alive lifecycle
+without reopening the camera. This still acquires the stream ref and starts
+the foreground service. Recovery, exclusive sessions, and headless starts
+keep the existing bind ladder.
+
 The same foreground service has a server-only CONNECTED_DEVICE mode:
 `ensureServerForeground()` / `stopServerForegroundIfIdle()` keep the running
 web server (and its outbound alert delivery) out of the background-network
@@ -1307,7 +1313,14 @@ the arm64 NV21 → NV12 quarter-turn used by `YuvConverter.rotateNv21ToNv12`.
 Each 8×8 luma tile corresponds to 4×4 chroma pairs. Both frame dimensions
 must be divisible by eight. The JNI boundary checks lengths and rejects
 aliased buffers. Unsupported layouts and missing native libraries use the
-Kotlin implementation. For exact 4/3 enlargement on both axes (1080p to
+Kotlin implementation. Native quarter-turns visit 128-row bands to limit
+the working set. At 3840×2160 pixels or more, one helper thread processes
+the second strip of source columns while the caller handles the first.
+Each writes separate destination rows in both planes. The caller joins
+the helper before releasing either JNI buffer and processes the entire
+frame itself if thread creation fails.
+
+For exact 4/3 enlargement on both axes (1080p to
 1440p), the native path rotates 24×24 tiles before expanding each to
 32×32 with nearest-neighbor sampling on the separate Y and UV grids.
 Both input dimensions must be multiples of 24. The hub keeps NV21 for
@@ -1326,7 +1339,8 @@ conversion. Other layouts keep the raw-plane copy and conversion path.
 **`core/FrameTimingProbe.kt`** — opt-in debug timing for the camera, frame
 lanes, encoded hub and codec input. Each serial stage owns a separate
 two-second window of monotonic elapsed times. Queue wait covers consumed
-frames only. The codec stages are nested inside encoded submit. See
+frames only. The codec stages are nested inside encoded submit. The hub
+separately logs gaps of 150 ms or more between video output callbacks. See
 `docs/device-testing.md` for activation and interpretation.
 
 ### Encoded Stream Hub
@@ -4190,6 +4204,23 @@ viewfinder stays dark until the recording's owed `unbindRecording()` rebind
 attaches it (deliberate change, pinned by `CameraServiceLifecycleTest`; the
 old path's on-device symptom was never verified).
 
+A standard preview bound to a started activity uses CameraService's
+`PreviewLifecycle`. It mirrors the activity until the first stream takes
+over, then follows the keep-alive owner. The handoff mirrors the new
+owner's current state so replayed lifecycle events never stop CameraX
+between two started owners. Detaching the session removes the observer
+and destroys the relay. Recording and headless binds use their owners directly.
+When the activity stops after handoff, CameraService detaches the preview
+surface. On resume the arbiter still checks exclusive use and pending
+resolution first. The same activity can reconnect its surface to the same
+open streaming session. A change of owner invalidates a retained view.
+If Compose disposes the view, `stopPreview` drops the reference and demand
+but leaves the surface-less Preview bound to the open streaming session.
+Removing that use case can reduce the negotiated analysis size. A new
+owner may supply a replacement view, attached only in the foreground.
+Reinitializing the camera screen during this gap preserves the active
+lens. Exclusive use, last keep-alive release or session teardown ends reuse.
+
 ### Session Bind Executor
 **`camera/SessionBindExecutor.kt` + `BindChoreography.sessionBindPlan`** —
 the one interpretation of a session bind plan: the rung order and the
@@ -6163,7 +6194,11 @@ user action. The speaker starts muted on each new visit.
 TS starts with a 125 ms playback threshold. Fullscreen HLS, including
 fallback, targets five seconds behind live to cover two whole segments
 and playlist refresh jitter. The dashboard retains its own HLS offsets.
-Debug builds log first-frame timing, rebuffer events and decoder counts.
+Debug builds log first-frame timing, rebuffer duration, buffered media
+at stall and recovery, and decoder counts.
+Fullscreen keeps the existing controls and system bar visibility for up
+to 650 ms of buffering on the same Media3 player. Initial connections,
+new players and failures bypass this grace period.
 
 ### Viewer Controls
 **`companion/ui/ViewerControls.kt`** — the fullscreen view and each visible

@@ -209,6 +209,15 @@ class StreamingSessionTest {
     // ── begin ──
 
     @Test
+    fun `begin retains an eligible open preview while still starting the foreground service`() {
+        every { cameraService.retainPreviewForStream() } returns true
+        runWithMainPumped { session.begin() }
+        verify(exactly = 1) { cameraService.acquireKeepAlive() }
+        verify(exactly = 0) { cameraService.rebindUseCases() }
+        assertTrue(startedServiceIntents().any { it.action == StreamingService.ACTION_START })
+    }
+
+    @Test
     fun `begin attaches the full environment and a second late begin only re-asserts the foreground service`() {
         // After begin() starts the watchdog the poll's isMonitoring read
         // answers "monitoring" and never re-arms — model that here so the

@@ -131,5 +131,7 @@ public final class NeonRotation {
         probe.check(72, 40);
         probe.check(1920, 1080);
         probe.check(3840, 2160);
+        probe.check(3848, 2160); // uneven final strip
+        probe.check(2160, 3840); // split falls before the midpoint
     }
 }

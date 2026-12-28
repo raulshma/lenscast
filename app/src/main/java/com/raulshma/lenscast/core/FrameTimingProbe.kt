@@ -7,6 +7,22 @@ import com.raulshma.lenscast.BuildConfig
 internal class FrameTimingProbe(private val stage: String) {
     private val window = TimingWindow()
 
+    private var previousNs = 0L
+
+    fun resetOutput() {
+        previousNs = 0L
+    }
+
+    // Measure output cadence independently of how long individual stages took.
+    fun markOutput() {
+        val now = start()
+        val gap = now - previousNs
+        if (now != 0L && previousNs != 0L && gap >= 150_000_000L) {
+            Log.d(TAG, "$stage gapMs=${gap / 1_000_000}")
+        }
+        previousNs = now
+    }
+
     fun finish(startNs: Long) {
         if (startNs == 0L) return
         window.record(startNs, System.nanoTime())?.let { Log.d(TAG, "$stage $it") }

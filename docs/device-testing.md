@@ -234,9 +234,28 @@ adb -s "$viewer" logcat -v time LiveViewerPlayer:D '*:S'
 
 `firstFrameMs` measures one player attempt through Media3's first rendered
 frame callback. A fallback starts a new attempt. Each rebuffer log gives
-elapsed time since the attempt started. Decoder shutdown reports rendered,
+elapsed time since the attempt started. Pair it with the next `recoveredMs`
+in that attempt for time spent buffering before READY. Both lines include
+Media3's `bufferedMs` estimate. A failed or closed attempt can lack a
+recovery line. Decoder shutdown reports rendered,
 dropped and skipped buffers for that decoder. A decoder change starts
 another set of counters. UI redraws can differ from decoded video frames.
+
+For an idle stream, distinguish an open local camera preview from a
+headless start. With the camera screen visible, wait for the new camera
+settings to bind before joining. Check the camera's CameraService logs
+for `Streaming retained open preview session` between viewer demand and
+first frame. After playback starts, background the camera app and verify
+that encoded FPS and viewer frames continue. Return to the camera screen
+while playback continues. Check the local preview for moving video and
+look for `onActivityResume: reattached streaming preview surface` without
+a new `sessionBound`. Check Viewer for rebuffer events around the return.
+Also navigate away from the camera screen during playback, then return.
+Check for `stopPreview: kept streaming session without a view` followed by
+`startPreview: reattached streaming preview surface` or the resume variant.
+Verify that `analysisSize` stays constant across the transition. The encoded
+dimensions alone can hide a lower-resolution camera feed being upscaled.
+A closed camera still needs a full bind. Record these cases separately.
 
 For glass-to-glass delay, open [the local clock](../scripts/device/latency-clock.html)
 on a display facing the camera. Place the viewer next to that display,
@@ -292,6 +311,9 @@ Weight means by sample count when combining windows.
 - `encoded.submit` includes `codec.dequeue`, `codec.copy` (including
   input format conversion) and `codec.queue`. Hardware output arrives
   asynchronously.
+- `encoded.output gapMs` flags pauses of at least 150 ms between encoded
+  video callbacks before fan-out. Compare with preview events on the
+  camera phone. Allow for clock skew when matching Viewer logs.
 
 Compare the serial transform, overlay and submit times with the frame
 budget (33.3 ms at 30 fps). Camera work can overlap them. Use viewer

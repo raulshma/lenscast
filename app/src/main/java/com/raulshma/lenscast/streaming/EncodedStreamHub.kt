@@ -286,6 +286,7 @@ internal class EncodedStreamHub(
             val encoder = encoderForLocked(activeVideoCodec)
             encoder.configure(targetW, targetH, videoBitrate, frameRate)
             encoder.setInputFormat(inputFormat)
+            outputTime.resetOutput()
             if (!encoder.start()) {
                 Log.e(TAG, "${activeVideoCodec.wireName.uppercase()} encoder failed to start; encoded sinks stay idle")
                 return
@@ -433,6 +434,7 @@ internal class EncodedStreamHub(
         portraitOrientation = EncodedOrientationPolicy.isPortraitRotation(rotation)
     }
 
+    private val outputTime = FrameTimingProbe("encoded.output")
     private val transformTime = FrameTimingProbe("encoded.transform")
     private val overlayTime = FrameTimingProbe("encoded.overlay")
     private val submitTime = FrameTimingProbe("encoded.submit")
@@ -809,6 +811,7 @@ internal class EncodedStreamHub(
      */
     private fun fanOutVideo(producingCodec: RtspVideoCodec, nalUnits: List<EncodedNalUnit>) {
         if (nalUnits.isEmpty()) return
+        outputTime.markOutput()
         // The measured-output sample lands BEFORE the fan-out: the AUs exist
         // and are about to be delivered — their bytes and cadence are the
         // encoder's output rate whatever the per-sink outcomes are.

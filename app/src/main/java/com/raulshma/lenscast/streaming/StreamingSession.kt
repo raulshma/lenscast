@@ -149,7 +149,7 @@ class StreamingSession(
                 powerManager.acquireWakeLock()
                 thermalMonitor.startMonitoring()
                 streamingManager.applyBatteryOptimization(powerManager.optimizationResult.value)
-                if (!acquireKeepAliveAndRebind()) {
+                if (!acquireKeepAliveAndRebind(allowPreviewReuse = true)) {
                     // A session without the camera keep-alive is a lie — fail
                     // loudly so the caller can stop the stream it just started.
                     throw IllegalStateException("Camera keep-alive attach timed out")
@@ -718,11 +718,11 @@ class StreamingSession(
      * headless start path (tile, boot resume, automation, the dashboard)
      * depends on it.
      */
-    private suspend fun acquireKeepAliveAndRebind(): Boolean {
+    private suspend fun acquireKeepAliveAndRebind(allowPreviewReuse: Boolean = false): Boolean {
         var bound = false
         val dispatched = onMain(MAIN_DISPATCH_TIMEOUT_MS) {
             cameraService.acquireKeepAlive()
-            bound = cameraService.rebindUseCases()
+            bound = (allowPreviewReuse && cameraService.retainPreviewForStream()) || cameraService.rebindUseCases()
         }
         if (!dispatched) return false
         if (bound) {
