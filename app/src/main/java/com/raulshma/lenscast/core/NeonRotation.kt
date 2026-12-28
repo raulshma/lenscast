@@ -12,7 +12,19 @@ internal object NeonRotation {
     }
 
     fun tryRotate(src: ByteArray, dst: ByteArray, width: Int, height: Int, clockwise: Boolean): Boolean =
-        loaded && width % 8 == 0 && height % 8 == 0 && rotate(src, dst, width, height, clockwise)
+        loaded && width % 8 == 0 && height % 8 == 0 && rotate(src, dst, width, height, clockwise, false)
+
+    fun tryRotateAndExpand(
+        src: ByteArray, width: Int, height: Int, clockwise: Boolean,
+        outWidth: Int, outHeight: Int, scratch: ByteArray?,
+    ): ByteArray? {
+        if (!loaded || width % 24 != 0 || height % 24 != 0 ||
+            outWidth != height / 3 * 4 || outHeight != width / 3 * 4
+        ) return null
+        val size = outWidth * outHeight * 3 / 2
+        val dst = scratch?.takeIf { it.size == size } ?: ByteArray(size)
+        return dst.takeIf { rotate(src, dst, width, height, clockwise, true) }
+    }
 
     // Slices bound JNI access to the cropped planes without changing CameraX positions.
     fun tryPackChroma(
@@ -29,6 +41,6 @@ internal object NeonRotation {
     ): Boolean
 
     private external fun rotate(
-        src: ByteArray, dst: ByteArray, width: Int, height: Int, clockwise: Boolean,
+        src: ByteArray, dst: ByteArray, width: Int, height: Int, clockwise: Boolean, expand: Boolean,
     ): Boolean
 }

@@ -4,6 +4,7 @@ import com.raulshma.lenscast.streaming.rtsp.EncodedNalUnit
 import android.util.Log
 import com.raulshma.lenscast.camera.model.OverlaySettings
 import com.raulshma.lenscast.core.FrameTimingProbe
+import com.raulshma.lenscast.core.NeonRotation
 import com.raulshma.lenscast.core.StreamDefaults
 import com.raulshma.lenscast.core.YuvConverter
 import com.raulshma.lenscast.streaming.hls.HlsVideoSink
@@ -506,26 +507,29 @@ internal class EncodedStreamHub(
         val overlayActive = overlayCompositor.overlayEnabled()
         val needsScale = effectiveWidth != encodeW || effectiveHeight != encodeH
 
-        // Masks, text, scaling and the sub-stream all consume NV21.
-        val nv12Input = if (sub == null && !overlayActive && !needsScale && (rotation == 90 || rotation == 270)) {
+        // Masks, text and the sub-stream all consume NV21.
+        val codecInput = if (sub == null && !overlayActive && (rotation == 90 || rotation == 270)) {
             encoder.nv12Input
         } else {
             null
         }
         val transformStart = FrameTimingProbe.start()
+        val expanded = if (needsScale && codecInput != null) {
+            NeonRotation.tryRotateAndExpand(yuvData, width, height, rotation == 90, encodeW, encodeH, rotationScratch)
+        } else null
+        val nv12Input = if (!needsScale || expanded != null) codecInput else null
         var frameData: ByteArray
         val rotated: ByteArray
-        if (sub == null && rotation != 0 && needsScale) {
-            // Single-pass rotate + scale avoids an intermediate rotated allocation
-            // and extra full-frame pass when the sub-stream is off.
+        if (sub == null && rotation != 0 && needsScale && expanded == null) {
+            // Unsupported native layouts still use the single-pass NV21 transform.
             frameData = YuvConverter.rotateAndScaleNv21(yuvData, width, height, rotation, encodeW, encodeH)
             rotated = frameData
         } else {
             rotated = if (rotation == 90 || rotation == 180 || rotation == 270) {
-                val buffer = if (nv12Input != null) {
-                    YuvConverter.rotateNv21ToNv12(yuvData, width, height, rotation, rotationScratch)
-                } else {
-                    YuvConverter.rotateNv21(yuvData, width, height, rotation, rotationScratch)
+                val buffer = when {
+                    expanded != null -> expanded
+                    nv12Input != null -> YuvConverter.rotateNv21ToNv12(yuvData, width, height, rotation, rotationScratch)
+                    else -> YuvConverter.rotateNv21(yuvData, width, height, rotation, rotationScratch)
                 }
                 synchronized(stateLock) {
                     if (running.get()) rotationScratch = buffer
@@ -534,7 +538,7 @@ internal class EncodedStreamHub(
             } else {
                 yuvData
             }
-            frameData = if (needsScale) {
+            frameData = if (needsScale && expanded == null) {
                 // The hub encodes the CONFIGURED size in the frame's orientation,
                 // whatever the camera's analysis resolution is: when the camera
                 // aspect differs, the frame is aspect-filled onto encodeW x encodeH.

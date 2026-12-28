@@ -1307,8 +1307,11 @@ the arm64 NV21 → NV12 quarter-turn used by `YuvConverter.rotateNv21ToNv12`.
 Each 8×8 luma tile corresponds to 4×4 chroma pairs. Both frame dimensions
 must be divisible by eight. The JNI boundary checks lengths and rejects
 aliased buffers. Unsupported layouts and missing native libraries use the
-Kotlin implementation. The hub still selects the NV21 path for privacy
-masks, text, scaling and sub-streams. Run `scripts/device/check-neon.sh`
+Kotlin implementation. For exact 4/3 enlargement on both axes (1080p to
+1440p), the native path rotates 24×24 tiles before expanding each to
+32×32 with nearest-neighbor sampling on the separate Y and UV grids.
+Both input dimensions must be multiples of 24. The hub keeps NV21 for
+other scaling ratios, privacy masks, text and sub-streams. Run `scripts/device/check-neon.sh`
 to verify the library from an APK with synthetic frames.
 
 The same library packs chroma directly into the pending NV21 frame when
@@ -1359,7 +1362,8 @@ The serial encoded frame lane reuses a private rotation buffer through
 synchronous main and sub encoder input, releasing it on stop. Quarter-turns
 at 2560×1440 and above split source columns at a VU pair boundary and join
 both halves before compositing. Encoders must copy any input they retain.
-For a single, unscaled quarter-turn with an active NV12 codec input and
+For a single quarter-turn (unscaled or with native 4/3 enlargement)
+with an active NV12 codec input and
 no text or privacy pass, the rotation writes UV pairs directly into that
 buffer. The codec accepts it in one bulk copy, rechecking the configured
 format in case the session changed during rotation. All other paths keep

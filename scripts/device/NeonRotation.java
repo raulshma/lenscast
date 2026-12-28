@@ -6,7 +6,45 @@ import java.util.Random;
 
 /** Standalone JNI test for the packaged arm64 library. No camera or app data needed. */
 public final class NeonRotation {
-    private native boolean rotate(byte[] src, byte[] dst, int width, int height, boolean clockwise);
+    private native boolean rotate(byte[] src, byte[] dst, int width, int height, boolean clockwise, boolean expand);
+
+    private boolean rotate(byte[] src, byte[] dst, int w, int h, boolean cw) {
+        return rotate(src, dst, w, h, cw, false);
+    }
+
+    private void checkExpansion(int w, int h) {
+        int ow = h / 3 * 4, oh = w / 3 * 4;
+        byte[] src = new byte[w * h * 3 / 2];
+        new Random(w).nextBytes(src);
+        byte[] original = src.clone();
+        byte[] dst = new byte[ow * oh * 3 / 2];
+        if (rotate(src, new byte[dst.length - 1], w, h, true, true)
+                || rotate(src, dst, 8, 8, true, true)) {
+            throw new AssertionError("Invalid expansion accepted");
+        }
+        for (boolean cw : new boolean[]{true, false}) {
+            if (!rotate(src, dst, w, h, cw, true) || !Arrays.equals(src, original)) {
+                throw new AssertionError("Expansion failed or modified source");
+            }
+            for (int b = 1; b <= 2; b++) {
+                for (int y = 0; y < oh / b; y++) {
+                    for (int x = 0; x < ow / b; x++) {
+                        int rx = x * h / ow, ry = y * w / oh;
+                        int sx = cw ? ry : w / b - 1 - ry;
+                        int sy = cw ? h / b - 1 - rx : rx;
+                        int in = (b - 1) * w * h + sy * w + sx * b;
+                        int out = (b - 1) * ow * oh + y * ow + x * b;
+                        for (int k = 0; k < b; k++) {
+                            if (src[in + b - 1 - k] != dst[out + k]) {
+                                throw new AssertionError("Expansion mismatch at " + x + "," + y);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        System.out.println(w + "x" + h + " passed both turns with 4/3 expansion");
+    }
 
     private native boolean packChroma(ByteBuffer u, ByteBuffer v, byte[] dst, int w, int h, int stride);
 
@@ -86,6 +124,9 @@ public final class NeonRotation {
         probe.checkChroma(66, 12, 80, false);
         probe.checkChroma(1920, 1080, 1920, true);
         probe.checkChroma(3840, 2160, 3840, false);
+        probe.checkExpansion(24, 24);
+        probe.checkExpansion(72, 48);
+        probe.checkExpansion(1920, 1080);
         probe.check(8, 8);
         probe.check(72, 40);
         probe.check(1920, 1080);

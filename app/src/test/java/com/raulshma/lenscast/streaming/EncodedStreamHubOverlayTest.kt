@@ -188,6 +188,21 @@ class EncodedStreamHubOverlayTest {
     }
 
     @Test
+    fun `four thirds enlargement falls back to NV21 when native rotation is unavailable`() {
+        val encoder = FakeVideoEncoder()
+        encoder.nv12Input = VideoEncoder.Nv12Input { _, _ -> error("Unexpected NV12 submission") }
+        val hub = hubWith(encoder, FakeVideoEncoder(), EncodedOverlayCompositor(CountingRasterizer()))
+        hub.setVideoResolution(128, 96)
+        hub.setOverlaySettings(overlaySettings(false))
+        val camera = ByteArray(96 * 72 * 3 / 2) { (it * 17).toByte() }
+        for (angle in listOf(90, 270)) {
+            hub.pushFrame(camera, 96, 72, angle, angle * 1_000_000_000L)
+            val rotated = YuvConverter.rotateNv21(camera, 96, 72, angle)
+            assertArrayEquals(YuvConverter.scaleNv21(rotated, 72, 96, 96, 128), encoder.encodedFrames.last())
+        }
+    }
+
+    @Test
     fun `portrait encoder reuses its buffer without carrying over the previous overlay`() {
         val encoder = FakeVideoEncoder()
         val hub = hubWith(encoder, FakeVideoEncoder(), EncodedOverlayCompositor(CountingRasterizer()))

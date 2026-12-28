@@ -14,7 +14,7 @@ From the repository root, run `scripts/device/check-neon.sh "$serial"`
 on an arm64 Android device after building the store debug APK. An optional
 second argument selects another APK. The script extracts the packaged
 rotation library, compares both turns against a scalar reference through
-4K, checks chroma packing with shared and independent planes, and rejects
+4K, verifies 1080p to 1440p enlargement, checks chroma packing with shared and independent planes, and rejects
 invalid buffers. It uses the SDK's D8 and the device's
 `app_process64` with synthetic data. It requires no camera permissions
 or app installation.

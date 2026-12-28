@@ -59,23 +59,60 @@ static void rotate_plane(const uint8_t *src, uint8_t *dst, int w, int h, int cw,
     }
 }
 
+// Exact 4:3 enlargement (e.g. 1080p to 1440p). Rotate into a local
+// 24x24 tile first so floor(3*i/4) duplicates the correct edge for both
+// turns. Each row has padding for the second 16-byte table load.
+static void rotate_expand(const uint8_t *src, uint8_t *dst, int w, int h, int cw, int chroma) {
+    const uint8x16_t luma = {0,0,1,2, 3,3,4,5, 6,6,7,8, 9,9,10,11};
+    const uint8x16_t uv = {0,1,0,1,2,3,4,5, 6,7,6,7,8,9,10,11};
+    const uint8x16_t indices = chroma ? uv : luma;
+    const int bytes = chroma ? 2 : 1;
+    const int pitch = h / 3 * 4;
+    uint8_t tile[24][32] = {0};
+    for (int x = 0; x < w; x += 24) {
+        for (int y = 0; y < h; y += 24) {
+            for (int i = 0; i < 24; i += 8) {
+                for (int j = 0; j < 24; j += 8) {
+                    int sx = cw ? x + i : w - x - i - 8;
+                    int sy = cw ? h - y - j - bytes : y + j;
+                    const uint8_t *in = src + (sy / bytes)*w + sx;
+                    uint8_t *out = tile[(cw ? i : i + 8 - bytes) / bytes] + j;
+                    if (chroma) chroma_tile(in, cw ? -w : w, out, cw ? 32 : -32);
+                    else luma_tile(in, cw ? -w : w, out, cw ? 32 : -32);
+                }
+            }
+            uint8_t *base = dst + (x / 3 * 4 / bytes)*pitch + y / 3 * 4;
+            for (int row = 0; row < 32 / bytes; ++row) {
+                const uint8_t *in = tile[row * 3 / 4];
+                uint8_t *out = base + row*pitch;
+                vst1q_u8(out, vqtbl1q_u8(vld1q_u8(in), indices));
+                vst1q_u8(out + 16, vqtbl1q_u8(vld1q_u8(in + 12), indices));
+            }
+        }
+    }
+}
+
 JNIEXPORT jboolean JNICALL
 Java_com_raulshma_lenscast_core_NeonRotation_rotate(
-        JNIEnv *env, jobject self, jbyteArray source, jbyteArray target, jint w, jint h, jboolean cw) {
+        JNIEnv *env, jobject self, jbyteArray source, jbyteArray target, jint w, jint h, jboolean cw, jboolean expand) {
     (void)self;
     if (!source || !target || w <= 0 || h <= 0 || w % 8 || h % 8 ||
         (*env)->IsSameObject(env, source, target)) return JNI_FALSE;
     int64_t pixels = (int64_t)w * h;
+    if (expand && (w % 24 || h % 24)) return JNI_FALSE;
+    int64_t output = expand ? pixels / 9 * 16 : pixels;
     int64_t size = pixels + pixels / 2;
     if (size > (*env)->GetArrayLength(env, source) ||
-        size > (*env)->GetArrayLength(env, target)) return JNI_FALSE;
+        output + output / 2 > (*env)->GetArrayLength(env, target)) return JNI_FALSE;
 
     jbyte *src = (*env)->GetByteArrayElements(env, source, NULL);
     if (!src) return JNI_FALSE;
     jbyte *dst = (*env)->GetByteArrayElements(env, target, NULL);
     if (dst) {
-        rotate_plane((uint8_t *)src, (uint8_t *)dst, w, h, cw, 0);
-        rotate_plane((uint8_t *)src + pixels, (uint8_t *)dst + pixels, w, h, cw, 1);
+        void (*transform)(const uint8_t *, uint8_t *, int, int, int, int) =
+            expand ? rotate_expand : rotate_plane;
+        transform((uint8_t *)src, (uint8_t *)dst, w, h, cw, 0);
+        transform((uint8_t *)src + pixels, (uint8_t *)dst + output, w, h, cw, 1);
         (*env)->ReleaseByteArrayElements(env, target, dst, 0);
     }
     (*env)->ReleaseByteArrayElements(env, source, src, JNI_ABORT);
