@@ -57,11 +57,11 @@ class OnboardingGateTest {
     }
 
     private suspend fun OnboardingGate.awaitDecision(): Boolean =
-        withTimeout(10_000) { requireNotNull(pending.first { it != null }) }
+        withTimeout(30_000) { requireNotNull(pending.first { it != null }) }
 
     /** The savers edit the file off the test thread: wait for the disk, never assume. */
     private suspend fun awaitDisk(read: suspend () -> Boolean) {
-        withTimeout(10_000) { while (!read()) delay(20) }
+        withTimeout(30_000) { while (!read()) delay(20) }
     }
 
     @Test

@@ -105,7 +105,7 @@ class WhepWatchdogTest {
         }
 
         suspend fun awaitSettled(): WhepState =
-            withTimeout(5_000) {
+            withTimeout(30_000) {
                 viewer.state.first { it is WhepState.Failed || it == WhepState.Live || it == WhepState.Idle }
             }
 
@@ -116,7 +116,7 @@ class WhepWatchdogTest {
          * goes through here instead of a bare `state.value` read.
          */
         suspend fun awaitState(target: WhepState): WhepState =
-            withTimeout(5_000) { viewer.state.first { it == target } }
+            withTimeout(30_000) { viewer.state.first { it == target } }
 
         /**
          * Parks until the viewer settles on a state OTHER than [from]. The
@@ -128,7 +128,7 @@ class WhepWatchdogTest {
          * sampled value" rule without the argument would get wrong.
          */
         suspend fun awaitSettledAfter(from: WhepState): WhepState =
-            withTimeout(5_000) {
+            withTimeout(30_000) {
                 viewer.state.first {
                     it != from && (it is WhepState.Failed || it == WhepState.Live || it == WhepState.Idle)
                 }
@@ -140,7 +140,7 @@ class WhepWatchdogTest {
          * lands under full-suite load. Every closed-peer assert parks here.
          */
         suspend fun awaitPeerClosed() {
-            withTimeout(5_000) { while (!fake.closed) delay(10) }
+            withTimeout(30_000) { while (!fake.closed) delay(10) }
         }
 
         /** The handshake, settled up to (but not into) the watchdog loop. */
@@ -148,7 +148,7 @@ class WhepWatchdogTest {
             server.enqueue(answer())
             viewer.start()
             fake.answered.await()
-            assertNotNull(server.takeRequest(5, TimeUnit.SECONDS)) // the POST landed
+            assertNotNull(server.takeRequest(25, TimeUnit.SECONDS)) // the POST landed
         }
     }
 
@@ -201,7 +201,7 @@ class WhepWatchdogTest {
         )
         h.awaitPeerClosed()
         // The handshake DID mint a session — the slot must be released.
-        val delete = server.takeRequest(5, TimeUnit.SECONDS)
+        val delete = server.takeRequest(25, TimeUnit.SECONDS)
         assertEquals("DELETE", delete?.method)
         assertEquals("/whep/$ANSWER_ID", delete?.path)
     }
@@ -248,7 +248,7 @@ class WhepWatchdogTest {
             (settled as WhepState.Failed).reason.contains("playback"),
         )
         h.awaitPeerClosed()
-        val delete = server.takeRequest(5, TimeUnit.SECONDS)
+        val delete = server.takeRequest(25, TimeUnit.SECONDS)
         assertEquals("the dead session's slot is freed", "DELETE", delete?.method)
     }
 

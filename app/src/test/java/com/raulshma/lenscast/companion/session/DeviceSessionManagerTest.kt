@@ -636,7 +636,7 @@ class DeviceSessionManagerTest {
             session.clearDetectionFeed() // epoch bump + wipe, while the poll is out
             assertTrue(session.detectionEvents.value.isEmpty())
             release.countDown() // the pre-clear page finally answers
-            withTimeout(5_000) { poll.await() }
+            withTimeout(30_000) { poll.await() }
             // Epoch guard: the stale page rejects itself instead of
             // resurrecting e9 into the just-cleared feed.
             assertTrue(session.detectionEvents.value.isEmpty())

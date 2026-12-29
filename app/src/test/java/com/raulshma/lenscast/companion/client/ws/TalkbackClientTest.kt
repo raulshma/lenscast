@@ -95,12 +95,12 @@ class TalkbackClientTest {
     }
 
     private suspend fun awaitLive(session: TalkbackSession) {
-        withTimeout(10_000) { session.state.first { it == TalkbackState.LIVE } }
+        withTimeout(30_000) { session.state.first { it == TalkbackState.LIVE } }
     }
 
     /** Awaits the clean end of a stop() — the state must leave STOPPING promptly. */
     private suspend fun awaitStopLanded(session: TalkbackSession) {
-        withTimeout(10_000) {
+        withTimeout(30_000) {
             session.state.first { it == TalkbackState.CLOSED || it == TalkbackState.FAILED }
         }
     }
@@ -128,7 +128,7 @@ class TalkbackClientTest {
         val session = HttpTalkbackSession(api)
         server.enqueue(MockResponse().setBody("{}"))
         session.sendPcm(shortArrayOf(0x1234, -1))
-        val request = checkNotNull(server.takeRequest(5, TimeUnit.SECONDS))
+        val request = checkNotNull(server.takeRequest(25, TimeUnit.SECONDS))
         assertEquals("/api/audio/uplink", request.path)
         assertEquals(okhttp3.Credentials.basic("viewer", "pw"), request.getHeader("Authorization"))
         assertEquals("3412ffff", request.body.readByteString().hex())
@@ -146,7 +146,7 @@ class TalkbackClientTest {
 
         // 1, -1, 32767, -32768 → 01 00 FF FF FF 7F 00 80
         session.sendPcm(shortArrayOf(1, -1, 32767, -32768))
-        val received = withTimeout(10_000) { serverSide.messages.poll(5, TimeUnit.SECONDS) }
+        val received = withTimeout(30_000) { serverSide.messages.poll(25, TimeUnit.SECONDS) }
         val bytes = received as? ByteString ?: throw AssertionError("expected a binary frame, got $received")
         assertEquals(
             byteArrayOf(0x01, 0x00, 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0x7F, 0x00, 0x80.toByte())
@@ -162,7 +162,7 @@ class TalkbackClientTest {
         val serverSide = ServerSocketListener()
         server.enqueue(MockResponse().withWebSocketUpgrade(serverSide))
         client.connect(server.url("/ws/talkback").toString(), headers = mapOf("Cookie" to "session=abc123"))
-        val recorded = withTimeout(10_000) { server.takeRequest(5, TimeUnit.SECONDS) }
+        val recorded = withTimeout(30_000) { server.takeRequest(25, TimeUnit.SECONDS) }
             ?: throw AssertionError("server never recorded the upgrade request")
         assertEquals("session=abc123", recorded.getHeader("Cookie"))
         awaitServerOpen(serverSide)
@@ -218,7 +218,7 @@ class TalkbackClientTest {
         )
         val session = client.connect(server.url("/ws/talkback").toString(), headers = emptyMap())
 
-        withTimeout(10_000) { session.state.first { it == TalkbackState.FAILED } }
+        withTimeout(30_000) { session.state.first { it == TalkbackState.FAILED } }
         assertNotNull(session.failureCause.value)
         // stop() on an already-failed session keeps the FAILED truth.
         session.stop()
@@ -230,7 +230,7 @@ class TalkbackClientTest {
         // No WS upgrade — the server answers 404, OkHttp reports onFailure.
         server.enqueue(MockResponse().setResponseCode(404))
         val session = client.connect(server.url("/ws/talkback").toString(), headers = emptyMap())
-        withTimeout(10_000) { session.state.first { it == TalkbackState.FAILED } }
+        withTimeout(30_000) { session.state.first { it == TalkbackState.FAILED } }
         assertNotNull(session.failureCause.value)
         assertEquals(TalkbackState.FAILED, session.state.value)
     }

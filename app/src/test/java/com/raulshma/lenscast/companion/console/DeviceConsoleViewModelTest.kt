@@ -364,7 +364,7 @@ class DeviceConsoleViewModelTest {
 
     private suspend fun <T> awaitFlow(
         flow: StateFlow<T>,
-        timeoutMs: Long = 10_000,
+        timeoutMs: Long = 30_000,
         condition: (T) -> Boolean,
     ): T {
         var hit: T? = null
@@ -380,7 +380,7 @@ class DeviceConsoleViewModelTest {
 
     private suspend fun awaitNotice(
         vm: DeviceConsoleViewModel,
-        timeoutMs: Long = 10_000,
+        timeoutMs: Long = 30_000,
         condition: (ConsoleEvent.Notice) -> Boolean,
     ) {
         withTimeout(timeoutMs) {
@@ -392,7 +392,7 @@ class DeviceConsoleViewModelTest {
 
     /** Drains the request queue until one matches; the stash is named on timeout. */
     private fun awaitRequest(
-        timeoutSeconds: Long = 10,
+        timeoutSeconds: Long = 30,
         predicate: (RecordedRequest) -> Boolean,
     ): RecordedRequest {
         val deadline = System.currentTimeMillis() + timeoutSeconds * 1000
@@ -424,7 +424,7 @@ class DeviceConsoleViewModelTest {
         // observer's ordering.
         val probeAnswered = CountDownLatch(1)
         route("/api/status") {
-            probeAnswered.await(10, TimeUnit.SECONDS)
+            probeAnswered.await(30, TimeUnit.SECONDS)
             ok(statusJson())
         }
         route("/api/events") { completingSse(statusFrame(statusJson())) }
@@ -512,13 +512,13 @@ class DeviceConsoleViewModelTest {
             // flip→revert sequence is proven, not assumed.
             val torchFailed = CountDownLatch(1)
             route("/api/camera/torch") {
-                torchFailed.await(10, TimeUnit.SECONDS)
+                torchFailed.await(30, TimeUnit.SECONDS)
                 MockResponse().setResponseCode(500).setBody("""{"error":"x"}""")
             }
             val vm = viewModel(scope)
 
             vm.updateQuickSetting(QuickSettingType.TORCH, true)
-            withTimeout(10_000) {
+            withTimeout(30_000) {
                 while (!vm.settings.value.torchEnabled) delay(20)
             }
             torchFailed.countDown()
@@ -572,7 +572,7 @@ class DeviceConsoleViewModelTest {
             route("/api/events") { completingSse(statusFrame(statusJson())) }
             route("/api/detection/events/stream") { completingSse() }
             route("/api/camera/zoom") {
-                zoomAnswered.await(10, TimeUnit.SECONDS)
+                zoomAnswered.await(30, TimeUnit.SECONDS)
                 ok()
             }
             routeConnectedDefaults()
@@ -617,7 +617,7 @@ class DeviceConsoleViewModelTest {
         // stick and the 1x assertion would pass on the untouched default.
         val zoomFailed = CountDownLatch(1)
         route("/api/camera/zoom") {
-            zoomFailed.await(10, TimeUnit.SECONDS)
+            zoomFailed.await(30, TimeUnit.SECONDS)
             MockResponse().setResponseCode(500).setBody("""{"error":"x"}""")
         }
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -752,7 +752,7 @@ class DeviceConsoleViewModelTest {
             val collector = launch { vm.captureFlashEvents.first(); flashed.complete(Unit) }
             delay(200) // let the collector subscribe
             vm.onShutterPress() // self-timer OFF → capture now
-            withTimeout(10_000) { flashed.await() }
+            withTimeout(30_000) { flashed.await() }
 
             assertEquals("/api/capture", awaitRequest { it.path == "/api/capture" }.path)
         } finally {
@@ -856,7 +856,7 @@ class DeviceConsoleViewModelTest {
                 // Retry until the stop actually goes out (the state settles
                 // Idle from the command's own publish or the poll), then pin
                 // the wire verb.
-                withTimeout(10_000) {
+                withTimeout(30_000) {
                     while (vm.recordingState.value !is RecordingState.Idle) {
                         vm.toggleRecording()
                         delay(50)
@@ -909,7 +909,7 @@ class DeviceConsoleViewModelTest {
             // releasing it blind would make the flip→revert sequence a guess.
             val webRejected = CountDownLatch(1)
             route("/api/stream/web/start") {
-                webRejected.await(10, TimeUnit.SECONDS)
+                webRejected.await(30, TimeUnit.SECONDS)
                 ok("""{"success":false,"error":"Web streaming is disabled"}""")
             }
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -918,16 +918,16 @@ class DeviceConsoleViewModelTest {
 
                 vm.toggleWebStreaming()
                 // The optimistic flip is observable BEFORE the answer lands.
-                withTimeout(10_000) {
+                withTimeout(30_000) {
                     while (!vm.streamStatus.value.isWebActive) delay(20)
                 }
                 webRejected.countDown() // release the in-band rejection
                 // The mirror reverts (no residue) and the Disabled verdict's
                 // wording rides the toast — StreamStartOutcome's, single-homed.
-                withTimeout(10_000) {
+                withTimeout(30_000) {
                     while (vm.streamStatus.value.isWebActive) delay(20)
                 }
-                withTimeout(10_000) {
+                withTimeout(30_000) {
                     while (toasts.none { it.contains("disabled in settings") }) delay(50)
                 }
             } finally {
@@ -1185,7 +1185,7 @@ class DeviceConsoleViewModelTest {
             // BEFORE it lands (the WEB rejection test's pattern).
             val rtspStartAnswered = CountDownLatch(1)
             route("/api/stream/rtsp/start") {
-                rtspStartAnswered.await(10, TimeUnit.SECONDS)
+                rtspStartAnswered.await(30, TimeUnit.SECONDS)
                 rtspServerActive.set(true)
                 ok("""{"success":true}""")
             }
@@ -1212,7 +1212,7 @@ class DeviceConsoleViewModelTest {
 
             vm.toggleRtspStreaming()
             // The optimistic flip is observable BEFORE the answer lands.
-            withTimeout(10_000) {
+            withTimeout(30_000) {
                 while (!vm.streamStatus.value.isRtspActive) delay(20)
             }
             rtspStartAnswered.countDown()

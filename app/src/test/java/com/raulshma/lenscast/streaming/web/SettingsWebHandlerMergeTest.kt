@@ -19,11 +19,16 @@ import com.raulshma.lenscast.streaming.model.SuccessResponse
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -50,6 +55,12 @@ class SettingsWebHandlerMergeTest {
     class PlainApplication : Application()
 
     private lateinit var store: SettingsDataStore
+
+    // Tracked share-in scope (cancelled in tearDown): an untracked scope
+    // leaks this store's eager collectors onto the singleton DataStore
+    // for the whole JVM run.
+    private lateinit var shareScope: CoroutineScope
+
     private lateinit var handler: SettingsWebHandler
 
     private val detectionModelStore = mockk<DownloadedModelStore>(relaxed = true) {
@@ -69,12 +80,18 @@ class SettingsWebHandlerMergeTest {
     @Before
     fun setUp() {
         val application = RuntimeEnvironment.getApplication()
-        store = SettingsDataStore(application)
+        shareScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        store = SettingsDataStore(application, shareScope)
         handler = SettingsWebHandler(
             settingsDataStore = store,
             detectionModelStore = detectionModelStore,
             audioModelStore = audioModelStore,
         )
+    }
+
+    @After
+    fun tearDown() {
+        shareScope.cancel()
     }
 
     @Test

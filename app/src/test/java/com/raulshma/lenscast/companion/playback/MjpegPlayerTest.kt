@@ -251,7 +251,7 @@ class MjpegPlayerTest {
         }
 
         suspend fun awaitTerminal(): MjpegState =
-            withTimeout(10_000) {
+            withTimeout(30_000) {
                 player.state.first { it is MjpegState.Failed || it == MjpegState.Idle }
             }
     }
@@ -277,16 +277,16 @@ class MjpegPlayerTest {
         h.player.start()
 
         // Frame a reached the decode stage: the rung is Live at that beat.
-        withTimeout(10_000) { assertEquals(0L, gated.requested.receive()) }
+        withTimeout(30_000) { assertEquals(0L, gated.requested.receive()) }
         assertEquals(MjpegState.Live, h.player.state.value)
         gated.releases.trySend(Bitmap.createBitmap(8, 6, Bitmap.Config.RGB_565))
 
         // Frame b follows once the first decode released the collector — and
         // the gate: frame a has been observed, so the pump may fetch it.
         openB.complete(Unit)
-        withTimeout(10_000) { assertEquals(1L, gated.requested.receive()) }
+        withTimeout(30_000) { assertEquals(1L, gated.requested.receive()) }
         gated.releases.trySend(Bitmap.createBitmap(8, 6, Bitmap.Config.RGB_565))
-        val newest = withTimeout(10_000) { h.player.frame.first { it != null && it.sequence == 1L } }
+        val newest = withTimeout(30_000) { h.player.frame.first { it != null && it.sequence == 1L } }
         assertEquals(8, newest!!.bitmap.width)
 
         // The second stream ended at EOF — one budget error is pending — and
@@ -320,7 +320,7 @@ class MjpegPlayerTest {
         assertEquals(2_000L, h.delaySignal.receive())
         // …the tick releases the backoff, attempt 2 delivers a frame…
         h.tick(1)
-        assertEquals(0L, withTimeout(10_000) { gated.requested.receive() })
+        assertEquals(0L, withTimeout(30_000) { gated.requested.receive() })
         armed.complete(Unit)
         gated.releases.trySend(null)
         // …and the post-success failures restart the escalation at the first step:
@@ -375,7 +375,7 @@ class MjpegPlayerTest {
         }
 
         suspend fun awaitTerminal(): MjpegState =
-            withTimeout(10_000) {
+            withTimeout(30_000) {
                 player.state.first { it is MjpegState.Failed || it == MjpegState.Idle }
             }
     }
@@ -391,7 +391,7 @@ class MjpegPlayerTest {
         val settled = h.awaitTerminal()
         assertTrue("expected Failed, was $settled", settled is MjpegState.Failed)
         assertEquals(5, server.requestCount)
-        val get = server.takeRequest(5, TimeUnit.SECONDS)
+        val get = server.takeRequest(25, TimeUnit.SECONDS)
         assertNotNull(get)
         assertEquals("/stream", get!!.path)
         assertEquals("the shared auth ladder rides the media GET", "tok-mjpeg", get.getHeader("X-Api-Token"))
@@ -431,12 +431,12 @@ class MjpegPlayerTest {
         )
         val h = TransportHarness()
         h.player.start()
-        val settled = withTimeout(10_000) {
+        val settled = withTimeout(30_000) {
             h.player.state.first { it == MjpegState.Live || it is MjpegState.Failed }
         }
         assertEquals("a real feed publishes", MjpegState.Live, settled)
         // Live flips before the decode lands; the frame's own flow is the beat.
-        val frame = withTimeout(10_000) { h.player.frame.first { it != null } }
+        val frame = withTimeout(30_000) { h.player.frame.first { it != null } }
         assertEquals(8, frame!!.bitmap.width)
         h.player.stop()
     }

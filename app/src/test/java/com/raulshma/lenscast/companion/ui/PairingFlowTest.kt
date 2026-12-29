@@ -121,7 +121,7 @@ class PairingFlowTest {
     private suspend fun awaitState(
         vm: AddDeviceViewModel,
         predicate: (AddDeviceUiState) -> Boolean,
-    ): AddDeviceUiState = withTimeout(10_000) {
+    ): AddDeviceUiState = withTimeout(30_000) {
         var hit: AddDeviceUiState = vm.state.value
         vm.state.first { current ->
             hit = current

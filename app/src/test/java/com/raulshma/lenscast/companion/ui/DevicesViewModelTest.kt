@@ -103,7 +103,7 @@ class DevicesViewModelTest {
     private suspend fun awaitRowStatus(
         vm: DevicesViewModel,
         expected: DeviceProbeStatus,
-    ): DeviceRow = withTimeout(10_000) {
+    ): DeviceRow = withTimeout(30_000) {
         var hit: DeviceRow? = null
         vm.state.first { current ->
             val row = (current as? DevicesUiState.Ready)?.rows?.singleOrNull()
@@ -117,7 +117,7 @@ class DevicesViewModelTest {
     private suspend fun awaitRowStatuses(
         vm: DevicesViewModel,
         expected: Set<DeviceProbeStatus>,
-    ): List<DeviceRow> = withTimeout(10_000) {
+    ): List<DeviceRow> = withTimeout(30_000) {
         var hit: List<DeviceRow> = emptyList()
         vm.state.first { current ->
             val rows = (current as? DevicesUiState.Ready)?.rows ?: return@first false
@@ -264,7 +264,7 @@ class DevicesViewModelTest {
 
     /** Parks until the capture-all volley has fully wound down. */
     private suspend fun awaitVolleyDone(vm: DevicesViewModel) {
-        withTimeout(10_000) {
+        withTimeout(30_000) {
             vm.state.first { current ->
                 current !is DevicesUiState.Ready || !current.capturingAll
             }

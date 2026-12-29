@@ -91,13 +91,13 @@ class SelfTimerRunnerTest {
         // The derived flow STARTS at null (the eager chain's initial value),
         // so a null seen here is not the countdown's end — require a real
         // emission of 3 before releasing the first tick.
-        withTimeout(10_000) { runner.secondsRemaining.first { it == 3 } }
+        withTimeout(30_000) { runner.secondsRemaining.first { it == 3 } }
         parked.complete(Unit) // release the walk: 15 fake ticks to Fire
         // The countdown lands Idle via Firing.
-        withTimeout(10_000) { runner.state.first { it == CountdownState.Idle } }
+        withTimeout(30_000) { runner.state.first { it == CountdownState.Idle } }
         assertEquals(1L, fires.get())
         // Only after the observed 3 may the flow be accepted back at null.
-        withTimeout(10_000) { runner.secondsRemaining.first { it == null } }
+        withTimeout(30_000) { runner.secondsRemaining.first { it == null } }
         runner.dispose()
     }
 

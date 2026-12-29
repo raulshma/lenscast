@@ -93,7 +93,7 @@ class SetupStatusMarkerTest {
 
     /** Waits for the launched marker to land in the file, then asserts it. */
     private suspend fun awaitCount(pref: SettingPref<Int>, expected: Int) {
-        withTimeout(10_000) {
+        withTimeout(30_000) {
             while (store.disk(pref) != expected) delay(10)
         }
         assertEquals(expected, store.disk(pref))
@@ -145,7 +145,7 @@ class SetupStatusMarkerTest {
         store.saveCameraPermissionAsked(2)
         store.saveSetupCardDismissed(true)
         awaitCount(cameraPermissionAskedPref, 2)
-        withTimeout(10_000) {
+        withTimeout(30_000) {
             while (!store.setupStateFromDisk().cardDismissed) delay(10)
         }
 
@@ -156,7 +156,7 @@ class SetupStatusMarkerTest {
         )
         cold.refresh(FixedProbes(granted = emptySet()))
 
-        val items = withTimeout(10_000) { cold.items.first { it != null } }!!
+        val items = withTimeout(30_000) { cold.items.first { it != null } }!!
         assertEquals(
             SetupVerdict.PERMANENTLY_DENIED,
             items.first { it.access == SetupAccess.CAMERA }.verdict,
@@ -168,11 +168,11 @@ class SetupStatusMarkerTest {
     @Test
     fun `dismissCard hides cardVisible through disk hydration even with parked store collectors`() = runBlocking {
         status.refresh(FixedProbes(granted = emptySet()))
-        withTimeout(10_000) { status.cardVisible.first { it } }
+        withTimeout(30_000) { status.cardVisible.first { it } }
 
         status.dismissCard()
 
-        withTimeout(10_000) { status.cardVisible.first { !it } }
+        withTimeout(30_000) { status.cardVisible.first { !it } }
         assertFalse(status.cardVisible.value)
     }
 }

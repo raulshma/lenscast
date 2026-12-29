@@ -53,14 +53,14 @@ class LocalAuditSourceTest {
     fun `the first page is 50 deep and load-more appends the next cursor page`() = runBlocking {
         record(60)
         val src = LocalAuditSource(auditLog, scope)
-        val first = withTimeout(5.seconds) { src.entries.first { it.entries.size == 50 } }
+        val first = withTimeout(30.seconds) { src.entries.first { it.entries.size == 50 } }
         assertEquals(60, first.total)
         assertFalse(first.exhausted)
         // Newest first: the last recorded action leads.
         assertEquals("action-59", first.entries.first().action)
 
         src.loadMore()
-        val all = withTimeout(5.seconds) { src.entries.first { it.entries.size == 60 } }
+        val all = withTimeout(30.seconds) { src.entries.first { it.entries.size == 60 } }
         assertTrue(all.exhausted)
         assertEquals("action-0", all.entries.last().action)
         Unit
@@ -70,10 +70,10 @@ class LocalAuditSourceTest {
     fun `clear reopens the trail with its own clear entry`() = runBlocking {
         record(3)
         val src = LocalAuditSource(auditLog, scope)
-        withTimeout(5.seconds) { src.entries.first { it.entries.size == 3 } }
+        withTimeout(30.seconds) { src.entries.first { it.entries.size == 3 } }
 
         src.clear()
-        val cleared = withTimeout(5.seconds) {
+        val cleared = withTimeout(30.seconds) {
             src.entries.first { it.entries.singleOrNull()?.action == "local.audit.clear" }
         }
         assertEquals(1, cleared.entries.size)
@@ -88,7 +88,7 @@ class LocalAuditSourceTest {
         auditLog.record("PUT /api/settings", detail = "has,comma \"quoted\"", remoteIp = "192.168.1.5")
         auditLog.record("login.failed", outcome = com.raulshma.lenscast.streaming.web.AuditEntry.OUTCOME_ERROR)
         val src = LocalAuditSource(auditLog, scope)
-        withTimeout(5.seconds) { src.entries.first { it.entries.size == 2 } }
+        withTimeout(30.seconds) { src.entries.first { it.entries.size == 2 } }
 
         val csv = src.exportCsv()
         val lines = csv.split("\r\n")

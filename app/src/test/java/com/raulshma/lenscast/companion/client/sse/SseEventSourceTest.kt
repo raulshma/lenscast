@@ -117,7 +117,7 @@ class SseEventSourceTest {
         )
         stream.events.test(30.seconds) {
             awaitItem()
-            val recorded = assertRecorded(server.takeRequest(5, TimeUnit.SECONDS))
+            val recorded = assertRecorded(server.takeRequest(25, TimeUnit.SECONDS))
             assertEquals("tok-123", recorded.getHeader("X-Api-Token"))
             assertEquals("text/event-stream", recorded.getHeader("Accept"))
             cancelAndIgnoreRemainingEvents()
@@ -134,7 +134,7 @@ class SseEventSourceTest {
         )
         stream.events.test(30.seconds) {
             awaitItem()
-            val recorded = assertRecorded(server.takeRequest(5, TimeUnit.SECONDS))
+            val recorded = assertRecorded(server.takeRequest(25, TimeUnit.SECONDS))
             assertEquals("text/event-stream; charset=utf-8", recorded.getHeader("Accept"))
             cancelAndIgnoreRemainingEvents()
         }
@@ -201,7 +201,7 @@ class SseEventSourceTest {
             stream.events.test(30.seconds) {
                 val eventLane = this
                 // The request reached the server before we tear down.
-                withTimeout(10.seconds) {
+                withTimeout(30.seconds) {
                     while (server.requestCount == 0) delay(10)
                 }
 

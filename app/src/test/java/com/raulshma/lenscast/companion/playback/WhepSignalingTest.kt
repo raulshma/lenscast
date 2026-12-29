@@ -108,7 +108,7 @@ class WhepSignalingTest {
 
         /** Waits until the viewer reaches a terminal-or-live state. */
         suspend fun awaitSettled(): WhepState =
-            withTimeout(5_000) {
+            withTimeout(30_000) {
                 viewer.state.first { it is WhepState.Failed || it == WhepState.Live || it == WhepState.Idle }
             }
 
@@ -120,11 +120,11 @@ class WhepSignalingTest {
          * here instead.
          */
         suspend fun awaitState(target: WhepState): WhepState =
-            withTimeout(5_000) { viewer.state.first { it == target } }
+            withTimeout(30_000) { viewer.state.first { it == target } }
 
         /** Parks until the fake peer's close lands (a teardown finally races a Failed state read). */
         suspend fun awaitPeerClosed() {
-            withTimeout(5_000) {
+            withTimeout(30_000) {
                 while (!fake.closed) delay(10)
             }
         }
@@ -262,7 +262,7 @@ class WhepSignalingTest {
         h.viewer.start()
         h.fake.answered.await()
 
-        val post = server.takeRequest(5, TimeUnit.SECONDS)
+        val post = server.takeRequest(25, TimeUnit.SECONDS)
         assertNotNull("the offer POST arrived", post)
         assertEquals("POST", post!!.method)
         assertEquals("/whep", post.path)
@@ -288,8 +288,8 @@ class WhepSignalingTest {
         h.awaitPeerClosed() // the teardown close rides the cancelled session's finally, a beat behind the Idle write
         // takeRequest drains in wire order: the offer POST is consumed first,
         // the teardown DELETE is the second request on the queue.
-        assertNotNull("the offer POST fired", server.takeRequest(5, TimeUnit.SECONDS))
-        val delete = server.takeRequest(5, TimeUnit.SECONDS)
+        assertNotNull("the offer POST fired", server.takeRequest(25, TimeUnit.SECONDS))
+        val delete = server.takeRequest(25, TimeUnit.SECONDS)
         assertNotNull("the teardown DELETE fired", delete)
         assertEquals("DELETE", delete!!.method)
         assertEquals("/whep/$ANSWER_ID", delete.path)

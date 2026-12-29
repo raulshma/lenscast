@@ -452,7 +452,7 @@ class AutomationSchedulerTest {
         enabledFlow.value = true
         val runner = FakeRunner()
         scheduler(journal(), runner).start()
-        val fired = withTimeout(5_000) { runner.received.receive() }
+        val fired = withTimeout(30_000) { runner.received.receive() }
         assertEquals(listOf("rule-1"), fired.map { it.id })
         // The journal then blocks every later tick.
         now = noon + 2 * 60_000
@@ -472,7 +472,7 @@ class AutomationSchedulerTest {
         Thread.sleep(300) // the immediate first evaluation ran, disabled
         assertNull(runner.received.tryReceive().getOrNull())
         enabledFlow.value = true // the re-emission restarts the loop into a catch-up
-        val fired = withTimeout(5_000) { runner.received.receive() }
+        val fired = withTimeout(30_000) { runner.received.receive() }
         assertEquals(listOf("rule-1"), fired.map { it.id })
     }
 
@@ -484,7 +484,7 @@ class AutomationSchedulerTest {
         val runner = FakeRunner()
         scheduler(journal(), runner).start()
         // The first emission fires AppStarted once the rules are cached.
-        val fired = withTimeout(5_000) { runner.received.receive() }
+        val fired = withTimeout(30_000) { runner.received.receive() }
         assertEquals(listOf("rule-1"), fired.map { it.id })
         // A rules edit restarts the collectLatest body; the one-shot flag
         // must keep AppStarted from re-firing.

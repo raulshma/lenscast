@@ -14,6 +14,10 @@ import io.mockk.every
 import io.mockk.mockk
 import java.util.TimeZone
 import java.util.UUID
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
@@ -22,6 +26,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -69,6 +74,11 @@ class AutomationWebHandlerTest {
 
     private lateinit var store: SettingsDataStore
 
+    // Tracked share-in scope (cancelled in tearDown): an untracked scope
+    // leaks this store's eager collectors onto the singleton DataStore
+    // for the whole JVM run.
+    private lateinit var shareScope: CoroutineScope
+
     private lateinit var journal: AutomationFireJournal
 
     // The rule graph's adapters ride AutomationRuleJson (the vocabulary
@@ -82,8 +92,14 @@ class AutomationWebHandlerTest {
         // One store instance shared by every handler in a test: a second
         // SettingsDataStore over the same DataStore file would be a second
         // active DataStore for it.
-        store = SettingsDataStore(RuntimeEnvironment.getApplication())
+        shareScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        store = SettingsDataStore(RuntimeEnvironment.getApplication(), shareScope)
         handler = AutomationWebHandler(store, journal)
+    }
+
+    @After
+    fun tearDown() {
+        shareScope.cancel()
     }
 
     /**

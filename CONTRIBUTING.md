@@ -81,12 +81,15 @@ one that drifts quietly after web-only work:
 ./gradlew :app:testStoreDebugUnitTest :app:testFdroidDebugUnitTest
 ```
 
-Running the JVM pair together with `:app:lintStoreDebug` in one invocation
-at default workers intermittently trips the 5-second wall-clock timeouts in
-the companion-console tests (`SettingsApplierTest`, `RemoteSettingsSourceTest`,
-the `Remote*SourceTest` family) — a false red under load, not a regression.
-Run the combined check with `--max-workers=2`; CI never sees this shape
-because it runs each suite as a separate Gradle invocation.
+The real-thread harnesses (`Remote*SourceTest` family,
+`DeviceConsoleViewModelTest`, the WHEP/MJPEG playback suites, the local
+source suites) wait on 30-second wall-clock bounds — sized for a loaded
+machine, so running the JVM pair together with `:app:lintStoreDebug` in
+one invocation at default workers passes cold. Keep new real-thread waits
+at that bound: 5-second waits starve past their deadline under full-suite
+load and read as false reds. Virtual-time (`runTest`) suites are exempt —
+their clocks never see load. CI still runs each suite as a separate
+Gradle invocation.
 
 ```bash
 # Release numbering (Python 3.9+ and Git)

@@ -9,11 +9,16 @@ import com.raulshma.lenscast.data.apiTokenHashPref
 import com.raulshma.lenscast.streaming.model.SettingsResponseDto
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -47,6 +52,12 @@ class SettingsWebHandlerSecretTest {
     class PlainApplication : Application()
 
     private lateinit var store: SettingsDataStore
+
+    // Tracked share-in scope (cancelled in tearDown): an untracked scope
+    // leaks this store's eager collectors onto the singleton DataStore
+    // for the whole JVM run.
+    private lateinit var shareScope: CoroutineScope
+
     private lateinit var handler: SettingsWebHandler
 
     private val responseAdapter = AppJson.moshi.adapter(SettingsResponseDto::class.java)
@@ -102,7 +113,8 @@ class SettingsWebHandlerSecretTest {
         val application = RuntimeEnvironment.getApplication()
         val detectionModelStore = mockk<DownloadedModelStore>(relaxed = true)
         every { detectionModelStore.state } returns MutableStateFlow(DownloadedModelStore.State.NotDownloaded)
-        store = SettingsDataStore(application)
+        shareScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        store = SettingsDataStore(application, shareScope)
         handler = SettingsWebHandler(
             settingsDataStore = store,
             detectionModelStore = detectionModelStore,
@@ -121,6 +133,11 @@ class SettingsWebHandlerSecretTest {
             store.saveApiTokenEnabled(false)
             store.saveApiTokenHash("")
         }
+    }
+
+    @After
+    fun tearDown() {
+        shareScope.cancel()
     }
 
     // ── the GET half: every secret serializes blank ──
