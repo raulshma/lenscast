@@ -49,6 +49,7 @@ import {
   type RecordingSessionsResponse,
   type RecordingStartResponse,
   type RecordingStatus,
+  type RecordingTimelineMarker,
   type RtspClient,
   type SettingsExport,
   type StreamingSettings,
@@ -236,6 +237,7 @@ type _AuditLog = AssertTrue<KeysExactlyEqual<AuditLogResponse, typeof auditLogFi
 type _AuthConfig = AssertTrue<KeysExactlyEqual<AuthConfig, typeof authConfigFixture>>
 type _GalleryItem = AssertTrue<KeysExactlyEqual<GalleryItem, (typeof galleryFixture.items)[number]>>
 type _RecordingSession = AssertTrue<KeysExactlyEqual<RecordingSession, (typeof recordingSessionsFixture.sessions)[number]>>
+type _RecordingTimelineMarker = AssertTrue<KeysExactlyEqual<RecordingTimelineMarker, (typeof recordingSessionsFixture.markers)[number]>>
 type _LensInfo = AssertTrue<KeysExactlyEqual<LensInfo, (typeof lensesFixture.lenses)[number]>>
 type _DetectionEvent = AssertTrue<KeysExactlyEqual<DetectionEvent, (typeof detectionEventsFixture.events)[number]>>
 type _AuditEntry = AssertTrue<KeysExactlyEqual<AuditEntry, (typeof auditLogFixture.entries)[number]>>

@@ -69,6 +69,30 @@ data class CaptureHistory(
     val trigger: String? = null,
     /** User-marked favorite; survives store merges and MediaStore refreshes. */
     val favorite: Boolean = false,
+    /**
+     * The wall-clock instant the file's first frame belongs to (issue #50):
+     * stamped at recording start, never re-derived from the finalize-time
+     * [timestamp] above — that stamp is when the save finished (after any
+     * encrypted promotion), so a 5-minute segment read as starting at its
+     * own end. Null on captures recorded before the field existed, on
+     * MediaStore-adopted rows, and on producers that cannot name an origin
+     * (timelapse, pre-roll muxer) — those keep the legacy approximate bars
+     * and never resolve a precise event jump. See Recording Playback Timing.
+     */
+    val playbackStartMs: Long? = null,
+    /**
+     * Whether the file actually carries an audio track, as the take
+     * established it (the audio-enabled recording path was taken); null
+     * when unknown (legacy/adopted rows, producers that never asked).
+     */
+    val hasAudio: Boolean? = null,
+    /**
+     * How trustworthy [playbackStartMs] + [durationMs] are as a mapping
+     * from file position to wall-clock time: `verified` (see
+     * [RecordingPlaybackTiming]) or `approx`; null when [playbackStartMs]
+     * is absent. Only a `verified` span may answer an event's jump target.
+     */
+    val timingQuality: String? = null,
 )
 
 // Fields that never reached the worker (start/end windows, capture mode,

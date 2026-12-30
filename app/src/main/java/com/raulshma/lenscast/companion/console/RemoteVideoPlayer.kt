@@ -57,6 +57,14 @@ internal fun RemoteVideoPlayer(
     engine: OkHttpClient,
     authHeaders: Map<String, String>,
     modifier: Modifier = Modifier,
+    /**
+     * The one-shot review jump (issue #50): milliseconds into the file to
+     * seek to once the prepared stream is READY, with EXACT seek
+     * parameters. Null plays from the start like a plain gallery open.
+     */
+    seekOffsetMs: Long? = null,
+    /** The synchronized-clock feed: the player's position while composed. */
+    onPositionMs: (Long) -> Unit = {},
 ) {
     val context = LocalContext.current
     // The effect is the player's whole lifecycle: it creates, prepares and
@@ -87,6 +95,35 @@ internal fun RemoteVideoPlayer(
             created.release()
         }
     }
+    // The review jump: seek once the effect-born player reaches READY.
+    // Keyed on the player instance + target so a replaced player (new
+    // URL/engine/headers) re-applies the jump instead of landing at 0,
+    // and a repeated composition with the same target never re-seeks.
+    val seekTargetMs = seekOffsetMs
+    androidx.compose.runtime.LaunchedEffect(player, seekTargetMs) {
+        val active = player ?: return@LaunchedEffect
+        if (seekTargetMs == null) return@LaunchedEffect
+        var waitedMs = 0L
+        while (active.playbackState != Player.STATE_READY && waitedMs < 15_000L) {
+            kotlinx.coroutines.delay(150L)
+            waitedMs += 150L
+        }
+        if (active.playbackState == Player.STATE_READY) {
+            active.setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT)
+            active.seekTo(0, seekTargetMs)
+        }
+    }
+
+    // The synchronized-clock feed, reported while this player composes.
+    val latestOnPosition = androidx.compose.runtime.rememberUpdatedState(onPositionMs)
+    androidx.compose.runtime.LaunchedEffect(player) {
+        val active = player ?: return@LaunchedEffect
+        while (true) {
+            latestOnPosition.value(active.currentPosition.coerceAtLeast(0L))
+            kotlinx.coroutines.delay(250L)
+        }
+    }
+
     AndroidView(
         modifier = modifier,
         factory = { ctx ->

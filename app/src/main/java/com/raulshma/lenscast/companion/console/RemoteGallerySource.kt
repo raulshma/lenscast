@@ -290,8 +290,63 @@ class RemoteGallerySource(
         )
     }
 
+    override suspend fun loadTimeline(day: String?): com.raulshma.lenscast.gallery.RecordingTimelineData {
+        val client = api ?: return com.raulshma.lenscast.gallery.RecordingTimelineData.EMPTY
+        // The typed sessions read: every coverage field is optional with
+        // a null/empty default on the shared DTO, so an older device's
+        // answer (sessions only) maps to browse-only bars instead of an
+        // error state — the review screen's old-server fallback.
+        val response = try {
+            client.recordingsSessions(day)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return com.raulshma.lenscast.gallery.RecordingTimelineData.EMPTY
+        }
+        return com.raulshma.lenscast.gallery.RecordingTimelineData(
+            dayStartMs = response.dayStartMs,
+            dayEndMs = response.dayEndMs,
+            zoneId = response.zoneId,
+            sessions = response.sessions.map { session ->
+                com.raulshma.lenscast.gallery.TimelineSession(
+                    id = session.id,
+                    startMs = session.startMs,
+                    endMs = session.endMs,
+                    trigger = session.trigger,
+                    mediaId = session.mediaId,
+                    playbackStartMs = session.playbackStartMs,
+                    hasAudio = session.hasAudio,
+                    timingQuality = session.timingQuality,
+                )
+            },
+            markers = response.markers.map { marker ->
+                com.raulshma.lenscast.gallery.TimelineMarker(
+                    id = marker.id,
+                    type = marker.type,
+                    timestampMs = marker.timestampMs,
+                    labels = marker.labels,
+                    durationMs = marker.durationMs,
+                    status = marker.status,
+                    mediaId = marker.mediaId,
+                    offsetMs = marker.offsetMs,
+                )
+            },
+            markersTruncated = response.markersTruncated,
+        )
+    }
+
     @Composable
     override fun video(item: CaptureHistory, modifier: Modifier) {
+        video(item, modifier, seekOffsetMs = null, onPositionMs = {})
+    }
+
+    @Composable
+    override fun video(
+        item: CaptureHistory,
+        modifier: Modifier,
+        seekOffsetMs: Long?,
+        onPositionMs: (Long) -> Unit,
+    ) {
         val engine = playbackEngine
         val url = item.filePath.takeIf { it.isNotEmpty() }
         if (engine == null || url == null) {
@@ -309,6 +364,8 @@ class RemoteGallerySource(
                 // its player.
                 authHeaders = api?.sharedAuthHeaders().orEmpty(),
                 modifier = modifier,
+                seekOffsetMs = seekOffsetMs,
+                onPositionMs = onPositionMs,
             )
         }
     }

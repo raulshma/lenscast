@@ -18,6 +18,28 @@ export interface ViewerTarget {
   id: string
   type?: ViewerMediaType
   fileName?: string | null
+  /**
+   * A one-shot jump into the clip (issue #50): `offsetMs` is the position
+   * inside this media, `originMs` the verified wall-clock zero of the file
+   * (the session's playback start) driving the viewer's camera-clock
+   * overlay, `zoneId` the camera zone that clock is read in.
+   */
+  seek?: ViewerSeekRequest
+}
+
+/** One jump request; `requestId` is monotonic so a repeat jump to the same file re-seeks. */
+export interface ViewerSeekRequest {
+  requestId: number
+  offsetMs: number
+  originMs?: number
+  zoneId?: string | null
+}
+
+let seekRequestCounter = 0
+
+function nextSeekRequest(seek: Omit<ViewerSeekRequest, 'requestId'>): ViewerSeekRequest {
+  seekRequestCounter++
+  return { ...seek, requestId: seekRequestCounter }
 }
 
 /**
@@ -92,13 +114,54 @@ const [contextItems, setContextItems] = createSignal<ViewerMedia[]>([])
 export const viewerContextItems = contextItems
 
 /** Open the overlay viewer on a media id, with whatever metadata is known. */
-export function openMedia(id: string, hint: { type?: ViewerMediaType; fileName?: string | null } = {}) {
+export function openMedia(
+  id: string,
+  hint: {
+    type?: ViewerMediaType
+    fileName?: string | null
+    /** Jump into the clip once it can seek (issue #50 marker opens). */
+    seekOffsetMs?: number
+    /** Verified wall-clock zero of the file, for the camera-clock overlay. */
+    playbackStartMs?: number
+    zoneId?: string | null
+  } = {},
+) {
   if (!id) return
   setContextItems([])
+  const seek =
+    typeof hint.seekOffsetMs === 'number' && Number.isFinite(hint.seekOffsetMs) && hint.seekOffsetMs >= 0
+      ? nextSeekRequest({
+          offsetMs: hint.seekOffsetMs,
+          ...(typeof hint.playbackStartMs === 'number' && Number.isFinite(hint.playbackStartMs)
+            ? { originMs: hint.playbackStartMs }
+            : {}),
+          ...(hint.zoneId ? { zoneId: hint.zoneId } : {}),
+        })
+      : undefined
   setTarget({
     id,
     type: hint.type,
     fileName: hint.fileName ?? null,
+    ...(seek ? { seek } : {}),
+  })
+}
+
+/**
+ * Re-jump inside the already-open clip (repeated marker clicks within one
+ * file, issue #50 plan §5). No-op while the viewer is closed — a stale
+ * request must never resurrect a viewer the user already left.
+ */
+export function seekViewerTo(offsetMs: number, hint: { originMs?: number; zoneId?: string | null } = {}) {
+  const current = target()
+  if (!current) return
+  if (!Number.isFinite(offsetMs) || offsetMs < 0) return
+  setTarget({
+    ...current,
+    seek: nextSeekRequest({
+      offsetMs,
+      ...(typeof hint.originMs === 'number' && Number.isFinite(hint.originMs) ? { originMs: hint.originMs } : {}),
+      ...(hint.zoneId ? { zoneId: hint.zoneId } : {}),
+    }),
   })
 }
 

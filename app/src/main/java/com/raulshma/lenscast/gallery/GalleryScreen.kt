@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -55,6 +56,8 @@ fun GalleryScreen(
     source: GallerySource,
     onNavigateBack: () -> Unit,
     onViewMedia: (String) -> Unit,
+    /** The day-timeline review entry (issue #50); rides the same device argument as the grid. */
+    onNavigateToTimeline: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val viewModel: GalleryViewModel = viewModel(
@@ -177,6 +180,12 @@ fun GalleryScreen(
                     title = stringResource(R.string.gallery_title),
                     onNavigateBack = onNavigateBack,
                     actions = {
+                        IconButton(onClick = onNavigateToTimeline) {
+                            Icon(
+                                Icons.Default.Schedule,
+                                contentDescription = stringResource(R.string.gallery_timeline_open_cd),
+                            )
+                        }
                         IconButton(
                             // Select mode exists to delete in bulk — hidden
                             // where the backend can't delete at all.

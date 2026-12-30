@@ -20,6 +20,15 @@ invalid buffers. It uses the SDK's D8 and the device's
 `app_process64` with synthetic data. It requires no camera permissions
 or app installation.
 
+**`device/check-timeline.py`** verifies event jumps against an unauthenticated
+development camera with saved continuous footage. Forward the camera port
+with `adb -s "$serial" forward tcp:18081 tcp:8080`, then run
+`python3 scripts/device/check-timeline.py http://localhost:18081 --minimum 2`.
+Use `--day YYYY-MM-DD` for a previous camera day. It checks marker identity,
+day bounds and offsets, requests byte ranges and uses FFmpeg to decode one
+frame per requested jump without saving images. Check the visible capture
+time separately against a reference clock to measure real-world accuracy.
+
 **`device/sps_dimensions.py`** decodes coded width/height out of an H.264
 SPS NAL unit (hex, base64 from an RTSP `sprop-parameter-sets`, or Annex-B
 file). Wire-level proof of what the encoder is emitting, next to the

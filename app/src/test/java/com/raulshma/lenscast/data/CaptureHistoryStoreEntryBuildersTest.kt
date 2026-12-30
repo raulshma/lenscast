@@ -111,6 +111,12 @@ class CaptureHistoryStoreEntryBuildersTest {
         // The literal wire name, not RecordingTrigger.MOTION.name ("MOTION"):
         // the builder must stamp trigger.wireName.
         assertEquals("motion", video.trigger)
+        // Producers that stamp no playback origin (issue #50) leave all
+        // three null by default — the defaults this builder was called
+        // with above.
+        assertNull(video.playbackStartMs)
+        assertNull(video.hasAudio)
+        assertNull(video.timingQuality)
         assertEquals(false, video.favorite)
         assertTrue("id is a generated UUID", video.id.isNotBlank())
         UUID.fromString(video.id)
@@ -133,5 +139,24 @@ class CaptureHistoryStoreEntryBuildersTest {
         // built entry, field for field.
         store.add(video)
         assertEquals(video, store.history.value.single { it.id == video.id })
+    }
+
+    @Test
+    fun `createVideoEntry maps the playback origin arguments onto their fields`() {
+        val store = realStore()
+        val video = store.createVideoEntry(
+            fileName = "VID_Z.mp4",
+            filePath = "/data/user/0/com.raulshma.lenscast/files/capture/VID_Z.mp4",
+            fileSizeBytes = 1_000L,
+            durationMs = 300_000L,
+            trigger = RecordingTrigger.CONTINUOUS_LOOP,
+            playbackStartMs = 1_700_000_000_000L,
+            hasAudio = true,
+            timingQuality = "verified",
+        )
+        assertEquals(1_700_000_000_000L, video.playbackStartMs)
+        assertEquals(true, video.hasAudio)
+        assertEquals("verified", video.timingQuality)
+        assertEquals("continuous", video.trigger)
     }
 }

@@ -23,6 +23,16 @@ import java.util.TimeZone
  *
  * All decisions are functions of the passed lists and stamps — caller-supplied
  * clock and zone — so the whole index is JVM-tested.
+ *
+ * Playback spans (issue #50): a capture carrying a playback origin
+ * ([CaptureHistory.playbackStartMs]) starts its bar at that origin, not at
+ * the save-finish timestamp, and a span whose timing verified
+ * ([RecordingPlaybackTiming.VERIFIED]) ends exactly at origin + measured
+ * duration — never inferred. Every other capture keeps the legacy
+ * inference above. Sessions are the segments *intersecting* the day, so a
+ * segment that started yesterday and runs past midnight carries into the
+ * day it overlaps (the client clips the drawing); an event later today
+ * inside it still resolves against the whole span.
  */
 object RecordingSessionIndex {
 
@@ -59,6 +69,17 @@ object RecordingSessionIndex {
         val endMs: Long,
         val trigger: String,
         val mediaId: String?,
+        /**
+         * The capture's playback origin when it carries one (issue #50) —
+         * the instant its first frame belongs to. Null on legacy/adopted
+         * rows and producers that stamp no origin; [startMs] is then the
+         * save-finish timestamp, exactly as before.
+         */
+        val playbackStartMs: Long? = null,
+        /** Whether the file carries an audio track; null when unknown. */
+        val hasAudio: Boolean? = null,
+        /** `verified`/`approx` for [playbackStartMs]; null when there is none. */
+        val timingQuality: String? = null,
     )
 
     /**
@@ -85,24 +106,36 @@ object RecordingSessionIndex {
     }
 
     /**
-     * The day's sessions: video captures starting inside [window], ends
-     * inferred per capture, triggers taken from the persisted provenance
-     * stamp when known, else attributed from the motion/sound events.
-     * Ordered by start time; `captures` and `events` may arrive in any order.
+     * The day's sessions: video captures whose span intersects [window]
+     * (including one that started the day before and runs into it), ends
+     * exact for verified playback spans and inferred per capture otherwise,
+     * triggers taken from the persisted provenance stamp when known, else
+     * attributed from the motion/sound events. Ordered by start time;
+     * `captures` and `events` may arrive in any order.
      */
     fun buildSessions(
         captures: List<CaptureHistory>,
         events: List<DetectionEvent>,
         window: DayWindow,
     ): List<Session> {
-        val videos = captures.filter { it.type == CaptureType.VIDEO }.sortedBy { it.timestamp }
+        val videos = captures.filter { it.type == CaptureType.VIDEO }
+            .sortedBy { it.playbackStartMs ?: it.timestamp }
         val triggerEvents = events.filter { it.type == TRIGGER_MOTION || it.type == TRIGGER_SOUND }
-        return videos
-            .filter { it.timestamp >= window.startMs && it.timestamp < window.endExclusiveMs }
-            .map { capture ->
-                val startMs = capture.timestamp
-                val nextStart = videos.firstOrNull { it.timestamp > startMs }?.timestamp
-                val endMs = inferEndMs(capture.durationMs, startMs, nextStart)
+        return videos.mapIndexedNotNull { index, capture ->
+            val startMs = capture.playbackStartMs ?: capture.timestamp
+            val nextStart = if (capture.durationMs > 0) null else {
+                videos.asSequence().drop(index + 1).map { it.playbackStartMs ?: it.timestamp }
+                    .firstOrNull { it > startMs }
+            }
+            val endMs = inferEndMs(capture.durationMs, startMs, nextStart)
+            // Intersecting the day, not starting in it: a carry-in from
+            // yesterday belongs to today's timeline (clipped when
+            // drawn), and a segment starting today but ending tomorrow
+            // still belongs to today. Half-open on both sides, so a
+            // segment ending exactly at midnight is yesterday's alone.
+            if (endMs <= window.startMs || startMs >= window.endExclusiveMs) {
+                null
+            } else {
                 Session(
                     id = capture.id,
                     startMs = startMs,
@@ -114,9 +147,27 @@ object RecordingSessionIndex {
                         ?.let { raw -> RecordingTrigger.entries.firstOrNull { it.wireName == raw }?.wireName }
                         ?: attributeTrigger(startMs, endMs, triggerEvents),
                     mediaId = capture.id,
+                    playbackStartMs = capture.playbackStartMs,
+                    hasAudio = capture.hasAudio,
+                    timingQuality = capture.timingQuality,
                 )
             }
+        }
     }
+
+    /**
+     * Whether [capture]'s playback span is exact enough to resolve an
+     * event jump (issue #50): a stamped origin, a measured non-zero
+     * duration, and timing that verified at finalize. The one predicate
+     * the index and the marker resolver share, so a bar drawn as exact and
+     * a jump offered into it can never disagree. Time-lapse captures are
+     * excluded by the resolver, not here — for the timeline they are
+     * ordinary sessions.
+     */
+    fun isReliableSpan(capture: CaptureHistory): Boolean =
+        capture.playbackStartMs != null &&
+            capture.durationMs > 0 &&
+            capture.timingQuality == RecordingPlaybackTiming.VERIFIED
 
     /**
      * End inference, in priority order: a persisted duration wins; else the

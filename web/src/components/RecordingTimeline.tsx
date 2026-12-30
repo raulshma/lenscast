@@ -1,40 +1,23 @@
-import { For, Show } from 'solid-js'
+import { Show } from 'solid-js'
 import { dayLabel } from '../gallery/groupByDay'
-import { todayKey } from '../lib/timeline'
-import {
-  createRecordingTimeline,
-  HOUR_TICKS,
-  markerTitle,
-  openSegment,
-  segmentStyle,
-  segmentTitle,
-  TRIGGER_LEGEND,
-} from '../hooks/useRecordingTimeline'
+import { todayKey, dayStartMs } from '../lib/timeline'
+import { createRecordingTimeline } from '../hooks/useRecordingTimeline'
 import SettingsCard from './SettingsCard'
+import TimelineTrack from './TimelineTrack'
 import { dayGroupLabel, localeTag, t, tCount } from '../lib/i18n'
 
 /**
- * NVR day view: one horizontal 24h track of recording sessions (GET
- * /api/recordings/sessions?day=YYYY-MM-DD — newer than some server builds,
- * so a failed fetch degrades to a "no session data" note instead of an
- * error), with detection-event markers for the same local day overlaid from
- * the existing /api/detection/events feed. The marker fetch sends
- * ?day=YYYY-MM-DD (newer servers scope it server-side; older builds that
- * reject or ignore the param fall back to the default page, where the
- * client-side day filter in eventMarkers still narrows the markers). All
- * the positioning math — percent mapping, midnight clamping, overlap lanes,
- * day bucketing — lives in the pure lib/timeline module; segments with a
- * linked mediaId open the shared in-dashboard media viewer, like the event
- * feed's clip buttons.
+ * NVR day view (classic skin): day picker over the shared TimelineTrack —
+ * recording-session bars, detection markers and hour ticks positioned by
+ * the pure lib/timeline math inside hooks/useRecordingTimeline, with the
+ * camera's own day bounds/zone and server-resolved markers when the
+ * server provides them, and the browser-local/events-feed fallback when
+ * it doesn't. Segments with a linked mediaId and `ready` markers open
+ * the shared in-dashboard media viewer (markers seek into the clip).
  */
 export default function RecordingTimeline() {
-  // Thin skin over hooks/useRecordingTimeline (the useGalleryPager
-  // precedent): day stepping, the day-guarded session/marker fetches and
-  // the derived track layout live in the factory; this file keeps the
-  // classic markup. No now-line clock here — that stays the next panel's
-  // additive `withNowLine` option.
-  const { day, sessions, noSessionData, loading, segments, markers, lanes, changeDay } =
-    createRecordingTimeline()
+  const tl = createRecordingTimeline()
+  const { day, sessions, noSessionData, loading, changeDay } = tl
 
   return (
     <SettingsCard
@@ -57,87 +40,37 @@ export default function RecordingTimeline() {
               class="timeline-day-btn"
               onClick={() => changeDay(-1)}
               title={t('timeline.prevDay')}
+              aria-label={t('timeline.prevDay')}
             >
               ‹
             </button>
-            <span class="timeline-day-label">{dayGroupLabel(dayLabel(day(), Date.now(), localeTag()))}</span>
+            <span class="timeline-day-label">{dayGroupLabel(dayLabel(day(), dayStartMs(todayKey(Date.now(), tl.zoneId())) ?? Date.now(), localeTag()))}</span>
             <button
               type="button"
               class="timeline-day-btn"
               onClick={() => changeDay(1)}
-              disabled={day() === todayKey()}
+              disabled={tl.isToday()}
               title={t('timeline.nextDay')}
+              aria-label={t('timeline.nextDay')}
             >
               ›
+            </button>
+            <button
+              type="button"
+              class="timeline-day-btn"
+              onClick={() => void tl.refresh()}
+              disabled={loading()}
+              title={t('timeline.refresh')}
+              aria-label={t('timeline.refresh')}
+            >
+              ↻
             </button>
           </div>
           <span class="field-value">{tCount('timeline.sessions', sessions()?.length ?? 0)}</span>
         </div>
-
-        <div class="timeline-legend" aria-hidden="true">
-          <For each={TRIGGER_LEGEND}>
-            {({ trigger, label }) => (
-              <span class={`timeline-legend-item timeline-trigger-${trigger}`}>
-                <span class="timeline-legend-swatch" />
-                {label()}
-              </span>
-            )}
-          </For>
-          <span class="timeline-legend-item">
-            <span class="timeline-legend-swatch timeline-marker-swatch" />
-            {t('timeline.detections')}
-          </span>
-        </div>
       </div>
 
-      <div class="timeline-wrap">
-        <div class="timeline-track" style={{ height: `${lanes() * 14 + 8}px` }}>
-          <For each={segments()}>
-            {(seg) => (
-              <Show
-                when={seg.mediaId != null}
-                fallback={
-                  <span
-                    class={`timeline-segment timeline-trigger-${seg.trigger}`}
-                    style={segmentStyle(seg)}
-                    title={segmentTitle(seg)}
-                  />
-                }
-              >
-                <button
-                  type="button"
-                  class={`timeline-segment timeline-trigger-${seg.trigger} timeline-segment-link`}
-                  onClick={() => openSegment(seg)}
-                  style={segmentStyle(seg)}
-                  title={segmentTitle(seg)}
-                />
-              </Show>
-            )}
-          </For>
-        </div>
-
-        <div class="timeline-markers">
-          <For each={markers()}>
-            {(marker) => (
-              <span
-                class={`timeline-marker timeline-marker-${marker.type}`}
-                style={{ left: `${marker.pct}%` }}
-                title={markerTitle(marker)}
-              />
-            )}
-          </For>
-        </div>
-
-        <div class="timeline-ticks">
-          <For each={HOUR_TICKS}>
-            {(hour) => (
-              <span class="timeline-tick" style={{ left: `${(hour / 24) * 100}%` }}>
-                {String(hour).padStart(2, '0')}
-              </span>
-            )}
-          </For>
-        </div>
-      </div>
+      <TimelineTrack timeline={tl} nativeTitles />
 
       <Show when={!loading()} fallback={
         <div class="status-banner status-banner-info stream-mode-hint" role="note">

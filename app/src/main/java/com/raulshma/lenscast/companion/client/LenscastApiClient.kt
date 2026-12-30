@@ -339,6 +339,7 @@ class LenscastApiClient(
     suspend fun recordingsSessions(day: String? = null): RecordingsResponse =
         decode(send(Verb.GET, queryUrl("/api/recordings/sessions", "day" to day)))
 
+
     /** GET /api/recording/status — the manual/scheduled recording state. */
     suspend fun recordingStatus(): RecordingStatus =
         decode(send(Verb.GET, "/api/recording/status"))

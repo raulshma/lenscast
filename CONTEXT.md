@@ -1256,7 +1256,11 @@ incoming)`, backs both the single-entry `mergeEntry` and the pure
 adapter feeds: dedupe by normalized path, `maxOf` timestamps, richer-field
 fallbacks — including keeping the existing fileName when an incoming one is
 blank (no producer creates blank names, so the unified rule is strictly
-safer than the old unconditional overwrite). Deletion is one `deleteAll(ids)`
+safer than the old unconditional overwrite). The playback-origin fields
+(`playbackStartMs`/`hasAudio`/`timingQuality`, issue #50) merge the same
+way — first stamp wins either order, `verified` never downgrades — while
+the entry timestamp stays the max/save-finish stamp ordering and
+retention read. Deletion is one `deleteAll(ids)`
 with `deleteMedia(id)` as its single-id form. Folder queries reference
 Capture Media Format's constants; persistence goes through App Json.
 
@@ -1692,9 +1696,13 @@ refresh signal — while `eventsFlow` keeps its automation-trigger
 semantics untouched: an ack or a delete never re-fires a rule. The cap
 stays 200 (snapshots ride the log; lifetime stats outlive it in their
 own store), retention stays `eventRetentionDays`, and the whole-log
-`allEvents` read still backs the aggregates. Pinned by
+`allEvents` read still backs the aggregates. Every record/update also
+mirrors a compact row into the Retained Marker Index (issue #50) —
+explicit deletes and clears remove it there too, the cap eviction does
+not. Pinned by
 `DetectionEventStoreQueryTest` (facets, cursor, ack/delete flow
-discipline) and the handler suites.
+discipline), `DetectionEventMarkerMirrorTest` (the mirror), and the
+handler suites.
 
 ### App Graph
 **`AppGraph.kt`** — the app's dependency seam: the process-lifetime
@@ -6101,16 +6109,108 @@ cooldown (motion and sound carry their own persisted cooldown settings).
 
 ### Recording Session Index
 **`capture/model/RecordingSessionIndex.kt`** — the pure grouping/classification
-behind GET `GET /api/recordings/sessions?day=YYYY-MM-DD`: the requested local
-day's video captures as NVR timeline sessions. Ends are inferred (persisted
-duration → next capture's start, capped → 60 s fallback) and triggers are
-reconstructed from the persisted detection events — `motion`/`sound` when an
-event overlaps the capture window (small lead tolerance), `manual` otherwise;
-continuous/scheduled origins are deliberately not recoverable from history.
-The handler (`streaming/web/RecordingSessionsWebHandler`) only joins
+behind GET `GET /api/recordings/sessions?day=YYYY-MM-DD`: the video captures
+whose span intersects the requested local day as NVR timeline sessions —
+a segment that started yesterday and runs past midnight carries in (the
+client clips the drawing), where before only captures *starting* that day
+counted. Ends are exact for verified playback spans (origin + measured
+duration, see Recording Playback Timing) and inferred otherwise (persisted
+duration → next capture's span start, capped → 60 s fallback); the bar
+starts at the playback origin when the capture carries one, never at the
+save-finish timestamp. Triggers ride the persisted provenance stamp when
+known and reconstruct from the persisted detection events otherwise —
+`motion`/`sound` when an event overlaps the capture window (small lead
+tolerance), `manual` otherwise. The handler
+(`streaming/web/RecordingSessionsWebHandler`) only joins
 CaptureHistoryStore + DetectionEventStore and serializes; day parsing
-degrades a missing/invalid `day` to today. JVM-tested; contract-pinned by
-`web/contract/recording-sessions.json`.
+degrades a missing/invalid `day` to today. The response additively carries
+the day's half-open bounds and zone id (`dayStartMs`/`dayEndMs`/`zoneId` —
+23/25 h across a DST change, so clients draw on the camera's clock) and the
+day's resolved markers (see Recording Marker Resolver); each session
+additively carries `playbackStartMs`/`hasAudio`/`timingQuality`. All
+additions are optional on the wire, so older clients read `[sessions]`
+alone. JVM-tested; contract-pinned by `web/contract/recording-sessions.json`.
+
+### Recording Playback Timing
+**`capture/model/RecordingPlaybackTiming.kt`** — the pure estimate behind a
+finished recording's playback origin (issue #50): which wall-clock instant
+the file's first frame belongs to, the measured duration paired with it,
+and whether that mapping can be trusted (`verified`/`approx`). The shared
+Recording Take Session samples both clocks (wall + elapsed realtime) at the
+CameraX Start event and again at Finalize — before any encrypted-promotion
+IO can stretch the span — and passes the recorder's
+`getRecordedDurationNanos()` through; the policy folds them so the
+arithmetic is JVM-tested instead of spread through the finalize ladder.
+`verified` requires an origin, a non-zero duration, a wall span matching
+the elapsed span (a wall step, stall, or backward jump mid-take breaks
+the event→offset mapping), and recorder/elapsed agreement within the
+finalize-lag tolerance; any disagreement downgrades to `approx` — the
+segment still draws, but no marker resolves a jump into it. The verdict
+rides `CaptureHistory.playbackStartMs`/`hasAudio`/`timingQuality`,
+preserved across both merge orders, MediaStore refresh, and encrypted
+promotion (`CaptureHistoryStore.mergeFields` keeps the first stamp and
+never downgrades `verified`); the entry's own `timestamp` stays the
+save-finish stamp gallery ordering and retention read. Legacy, adopted,
+timelapse, and pre-roll rows carry no origin and keep the approximate
+bars. Device-frame accuracy of the Start-event origin remains for the
+device study in `docs/research/issue-50.md` to confirm.
+
+### Recording Marker Resolver
+**`capture/model/RecordingMarkerResolver.kt`** — the pure mapping from
+detection markers to playable footage offsets (issue #50), shared by the
+sessions handler and the native timeline review so a jump offered on any
+surface means the same thing. Containment is strict over verified spans
+only (`RecordingSessionIndex.isReliableSpan`: stamped origin + measured
+duration + `verified` timing): `start <= event < end`, offset
+`eventMs - playbackStartMs`, the later file winning a shared boundary
+instant. Time-lapse spans are excluded (not real-time footage), and the
+trigger-attribution tolerance is deliberately not borrowed — it names who
+started a clip, never a jump target. Exactly one containing span resolves
+`ready` with media id + offset; none (a gap, an approximate/legacy span,
+deleted media — coverage links are recomputed from the capture history at
+read time, never stored) resolves `unresolved`; overlapping verified
+spans resolve `ambiguous`. Only `ready` carries a target; every marker
+stays visible regardless.
+
+### Retained Marker Index
+**`capture/RetainedMarkerIndex.kt`** — the compact marker history behind
+the day timeline (`filesDir/detection_markers.json`, atomic writes, one
+lock): snapshot-free rows keyed by event id (kind, detection instant,
+labels, event duration) kept apart from the snapshot-heavy event log,
+whose 200-row cap across all days covers only ~3 h 20 min at one event a
+minute. [DetectionEventStore] mirrors every recorded/updated event into
+it (closing labels/duration refresh the same row) and reconciles on open
+from whatever the log still holds; explicit event deletes and clears
+remove rows from both stores and the shared `eventRetentionDays` window
+prunes both — but the log's automatic cap eviction deliberately does not
+reach the index, which keeps its own `MAX_MARKERS` (5,000) bound, oldest
+dropping first. Past the bound the sessions route answers
+`markersTruncated` instead of pretending the day is complete. No backfill
+exists for events the log already evicted before the index existed.
+
+### Recording Timeline Review
+**`gallery/RecordingTimeline.kt` + `RecordingTimelineViewModel.kt` +
+`RecordingTimelineScreen.kt`** — the native day-timeline review (issue
+#50): one camera day's sessions on the camera-returned day interval,
+detection markers on the same scale, kind/label chips over the markers,
+and a tap that opens the ORIGINAL recording at the marker's exact offset.
+`RecordingTimelinePolicy` is the pure verdict core: only a `ready`
+marker with media id + non-negative offset may seek (`unresolved`/
+`ambiguous` stay listed without a jump), the playback clock is
+`origin + player position` from the same mapping, and `verified` needs a
+measured `playbackStartMs` with the `verified` timing verdict. The
+parser is UI-side and tolerant (all #50 fields optional) so an older
+camera degrades to browse-only bars. Loading rides `GallerySource.loadTimeline`:
+locally the composed `RecordingSessionsWebHandler.sessions(day)` answer
+(wired in MainApplication, one resolver with the web route), remotely the
+typed `LenscastApiClient.recordingsSessions` read mapped onto the same
+models. A truncated retained marker history surfaces as an incomplete-day
+note, never as missing coverage.
+The viewer plumbing is the source `video(item, modifier, seekOffsetMs,
+onPositionMs)` overload (local ExoPlayer + remote `RemoteVideoPlayer`
+both seek with `SeekParameters.EXACT` once READY and report position);
+the route carries seek/origin/verified/audio only on timeline opens, so
+plain gallery opens keep their pre-#50 route and start position.
 
 ### Eco Idle Policy
 **`core/EcoIdlePolicy.kt`** — the pure decision core behind the eco idle-fps

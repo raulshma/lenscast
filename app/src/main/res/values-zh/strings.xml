@@ -256,6 +256,34 @@
 
     <!-- ── 相册界面 ── -->
     <string name="gallery_title">相册</string>
+    <string name="gallery_timeline_title">录制时间线</string>
+    <string name="gallery_timeline_open_cd">打开录制时间线</string>
+    <string name="gallery_timeline_previous_day_cd">前一天</string>
+    <string name="gallery_timeline_next_day_cd">后一天</string>
+    <string name="gallery_timeline_today">今天</string>
+    <string name="gallery_timeline_no_recordings">这一天没有录像</string>
+    <string name="gallery_timeline_no_events">这一天没有事件</string>
+    <string name="gallery_timeline_no_matching_events">没有符合当前筛选的事件</string>
+    <string name="gallery_timeline_events_heading">事件</string>
+    <string name="gallery_timeline_recordings_heading">录像</string>
+    <string name="gallery_timeline_event_count">%1$d 个事件</string>
+    <string name="gallery_timeline_filter_kinds">类型</string>
+    <string name="gallery_timeline_filter_labels">标签</string>
+    <string name="gallery_timeline_clear_filters">清除筛选</string>
+    <string name="gallery_timeline_status_ready">从这里播放</string>
+    <string name="gallery_timeline_status_pending">录像尚未完成</string>
+    <string name="gallery_timeline_status_gap">此时没有录像</string>
+    <string name="gallery_timeline_status_ambiguous">无法确定属于哪一段录像</string>
+    <string name="gallery_timeline_status_missing">原始录像已不可用</string>
+    <string name="gallery_timeline_status_unavailable">原始录像不可用</string>
+    <string name="gallery_timeline_play_from_here_cd">从此事件播放原始录像</string>
+    <string name="gallery_timeline_session_range">%1$s – %2$s</string>
+    <string name="gallery_timeline_audio_yes">有音频</string>
+    <string name="gallery_timeline_audio_no">无音频</string>
+    <string name="gallery_timeline_timing_verified">时间精确</string>
+    <string name="gallery_timeline_timing_approx">时间近似</string>
+    <string name="gallery_timeline_clock_now">摄像头时间 %1$s</string>
+    <string name="gallery_timeline_markers_truncated">较早的事件可能已被清除——这一天可能不完整。</string>
     <string name="gallery_select_media_cd">选择媒体文件</string>
     <string name="gallery_delete_selected_title">删除所选</string>
     <plurals name="gallery_delete_selected_message">

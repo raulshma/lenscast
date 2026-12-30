@@ -36,6 +36,8 @@ import com.raulshma.lenscast.capture.model.MotionGateTracker
 import com.raulshma.lenscast.capture.model.IntervalCaptureConfig
 import com.raulshma.lenscast.capture.model.RecordingConfig
 import com.raulshma.lenscast.capture.model.RecordingQuality
+import com.raulshma.lenscast.capture.model.RecordingMarkerResolver
+import com.raulshma.lenscast.capture.model.RecordingPlaybackTiming
 import com.raulshma.lenscast.capture.model.RecordingTrigger
 import com.raulshma.lenscast.core.AppJson
 import com.raulshma.lenscast.core.BackupTarget
@@ -97,6 +99,7 @@ import com.raulshma.lenscast.streaming.model.PushSubscriptionDto
 import com.raulshma.lenscast.streaming.model.PushSubscriptionsResponseDto
 import com.raulshma.lenscast.streaming.model.RangeDto
 import com.raulshma.lenscast.streaming.model.RecordingFailureDto
+import com.raulshma.lenscast.streaming.model.RecordingMarkerDto
 import com.raulshma.lenscast.streaming.model.RecordingSessionDto
 import com.raulshma.lenscast.streaming.model.RecordingSessionsResponseDto
 import com.raulshma.lenscast.streaming.model.RecordingStartResponse
@@ -510,8 +513,13 @@ internal object WireShape {
         Sample("RecordingSessionsResponseDto", ::recordingSessionsSample, "recording-sessions.json"),
         Sample(
             "RecordingSessionDto",
-            { recordingSessionsSample().sessions[0] },
-            "recording-sessions.json#/sessions/0",
+            { recordingSessionsSample().sessions[3] },
+            "recording-sessions.json#/sessions/3",
+        ),
+        Sample(
+            "RecordingMarkerDto",
+            { recordingSessionsSample().markers[0] },
+            "recording-sessions.json#/markers/0",
         ),
 
         // ── gallery ──
@@ -1154,6 +1162,39 @@ internal object WireShape {
         "RecordingSessionDto.trigger" to "`manual` | `motion` | `sound` | `continuous` | `scheduled` | "
                                          + "`interval`",
         "RecordingSessionDto.mediaId" to "The capture-history id; omitted when nothing is linked",
+        "RecordingSessionDto.playbackStartMs" to "Wall-clock origin of the file's first frame; when " +
+                                                 "present, `startMs` is this origin. Omitted on rows " +
+                                                 "with no origin (legacy/adopted captures)",
+        "RecordingSessionDto.hasAudio" to "Whether the file carries an audio track; omitted when unknown",
+        "RecordingSessionDto.timingQuality" to "`verified` | `approx`: how far the playback origin " +
+                                               "+ duration can be trusted as a file-position mapping; " +
+                                               "omitted when there is no origin",
+
+        // RecordingMarkerDto
+        "RecordingMarkerDto.type" to "`motion` | `sound` | `tamper`",
+        "RecordingMarkerDto.labels[]" to "ML/YAMNet class labels the event carried",
+        "RecordingMarkerDto.durationMs" to "The event's own span when it has closed; omitted while " +
+                                             "open or on kinds without one",
+        "RecordingMarkerDto.status" to "`ready` (inside exactly one verified span; `mediaId` + " +
+                                       "`offsetMs` name the jump) | `unresolved` (no verified span: " +
+                                       "a gap, an approximate span, or deleted media) | `ambiguous` " +
+                                       "(overlapping verified spans)",
+        "RecordingMarkerDto.mediaId" to "The capture-history id to jump into; present only when " +
+                                          "`status` is `ready`",
+        "RecordingMarkerDto.offsetMs" to "Milliseconds from the file's first frame to the marker; " +
+                                           "present only when `status` is `ready`",
+
+        // RecordingSessionsResponseDto additions (issue #50)
+        "RecordingSessionsResponseDto.dayStartMs" to "The requested day's start, epoch milliseconds, " +
+                                                       "in `zoneId`; omitted by older servers",
+        "RecordingSessionsResponseDto.dayEndMs" to "The requested day's exclusive end (23/25 h across " +
+                                                     "a DST change); omitted by older servers",
+        "RecordingSessionsResponseDto.zoneId" to "The camera's zone id the day bounds were computed " +
+                                                   "in; omitted by older servers",
+        "RecordingSessionsResponseDto.markers[]" to "The day's resolved detection markers, oldest first",
+        "RecordingSessionsResponseDto.markersTruncated" to "True when the retained marker history is " +
+                                                             "at its bound and older markers may have " +
+                                                             "been evicted",
 
         // GalleryItemDto
         "GalleryItemDto.type" to "`PHOTO` | `VIDEO`",
@@ -1750,6 +1791,20 @@ internal object WireShape {
         Vocabulary("FlashMode", FlashMode.entries.map { it.name }, "IntervalCaptureConfig.flashMode"),
         Vocabulary("RecordingQuality", RecordingQuality.entries.map { it.name }, "RecordingConfig.quality"),
         Vocabulary("RecordingTrigger", RecordingTrigger.entries.map { it.wireName }, "RecordingSessionDto.trigger"),
+        Vocabulary(
+            "RecordingTimingQuality",
+            listOf(RecordingPlaybackTiming.VERIFIED, RecordingPlaybackTiming.APPROX),
+            "RecordingSessionDto.timingQuality",
+        ),
+        Vocabulary(
+            "RecordingMarkerStatus",
+            listOf(
+                RecordingMarkerResolver.STATUS_READY,
+                RecordingMarkerResolver.STATUS_UNRESOLVED,
+                RecordingMarkerResolver.STATUS_AMBIGUOUS,
+            ),
+            "RecordingMarkerDto.status",
+        ),
         Vocabulary("CaptureType", CaptureType.entries.map { it.name }, "GalleryItemDto.type"),
         // The event log never records the dashboard's test alert, so the wire
         // never carries its kind.
@@ -1757,6 +1812,7 @@ internal object WireShape {
             "DetectionEventType",
             EventKind.entries.filter { it != EventKind.TEST }.map { it.wireName },
             "DetectionEventDto.type",
+            "RecordingMarkerDto.type",
         ),
         Vocabulary("GateOutcome", MotionGateTracker.Outcome.entries.map { it.wireName }, "DetectionEventDto.gateOutcome"),
         Vocabulary(
@@ -2551,13 +2607,17 @@ internal object WireShape {
                 mediaId = "9a8b7c6d-5e4f-4a3b-2c1d-0e9f8a7b6c5d",
             ),
             // The provenance stamp's own wire names beyond reconstruction:
-            // a continuous-loop segment and an assembled timelapse.
+            // a continuous-loop segment (carrying its verified playback
+            // origin from issue #50) and an assembled timelapse.
             RecordingSessionDto(
                 id = "4c4d4e4f-5a5b-4c5d-8e5f-1a2b3c4d5e6f",
                 startMs = 1_788_862_200_000,
                 endMs = 1_788_865_800_000,
                 trigger = "continuous",
                 mediaId = "4c4d4e4f-5a5b-4c5d-8e5f-1a2b3c4d5e6f",
+                playbackStartMs = 1_788_862_200_000,
+                hasAudio = true,
+                timingQuality = RecordingPlaybackTiming.VERIFIED,
             ),
             RecordingSessionDto(
                 id = "6f7a8b9c-0d1e-4f2a-b3c4-d5e6f7a8b9c0",
@@ -2567,6 +2627,32 @@ internal object WireShape {
                 mediaId = "6f7a8b9c-0d1e-4f2a-b3c4-d5e6f7a8b9c0",
             ),
         ),
+        // Issue #50: the day bounds in the camera's zone, and its markers —
+        // one resolved ready two minutes into the continuous segment, one
+        // unresolved in a gap with no jump target.
+        dayStartMs = 1_788_796_800_000,
+        dayEndMs = 1_788_883_200_000,
+        zoneId = "UTC",
+        markers = listOf(
+            RecordingMarkerDto(
+                id = "b1c2d3e4-5f6a-4b5c-8d9e-0f1a2b3c4d5e",
+                type = "motion",
+                timestampMs = 1_788_862_320_000,
+                labels = listOf("person"),
+                durationMs = 45_000,
+                status = RecordingMarkerResolver.STATUS_READY,
+                mediaId = "4c4d4e4f-5a5b-4c5d-8e5f-1a2b3c4d5e6f",
+                offsetMs = 120_000,
+            ),
+            RecordingMarkerDto(
+                id = "c2d3e4f5-6a7b-4c5d-9e0f-1a2b3c4d5e6f7",
+                type = "sound",
+                timestampMs = 1_788_866_100_000,
+                labels = listOf("speech"),
+                status = RecordingMarkerResolver.STATUS_UNRESOLVED,
+            ),
+        ),
+        markersTruncated = false,
     )
 
     private fun gallerySample(): GalleryResponseDto = GalleryResponseDto(

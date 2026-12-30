@@ -11,6 +11,7 @@ import {
   registerViewerChangeHandler,
   removeViewerContextItem,
   resolveViewerMedia,
+  seekViewerTo,
   toViewerMedia,
   trackMediaViewerMount,
   updateViewerContextItem,
@@ -200,6 +201,69 @@ describe('viewer navigation context', () => {
     handler.mockClear()
     notifyViewerDeleted('a')
     expect(handler).not.toHaveBeenCalled()
+  })
+})
+
+describe('viewer seek requests (issue #50)', () => {
+  afterEach(() => {
+    closeMedia()
+  })
+
+  it('openMedia carries a seek with offset, origin and zone', () => {
+    openMedia('clip-1', { type: 'VIDEO', seekOffsetMs: 42_000, playbackStartMs: 1_000_000, zoneId: 'UTC' })
+    const target = viewerTarget()
+    expect(target?.id).toBe('clip-1')
+    expect(target?.seek).toMatchObject({ offsetMs: 42_000, originMs: 1_000_000, zoneId: 'UTC' })
+    expect(typeof target?.seek?.requestId).toBe('number')
+  })
+
+  it('an unusable offset never becomes a seek request', () => {
+    openMedia('clip-1', { type: 'VIDEO', seekOffsetMs: -5 })
+    expect(viewerTarget()?.seek).toBeUndefined()
+    openMedia('clip-1', { type: 'VIDEO', seekOffsetMs: Number.NaN })
+    expect(viewerTarget()?.seek).toBeUndefined()
+    openMedia('clip-1', { type: 'VIDEO' })
+    expect(viewerTarget()?.seek).toBeUndefined()
+  })
+
+  it('seekViewerTo re-jumps inside the open clip with a fresh request id', () => {
+    openMedia('clip-1', { type: 'VIDEO', seekOffsetMs: 1_000, playbackStartMs: 500 })
+    const first = viewerTarget()!.seek!
+    seekViewerTo(9_000, { originMs: 500 })
+    const second = viewerTarget()!.seek!
+    expect(second.offsetMs).toBe(9_000)
+    expect(second.requestId).toBeGreaterThan(first.requestId)
+    expect(viewerTarget()?.id).toBe('clip-1')
+  })
+
+  it('seekViewerTo is a no-op while the viewer is closed (stale requests die)', () => {
+    closeMedia()
+    seekViewerTo(5_000)
+    expect(viewerTarget()).toBeNull()
+  })
+
+  it('seekViewerTo ignores an unusable offset', () => {
+    openMedia('clip-1', { type: 'VIDEO', seekOffsetMs: 1_000 })
+    const before = viewerTarget()!.seek!
+    seekViewerTo(-1)
+    seekViewerTo(Number.NaN)
+    expect(viewerTarget()!.seek).toBe(before)
+  })
+
+  it('list opens and snapshot advances carry no stale seek', () => {
+    const row = (id: string): ViewerMedia => ({
+      id, type: 'VIDEO', fileName: `${id}.mp4`, url: `/api/media/${id}`,
+      thumbnailUrl: '', downloadUrl: `/api/media/${id}?download=1`,
+    })
+    openMedia('clip-1', { type: 'VIDEO', seekOffsetMs: 3_000 })
+    expect(viewerTarget()?.seek).toBeDefined()
+    openMediaList([row('a'), row('b')], 1)
+    expect(viewerTarget()?.seek).toBeUndefined()
+    openMedia('b', { type: 'VIDEO', seekOffsetMs: 3_000 })
+    openMediaList([row('a'), row('b')], 0)
+    removeViewerContextItem('a')
+    expect(viewerTarget()?.id).toBe('b')
+    expect(viewerTarget()?.seek).toBeUndefined()
   })
 })
 

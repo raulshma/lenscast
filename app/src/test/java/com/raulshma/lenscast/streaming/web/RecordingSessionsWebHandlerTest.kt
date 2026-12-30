@@ -7,6 +7,7 @@ import com.raulshma.lenscast.capture.model.CaptureType
 import com.raulshma.lenscast.capture.model.RecordingSessionIndex
 import com.raulshma.lenscast.core.AppJson
 import com.raulshma.lenscast.data.CaptureHistoryStore
+import com.raulshma.lenscast.streaming.model.RecordingMarkerDto
 import com.raulshma.lenscast.streaming.model.RecordingSessionDto
 import com.raulshma.lenscast.streaming.model.RecordingSessionsResponseDto
 import io.mockk.every
@@ -16,6 +17,7 @@ import io.mockk.unmockkObject
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Test
+import java.util.TimeZone
 
 /**
  * The maximal pass-through of [RecordingSessionsWebHandler.sessions]: the
@@ -104,6 +106,10 @@ class RecordingSessionsWebHandlerTest {
         // Deliberately unordered: the index orders sessions by start time.
         every { historyStore.history } returns MutableStateFlow(listOf(captureB, photo, captureA))
         val eventStore = mockk<DetectionEventStore>()
+        // No retained marker index in this harness: the handler derives
+        // markers from the log fallback, exactly as production would
+        // before the index is wired.
+        every { eventStore.markerIndex } returns null
         every { eventStore.allEvents(type = null) } returns listOf(
             DetectionEvent(
                 id = "evt-sound-902",
@@ -125,7 +131,32 @@ class RecordingSessionsWebHandlerTest {
         assertEquals("endMs", expected.endMs, actual.endMs)
         assertEquals("trigger", expected.trigger, actual.trigger)
         assertEquals("mediaId", expected.mediaId, actual.mediaId)
+        assertEquals("playbackStartMs", expected.playbackStartMs, actual.playbackStartMs)
+        assertEquals("hasAudio", expected.hasAudio, actual.hasAudio)
+        assertEquals("timingQuality", expected.timingQuality, actual.timingQuality)
     }
+
+    /** The day bounds every response in this harness carries (issue #50). */
+    private val dayWindow: RecordingSessionIndex.DayWindow =
+        RecordingSessionIndex.dayWindow(day, probeMs)
+
+    private fun expectedResponse(sessions: List<RecordingSessionDto>) = RecordingSessionsResponseDto(
+        sessions = sessions,
+        dayStartMs = dayWindow.startMs,
+        dayEndMs = dayWindow.endExclusiveMs,
+        zoneId = TimeZone.getDefault().id,
+        markers = listOf(
+            // The harness's one sound event, in capture B's window but with
+            // no verified span behind it: visible, unresolved, no jump.
+            RecordingMarkerDto(
+                id = "evt-sound-902",
+                type = "sound",
+                timestampMs = startB + 5_000L,
+                status = "unresolved",
+            ),
+        ),
+        markersTruncated = false,
+    )
 
     @Test
     fun `every session field passes through for the stamped and the reconstructed session`() {
@@ -133,7 +164,7 @@ class RecordingSessionsWebHandlerTest {
 
         // Whole-object equality first (the photo is not a session), then
         // field-by-field so a failure names the surface it broke.
-        assertEquals(RecordingSessionsResponseDto(sessions = listOf(expectedA, expectedB)), response)
+        assertEquals(expectedResponse(listOf(expectedA, expectedB)), response)
         assertEquals(2, response.sessions.size)
         assertSession(expectedA, response.sessions[0])
         assertSession(expectedB, response.sessions[1])
@@ -193,7 +224,7 @@ class RecordingSessionsWebHandlerTest {
                     mediaId = "media-beta-9002",
                 ),
             )
-            assertEquals(RecordingSessionsResponseDto(sessions = expected), response)
+            assertEquals(expectedResponse(expected), response)
             assertSession(expected[0], response.sessions[0])
             assertSession(expected[1], response.sessions[1])
             assertEquals("session-alpha-id", response.sessions[0].id)
@@ -203,5 +234,61 @@ class RecordingSessionsWebHandlerTest {
         } finally {
             unmockkObject(RecordingSessionIndex)
         }
+    }
+
+    @Test
+    fun `a marker inside a verified span resolves ready with its jump target end to end`() {
+        // A continuous segment filmed [origin, origin+300 s) but saved (and
+        // timestamp-stamped) at its end — the issue #50 defect shape. The
+        // session must start at the origin and the marker two minutes in
+        // must resolve into this file at offset 120 s.
+        val origin = dayStartMs + 10_000_000L
+        val capture = CaptureHistory(
+            id = "sess-continuous-1",
+            type = CaptureType.VIDEO,
+            fileName = "VID_continuous.mp4",
+            filePath = "/Movies/VID_continuous.mp4",
+            timestamp = origin + 300_000L,
+            durationMs = 300_000L,
+            trigger = "continuous",
+            playbackStartMs = origin,
+            hasAudio = true,
+            timingQuality = "verified",
+        )
+        val historyStore = mockk<CaptureHistoryStore>()
+        every { historyStore.history } returns MutableStateFlow(listOf(capture))
+        val eventStore = mockk<DetectionEventStore>()
+        every { eventStore.markerIndex } returns null
+        every { eventStore.allEvents(type = null) } returns listOf(
+            DetectionEvent(
+                id = "evt-motion-1",
+                type = "motion",
+                source = "porch-cam",
+                timestampMs = origin + 120_000L,
+                labels = listOf("person"),
+                durationMs = 45_000L,
+            ),
+        )
+        val handler = RecordingSessionsWebHandler(
+            captureHistoryStore = historyStore,
+            eventStore = eventStore,
+            nowMs = { dayStartMs + 5_000_000L },
+        )
+
+        val response = decode<RecordingSessionsResponseDto>(handler.sessions(day))
+
+        val session = response.sessions.single()
+        assertEquals(origin, session.startMs)
+        assertEquals(origin, session.playbackStartMs)
+        assertEquals(origin + 300_000L, session.endMs)
+        assertEquals(true, session.hasAudio)
+        assertEquals("verified", session.timingQuality)
+
+        val marker = response.markers.single()
+        assertEquals("ready", marker.status)
+        assertEquals("sess-continuous-1", marker.mediaId)
+        assertEquals(120_000L, marker.offsetMs)
+        assertEquals(listOf("person"), marker.labels)
+        assertEquals(45_000L, marker.durationMs)
     }
 }

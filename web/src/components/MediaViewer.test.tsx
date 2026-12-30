@@ -10,6 +10,7 @@ import {
   openMedia,
   openMediaList,
   registerViewerChangeHandler,
+  seekViewerTo,
   viewerContextItems,
   viewerTarget,
   type ViewerMedia,
@@ -312,6 +313,79 @@ describe('MediaViewerOverlay bare-id resolution', () => {
     // A photo past the first page renders as a photo, not the old VIDEO guess.
     expect(document.querySelector('video')).toBeNull()
     expect(document.querySelector('img.gallery-viewer-media')).toBeTruthy()
+  })
+})
+
+describe('MediaViewerOverlay marker seek + camera clock (issue #50)', () => {
+  const ORIGIN = Date.UTC(2026, 0, 15, 11, 0, 0)
+
+  it('seeks into the clip at the marker offset and paints the camera clock', async () => {
+    render(() => <MediaViewerOverlay />)
+    openMedia('clip-1', { type: 'VIDEO', fileName: 'continuous.mp4', seekOffsetMs: 42_000, playbackStartMs: ORIGIN, zoneId: 'UTC' })
+    await screen.findByText('continuous.mp4')
+    const video = document.querySelector('video') as HTMLVideoElement
+    // Late seekability: the jump also lands when readiness arrives.
+    fireEvent.loadedMetadata(video)
+    await waitFor(() => expect(video.currentTime).toBe(42))
+    const clock = document.querySelector('.viewer-capture-clock')
+    expect(clock).toBeTruthy()
+    const expected = new Intl.DateTimeFormat('en', {
+      month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit',
+      hourCycle: 'h23', timeZone: 'UTC',
+    }).format(ORIGIN + 42_000)
+    expect(clock?.textContent).toBe(expected)
+  })
+
+  it('a repeat jump re-seeks within the same open clip', async () => {
+    render(() => <MediaViewerOverlay />)
+    openMedia('clip-1', { type: 'VIDEO', fileName: 'continuous.mp4', seekOffsetMs: 10_000, playbackStartMs: ORIGIN, zoneId: 'UTC' })
+    await screen.findByText('continuous.mp4')
+    const video = document.querySelector('video') as HTMLVideoElement
+    await waitFor(() => expect(video.currentTime).toBe(10))
+    seekViewerTo(90_000, { originMs: ORIGIN, zoneId: 'UTC' })
+    await waitFor(() => expect(video.currentTime).toBe(90))
+    await waitFor(() => expect(document.querySelector('.viewer-capture-clock')).toBeTruthy())
+  })
+
+  it('no camera clock without a verified origin', async () => {
+    render(() => <MediaViewerOverlay />)
+    openMedia('clip-1', { type: 'VIDEO', fileName: 'continuous.mp4', seekOffsetMs: 5_000 })
+    await screen.findByText('continuous.mp4')
+    expect(document.querySelector('.viewer-capture-clock')).toBeNull()
+  })
+
+  it('a jump past the known duration fails loudly instead of clamping silently', async () => {
+    render(() => <MediaViewerOverlay />)
+    openMedia('clip-1', { type: 'VIDEO', fileName: 'continuous.mp4', seekOffsetMs: 5_000 })
+    await screen.findByText('continuous.mp4')
+    const video = document.querySelector('video') as HTMLVideoElement
+    Object.defineProperty(video, 'duration', { value: 10, configurable: true })
+    seekViewerTo(60_000)
+    await screen.findByText('Could not jump to this moment in the clip.')
+    expect(screen.getByRole('alert')).toBeTruthy()
+  })
+
+  it('ordinary opens (no seek) start at zero with no clock and no note', async () => {
+    render(() => <MediaViewerOverlay />)
+    openMedia('clip-2', { type: 'VIDEO', fileName: 'plain.mp4' })
+    await screen.findByText('plain.mp4')
+    const video = document.querySelector('video') as HTMLVideoElement
+    expect(video.currentTime).toBe(0)
+    expect(document.querySelector('.viewer-capture-clock')).toBeNull()
+    expect(document.querySelector('.viewer-seek-note')).toBeNull()
+  })
+
+  it('closing cancels a pending jump: reopening elsewhere does not seek', async () => {
+    render(() => <MediaViewerOverlay />)
+    openMedia('clip-1', { type: 'VIDEO', fileName: 'continuous.mp4', seekOffsetMs: 30_000, playbackStartMs: ORIGIN, zoneId: 'UTC' })
+    await screen.findByText('continuous.mp4')
+    closeMedia()
+    seekViewerTo(99_000)
+    expect(viewerTarget()).toBeNull()
+    openMedia('clip-2', { type: 'VIDEO', fileName: 'other.mp4' })
+    await screen.findByText('other.mp4')
+    const video = document.querySelector('video') as HTMLVideoElement
+    expect(video.currentTime).toBe(0)
   })
 })
 

@@ -34,6 +34,8 @@ export const VOCABULARY = {
   FlashMode: ["ON", "OFF", "AUTO"],
   RecordingQuality: ["HIGH", "MEDIUM", "LOW"],
   RecordingTrigger: ["manual", "motion", "sound", "scheduled", "continuous", "interval"],
+  RecordingTimingQuality: ["verified", "approx"],
+  RecordingMarkerStatus: ["ready", "unresolved", "ambiguous"],
   CaptureType: ["PHOTO", "VIDEO"],
   DetectionEventType: ["motion", "sound", "tamper"],
   GateOutcome: ["passed", "no_verdict", "off"],
@@ -128,6 +130,10 @@ export type RecordingQuality = (typeof VOCABULARY)["RecordingQuality"][number]
 
 /** What started a recording session, by wire name (RecordingTrigger) */
 export type RecordingTrigger = (typeof VOCABULARY)["RecordingTrigger"][number]
+
+export type RecordingTimingQuality = (typeof VOCABULARY)["RecordingTimingQuality"][number]
+
+export type RecordingMarkerStatus = (typeof VOCABULARY)["RecordingMarkerStatus"][number]
 
 /** A gallery entry's media kind (CaptureType) */
 export type CaptureType = (typeof VOCABULARY)["CaptureType"][number]
@@ -958,6 +964,15 @@ export interface RecordingConfig {
 
 export interface RecordingSessionsResponseDto {
   sessions: RecordingSessionDto[]
+/** The requested day's start, epoch milliseconds, in `zoneId`; omitted by older servers */
+  dayStartMs?: number | null
+/** The requested day's exclusive end (23/25 h across a DST change); omitted by older servers */
+  dayEndMs?: number | null
+/** The camera's zone id the day bounds were computed in; omitted by older servers */
+  zoneId?: string | null
+  markers?: RecordingMarkerDto[]
+/** True when the retained marker history is at its bound and older markers may have been evicted */
+  markersTruncated?: boolean
 }
 
 export interface RecordingSessionDto {
@@ -968,6 +983,28 @@ export interface RecordingSessionDto {
   trigger: RecordingTrigger
 /** The capture-history id; omitted when nothing is linked */
   mediaId?: string | null
+/** Wall-clock origin of the file's first frame; when present, `startMs` is this origin. Omitted on rows with no origin (legacy/adopted captures) */
+  playbackStartMs?: number | null
+/** Whether the file carries an audio track; omitted when unknown */
+  hasAudio?: boolean | null
+/** `verified` | `approx`: how far the playback origin + duration can be trusted as a file-position mapping; omitted when there is no origin */
+  timingQuality?: RecordingTimingQuality | null
+}
+
+export interface RecordingMarkerDto {
+  id: string
+/** `motion` | `sound` | `tamper` */
+  type: DetectionEventType
+  timestampMs: number
+  labels: string[]
+/** The event's own span when it has closed; omitted while open or on kinds without one */
+  durationMs?: number | null
+/** `ready` (inside exactly one verified span; `mediaId` + `offsetMs` name the jump) | `unresolved` (no verified span: a gap, an approximate span, or deleted media) | `ambiguous` (overlapping verified spans) */
+  status: RecordingMarkerStatus
+/** The capture-history id to jump into; present only when `status` is `ready` */
+  mediaId?: string | null
+/** Milliseconds from the file's first frame to the marker; present only when `status` is `ready` */
+  offsetMs?: number | null
 }
 
 export interface GalleryResponseDto {
@@ -1704,6 +1741,9 @@ export const WIRE = {
   "RecordingConfig.trigger": "MANUAL",
   "RecordingConfig.preRollSeconds": 0,
   "RecordingConfig.usePreRollMuxer": false,
+  "RecordingSessionsResponseDto.markers": [],
+  "RecordingSessionsResponseDto.markersTruncated": false,
+  "RecordingMarkerDto.labels": [],
   "GalleryResponseDto.page": 0,
   "GalleryResponseDto.pageSize": 0,
   "GalleryResponseDto.hasMore": false,

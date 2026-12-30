@@ -84,6 +84,19 @@ internal val detectionUnreadNavArgument = navArgument("unread") {
 }
 
 /**
+ * The media viewer's issue-#50 review arguments (built with
+ * [Routes.viewer]): all string-typed like [deviceNavArgument] so a plain
+ * gallery open (absent args) reads null/false and plays from the top.
+ */
+internal val viewerReviewNavArguments = listOf(
+    navArgument("seek") { type = NavType.StringType; nullable = true; defaultValue = null },
+    navArgument("origin") { type = NavType.StringType; nullable = true; defaultValue = null },
+    navArgument("zone") { type = NavType.StringType; nullable = true; defaultValue = null },
+    navArgument("verified") { type = NavType.StringType; nullable = true; defaultValue = null },
+    navArgument("audio") { type = NavType.StringType; nullable = true; defaultValue = null },
+)
+
+/**
  * The app-settings destination's optional `section` query argument (built
  * with [Routes.appSettings]): null (the route without the query arg) opens
  * the list at its top, a [Routes.APP_SETTINGS] section name lands it on that
@@ -468,13 +481,46 @@ fun NavigationGraph(viewerMode: Boolean, onSelectMode: (Boolean) -> Unit) {
                             onViewMedia = { mediaId ->
                                 navController.navigate(Routes.viewer(mediaId, remoteDeviceId))
                             },
+                            onNavigateToTimeline = {
+                                navController.navigate(Routes.timeline(remoteDeviceId))
+                            },
+                        )
+                    }
+                }
+
+                composable(
+                    Routes.TIMELINE,
+                    arguments = listOf(deviceNavArgument),
+                ) { backStackEntry ->
+                    val remoteDeviceId = backStackEntry.arguments?.getString("device")
+                    CompositionLocalProvider(LocalAnimatedVisibilityScope provides this@composable) {
+                        com.raulshma.lenscast.gallery.RecordingTimelineScreen(
+                            source = if (remoteDeviceId == null) {
+                                app.localGallerySource
+                            } else {
+                                app.companion.gallerySource(remoteDeviceId)
+                            },
+                            onNavigateBack = { navController.popBackStack() },
+                            onOpenMedia = { request ->
+                                navController.navigate(
+                                    Routes.viewer(
+                                        mediaId = request.mediaId,
+                                        deviceId = remoteDeviceId,
+                                        seekOffsetMs = request.seekOffsetMs,
+                                        playbackOriginMs = request.playbackOriginMs,
+                                        verified = request.verified,
+                                        hasAudio = request.hasAudio,
+                                        zoneId = request.zoneId,
+                                    ),
+                                )
+                            },
                         )
                     }
                 }
 
                 composable(
                     Routes.VIEWER,
-                    arguments = listOf(deviceNavArgument),
+                    arguments = listOf(deviceNavArgument) + viewerReviewNavArguments,
                     enterTransition = { fadeIn(tween(ENTER_DURATION, easing = DecelerateEasing)) },
                     exitTransition = { fadeOut(tween(EXIT_DURATION, easing = EmphasizedEasing)) },
                     popEnterTransition = { fadeIn(tween(ENTER_DURATION, easing = DecelerateEasing)) },
@@ -530,11 +576,29 @@ fun NavigationGraph(viewerMode: Boolean, onSelectMode: (Boolean) -> Unit) {
                         }
                     }
 
+                    // The timeline review jump, when this open came from
+                    // the timeline screen: exact seek offset, clock origin,
+                    // verified verdict and audio presence. Absent on every
+                    // plain gallery/event open (plays from the top).
+                    val seekOffsetMs = backStackEntry.arguments?.getString("seek")?.toLongOrNull()
+                    val playbackOriginMs = backStackEntry.arguments?.getString("origin")?.toLongOrNull()
+                    val playbackVerified = backStackEntry.arguments?.getString("verified") == "true"
+                    val reviewHasAudio = when (backStackEntry.arguments?.getString("audio")) {
+                        "true" -> true
+                        "false" -> false
+                        else -> null
+                    }
+
                     CompositionLocalProvider(LocalAnimatedVisibilityScope provides this@composable) {
                         MediaViewerScreen(
                             allItems = allItems,
                             initialMediaId = mediaId,
                             pagerState = pagerState,
+                            seekOffsetMs = seekOffsetMs,
+                            playbackOriginMs = playbackOriginMs,
+                            playbackVerified = playbackVerified,
+                            hasAudio = reviewHasAudio,
+                            cameraZoneId = backStackEntry.arguments?.getString("zone"),
                             source = gallerySource,
                             remoteDeviceId = remoteDeviceId,
                             onNavigateBack = { navController.popBackStack() },

@@ -5,8 +5,11 @@ import android.app.Notification
 import android.content.ContentValues
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
 import androidx.camera.video.MediaStoreOutputOptions
@@ -20,6 +23,7 @@ import androidx.core.content.ContextCompat
 import com.raulshma.lenscast.camera.CameraService
 import com.raulshma.lenscast.capture.model.CaptureMediaFormat
 import com.raulshma.lenscast.capture.model.RecordingConfig
+import com.raulshma.lenscast.capture.model.RecordingPlaybackTiming
 import com.raulshma.lenscast.capture.model.RecordingFailurePolicy
 import com.raulshma.lenscast.capture.model.RecordingFailureReason
 import com.raulshma.lenscast.capture.model.RecordingQuality
@@ -163,6 +167,18 @@ internal class RecordingTakeSession(
     private var startTimeMs: Long = 0
 
     /**
+     * The playback-origin samples for the live take (issue #50): the
+     * wall/elapsed pair at the CameraX Start event, and whether the
+     * audio-enabled recording path was actually taken. Reset per start;
+     * read at Finalize and folded by [RecordingPlaybackTiming] into the
+     * history entry's origin — the finalize-time wall stamp alone would
+     * date a segment by when its save finished, not by what it filmed.
+     */
+    private var startEventWallMs: Long? = null
+    private var startEventElapsedMs: Long? = null
+    private var audioTrackEnabled: Boolean? = null
+
+    /**
      * The live take's config, as reported at Started. Nullable because the
      * service's intent may carry no decodable config; the hosted adapter
      * always passes a non-null one.
@@ -217,6 +233,9 @@ internal class RecordingTakeSession(
             return
         }
         recordingConfig = config
+        startEventWallMs = null
+        startEventElapsedMs = null
+        audioTrackEnabled = null
         // The old `isFinalizingRecording = false` here is subsumed: the Idle
         // guard above already guarantees the phase is not Finalizing.
         startTimeMs = System.currentTimeMillis()
@@ -309,10 +328,10 @@ internal class RecordingTakeSession(
             }
             // Degrade to video-only rather than throwing if RECORD_AUDIO was
             // revoked between the start and the bind.
-            if (audioEnabled &&
+            audioTrackEnabled = audioEnabled &&
                 ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
                 PackageManager.PERMISSION_GRANTED
-            ) {
+            if (audioTrackEnabled == true) {
                 pendingRecording = pendingRecording.withAudioEnabled()
             }
 
@@ -320,6 +339,13 @@ internal class RecordingTakeSession(
                 .start(ContextCompat.getMainExecutor(context)) { event ->
                     when (event) {
                         is VideoRecordEvent.Start -> {
+                            // The playback-origin sample (issue #50): both
+                            // clocks at the moment CameraX reports the
+                            // recording live, the closest observable to the
+                            // first frame. Folded at Finalize by
+                            // RecordingPlaybackTiming.
+                            startEventWallMs = System.currentTimeMillis()
+                            startEventElapsedMs = SystemClock.elapsedRealtime()
                             Log.d(hooks.logTag, "Recording started: $fileName")
                             // The real nullable config: null only when the
                             // service intent carried no decodable config
@@ -330,7 +356,14 @@ internal class RecordingTakeSession(
                             val savedUri = event.outputResults.outputUri.takeIf {
                                 it.toString().isNotBlank()
                             }
-                            onFinalized(event.error, savedUri)
+                            // The recorder's own measured duration (issue
+                            // #50): elapsed recording time excluding pauses,
+                            // nanoseconds — the duration the playback mapping
+                            // pairs with the Start-event origin.
+                            val recordedDurationMs = event.recordingStats
+                                ?.recordedDurationNanos
+                                ?.let { it / 1_000_000L }
+                            onFinalized(event.error, savedUri, recordedDurationMs)
                         }
                     }
                 }
@@ -385,23 +418,43 @@ internal class RecordingTakeSession(
         currentRecording.stop()
     }
 
-    fun onFinalized(error: Int, savedUri: Uri?) {
+    fun onFinalized(error: Int, savedUri: Uri?, recordedDurationMs: Long? = null) {
         if (retired) {
             Log.d(hooks.logTag, "Ignoring late Finalize after destroy (error=$error, uri=$savedUri)")
             return
         }
         val output = pendingOutput
         val tempFile = output?.tempFile
-        // The duration is a Finalize-time fact; the encrypted promotion below
-        // only spends IO time. [pendingOutput] keeps `tempFile` through the
-        // drain so a teardown can clean the plaintext temp.
-        val duration = System.currentTimeMillis() - startTimeMs
+        // The playback origin and measured duration are Finalize-time facts,
+        // sampled here at the event — before any encrypted promotion spends
+        // IO time below, so a slow promotion can neither stretch the span
+        // nor date the segment by its save-finish time (issue #50).
+        // [pendingOutput] keeps `tempFile` through the drain so a teardown
+        // can clean the plaintext temp. The fallback duration (no Start
+        // sample, no recorder stats) is the pre-existing wall span from the
+        // start ladder, so a take that measured nothing still stamps what
+        // it always stamped.
+        val estimate = RecordingPlaybackTiming.estimate(
+            startEventWallMs = startEventWallMs,
+            startEventElapsedMs = startEventElapsedMs,
+            finalizeWallMs = System.currentTimeMillis(),
+            finalizeElapsedMs = SystemClock.elapsedRealtime(),
+            recordedDurationMs = recordedDurationMs,
+            audioTrackEnabled = audioTrackEnabled,
+        )
+        val duration = estimate.durationMs.takeIf { it > 0 }
+            ?: (System.currentTimeMillis() - startTimeMs).coerceAtLeast(0L)
 
         if (error == VideoRecordEvent.Finalize.ERROR_NONE && (savedUri != null || tempFile != null)) {
             scope.launch {
                 val filePath: String
                 val fileSizeBytes: Long
                 val fileName = output?.fileName.orEmpty()
+                // Inspect the finalized container before encryption removes the
+                // plaintext. Enabling the microphone alone doesn't prove a track.
+                val hasAudio = if (estimate.hasAudio == false) false else withContext(Dispatchers.IO) {
+                    readAudioTrack(tempFile, savedUri)
+                }
                 if (tempFile != null) {
                     // One encrypt-on-write seam for both capture types: the
                     // temp recording streams into the new MediaStore row as
@@ -440,6 +493,13 @@ internal class RecordingTakeSession(
                     // MOTION/SOUND by the detection coordinator, CONTINUOUS_LOOP
                     // by the loop controller) — never reconstructed.
                     trigger = recordingConfig?.trigger ?: RecordingTrigger.MANUAL,
+                    // Issue #50: the origin sampled at the Start/Finalize
+                    // events above, stamped now that the file exists — the
+                    // entry's own timestamp stays the save-finish stamp the
+                    // gallery ordering and retention read.
+                    playbackStartMs = estimate.playbackStartMs,
+                    hasAudio = hasAudio,
+                    timingQuality = estimate.timingQuality,
                 )
                 captureHistoryStore.add(entry)
                 BackupWorker.enqueue(context.applicationContext, filePath)
@@ -558,6 +618,19 @@ internal class RecordingTakeSession(
             cameraService.unbindRecording()
         }
     }
+
+    private fun readAudioTrack(tempFile: File?, savedUri: Uri?): Boolean? = runCatching {
+        val extractor = MediaExtractor()
+        try {
+            if (tempFile != null) extractor.setDataSource(tempFile.absolutePath)
+            else extractor.setDataSource(context, requireNotNull(savedUri), null)
+            (0 until extractor.trackCount).any { index ->
+                extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+            }
+        } finally {
+            extractor.release()
+        }
+    }.getOrNull()
 
     private fun queryMediaSize(uri: Uri): Long {
         return runCatching {

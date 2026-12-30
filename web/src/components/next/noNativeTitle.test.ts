@@ -58,10 +58,6 @@ const DOCUMENTED_NATIVE_TITLES: Record<string, { count: number; why: string }> =
     count: 1,
     why: 'the ellipsized multicam tile name (non-interactive; the baseUrl rides the title)',
   },
-  'views/system/cards/RecordingTimelinePanel.tsx': {
-    count: 2,
-    why: 'the absolutely-placed timeline segment and marker divs (non-interactive hover hints)',
-  },
   'views/system/cards/SharePanel.tsx': {
     count: 1,
     why: 'the share QR wrap hint (non-interactive)',

@@ -28,6 +28,7 @@ import com.raulshma.lenscast.capture.DetectionNotifier
 import com.raulshma.lenscast.capture.EventsSource
 import com.raulshma.lenscast.capture.LocalEventsSource
 import com.raulshma.lenscast.capture.PhotoCaptureManager
+import com.raulshma.lenscast.capture.RetainedMarkerIndex
 import com.raulshma.lenscast.capture.RecordingController
 import com.raulshma.lenscast.capture.RecordingHost
 import com.raulshma.lenscast.capture.SuppressedEpisodeStore
@@ -184,11 +185,21 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
     // the same store + session the screens have always read, process-scoped
     // like them.
     override val localGallerySource: GallerySource by lazy {
+        // The timeline review's local resolver (issue #50): the camera's
+        // own sessions handler answer, shared with the web route — one
+        // resolver, so the native day view and the dashboard can never
+        // disagree about coverage.
+        val recordingSessionsHandler =
+            com.raulshma.lenscast.streaming.web.RecordingSessionsWebHandler(
+                captureHistoryStore = captureHistoryStore,
+                eventStore = detectionEventStore,
+            )
         LocalGallerySource(
             store = captureHistoryStore,
             session = gallerySession,
             mediaKeyProvider = mediaKeyProvider,
             scope = appScope,
+            timelineJsonProvider = { day -> recordingSessionsHandler.sessions(day) },
         )
     }
     // The one audit trail: built here (not in the web stack) so the
@@ -819,6 +830,13 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
             this,
             statsStore = detectionStatsStore,
             retentionDays = { settingsDataStore.eventRetentionDays.value },
+            // The compact retained marker index the day timeline reads
+            // (issue #50): same retention provider as the log it mirrors,
+            // so one window ages both stores out together.
+            markerIndex = RetainedMarkerIndex.get(
+                this,
+                retentionDays = { settingsDataStore.eventRetentionDays.value },
+            ),
         )
     }
     // One toggle over one transports adapter — the boot receiver and the

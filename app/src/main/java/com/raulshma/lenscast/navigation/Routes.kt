@@ -169,13 +169,54 @@ object Routes {
      * The media viewer route pattern; the `mediaId` argument is [viewer]'s
      * input and the optional `device` query argument re-opens the same pager
      * over a paired device's library (a remote gallery's tap-through must
-     * page the same items its grid showed, so the arg rides along).
+     * page the same items its grid showed, so the arg rides along). The
+     * issue-#50 review arguments (`seek`/`origin` epoch-ms offsets,
+     * `verified`, `audio`) ride only on timeline opens: a plain gallery
+     * open builds the same route without them and plays from the top with
+     * no synchronized clock.
      */
-    const val VIEWER = "viewer/{mediaId}?device={device}"
+    const val VIEWER =
+        "viewer/{mediaId}?device={device}&seek={seek}&origin={origin}&verified={verified}&audio={audio}&zone={zone}"
 
-    /** Builds [VIEWER] for one media id (and, remotely, its device backend). */
-    fun viewer(mediaId: String, deviceId: String? = null): String =
-        if (deviceId == null) "viewer/$mediaId" else "viewer/$mediaId?device=$deviceId"
+    /**
+     * Builds [VIEWER] for one media id (and, remotely, its device backend).
+     * The review parameters ride only when [seekOffsetMs] is present —
+     * a timeline marker/session open — so every plain gallery open keeps
+     * the exact pre-#50 route string.
+     */
+    fun viewer(
+        mediaId: String,
+        deviceId: String? = null,
+        seekOffsetMs: Long? = null,
+        playbackOriginMs: Long? = null,
+        verified: Boolean = false,
+        hasAudio: Boolean? = null,
+        zoneId: String? = null,
+    ): String {
+        val base = if (deviceId == null) "viewer/$mediaId" else "viewer/$mediaId?device=$deviceId"
+        if (seekOffsetMs == null) return base
+        val params = buildList {
+            add("seek=$seekOffsetMs")
+            playbackOriginMs?.let { add("origin=$it") }
+            add("verified=$verified")
+            zoneId?.let { add("zone=" + java.net.URLEncoder.encode(it, "UTF-8")) }
+            hasAudio?.let { add("audio=$it") }
+        }
+        val separator = if (base.contains('?')) "&" else "?"
+        return base + separator + params.joinToString("&")
+    }
+
+    /**
+     * The recording-timeline review screen — the pattern's optional
+     * `device` argument (built with [timeline]) selects the backend: the
+     * no-arg form reviews this phone's camera day, a paired device id
+     * reviews that device's day over its sessions route.
+     */
+    const val TIMELINE = "timeline?device={device}"
+
+    /** Builds [TIMELINE]: null (or omitted) is the local camera's plain form. */
+    fun timeline(deviceId: String? = null): String =
+        if (deviceId == null) "timeline" else "timeline?device=$deviceId"
 
     /** The companion device roster. */
     const val DEVICES = "devices"

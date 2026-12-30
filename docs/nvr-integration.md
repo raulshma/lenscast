@@ -207,21 +207,56 @@ day-view card:
 
 ```json
 {
+  "dayStartMs": 1788825600000,
+  "dayEndMs": 1788912000000,
+  "zoneId": "UTC",
   "sessions": [
     {
-      "id": "7c9e6679-…",
-      "startMs": 1788796800000,
-      "endMs": 1788800400000,
-      "trigger": "manual",
-      "mediaId": "7c9e6679-…"
+      "id": "camera-7",
+      "startMs": 1788825600000,
+      "endMs": 1788825900000,
+      "trigger": "continuous",
+      "mediaId": "camera-7",
+      "playbackStartMs": 1788825600000,
+      "hasAudio": true,
+      "timingQuality": "verified"
+    }
+  ],
+  "markers": [
+    {
+      "id": "event-9",
+      "type": "motion",
+      "labels": ["person"],
+      "timestampMs": 1788825720000,
+      "status": "ready",
+      "mediaId": "camera-7",
+      "offsetMs": 120000
     }
   ]
 }
 ```
 
-- `day` uses the device's local timezone; a missing or invalid value answers
-  today. Sessions are the day's video captures (start inside the day; an
-  `endMs` may sit past midnight).
+In this example the person marker opens `/api/media/camera-7` at 120 seconds.
+The event did not start the recording. Multiple events can reference the same
+file. Filter by event `type` (motion, sound, tamper) and optional `labels`.
+The camera can only return detections it logged. Recording audio can suspend
+sound detection, and some devices cannot run image analysis during recording.
+
+- `day` uses the camera timezone. A missing or invalid value selects today.
+  Plot against `[dayStartMs, dayEndMs)` so daylight-saving days keep their
+  real length. Clip overlapping bars visually at midnight and keep the
+  original file origin for seeks.
+- Seek only when `status` is `ready` and both the media ID and offset exist.
+  Files become available after saving. Gaps, ambiguous coverage and old
+  files without reliable timing cannot support precise jumps. Handle a
+  media 404 if a file expires after the timeline loads.
+- Render the playback clock from `playbackStartMs + playerPositionMs` in
+  `zoneId`. This is an estimate based on recording callbacks. It does
+  not modify exported video. Older servers can omit all timeline metadata
+  except `sessions`. Keep their bars browsable.
+- The camera retains up to 5,000 compact markers across days independently
+  of the 200 detailed events. Explicit deletion, clearing and retention
+  still apply. Events already evicted before upgrade cannot be recovered.
 - `trigger` is one of `manual`, `motion`, `sound`, `continuous`,
   `scheduled`, `interval`. Captures created since the provenance stamp
   existed carry it directly (`RecordingConfig.trigger`, set at creation by

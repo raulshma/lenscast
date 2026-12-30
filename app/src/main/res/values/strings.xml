@@ -262,6 +262,34 @@
 
     <!-- ── Gallery screens ── -->
     <string name="gallery_title">Gallery</string>
+    <string name="gallery_timeline_title">Recording timeline</string>
+    <string name="gallery_timeline_open_cd">Open recording timeline</string>
+    <string name="gallery_timeline_previous_day_cd">Previous day</string>
+    <string name="gallery_timeline_next_day_cd">Next day</string>
+    <string name="gallery_timeline_today">Today</string>
+    <string name="gallery_timeline_no_recordings">No recordings this day</string>
+    <string name="gallery_timeline_no_events">No events this day</string>
+    <string name="gallery_timeline_no_matching_events">No events match the current filters</string>
+    <string name="gallery_timeline_events_heading">Events</string>
+    <string name="gallery_timeline_recordings_heading">Recordings</string>
+    <string name="gallery_timeline_event_count">%1$d events</string>
+    <string name="gallery_timeline_filter_kinds">Type</string>
+    <string name="gallery_timeline_filter_labels">Label</string>
+    <string name="gallery_timeline_clear_filters">Clear filters</string>
+    <string name="gallery_timeline_status_ready">Play from here</string>
+    <string name="gallery_timeline_status_pending">Recording not finished yet</string>
+    <string name="gallery_timeline_status_gap">No footage at this time</string>
+    <string name="gallery_timeline_status_ambiguous">Unclear which recording this belongs to</string>
+    <string name="gallery_timeline_status_missing">Original footage is no longer available</string>
+    <string name="gallery_timeline_status_unavailable">Original footage unavailable</string>
+    <string name="gallery_timeline_play_from_here_cd">Play original recording from this event</string>
+    <string name="gallery_timeline_session_range">%1$s – %2$s</string>
+    <string name="gallery_timeline_audio_yes">Audio</string>
+    <string name="gallery_timeline_audio_no">No audio</string>
+    <string name="gallery_timeline_timing_verified">Exact time</string>
+    <string name="gallery_timeline_timing_approx">Approx. time</string>
+    <string name="gallery_timeline_clock_now">Camera time %1$s</string>
+    <string name="gallery_timeline_markers_truncated">Some older events may have been evicted — this day can be incomplete.</string>
     <string name="gallery_select_media_cd">Select media</string>
     <string name="gallery_delete_selected_title">Delete selected</string>
     <plurals name="gallery_delete_selected_message">

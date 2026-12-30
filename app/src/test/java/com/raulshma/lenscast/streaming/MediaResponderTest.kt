@@ -29,10 +29,10 @@ class MediaResponderTest {
     }
 
     @Test
-    fun `open end is capped to a two megabyte chunk`() {
-        val range = MediaResponder.resolveRange("bytes=0-", totalSize = 10 * 1024 * 1024)!!
-        assertEquals(0L, range.start)
-        assertEquals(2 * 1024 * 1024 - 1L, range.end)
+    fun `open seek streams the rest of a large recording`() {
+        val range = MediaResponder.resolveRange("bytes=400036-", totalSize = 10 * 1024 * 1024)!!
+        assertEquals(400036L, range.start)
+        assertEquals(10 * 1024 * 1024 - 1L, range.end)
     }
 
     @Test

@@ -1,5 +1,6 @@
 import { createEffect, createSignal, onCleanup, Show } from 'solid-js'
-import type { ViewerMedia } from '../lib/viewerStore'
+import type { ViewerMedia, ViewerSeekRequest } from '../lib/viewerStore'
+import { captureTimeMs, formatClockInZone } from '../lib/timeline'
 import {
   closeMedia,
   fallbackViewerMedia,
@@ -24,7 +25,7 @@ import { rememberGalleryOrigin } from '../lib/galleryReturn'
 import { formatDateLabel, formatDuration, formatFileSize } from '../lib/format'
 import ConfirmDialog from './next/ui/ConfirmDialog'
 import * as api from '../api/client'
-import { t } from '../lib/i18n'
+import { localeTag, t } from '../lib/i18n'
 
 /**
  * Copy-link button with an inline toast: the per-media share URL (the
@@ -82,10 +83,20 @@ export function MediaViewer(props: {
   onToggleFavorite?: (favorite: boolean) => Promise<boolean> | boolean
   /** Prev/next snapshot navigation; absent for singleton opens (no chevrons). */
   nav?: ViewerNavState
+  /**
+   * A one-shot jump into this clip plus its verified wall-clock zero
+   * (issue #50 marker opens). Absent on ordinary gallery opens, which
+   * behave exactly as before.
+   */
+  seek?: ViewerSeekRequest | null
   /** Suspends nav keys and Escape-to-close (the confirm dialog owns the keyboard). */
   escapeBlocked?: boolean
 }) {
   const [videoLoading, setVideoLoading] = createSignal(false)
+  const [seekFailed, setSeekFailed] = createSignal(false)
+  /** The camera-clock readout (capture time), or null when no verified zero is known. */
+  const [captureMs, setCaptureMs] = createSignal<number | null>(null)
+  let videoEl: HTMLVideoElement | undefined
   const zoom = useZoomable({ minScale: 1, maxScale: 8, wheelZoomFactor: 0.15 })
   onCleanup(trackMediaViewerMount())
 
@@ -95,7 +106,109 @@ export function MediaViewer(props: {
   const [isFavorite, setIsFavorite] = createSignal(props.item.favorite === true)
   const [favBusy, setFavBusy] = createSignal(false)
   createEffect(() => { setIsFavorite(props.item.favorite === true) })
-  createEffect(() => { props.item.id; setVideoLoading(false) })
+  // Reset per-item viewer state only when the item actually changes: the
+  // overlay re-resolves the same id to a fresh object on seek updates, and
+  // an unguarded reset here would wipe the just-applied seek/clock.
+  let lastViewedId: string | undefined
+  createEffect(() => {
+    const id = props.item.id
+    if (id === lastViewedId) return
+    lastViewedId = id
+    setVideoLoading(false)
+    setSeekFailed(false)
+    setCaptureMs(null)
+  })
+
+  // ── One-shot marker seek + camera-clock overlay (issue #50) ──
+  // The jump is keyed by request id, so a repeat click on another marker in
+  // the same file re-seeks, while an unrelated re-render does not. The
+  // attempt runs now and again on loadedmetadata/canplay (late seekability):
+  // HTML seeking may only land once ranges are known, and fastSeek-style
+  // clamping is never trusted — a target outside every seekable range (or
+  // past the known duration) fails loudly instead of silently landing at
+  // the nearest edge. Cleanup cancels a still-pending attempt, which is
+  // what makes navigation/deletion stale-proof.
+  function updateCaptureClock() {
+    const originMs = props.seek?.originMs
+    if (typeof originMs !== 'number' || !videoEl) {
+      setCaptureMs(null)
+      return
+    }
+    setCaptureMs(captureTimeMs(originMs, videoEl.currentTime * 1000))
+  }
+
+  createEffect(() => {
+    const request = props.seek
+    props.item.id
+    setSeekFailed(false)
+    if (!request) {
+      setCaptureMs(null)
+      return
+    }
+    let settled = false
+    let cancelled = false
+    const attempt = () => {
+      if (cancelled || settled) return
+      const video = videoEl
+      if (!video) return
+      const targetSec = request.offsetMs / 1000
+      try {
+        const seekable = video.seekable
+        if (seekable && seekable.length > 0) {
+          let inside = false
+          for (let i = 0; i < seekable.length; i++) {
+            if (targetSec >= seekable.start(i) && targetSec <= seekable.end(i)) inside = true
+          }
+          if (!inside) {
+            settled = true
+            setSeekFailed(true)
+            return
+          }
+        } else if (Number.isFinite(video.duration) && video.duration > 0 && targetSec > video.duration) {
+          settled = true
+          setSeekFailed(true)
+          return
+        }
+        video.currentTime = targetSec
+        settled = true
+        updateCaptureClock()
+      } catch {
+        // A throwing seek (no metadata yet in some engines) retries on the
+        // next readiness event below instead of failing the jump outright.
+      }
+    }
+    attempt()
+    const video = videoEl
+    video?.addEventListener('loadedmetadata', attempt)
+    video?.addEventListener('canplay', attempt)
+    onCleanup(() => {
+      cancelled = true
+      video?.removeEventListener('loadedmetadata', attempt)
+      video?.removeEventListener('canplay', attempt)
+    })
+
+    // Frame-accurate clock when the engine offers it; timeupdate below is
+    // the fallback. The loop only runs while a verified zero exists.
+    updateCaptureClock()
+    const rvfc = (video as unknown as { requestVideoFrameCallback?: unknown })?.requestVideoFrameCallback
+    if (video && typeof rvfc === 'function' && typeof request.originMs === 'number') {
+      let handle = 0
+      let stopped = false
+      const step = () => {
+        if (stopped) return
+        updateCaptureClock()
+        if (!video.paused && !video.ended) {
+          handle = (rvfc as (cb: () => void) => number).call(video, step)
+        }
+      }
+      handle = (rvfc as (cb: () => void) => number).call(video, step)
+      onCleanup(() => {
+        stopped = true
+        const cancel = (video as unknown as { cancelVideoFrameCallback?: (h: number) => void }).cancelVideoFrameCallback
+        if (typeof cancel === 'function') cancel.call(video, handle)
+      })
+    }
+  })
 
   async function toggleFavorite() {
     if (favBusy() || !props.onToggleFavorite) return
@@ -172,6 +285,7 @@ export function MediaViewer(props: {
               </div>
             </Show>
             <video
+              ref={(el) => { videoEl = el }}
               src={props.item.url}
               controls
               autoplay
@@ -180,9 +294,20 @@ export function MediaViewer(props: {
               poster={props.item.thumbnailUrl ? `${props.item.thumbnailUrl}` : undefined}
               onLoadStart={() => setVideoLoading(true)}
               onWaiting={() => setVideoLoading(true)}
-              onCanPlay={() => setVideoLoading(false)}
-              onPlaying={() => setVideoLoading(false)}
+              onCanPlay={() => { setVideoLoading(false); updateCaptureClock() }}
+              onPlaying={() => { setVideoLoading(false); updateCaptureClock() }}
+              onTimeUpdate={() => updateCaptureClock()}
+              onSeeked={() => updateCaptureClock()}
+              onError={() => { if (props.seek) setSeekFailed(true) }}
             />
+            <Show when={captureMs() !== null}>
+              <div class="viewer-capture-clock" role="timer" aria-label={t('viewer.captureClock')}>
+                {formatClockInZone(captureMs()!, props.seek?.zoneId, localeTag())}
+              </div>
+            </Show>
+            <Show when={seekFailed()}>
+              <div class="viewer-seek-note" role="alert">{t('viewer.seekFailed')}</div>
+            </Show>
           </div>
         }>
           <img
@@ -449,6 +574,7 @@ export function MediaViewerOverlay(props: {
           canFavorite={props.canFavorite}
           onToggleFavorite={props.canFavorite ? toggleFavorite : undefined}
           nav={navState()}
+          seek={target()?.seek ?? null}
           escapeBlocked={pendingDelete() !== null}
         />
       </Show>

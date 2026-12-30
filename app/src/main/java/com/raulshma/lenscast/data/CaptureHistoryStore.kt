@@ -10,6 +10,7 @@ import com.raulshma.lenscast.capture.CaptureMediaResolver
 import com.raulshma.lenscast.capture.model.CaptureHistory
 import com.raulshma.lenscast.capture.model.CaptureMediaFormat
 import com.raulshma.lenscast.capture.model.CaptureType
+import com.raulshma.lenscast.capture.model.RecordingPlaybackTiming
 import com.raulshma.lenscast.capture.model.RecordingTrigger
 import com.raulshma.lenscast.core.AppJson
 import com.raulshma.lenscast.core.StreamDefaults
@@ -235,16 +236,29 @@ class CaptureHistoryStore(
         fileSizeBytes: Long,
         durationMs: Long,
         trigger: RecordingTrigger = RecordingTrigger.MANUAL,
+        // The playback-origin facts (issue #50, see RecordingPlaybackTiming):
+        // only the CameraX take session can stamp them; every other producer
+        // (timelapse, pre-roll muxer) leaves them null and keeps the legacy
+        // approximate timeline treatment.
+        playbackStartMs: Long? = null,
+        hasAudio: Boolean? = null,
+        timingQuality: String? = null,
     ): CaptureHistory {
         return CaptureHistory(
             id = UUID.randomUUID().toString(),
             type = CaptureType.VIDEO,
             fileName = fileName,
             filePath = filePath,
+            // The save-finish stamp: gallery ordering and retention read it,
+            // and it must never be re-derived into a playback origin — the
+            // origin rides playbackStartMs instead.
             timestamp = System.currentTimeMillis(),
             fileSizeBytes = fileSizeBytes,
             durationMs = durationMs,
             trigger = trigger.wireName,
+            playbackStartMs = playbackStartMs,
+            hasAudio = hasAudio,
+            timingQuality = timingQuality,
         )
     }
 
@@ -304,6 +318,20 @@ class CaptureHistoryStore(
                 durationMs = incoming.durationMs.takeIf { it > 0 } ?: existing.durationMs,
                 trigger = existing.trigger ?: incoming.trigger,
                 favorite = existing.favorite || incoming.favorite,
+                // The playback origin (issue #50): the first stamp is the
+                // truth in either merge order — a MediaStore refresh merging
+                // an adopted copy (all three null) never erases it, and a
+                // refresh landing first never blocks the real entry's stamp
+                // from filling it in. Quality keeps the stronger verdict:
+                // a verified span never downgrades to approx through a merge.
+                playbackStartMs = existing.playbackStartMs ?: incoming.playbackStartMs,
+                hasAudio = existing.hasAudio ?: incoming.hasAudio,
+                timingQuality = when {
+                    existing.timingQuality == RecordingPlaybackTiming.VERIFIED ||
+                        incoming.timingQuality == RecordingPlaybackTiming.VERIFIED ->
+                        RecordingPlaybackTiming.VERIFIED
+                    else -> existing.timingQuality ?: incoming.timingQuality
+                },
             )
 
         /**

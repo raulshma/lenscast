@@ -200,6 +200,65 @@ class CaptureHistoryStoreMergeTest {
         assertEquals(existing.copy(favorite = true), merged)
     }
 
+    // ── mergeFields: playback origin (issue #50) ──
+
+    @Test
+    fun `mergeFields keeps the existing playback origin over an unstamped copy`() {
+        val existing = entry("a", "/m/a.mp4", timestamp = 100, durationMs = 300_000).copy(
+            playbackStartMs = 50L,
+            hasAudio = true,
+            timingQuality = "verified",
+        )
+        val incoming = entry("b", "/m/a.mp4", timestamp = 100, durationMs = 300_000)
+        assertEquals(existing, CaptureHistoryStore.mergeFields(existing, incoming))
+    }
+
+    @Test
+    fun `mergeFields fills the playback origin from the incoming copy in the other order`() {
+        val existing = entry("a", "/m/a.mp4", timestamp = 100, durationMs = 300_000)
+        val incoming = entry("b", "/m/a.mp4", timestamp = 100, durationMs = 300_000).copy(
+            playbackStartMs = 50L,
+            hasAudio = false,
+            timingQuality = "verified",
+        )
+        val merged = CaptureHistoryStore.mergeFields(existing, incoming)
+        assertEquals(50L, merged.playbackStartMs)
+        assertEquals(false, merged.hasAudio)
+        assertEquals("verified", merged.timingQuality)
+    }
+
+    @Test
+    fun `mergeFields never downgrades a verified timing quality to approx`() {
+        val verified = entry("a", "/m/a.mp4", timestamp = 100).copy(
+            playbackStartMs = 50L,
+            timingQuality = "verified",
+        )
+        val approx = entry("b", "/m/a.mp4", timestamp = 100).copy(
+            playbackStartMs = 60L,
+            timingQuality = "approx",
+        )
+        assertEquals("verified", CaptureHistoryStore.mergeFields(verified, approx).timingQuality)
+        assertEquals("verified", CaptureHistoryStore.mergeFields(approx, verified).timingQuality)
+        // …and the first origin stamp stands either way round.
+        assertEquals(50L, CaptureHistoryStore.mergeFields(verified, approx).playbackStartMs)
+        assertEquals(60L, CaptureHistoryStore.mergeFields(approx, verified).playbackStartMs)
+    }
+
+    @Test
+    fun `history JSON from before the playback fields existed decodes with null origins`() {
+        // A capture_history.json row written before issue #50: no
+        // playbackStartMs/hasAudio/timingQuality members at all.
+        val legacyJson = """{"id":"a","type":"VIDEO","fileName":"a.mp4",""" +
+            """"filePath":"/m/a.mp4","timestamp":100,"fileSizeBytes":10,"durationMs":5}"""
+        val decoded = com.raulshma.lenscast.core.AppJson.moshi
+            .adapter(CaptureHistory::class.java)
+            .fromJson(legacyJson)
+        assertEquals("a", decoded?.id)
+        assertNull(decoded?.playbackStartMs)
+        assertNull(decoded?.hasAudio)
+        assertNull(decoded?.timingQuality)
+    }
+
     @Test
     fun `empty device media leaves the list sorted unchanged`() {
         val existing = listOf(

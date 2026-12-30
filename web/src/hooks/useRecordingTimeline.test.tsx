@@ -1,15 +1,17 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render } from '@solidjs/testing-library'
-import type { DetectionEvent, RecordingSession } from '../types'
+import type { DetectionEvent, RecordingSession, RecordingSessionsResponse } from '../types'
 import {
   createRecordingTimeline,
   EVENT_MARKERS_LIMIT,
+  markerTitle,
   segmentTitle,
   type RecordingTimeline,
   type RecordingTimelineDeps,
 } from './useRecordingTimeline'
-import { dayStartMs, shiftDayKey, todayKey } from '../lib/timeline'
+import { dayStartMs, localDayWindow, shiftDayKey, todayKey } from '../lib/timeline'
+import { closeMedia, viewerTarget } from '../lib/viewerStore'
 
 /**
  * The shared recording-timeline behavior (the useGalleryPager factory
@@ -57,6 +59,7 @@ function mountTimeline(deps: RecordingTimelineDeps) {
 
 afterEach(() => {
   cleanup()
+  closeMedia()
   vi.restoreAllMocks()
 })
 
@@ -180,5 +183,161 @@ describe('createRecordingTimeline day stepping and now-line', () => {
     const { timeline } = mountTimeline({ getRecordingSessions, getDetectionEvents })
     await vi.waitFor(() => expect(timeline().segments()).toHaveLength(1))
     expect(segmentTitle(timeline().segments()[0])).toMatch(/^motion · .+–.+/)
+  })
+})
+
+describe('server-resolved markers (issue #50)', () => {
+  const H = 3_600_000
+
+  /** A new-server sessions body for `day`: camera bounds = that day's local window, in UTC. */
+  function serverBody(day: string, overrides: Record<string, unknown> = {}): RecordingSessionsResponse {
+    const win = localDayWindow(day)!
+    const start = win.startMs
+    return {
+      sessions: [{
+        id: 'sess-1', startMs: start, endMs: start + 5 * H, trigger: 'continuous',
+        mediaId: 'clip-1', playbackStartMs: start, hasAudio: true, timingQuality: 'verified',
+      }],
+      dayStartMs: start,
+      dayEndMs: win.endMs,
+      zoneId: 'UTC',
+      markers: [
+        { id: 'e-ready', type: 'motion', timestampMs: start + 2 * H, labels: ['person'], status: 'ready', mediaId: 'clip-1', offsetMs: 2 * H },
+        { id: 'e-sound', type: 'sound', timestampMs: start + 3 * H, labels: ['dog'], status: 'ready', mediaId: 'clip-1', offsetMs: 3 * H },
+        { id: 'e-gap', type: 'motion', timestampMs: start + 4 * H, labels: ['person'], status: 'unresolved' },
+      ],
+      ...overrides,
+    }
+  }
+
+  it('server markers are authoritative: no events fetch, window and zone come from the camera', async () => {
+    const today = todayKey()
+    const getRecordingSessions = vi.fn(async () => serverBody(today))
+    const getDetectionEvents = vi.fn(async () => ({ events: [eventOn(today, 'legacy', 1)], total: 1 }))
+    const { timeline } = mountTimeline({ getRecordingSessions, getDetectionEvents })
+    const win = localDayWindow(today)!
+
+    await vi.waitFor(() => expect(timeline().usingServerMarkers()).toBe(true))
+    await new Promise((r) => setTimeout(r, 0))
+    expect(getDetectionEvents).not.toHaveBeenCalled()
+    expect(timeline().trackStart()).toBe(win.startMs)
+    expect(timeline().trackEnd()).toBe(win.endMs)
+    expect(timeline().zoneId()).toBe('UTC')
+    expect(timeline().markers().map((m) => m.id)).toEqual(['e-ready', 'e-sound', 'e-gap'])
+    expect(timeline().markers()[0].playable).toBe(true)
+    expect(timeline().markers()[2].playable).toBe(false)
+    expect(timeline().allMarkers()).toHaveLength(3)
+    expect(timeline().audio()).toEqual({ withAudio: 1, withoutAudio: 0, unknown: 0 })
+    expect(timeline().availableLabels()).toEqual(['dog', 'person'])
+    expect(timeline().availableTypes()).toEqual(['motion', 'sound'])
+    expect(timeline().markerGroups()).toHaveLength(3)
+    expect(timeline().hourTicks()[0].label).toBe(new Intl.DateTimeFormat('en-GB', { hour: '2-digit', hourCycle: 'h23', timeZone: 'UTC' }).format(win.startMs))
+  })
+
+  it('a 25-hour camera window positions markers by elapsed span', async () => {
+    const today = todayKey()
+    const win = localDayWindow(today)!
+    const getRecordingSessions = vi.fn(async (): Promise<RecordingSessionsResponse> => ({
+      sessions: [{ id: 's', startMs: win.startMs, endMs: win.startMs + H, trigger: 'continuous', mediaId: 'c' }],
+      dayStartMs: win.startMs, dayEndMs: win.startMs + 25 * H, zoneId: 'UTC',
+      markers: [{ id: 'late', type: 'motion', timestampMs: win.startMs + 24 * H, labels: [], status: 'unresolved' }],
+    }))
+    const getDetectionEvents = vi.fn(async () => ({ events: [], total: 0 }))
+    const { timeline } = mountTimeline({ getRecordingSessions, getDetectionEvents })
+    await vi.waitFor(() => expect(timeline().markers()).toHaveLength(1))
+    expect(timeline().trackEnd()).toBe(win.startMs + 25 * H)
+    expect(timeline().markers()[0].pct).toBeCloseTo(96)
+  })
+
+  it('kind and label filters narrow markers only — segments (coverage) stay', async () => {
+    const today = todayKey()
+    const getRecordingSessions = vi.fn(async () => serverBody(today))
+    const getDetectionEvents = vi.fn(async () => ({ events: [], total: 0 }))
+    const { timeline } = mountTimeline({ getRecordingSessions, getDetectionEvents })
+    await vi.waitFor(() => expect(timeline().markers()).toHaveLength(3))
+    const segmentCount = timeline().segments().length
+
+    timeline().toggleMarkerType('sound')
+    expect(timeline().markers().map((m) => m.id)).toEqual(['e-sound'])
+    expect(timeline().filtersActive()).toBe(true)
+    timeline().toggleMarkerType('sound')
+    expect(timeline().markers()).toHaveLength(3)
+
+    timeline().toggleMarkerLabel('person')
+    expect(timeline().markers().map((m) => m.id)).toEqual(['e-ready', 'e-gap'])
+    expect(timeline().segments()).toHaveLength(segmentCount)
+
+    timeline().clearMarkerFilters()
+    expect(timeline().filtersActive()).toBe(false)
+    expect(timeline().markers()).toHaveLength(3)
+  })
+
+  it('openMarker opens ready media at the offset and re-seeks in place; gap markers never open', async () => {
+    const today = todayKey()
+    const getRecordingSessions = vi.fn(async () => serverBody(today))
+    const getDetectionEvents = vi.fn(async () => ({ events: [], total: 0 }))
+    const { timeline } = mountTimeline({ getRecordingSessions, getDetectionEvents })
+    await vi.waitFor(() => expect(timeline().markers()).toHaveLength(3))
+    const [ready, sound, gap] = timeline().markers()
+    const win = localDayWindow(today)!
+
+    timeline().openMarker(gap)
+    expect(viewerTarget()).toBeNull()
+
+    timeline().openMarker(ready)
+    expect(viewerTarget()).toMatchObject({
+      id: 'clip-1',
+      seek: { offsetMs: 2 * H, originMs: win.startMs, zoneId: 'UTC' },
+    })
+    const firstRequest = viewerTarget()!.seek!.requestId
+
+    timeline().openMarker(sound)
+    expect(viewerTarget()?.id).toBe('clip-1')
+    expect(viewerTarget()?.seek?.offsetMs).toBe(3 * H)
+    expect(viewerTarget()!.seek!.requestId).toBeGreaterThan(firstRequest)
+
+    expect(markerTitle(ready, 'UTC')).toContain('click to jump')
+    expect(markerTitle(gap, 'UTC')).toContain('no verified footage')
+    expect(segmentTitle(timeline().segments()[0], 'UTC')).toContain('with audio')
+  })
+
+  it('pending markers flip hasPending, refresh re-fetches, and the day polls itself', async () => {
+    const today = todayKey()
+    const body = () => serverBody(today, {
+      markers: [{ id: 'e-pend', type: 'motion', timestampMs: localDayWindow(today)!.startMs + H, labels: [], status: 'pending' }],
+    })
+    const getRecordingSessions = vi.fn(async () => body())
+    const getDetectionEvents = vi.fn(async () => ({ events: [], total: 0 }))
+    const { timeline } = mountTimeline({ getRecordingSessions, getDetectionEvents, refreshTickMs: 15 })
+    await vi.waitFor(() => expect(timeline().hasPending()).toBe(true))
+
+    // Silent auto-refresh keeps re-fetching the viewed day while pending.
+    await vi.waitFor(() => expect(getRecordingSessions.mock.calls.length).toBeGreaterThanOrEqual(3))
+
+    const before = getRecordingSessions.mock.calls.length
+    await timeline().refresh()
+    expect(getRecordingSessions.mock.calls.length).toBeGreaterThan(before)
+  })
+
+  it('markersTruncated surfaces from the response (retained history at its bound)', async () => {
+    const today = todayKey()
+    const getRecordingSessions = vi.fn(async () => serverBody(today, { markersTruncated: true }))
+    const getDetectionEvents = vi.fn(async () => ({ events: [], total: 0 }))
+    const { timeline } = mountTimeline({ getRecordingSessions, getDetectionEvents })
+    await vi.waitFor(() => expect(timeline().markersTruncated()).toBe(true))
+  })
+
+  it('an absent markers field (old server) falls back to the events feed, passive markers', async () => {
+    const today = todayKey()
+    const { markers: _ignored, ...oldBody } = serverBody(today)
+    void _ignored
+    const getRecordingSessions = vi.fn(async () => oldBody)
+    const getDetectionEvents = vi.fn(async () => ({ events: [eventOn(today, 'legacy', 6)], total: 1 }))
+    const { timeline } = mountTimeline({ getRecordingSessions, getDetectionEvents })
+    await vi.waitFor(() => expect(timeline().markers().map((m) => m.id)).toEqual(['legacy']))
+    expect(timeline().usingServerMarkers()).toBe(false)
+    expect(timeline().markers()[0].playable).toBe(false)
+    // Bounds still came from the camera even though markers are legacy.
+    expect(timeline().trackStart()).toBe(localDayWindow(today)!.startMs)
   })
 })

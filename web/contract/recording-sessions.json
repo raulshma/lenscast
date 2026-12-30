@@ -5,35 +5,80 @@
       "startMs": 1788796800000,
       "endMs": 1788800400000,
       "trigger": "manual",
-      "mediaId": "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+      "mediaId": "7c9e6679-7425-40de-944b-e07fc1f90ae7",
+      "playbackStartMs": null,
+      "hasAudio": null,
+      "timingQuality": null
     },
     {
       "id": "2f8a1c3d-5b6e-4a7c-9d0e-1f2a3b4c5d6e",
       "startMs": 1788825600000,
       "endMs": 1788826500000,
       "trigger": "motion",
-      "mediaId": "2f8a1c3d-5b6e-4a7c-9d0e-1f2a3b4c5d6e"
+      "mediaId": "2f8a1c3d-5b6e-4a7c-9d0e-1f2a3b4c5d6e",
+      "playbackStartMs": null,
+      "hasAudio": null,
+      "timingQuality": null
     },
     {
       "id": "9a8b7c6d-5e4f-4a3b-2c1d-0e9f8a7b6c5d",
       "startMs": 1788850000000,
       "endMs": 1788850060000,
       "trigger": "sound",
-      "mediaId": "9a8b7c6d-5e4f-4a3b-2c1d-0e9f8a7b6c5d"
+      "mediaId": "9a8b7c6d-5e4f-4a3b-2c1d-0e9f8a7b6c5d",
+      "playbackStartMs": null,
+      "hasAudio": null,
+      "timingQuality": null
     },
     {
       "id": "4c4d4e4f-5a5b-4c5d-8e5f-1a2b3c4d5e6f",
       "startMs": 1788862200000,
       "endMs": 1788865800000,
       "trigger": "continuous",
-      "mediaId": "4c4d4e4f-5a5b-4c5d-8e5f-1a2b3c4d5e6f"
+      "mediaId": "4c4d4e4f-5a5b-4c5d-8e5f-1a2b3c4d5e6f",
+      "playbackStartMs": 1788862200000,
+      "hasAudio": true,
+      "timingQuality": "verified"
     },
     {
       "id": "6f7a8b9c-0d1e-4f2a-b3c4-d5e6f7a8b9c0",
       "startMs": 1788868800000,
       "endMs": 1788869100000,
       "trigger": "interval",
-      "mediaId": "6f7a8b9c-0d1e-4f2a-b3c4-d5e6f7a8b9c0"
+      "mediaId": "6f7a8b9c-0d1e-4f2a-b3c4-d5e6f7a8b9c0",
+      "playbackStartMs": null,
+      "hasAudio": null,
+      "timingQuality": null
     }
-  ]
+  ],
+  "dayStartMs": 1788796800000,
+  "dayEndMs": 1788883200000,
+  "zoneId": "UTC",
+  "markers": [
+    {
+      "id": "b1c2d3e4-5f6a-4b5c-8d9e-0f1a2b3c4d5e",
+      "type": "motion",
+      "timestampMs": 1788862320000,
+      "labels": [
+        "person"
+      ],
+      "durationMs": 45000,
+      "status": "ready",
+      "mediaId": "4c4d4e4f-5a5b-4c5d-8e5f-1a2b3c4d5e6f",
+      "offsetMs": 120000
+    },
+    {
+      "id": "c2d3e4f5-6a7b-4c5d-9e0f-1a2b3c4d5e6f7",
+      "type": "sound",
+      "timestampMs": 1788866100000,
+      "labels": [
+        "speech"
+      ],
+      "durationMs": null,
+      "status": "unresolved",
+      "mediaId": null,
+      "offsetMs": null
+    }
+  ],
+  "markersTruncated": false
 }

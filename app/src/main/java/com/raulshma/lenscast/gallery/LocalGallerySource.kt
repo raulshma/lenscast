@@ -74,6 +74,14 @@ class LocalGallerySource(
     private val mediaKeyProvider: MediaCrypto.KeyProvider,
     /** The scope the derived quota bar and the exit-flush deletes run on. */
     private val scope: CoroutineScope,
+    /**
+     * The day-timeline resolver for the review surface: the camera's own
+     * `RecordingSessionsWebHandler.sessions(day)` answer for a
+     * `YYYY-MM-DD` day (null = today), wired in the composition root.
+     * Null keeps the review surface on its empty state (no resolver
+     * wired — tests and partial graphs).
+     */
+    private val timelineJsonProvider: ((String?) -> String)? = null,
 ) : GallerySource {
 
     override val items: StateFlow<List<CaptureHistory>> = store.history
@@ -215,11 +223,29 @@ class LocalGallerySource(
         }
     }
 
+    override suspend fun loadTimeline(day: String?): RecordingTimelineData {
+        val provider = timelineJsonProvider ?: return RecordingTimelineData.EMPTY
+        // The handler joins the in-memory stores and serializes; keep both
+        // the call and the parse off the caller's thread.
+        val json = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { provider(day) }
+        return RecordingTimelineParser.parse(json)
+    }
+
+    @Composable
+    override fun video(item: CaptureHistory, modifier: Modifier) {
+        video(item, modifier, seekOffsetMs = null, onPositionMs = {})
+    }
+
     @Composable
     // media3's MediaSource surface (the encrypted-video factory) is
     // @UnstableApi-annotated — the same deliberate opt-in as the rungs.
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-    override fun video(item: CaptureHistory, modifier: Modifier) {
+    override fun video(
+        item: CaptureHistory,
+        modifier: Modifier,
+        seekOffsetMs: Long?,
+        onPositionMs: (Long) -> Unit,
+    ) {
         val context = LocalContext.current
         val encryptedVideos by session.encryptedVideoIds.collectAsState()
         // The four-way display verdict, resolved as a type: encryption wins by
@@ -278,6 +304,38 @@ class LocalGallerySource(
         }
         DisposableEffect(Unit) {
             onDispose { exoPlayer.release() }
+        }
+
+        // The review jump (issue #50): once the prepared file is READY, seek
+        // to the resolved event offset with EXACT parameters — the player
+        // decodes from the target frame instead of the preceding keyframe,
+        // so the first shown frame is the event's frame. A missing file
+        // (STATE_IDLE forever) simply never seeks; the unavailable slot
+        // below already says so.
+        val seekTargetMs = seekOffsetMs
+        LaunchedEffect(exoPlayer, resolved, item.filePath, seekTargetMs) {
+            if (seekTargetMs == null || resolved == ResolvedMedia.Missing) return@LaunchedEffect
+            var waitedMs = 0L
+            while (exoPlayer.playbackState != androidx.media3.common.Player.STATE_READY && waitedMs < 10_000L) {
+                kotlinx.coroutines.delay(100L)
+                waitedMs += 100L
+            }
+            if (exoPlayer.playbackState == androidx.media3.common.Player.STATE_READY) {
+                exoPlayer.setSeekParameters(androidx.media3.exoplayer.SeekParameters.EXACT)
+                exoPlayer.seekTo(0, seekTargetMs)
+            }
+        }
+
+        // The synchronized-clock feed: report the player's position on a
+        // short cadence while this slot composes. rememberUpdatedState
+        // keeps the poll loop keyed on the player, not on the (per-
+        // recomposition) lambda identity.
+        val latestOnPosition = androidx.compose.runtime.rememberUpdatedState(onPositionMs)
+        LaunchedEffect(exoPlayer, item.filePath) {
+            while (true) {
+                latestOnPosition.value(exoPlayer.currentPosition.coerceAtLeast(0L))
+                kotlinx.coroutines.delay(250L)
+            }
         }
 
         Box(modifier = modifier, contentAlignment = Alignment.Center) {

@@ -2860,6 +2860,37 @@ html, body {
   border-radius: var(--lc-radius);
 }
 
+/* Camera-clock overlay + seek failure note over the video (issue #50):
+   the clock is origin + media position, read in the camera zone. */
+.viewer-capture-clock {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 6;
+  padding: 3px 8px;
+  border-radius: var(--lc-radius-sm);
+  background: rgba(0, 0, 0, 0.62);
+  color: #fff;
+  font-family: var(--lc-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.viewer-seek-note {
+  position: absolute;
+  bottom: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  padding: 4px 10px;
+  border-radius: var(--lc-radius-sm);
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
 .gallery-viewer-bar {
   display: flex;
   align-items: center;
@@ -3832,6 +3863,160 @@ html, body {
 
 .timeline-marker-tamper {
   background: var(--lc-danger);
+}
+
+/* Segments verified to carry no audio track read hatched, so a silent
+   continuous stretch is distinguishable from one whose audio is unknown
+   (issue #50 audio coverage). */
+.timeline-segment-no-audio {
+  background-image: repeating-linear-gradient(
+    45deg,
+    transparent 0,
+    transparent 3px,
+    rgba(0, 0, 0, 0.45) 3px,
+    rgba(0, 0, 0, 0.45) 5px
+  );
+}
+
+/* Playable markers are real buttons with a forgiving hit area around the
+   3px tick; keyboard focus gets the same outline bars get. */
+.timeline-marker-btn {
+  position: absolute;
+  top: 0;
+  width: 14px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  transform: translateX(-50%);
+  cursor: pointer;
+}
+
+.timeline-marker-btn .timeline-marker {
+  position: static;
+  display: block;
+  margin: 0 auto;
+  transform: none;
+}
+
+.timeline-marker-btn:hover .timeline-marker,
+.timeline-marker-btn:focus-visible .timeline-marker {
+  filter: brightness(1.4);
+}
+
+.timeline-segment-link:focus-visible,
+.timeline-marker-btn:focus-visible,
+.timeline-filter-chip:focus-visible,
+.timeline-event-btn:focus-visible {
+  outline: 2px solid var(--lc-accent);
+  outline-offset: 1px;
+}
+
+/* Kind/label marker filters: small toggle chips, pressed = active. */
+.timeline-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  padding: 6px 2px 0;
+}
+
+.timeline-filter-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.timeline-filter-chip {
+  padding: 2px 9px;
+  border: 1px solid var(--lc-border);
+  border-radius: 999px;
+  background: var(--lc-surface-2);
+  color: var(--lc-text-muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.timeline-filter-chip[aria-pressed='true'] {
+  border-color: var(--lc-accent);
+  color: var(--lc-text);
+  background: var(--lc-surface);
+}
+
+.timeline-filter-clear {
+  border-style: dashed;
+}
+
+/* The grouped, keyboard-accessible event list under the ticks: every
+   marker keeps its exact time; playable rows are buttons. */
+.timeline-events {
+  padding: 6px 2px 0;
+}
+
+.timeline-events-heading {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--lc-text-muted);
+}
+
+.timeline-event-groups,
+.timeline-event-group {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+}
+
+.timeline-event-groups {
+  max-height: 168px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.timeline-event-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-left: 8px;
+  border-left: 2px solid var(--lc-border);
+}
+
+.timeline-event-btn {
+  padding: 1px 4px;
+  border: 0;
+  border-radius: var(--lc-radius-sm);
+  background: transparent;
+  color: var(--lc-text);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.timeline-event-btn:hover {
+  background: var(--lc-surface-2);
+}
+
+.timeline-event-name {
+  font-size: 12px;
+  color: var(--lc-text-muted);
+}
+
+/* Zone / audio-coverage / pending meta row under the list. */
+.timeline-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 8px;
+}
+
+.timeline-meta-chip {
+  padding: 2px 9px;
+  border: 1px solid var(--lc-border);
+  border-radius: 999px;
+  background: var(--lc-surface-2);
+  color: var(--lc-text-muted);
+  font-size: 11px;
 }
 
 .timeline-ticks {

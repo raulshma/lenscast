@@ -246,8 +246,6 @@ class MediaResponder(
     data class SnapshotOptions(val highRes: Boolean, val saveToDisk: Boolean)
 
     companion object {
-        private const val MAX_CHUNK_BYTES = 2 * 1024 * 1024L
-
         /**
          * The `bytes=start-end` decision. Null means "serve full content":
          * no header, a foreign unit, or a spec without a dash. Every returned
@@ -275,8 +273,9 @@ class MediaResponder(
                     val end = if (endStr.isNotEmpty()) {
                         (endStr.toLongOrNull() ?: maxEnd).coerceIn(start, maxEnd)
                     } else {
-                        // Limit chunk size to 2MB to avoid excessive memory use
-                        (start + MAX_CHUNK_BYTES - 1).coerceAtMost(maxEnd)
+                        // NanoHTTPD streams the body. Truncating an open range
+                        // makes FFmpeg see premature EOF before the target frame.
+                        maxEnd
                     }
                     return ResolvedRange(start, end)
                 }

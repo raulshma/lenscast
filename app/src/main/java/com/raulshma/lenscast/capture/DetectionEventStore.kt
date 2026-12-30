@@ -283,13 +283,23 @@ sealed interface DetectionEventMutation {
  * statistics, the [DetectionStatsStore] this log counts every recorded
  * event into.
  */
-class DetectionEventStore private constructor(
+class DetectionEventStore internal constructor(
     private val file: File,
     /** Counts every recorded event, for as long as it is kept; seeded from this log on open. */
     private val statsStore: DetectionStatsStore,
     /** The live event-retention window in days (0 = keep forever). */
     private val retentionDays: () -> Int = { StreamDefaults.RETENTION_DAYS_DISABLED },
     private val nowMs: () -> Long = System::currentTimeMillis,
+    /**
+     * The compact retained marker index (issue #50) this log mirrors into:
+     * every recorded/updated event lands here as a snapshot-free row, so
+     * the day timeline keeps its markers long after the 200-row log evicts
+     * them. Explicit deletes and clears remove rows from both stores; the
+     * log's automatic cap eviction does not. Null in tests that never read
+     * the timeline. Exposed so the sessions handler reads the same index
+     * the writer mirrors into.
+     */
+    val markerIndex: RetainedMarkerIndex? = null,
 ) {
 
     private val lock = Any()
@@ -344,6 +354,14 @@ class DetectionEventStore private constructor(
         // them — or lost their file — hands over what it still holds, once;
         // the statistics keep their own when they have any.
         statsStore.seed(allEvents())
+        // The restart reconcile for the marker index (issue #50): rows the
+        // log still holds but the index lacks — recorded before the index
+        // existed, or a mirror write lost to a crash — gain their compact
+        // rows. Best-effort like the statistics seed: the log itself stands.
+        markerIndex?.let { index ->
+            runCatching { index.reconcileFrom(allEvents()) }
+                .onFailure { Log.w(TAG, "Failed to reconcile retained markers on open", it) }
+        }
     }
 
     /** Append one event (newest first), evict the oldest past the cap and the window, persist, publish. */
@@ -355,6 +373,7 @@ class DetectionEventStore private constructor(
             events = DetectionEventLogPolicy.append(events, recorded)
             pruneRetentionLocked()
             persistLocked()
+            mirrorLocked(recorded)
         }
         _eventsFlow.tryEmit(recorded)
         _mutationsFlow.tryEmit(DetectionEventMutation.Upsert(recorded))
@@ -363,6 +382,15 @@ class DetectionEventStore private constructor(
         // turn a dispatched event into a failed one.
         runCatching { statsStore.record(recorded) }
             .onFailure { Log.w(TAG, "Failed to count a detection event in the statistics", it) }
+    }
+
+    // Mirror under the same lock as the event mutation. A concurrent clear
+    // or delete must not be followed by a stale write resurrecting a marker.
+    private fun mirrorLocked(event: DetectionEvent) {
+        markerIndex?.let { index ->
+            runCatching { index.upsert(RetainedMarker.fromEvent(event)) }
+                .onFailure { Log.w(TAG, "Failed to persist a timeline marker", it) }
+        }
     }
 
     /**
@@ -380,6 +408,7 @@ class DetectionEventStore private constructor(
                 val newEvent = transform(events[index])
                 events = events.toMutableList().also { it[index] = newEvent }
                 persistLocked()
+                mirrorLocked(newEvent)
                 updated = newEvent
             } else {
                 // Bounded: an id that never records (the dispatch gave up)
@@ -519,6 +548,10 @@ class DetectionEventStore private constructor(
                 }
             }
             persistLocked()
+            markerIndex?.let { index ->
+                runCatching { index.delete(removed) }
+                    .onFailure { Log.w(TAG, "Failed to delete retained markers", it) }
+            }
         }
         if (removed.isNotEmpty()) _mutationsFlow.tryEmit(DetectionEventMutation.Deleted(removed))
         return removed
@@ -561,6 +594,10 @@ class DetectionEventStore private constructor(
             events = emptyList()
             parked.clear()
             persistLocked()
+            markerIndex?.let { index ->
+                runCatching { index.clear() }
+                    .onFailure { Log.w(TAG, "Failed to clear retained markers", it) }
+            }
             had
         }
         if (hadEvents) _mutationsFlow.tryEmit(DetectionEventMutation.Cleared)
@@ -621,12 +658,14 @@ class DetectionEventStore private constructor(
             context: Context,
             statsStore: DetectionStatsStore,
             retentionDays: () -> Int = { StreamDefaults.RETENTION_DAYS_DISABLED },
+            markerIndex: RetainedMarkerIndex? = null,
         ): DetectionEventStore =
             instance ?: synchronized(this) {
                 instance ?: DetectionEventStore(
                     File(context.applicationContext.filesDir, FILE_NAME),
                     statsStore,
                     retentionDays,
+                    markerIndex = markerIndex,
                 ).also { instance = it }
             }
     }

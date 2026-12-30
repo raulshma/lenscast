@@ -81,6 +81,19 @@ fun MediaViewerScreen(
     initialMediaId: String,
     pagerState: PagerState,
     /**
+     * The issue-#50 review jump: the exact millisecond offset in the
+     * opened video to seek to (null = a plain gallery open), the
+     * wall-clock origin the synchronized playback clock anchors on, and
+     * whether that origin is measured. The clock renders only while an
+     * origin rides along — a normal gallery open keeps its static
+     * timestamp instead of an approximate advancing one.
+     */
+    seekOffsetMs: Long? = null,
+    playbackOriginMs: Long? = null,
+    cameraZoneId: String? = null,
+    playbackVerified: Boolean = false,
+    hasAudio: Boolean? = null,
+    /**
      * The [GallerySource] whose render slots decode the paged media and whose
      * verdicts gate the mutating affordances (favorite toggle, share,
      * open-externally, delete copy).
@@ -106,6 +119,14 @@ fun MediaViewerScreen(
 
     val currentIndex = pagerState.currentPage
     val mediaItem = allItems.getOrElse(currentIndex) { allItems.first() }
+
+    // The synchronized playback clock's position feed (issue #50): the
+    // video slot reports its player position here, and the details panel
+    // renders origin + position — the same mapping the marker offsets
+    // were computed with, so the clock and the event list agree.
+    var playbackPositionMs by remember(mediaItem.id) {
+        mutableStateOf(0L)
+    }
 
     val pendingDelete = deleteTarget
     if (pendingDelete != null) {
@@ -148,6 +169,12 @@ fun MediaViewerScreen(
                 CaptureType.VIDEO -> VideoViewer(
                     item = item,
                     source = source,
+                    // Only the initially-opened item receives the review
+                    // jump; paging to a neighbor is a plain gallery open.
+                    seekOffsetMs = if (item.id == initialMediaId) seekOffsetMs else null,
+                    onPositionMs = { position ->
+                        if (item.id == mediaItem.id) playbackPositionMs = position
+                    },
                 )
             }
         }
@@ -259,6 +286,34 @@ fun MediaViewerScreen(
                         if (mediaItem.fileSizeBytes > 0) ViewerMetaChip(formatFileSize(mediaItem.fileSizeBytes))
                         if (mediaItem.type == CaptureType.VIDEO && mediaItem.durationMs > 0) ViewerMetaChip(formatDuration(mediaItem.durationMs))
                     }
+                    // The synchronized camera clock (issue #50): origin +
+                    // live player position, shown only for review opens
+                    // that carried an origin. An unverified origin reads
+                    // as approximate; a known audio verdict rides along.
+                    if (mediaItem.id == initialMediaId && mediaItem.type == CaptureType.VIDEO && playbackOriginMs != null) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ViewerMetaChip(
+                                stringResource(
+                                    R.string.gallery_timeline_clock_now,
+                                    timelineTime(playbackOriginMs + playbackPositionMs, cameraZoneId),
+                                ),
+                            )
+                            if (!playbackVerified) {
+                                ViewerMetaChip(stringResource(R.string.gallery_timeline_timing_approx))
+                            }
+                            hasAudio?.let { audio ->
+                                ViewerMetaChip(
+                                    stringResource(
+                                        if (audio) {
+                                            R.string.gallery_timeline_audio_yes
+                                        } else {
+                                            R.string.gallery_timeline_audio_no
+                                        },
+                                    ),
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -338,12 +393,17 @@ private fun PhotoViewer(
 }
 
 @Composable
-private fun VideoViewer(item: CaptureHistory, source: GallerySource) {
+private fun VideoViewer(
+    item: CaptureHistory,
+    source: GallerySource,
+    seekOffsetMs: Long? = null,
+    onPositionMs: (Long) -> Unit = {},
+) {
     // Playback binding is the source's slot: this phone's files/decrypting
     // stream locally, the authed media route over the device's engine
     // remotely. The slot owns its unavailable state too.
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        source.video(item, Modifier.fillMaxSize())
+        source.video(item, Modifier.fillMaxSize(), seekOffsetMs, onPositionMs)
     }
 }
 

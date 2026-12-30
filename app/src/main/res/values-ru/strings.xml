@@ -264,6 +264,34 @@
 
     <!-- ── Экраны галереи ── -->
     <string name="gallery_title">Галерея</string>
+    <string name="gallery_timeline_title">Шкала записей</string>
+    <string name="gallery_timeline_open_cd">Открыть шкалу записей</string>
+    <string name="gallery_timeline_previous_day_cd">Предыдущий день</string>
+    <string name="gallery_timeline_next_day_cd">Следующий день</string>
+    <string name="gallery_timeline_today">Сегодня</string>
+    <string name="gallery_timeline_no_recordings">Нет записей в этот день</string>
+    <string name="gallery_timeline_no_events">Нет событий в этот день</string>
+    <string name="gallery_timeline_no_matching_events">Нет событий по текущим фильтрам</string>
+    <string name="gallery_timeline_events_heading">События</string>
+    <string name="gallery_timeline_recordings_heading">Записи</string>
+    <string name="gallery_timeline_event_count">Событий: %1$d</string>
+    <string name="gallery_timeline_filter_kinds">Тип</string>
+    <string name="gallery_timeline_filter_labels">Метка</string>
+    <string name="gallery_timeline_clear_filters">Сбросить фильтры</string>
+    <string name="gallery_timeline_status_ready">Воспроизвести отсюда</string>
+    <string name="gallery_timeline_status_pending">Запись ещё не завершена</string>
+    <string name="gallery_timeline_status_gap">Нет записи в это время</string>
+    <string name="gallery_timeline_status_ambiguous">Неясно, к какой записи это относится</string>
+    <string name="gallery_timeline_status_missing">Оригинальная запись больше недоступна</string>
+    <string name="gallery_timeline_status_unavailable">Оригинальная запись недоступна</string>
+    <string name="gallery_timeline_play_from_here_cd">Воспроизвести оригинальную запись с этого события</string>
+    <string name="gallery_timeline_session_range">%1$s – %2$s</string>
+    <string name="gallery_timeline_audio_yes">Аудио</string>
+    <string name="gallery_timeline_audio_no">Без аудио</string>
+    <string name="gallery_timeline_timing_verified">Точное время</string>
+    <string name="gallery_timeline_timing_approx">Прибл. время</string>
+    <string name="gallery_timeline_clock_now">Время камеры %1$s</string>
+    <string name="gallery_timeline_markers_truncated">Старые события могли быть удалены — этот день может быть неполным.</string>
     <string name="gallery_select_media_cd">Выбрать медиафайлы</string>
     <string name="gallery_delete_selected_title">Удалить выбранное</string>
     <plurals name="gallery_delete_selected_message">

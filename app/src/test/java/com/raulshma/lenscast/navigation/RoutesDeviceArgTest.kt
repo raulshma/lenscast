@@ -80,9 +80,51 @@ class RoutesDeviceArgTest {
 
     @Test
     fun `the viewer pattern keeps its mediaId arg and gains the optional device arg`() {
-        assertEquals("viewer/{mediaId}?device={device}", Routes.VIEWER)
+        assertEquals(
+            "viewer/{mediaId}?device={device}&seek={seek}&origin={origin}&verified={verified}&audio={audio}&zone={zone}",
+            Routes.VIEWER,
+        )
         assertEquals("viewer/m-42", Routes.viewer("m-42"))
         assertEquals("viewer/m-42", Routes.viewer("m-42", null))
+    }
+
+    @Test
+    fun `a timeline review open carries seek and origin beside the device arg`() {
+        val route = Routes.viewer(
+            mediaId = "m-42",
+            deviceId = "dev-3",
+            seekOffsetMs = 120_000L,
+            playbackOriginMs = 1_700_000_000_000L,
+            verified = true,
+            hasAudio = false,
+        )
+        assertEquals(
+            "viewer/m-42?device=dev-3&seek=120000&origin=1700000000000&verified=true&audio=false",
+            route,
+        )
+        assertEquals("dev-3", parseDevice(route))
+    }
+
+    @Test
+    fun `a plain viewer open carries no review args`() {
+        assertFalse(Routes.viewer("m-42").contains("seek="))
+        assertFalse(Routes.viewer("m-42", "dev-3").contains("seek="))
+    }
+
+    // ── timeline ──
+
+    @Test
+    fun `the timeline pattern carries the optional query arg and the builder has a plain local form`() {
+        assertEquals("timeline?device={device}", Routes.TIMELINE)
+        assertEquals("timeline", Routes.timeline())
+        assertEquals("timeline", Routes.timeline(null))
+    }
+
+    @Test
+    fun `a timeline device id round-trips through the query arg`() {
+        val route = Routes.timeline("dev-8")
+        assertEquals("timeline?device=dev-8", route)
+        assertEquals("dev-8", parseDevice(route))
     }
 
     @Test

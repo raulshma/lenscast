@@ -55,9 +55,9 @@ class MediaResponderRangeFuzzTest {
         // Suffix form: the parser reads it as start 0 / end 500 (documented
         // simplification — preserved as-is by the clamp fix).
         assertEquals(MediaResponder.ResolvedRange(0, 500), MediaResponder.resolveRange("bytes=-500", 1000))
-        // The 2MB open-ended window cap.
+        // Open ranges preserve the entire remaining length even above 4 GiB.
         assertEquals(
-            MediaResponder.ResolvedRange(0, 2L * 1024 * 1024 - 1),
+            MediaResponder.ResolvedRange(0, (1L shl 40) - 1),
             MediaResponder.resolveRange("bytes=0-", 1L shl 40),
         )
         assertNull(MediaResponder.resolveRange("bytes=100", 1000))

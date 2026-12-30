@@ -178,4 +178,32 @@ interface GallerySource {
     /** The viewer's video playback surface, bound and playable on composition. */
     @Composable
     fun video(item: CaptureHistory, modifier: Modifier)
+
+    /**
+     * The viewer's video surface with the issue-#50 review plumbing: an
+     * optional one-shot [seekOffsetMs] into the file (the resolved event
+     * position in the original recording) and a position reporter the
+     * viewer drives its synchronized playback clock from. Backends that
+     * cannot seek or report position keep the plain slot's behavior; the
+     * default delegates to [video] and reports nothing, so the clock
+     * simply does not advance there.
+     */
+    @Composable
+    fun video(
+        item: CaptureHistory,
+        modifier: Modifier,
+        seekOffsetMs: Long?,
+        onPositionMs: (Long) -> Unit,
+    ) {
+        video(item, modifier)
+    }
+
+    /**
+     * One camera day's recording timeline (sessions + resolved event
+     * markers) for the review surface. [day] is `YYYY-MM-DD` in the
+     * camera's local zone; null asks for the camera's today. The default
+     * is the empty timeline — a backend with no sessions route at all
+     * renders the review screen's no-footage state instead of failing.
+     */
+    suspend fun loadTimeline(day: String?): RecordingTimelineData = RecordingTimelineData.EMPTY
 }

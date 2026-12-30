@@ -43,6 +43,9 @@ export const WEB_OPTIONAL = {
   MaskingZoneDto: ['color'],
   MotionZoneDto: ['color'],
   RecordingStatusDto: ['isScheduled'],
+  // Issue #50's truncation flag: older builds answer sessions+markers
+  // without it; the dashboard reads absent as "not truncated".
+  RecordingSessionsResponseDto: ['markers', 'markersTruncated'],
   StatusResponseDto: ['encodedVideoBitrate', 'cameraBlockedByLock'],
   StreamingStatusDto: [
     'rtmpEnabled', 'rtmpActive', 'rtmpStatus',

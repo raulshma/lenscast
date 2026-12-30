@@ -1481,11 +1481,74 @@ data class RecordingSessionDto(
     val trigger: String,
     /** The capture-history id behind the session; null when nothing is linked. */
     val mediaId: String? = null,
+    /**
+     * The wall-clock instant the file's first frame belongs to (issue #50);
+     * when present, [startMs] is this origin rather than the save-finish
+     * stamp. Omitted on rows that carry no origin (legacy/adopted captures).
+     */
+    val playbackStartMs: Long? = null,
+    /** Whether the file carries an audio track; omitted when unknown. */
+    val hasAudio: Boolean? = null,
+    /**
+     * `verified` | `approx` — how far [playbackStartMs] + the duration can
+     * be trusted as a file-position mapping; omitted when there is no origin.
+     */
+    val timingQuality: String? = null,
+)
+
+/**
+ * One detection marker on GET /api/recordings/sessions (issue #50): the
+ * compact retained row (id, kind, detection instant, labels, event
+ * duration) resolved against the day's footage. [status] is `ready` only
+ * when the marker sits inside exactly one verified playback span — then
+ * [mediaId] and [offsetMs] name the jump target (seek to `offsetMs` in
+ * that capture). `unresolved` (a gap, an approximate span, deleted media)
+ * and `ambiguous` (overlapping verified spans) markers stay visible with
+ * no jump target, never a guessed one.
+ */
+@JsonClass(generateAdapter = true)
+data class RecordingMarkerDto(
+    val id: String,
+    val type: String,
+    val timestampMs: Long,
+    val labels: List<String> = emptyList(),
+    /** The event's own span when it has closed; omitted while open or on kinds without one. */
+    val durationMs: Long? = null,
+    /** `ready` | `unresolved` | `ambiguous`. */
+    val status: String,
+    /** The capture-history id to jump into; present only when [status] is `ready`. */
+    val mediaId: String? = null,
+    /** Milliseconds from the file's first frame to the marker; present only when `ready`. */
+    val offsetMs: Long? = null,
 )
 
 @JsonClass(generateAdapter = true)
 data class RecordingSessionsResponseDto(
     val sessions: List<RecordingSessionDto>,
+    /**
+     * The requested day as a half-open epoch-ms interval in [zoneId] —
+     * 23 or 25 hours across a DST change — so the client draws the
+     * timeline on the camera's clock, not its own (issue #50). Omitted by
+     * older servers.
+     */
+    val dayStartMs: Long? = null,
+    /** Exclusive end of [dayStartMs]'s day. */
+    val dayEndMs: Long? = null,
+    /** The camera's zone id (`TimeZone.getDefault().id`) the day was computed in. */
+    val zoneId: String? = null,
+    /**
+     * The day's detection markers, oldest first, each resolved to a jump
+     * target when one verifies (see [RecordingMarkerDto]). Sourced from
+     * the retained marker index, so the day stays searchable past the
+     * event log's 200-row cap. Empty on older servers.
+     */
+    val markers: List<RecordingMarkerDto> = emptyList(),
+    /**
+     * True when the retained marker history behind [markers] is at its
+     * bound — older markers may have been evicted, so the day can be
+     * incomplete. False guarantees nothing was dropped.
+     */
+    val markersTruncated: Boolean = false,
 )
 
 // ── Web Push DTOs ──

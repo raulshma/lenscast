@@ -97,18 +97,22 @@ class RecordingSessionIndexTest {
     // ── Session bucketing ──
 
     @Test
-    fun `only video captures of the requested day become sessions`() {
+    fun `only segments intersecting the requested day become sessions`() {
         val sessions = RecordingSessionIndex.buildSessions(
             captures = listOf(
                 photo(dayStart + 1_000),
                 video("a", dayStart + 2_000),
                 video("b", dayEnd + 2_000), // tomorrow
-                video("c", dayStart - 2_000), // yesterday
+                // Yesterday's segment that ended before midnight: its own
+                // duration pins the end inside yesterday, so it stays out.
+                video("c", dayStart - 300_000, durationMs = 60_000),
+                // Yesterday's segment still filming at midnight carries in.
+                video("carry", dayStart - 100_000, durationMs = 300_000),
             ),
             events = emptyList(),
             window = dayWindow("2026-09-11"),
         )
-        assertEquals(listOf("a"), sessions.map { it.id })
+        assertEquals(listOf("carry", "a"), sessions.map { it.id })
     }
 
     @Test
@@ -337,6 +341,98 @@ class RecordingSessionIndexTest {
             window = dayWindow("2026-09-11"),
         )
         assertEquals(RecordingSessionIndex.TRIGGER_MANUAL, sessions.single().trigger)
+    }
+
+    // ── Playback spans (issue #50) ──
+
+    private fun taped(
+        id: String,
+        playbackStartMs: Long,
+        durationMs: Long,
+        quality: String?,
+        hasAudio: Boolean? = null,
+        trigger: String? = "continuous",
+    ) = CaptureHistory(
+        id = id,
+        type = CaptureType.VIDEO,
+        fileName = "VID_$id.mp4",
+        filePath = "/Movies/VID_$id.mp4",
+        // The save-finish stamp sits a segment-length after the origin —
+        // the defect this section pins: the bar must not start there.
+        timestamp = playbackStartMs + durationMs,
+        durationMs = durationMs,
+        trigger = trigger,
+        playbackStartMs = playbackStartMs,
+        hasAudio = hasAudio,
+        timingQuality = quality,
+    )
+
+    @Test
+    fun `a verified span starts at its playback origin and ends exactly`() {
+        val origin = dayStart + 60_000L
+        val sessions = RecordingSessionIndex.buildSessions(
+            captures = listOf(
+                taped("seg", origin, 300_000L, RecordingPlaybackTiming.VERIFIED, hasAudio = true),
+                video("next", origin + 301_000L),
+            ),
+            events = emptyList(),
+            window = dayWindow("2026-09-11"),
+        )
+        val session = sessions.first { it.id == "seg" }
+        assertEquals(origin, session.startMs)
+        assertEquals(origin, session.playbackStartMs)
+        assertEquals(origin + 300_000L, session.endMs)
+        assertEquals(true, session.hasAudio)
+        assertEquals(RecordingPlaybackTiming.VERIFIED, session.timingQuality)
+    }
+
+    @Test
+    fun `an approx span starts at its origin but keeps the legacy end inference`() {
+        val origin = dayStart + 60_000L
+        val sessions = RecordingSessionIndex.buildSessions(
+            captures = listOf(
+                taped("seg", origin, 0L, RecordingPlaybackTiming.APPROX),
+            ),
+            events = emptyList(),
+            window = dayWindow("2026-09-11"),
+        )
+        val session = sessions.single()
+        assertEquals(origin, session.startMs)
+        assertEquals(origin + RecordingSessionIndex.FALLBACK_SESSION_MS, session.endMs)
+        assertEquals(RecordingPlaybackTiming.APPROX, session.timingQuality)
+    }
+
+    @Test
+    fun `a verified segment that started yesterday carries into today exactly`() {
+        val origin = dayStart - 300_000L
+        val sessions = RecordingSessionIndex.buildSessions(
+            captures = listOf(taped("late", origin, 600_000L, RecordingPlaybackTiming.VERIFIED)),
+            events = emptyList(),
+            window = dayWindow("2026-09-11"),
+        )
+        val session = sessions.single()
+        assertEquals(origin, session.startMs)
+        assertEquals(origin + 600_000L, session.endMs)
+    }
+
+    @Test
+    fun `a verified segment ending exactly at midnight belongs to yesterday alone`() {
+        val origin = dayStart - 300_000L
+        val sessions = RecordingSessionIndex.buildSessions(
+            captures = listOf(taped("late", origin, 300_000L, RecordingPlaybackTiming.VERIFIED)),
+            events = emptyList(),
+            window = dayWindow("2026-09-11"),
+        )
+        assertTrue(sessions.isEmpty())
+    }
+
+    @Test
+    fun `spring-forward day is twenty-three hours and fall-back twenty-five`() {
+        val newYork = TimeZone.getTimeZone("America/New_York")
+        val spring = RecordingSessionIndex.dayWindow("2026-03-08", 0L, newYork)
+        assertEquals(23L * 3_600_000L, spring.endExclusiveMs - spring.startMs)
+        val fall = RecordingSessionIndex.dayWindow("2026-11-01", 0L, newYork)
+        assertEquals(25L * 3_600_000L, fall.endExclusiveMs - fall.startMs)
     }
 
     @Test

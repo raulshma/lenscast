@@ -260,6 +260,34 @@
 
     <!-- ── Écrans de la galerie ── -->
     <string name="gallery_title">Galerie</string>
+    <string name="gallery_timeline_title">Chronologie des enregistrements</string>
+    <string name="gallery_timeline_open_cd">Ouvrir la chronologie des enregistrements</string>
+    <string name="gallery_timeline_previous_day_cd">Jour précédent</string>
+    <string name="gallery_timeline_next_day_cd">Jour suivant</string>
+    <string name="gallery_timeline_today">Aujourd\'hui</string>
+    <string name="gallery_timeline_no_recordings">Aucun enregistrement ce jour-là</string>
+    <string name="gallery_timeline_no_events">Aucun événement ce jour-là</string>
+    <string name="gallery_timeline_no_matching_events">Aucun événement ne correspond aux filtres actuels</string>
+    <string name="gallery_timeline_events_heading">Événements</string>
+    <string name="gallery_timeline_recordings_heading">Enregistrements</string>
+    <string name="gallery_timeline_event_count">%1$d événements</string>
+    <string name="gallery_timeline_filter_kinds">Type</string>
+    <string name="gallery_timeline_filter_labels">Étiquette</string>
+    <string name="gallery_timeline_clear_filters">Effacer les filtres</string>
+    <string name="gallery_timeline_status_ready">Lire à partir d’ici</string>
+    <string name="gallery_timeline_status_pending">Enregistrement pas encore terminé</string>
+    <string name="gallery_timeline_status_gap">Aucune image à ce moment-là</string>
+    <string name="gallery_timeline_status_ambiguous">On ne sait pas à quel enregistrement cela appartient</string>
+    <string name="gallery_timeline_status_missing">Les images originales ne sont plus disponibles</string>
+    <string name="gallery_timeline_status_unavailable">Images originales indisponibles</string>
+    <string name="gallery_timeline_play_from_here_cd">Lire l’enregistrement original à partir de cet événement</string>
+    <string name="gallery_timeline_session_range">%1$s – %2$s</string>
+    <string name="gallery_timeline_audio_yes">Audio</string>
+    <string name="gallery_timeline_audio_no">Pas d’audio</string>
+    <string name="gallery_timeline_timing_verified">Heure exacte</string>
+    <string name="gallery_timeline_timing_approx">Heure approx.</string>
+    <string name="gallery_timeline_clock_now">Heure de la caméra %1$s</string>
+    <string name="gallery_timeline_markers_truncated">D’anciens événements ont peut-être été supprimés — cette journée peut être incomplète.</string>
     <string name="gallery_select_media_cd">Sélectionner des médias</string>
     <string name="gallery_delete_selected_title">Supprimer la sélection</string>
     <plurals name="gallery_delete_selected_message">
