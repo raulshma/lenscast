@@ -1,68 +1,40 @@
 package com.raulshma.lenscast.streaming
 
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
+import org.junit.Assert.*
 import org.junit.Test
 
-/**
- * The half-duplex talkback verdicts: when the shared mic capture drops
- * chunks while the phone speaker plays browser audio. The boundary case is
- * the pin that matters — a clip holds strictly before `untilMs`, so
- * `nowMs == untilMs` is NOT dropped (the old `now < talkUntilMs`
- * semantics), and a Held PTT phase never expires on its own.
- */
 class TalkbackPolicyTest {
-
-    // ── Idle: nothing holds the speaker ──
-
-    @Test
-    fun `idle passes mic chunks through at any time`() {
-        assertFalse(TalkbackPolicy.shouldDropMic(TalkbackPhase.Idle, nowMs = 0L))
-        assertFalse(TalkbackPolicy.shouldDropMic(TalkbackPhase.Idle, nowMs = Long.MAX_VALUE))
+    @Test fun `a silent payload refreshes the same hold for thirty seconds`() {
+        var phase: TalkbackPhase = TalkbackPhase.Idle
+        assertFalse(TalkbackPolicy.shouldDropMic(phase, 0))
+        for (time in 0L..30_000L step 30) {
+            phase = requireNotNull(TalkbackPolicy.receive(phase, 1L, time))
+            assertTrue(TalkbackPolicy.shouldDropMic(phase, time + 29))
+        }
+        assertTrue(TalkbackPolicy.shouldDropMic(phase, 32_999))
+        assertFalse(TalkbackPolicy.shouldDropMic(phase, 33_000))
+        assertTrue(TalkbackPolicy.receive(phase, null, 33_000) is TalkbackPhase.Clip)
+        assertTrue(TalkbackPolicy.receive(phase, 2L, 33_000) is TalkbackPhase.Held)
     }
 
-    // ── Clip: the one-shot hold, expiry is pure time ──
-
-    @Test
-    fun `a clip drops chunks strictly before its expiry`() {
-        val phase = TalkbackPhase.Clip(untilMs = 1_000L)
-        assertTrue(TalkbackPolicy.shouldDropMic(phase, nowMs = 0L))
-        assertTrue(TalkbackPolicy.shouldDropMic(phase, nowMs = 999L))
+    @Test fun `competing socket and HTTP clip cannot renew or interrupt an owned hold`() {
+        val held = TalkbackPhase.Held(1, 3000)
+        assertNull(TalkbackPolicy.receive(held, 2, 100))
+        assertNull(TalkbackPolicy.receive(held, null, 100))
+        assertSame(held, TalkbackPolicy.release(held, 2, 200))
+        val tail = TalkbackPolicy.release(held, 1, 300)
+        assertSame(tail, TalkbackPolicy.release(tail, 1, 310))
+        assertSame(tail, TalkbackPolicy.release(tail, 2, 320))
+        assertTrue(TalkbackPolicy.shouldDropMic(tail, 449))
+        assertFalse(TalkbackPolicy.shouldDropMic(tail, 450))
     }
 
-    @Test
-    fun `the clip expiry boundary itself is not dropped`() {
-        val phase = TalkbackPhase.Clip(untilMs = 1_000L)
-        assertFalse(TalkbackPolicy.shouldDropMic(phase, nowMs = 1_000L))
-        assertFalse(TalkbackPolicy.shouldDropMic(phase, nowMs = 1_001L))
-    }
-
-    // ── Held: the continuous PTT hold, no self-expiry ──
-
-    @Test
-    fun `a held PTT stream drops chunks for its whole duration`() {
-        assertTrue(TalkbackPolicy.shouldDropMic(TalkbackPhase.Held, nowMs = 0L))
-        assertTrue(TalkbackPolicy.shouldDropMic(TalkbackPhase.Held, nowMs = Long.MAX_VALUE))
-    }
-
-    // ── the phase transitions the manager drives ──
-
-    @Test
-    fun `a clip replaced by a held stream stays dropped past the clip expiry`() {
-        // A PTT hold opened during a clip replaces the phase; the Held
-        // verdict ignores the superseded clip's untilMs entirely.
-        val clip = TalkbackPhase.Clip(untilMs = 1_000L)
-        assertTrue(TalkbackPolicy.shouldDropMic(clip, nowMs = 999L))
-        assertFalse(TalkbackPolicy.shouldDropMic(clip, nowMs = 1_000L))
-
-        val replacedByHold = TalkbackPhase.Held
-        assertTrue(TalkbackPolicy.shouldDropMic(replacedByHold, nowMs = 1_000L))
-        assertTrue(TalkbackPolicy.shouldDropMic(replacedByHold, nowMs = 2_000L))
-    }
-
-    @Test
-    fun `stop returns to idle and the mic un-mutes`() {
-        assertTrue(TalkbackPolicy.shouldDropMic(TalkbackPhase.Held, nowMs = 500L))
-        assertFalse(TalkbackPolicy.shouldDropMic(TalkbackPhase.Idle, nowMs = 500L))
+    @Test fun `clip survives stale socket close and can be replaced by a new hold`() {
+        val clip = requireNotNull(TalkbackPolicy.receive(TalkbackPhase.Idle, null, 200))
+        assertSame(clip, TalkbackPolicy.release(clip, 1, 500))
+        assertTrue(TalkbackPolicy.shouldDropMic(clip, 999))
+        assertFalse(TalkbackPolicy.shouldDropMic(clip, 1000))
+        val held = requireNotNull(TalkbackPolicy.receive(clip, 2, 750))
+        assertTrue(TalkbackPolicy.shouldDropMic(held, 1001))
     }
 }

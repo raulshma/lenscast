@@ -2407,12 +2407,18 @@ class DetectionCoordinatorTest {
 
         /** The capture in flight saves [file]. */
         fun saves(file: File) {
-            pending.captured.onImageSaved(mockk<ImageCapture.OutputFileResults> { every { savedUri } returns Uri.fromFile(file) })
+            pending.captured.onImageSaved(mockk<ImageCapture.OutputFileResults> {
+                every { imageFormat } returns android.graphics.ImageFormat.JPEG
+                every { savedUri } returns Uri.fromFile(file)
+            })
         }
 
         /** The capture in flight ends the way a rejected save does: nothing to show for it. */
         fun savesNothing() {
-            pending.captured.onImageSaved(mockk<ImageCapture.OutputFileResults> { every { savedUri } returns null })
+            pending.captured.onImageSaved(mockk<ImageCapture.OutputFileResults> {
+                every { imageFormat } returns android.graphics.ImageFormat.JPEG
+                every { savedUri } returns null
+            })
         }
     }
 

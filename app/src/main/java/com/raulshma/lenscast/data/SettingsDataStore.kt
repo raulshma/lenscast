@@ -139,6 +139,8 @@ private object Keys {
     val STREAM_AUDIO_BITRATE_KBPS = intPreferencesKey("stream_audio_bitrate_kbps")
     val STREAM_AUDIO_CHANNELS = intPreferencesKey("stream_audio_channels")
     val STREAM_AUDIO_ECHO_CANCELLATION = stringPreferencesKey("stream_audio_echo_cancellation")
+    val STREAM_AUDIO_GAIN_BOOST = stringPreferencesKey("stream_audio_gain_boost")
+    val SKIN_SMOOTHING_PERCENT = intPreferencesKey("skin_smoothing_percent")
     val RECORDING_AUDIO_ENABLED = stringPreferencesKey("recording_audio_enabled")
     val WEB_STREAMING_ENABLED = stringPreferencesKey("web_streaming_enabled")
     val WEB_UI_LAYOUT_JSON = stringPreferencesKey("web_ui_layout_json")
@@ -478,6 +480,17 @@ internal val streamAudioChannelsPref = intPref(
 
 internal val streamAudioEchoCancellationPref =
     boolPref(Keys.STREAM_AUDIO_ECHO_CANCELLATION, defaultTrue = true)
+
+/** Camera-mic +6 dB gain switch (issue #48): off by default, missing reads off. */
+internal val streamAudioGainBoostPref =
+    boolPref(Keys.STREAM_AUDIO_GAIN_BOOST, defaultTrue = false)
+
+/** Skin-smoothing strength 0..100 (issue #49): off (0) by default — a true bypass. */
+internal val skinSmoothingPercentPref = intPref(
+    Keys.SKIN_SMOOTHING_PERCENT,
+    0,
+    IntBounds(0, 100),
+)
 
 internal val recordingAudioEnabledPref = boolPref(Keys.RECORDING_AUDIO_ENABLED, defaultTrue = true)
 
@@ -1935,6 +1948,16 @@ class SettingsDataStore(
 
     val streamAudioEchoCancellation: StateFlow<Boolean> = shared(streamAudioEchoCancellationPref)
 
+    val streamAudioGainBoost: StateFlow<Boolean> = shared(streamAudioGainBoostPref)
+
+    /** The disk-read twin of [streamAudioGainBoost] — see [settingsFromDisk]. */
+    suspend fun streamAudioGainBoostFromDisk(): Boolean = disk(streamAudioGainBoostPref)
+
+    val skinSmoothingPercent: StateFlow<Int> = shared(skinSmoothingPercentPref)
+
+    /** The disk-read twin of [skinSmoothingPercent] — see [settingsFromDisk]. */
+    suspend fun skinSmoothingPercentFromDisk(): Int = disk(skinSmoothingPercentPref)
+
     val recordingAudioEnabled: StateFlow<Boolean> = shared(recordingAudioEnabledPref)
 
     /** The disk-read twin of [recordingAudioEnabled] — see [settingsFromDisk]. */
@@ -2319,6 +2342,12 @@ class SettingsDataStore(
 
     suspend fun saveStreamAudioEchoCancellation(enabled: Boolean) =
         streamAudioEchoCancellationPref.save(enabled)
+
+    suspend fun saveStreamAudioGainBoost(enabled: Boolean) =
+        streamAudioGainBoostPref.save(enabled)
+
+    suspend fun saveSkinSmoothingPercent(percent: Int) =
+        skinSmoothingPercentPref.save(percent)
 
     suspend fun saveRecordingAudioEnabled(enabled: Boolean) = recordingAudioEnabledPref.save(enabled)
 

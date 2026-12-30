@@ -333,6 +333,7 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
             encryptionEnabled = { settingsDataStore.mediaEncryptionEnabled.value },
             mediaKeyProvider = mediaKeyProvider,
             rawRequested = { cameraService.isRawPhotoOutput() },
+            smoothingStrengthPercent = { settingsDataStore.skinSmoothingPercent.value },
         )
     }
     override val powerManager: PowerManager by lazy { PowerManager(this) }

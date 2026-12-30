@@ -73,6 +73,7 @@ import com.raulshma.lenscast.data.mediaEncryptionEnabledPref
 import com.raulshma.lenscast.data.peakingEnabledPref
 import com.raulshma.lenscast.data.photoAspectRatioPref
 import com.raulshma.lenscast.data.photoJpegQualityPref
+import com.raulshma.lenscast.data.skinSmoothingPercentPref
 import com.raulshma.lenscast.data.photoMaximizeQualityPref
 import com.raulshma.lenscast.data.photoResolutionPref
 import com.raulshma.lenscast.data.rawCaptureEnabledPref
@@ -137,6 +138,7 @@ fun CameraSettingsScreen(
     val zebrasEnabled = source.rememberSetting(zebrasEnabledPref)
     val peakingEnabled = source.rememberSetting(peakingEnabledPref)
     val photoJpegQuality = source.rememberSetting(photoJpegQualityPref)
+    val skinSmoothingPercent = source.rememberSetting(skinSmoothingPercentPref)
     val photoMaximizeQuality = source.rememberSetting(photoMaximizeQualityPref)
     val rawCaptureEnabled = source.rememberSetting(rawCaptureEnabledPref)
     val photoAspectRatio = source.rememberSetting(photoAspectRatioPref)
@@ -344,6 +346,21 @@ fun CameraSettingsScreen(
                         checked = settings.stabilization,
                         onCheckedChange = { source.updateQuickSetting(QuickSettingType.STABILIZATION, it) },
                         enabled = capabilities.canEdit,
+                    )
+                    // Skin smoothing (issue #49): one shared strength for
+                    // live streams, recordings, and photos; 0 is off.
+                    SliderSetting(
+                        title = stringResource(R.string.settings_skin_smoothing),
+                        value = skinSmoothingPercent.value.toFloat(),
+                        range = 0f..100f,
+                        steps = 99,
+                        onValueChange = { skinSmoothingPercent.set(it.toInt()) },
+                        enabled = capabilities.canEdit,
+                    )
+                    Text(
+                        text = stringResource(R.string.settings_skin_smoothing_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }

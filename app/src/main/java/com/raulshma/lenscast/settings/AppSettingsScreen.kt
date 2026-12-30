@@ -103,6 +103,7 @@ import com.raulshma.lenscast.data.storageQuotaMbPref
 import com.raulshma.lenscast.data.streamAudioBitrateKbpsPref
 import com.raulshma.lenscast.data.streamAudioChannelsPref
 import com.raulshma.lenscast.data.streamAudioEchoCancellationPref
+import com.raulshma.lenscast.data.streamAudioGainBoostPref
 import com.raulshma.lenscast.data.streamAudioEnabledPref
 import com.raulshma.lenscast.data.streamingPortPref
 import com.raulshma.lenscast.data.webBindAddressPref
@@ -257,6 +258,7 @@ fun AppSettingsScreen(
     val streamAudioBitrateKbps = source.rememberSetting(streamAudioBitrateKbpsPref)
     val streamAudioChannels = source.rememberSetting(streamAudioChannelsPref)
     val streamAudioEchoCancellation = source.rememberSetting(streamAudioEchoCancellationPref)
+    val streamAudioGainBoost = source.rememberSetting(streamAudioGainBoostPref)
     val recordingAudioEnabled = source.rememberSetting(recordingAudioEnabledPref)
     val rtspEnabled = source.rememberSetting(rtspEnabledPref)
     val rtspPort = source.rememberSetting(rtspPortPref)
@@ -1200,6 +1202,13 @@ fun AppSettingsScreen(
                         title = stringResource(R.string.settings_echo_cancellation),
                         checked = streamAudioEchoCancellation.value,
                         onCheckedChange = { streamAudioEchoCancellation.set(it) },
+                        enabled = canEdit,
+                    )
+                    SwitchSetting(
+                        title = stringResource(R.string.settings_audio_gain_boost),
+                        description = stringResource(R.string.settings_audio_gain_boost_desc),
+                        checked = streamAudioGainBoost.value,
+                        onCheckedChange = { streamAudioGainBoost.set(it) },
                         enabled = canEdit,
                     )
                     SliderSetting(

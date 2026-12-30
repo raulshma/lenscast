@@ -547,6 +547,10 @@
     <string name="settings_microphone">Micro</string>
     <string name="settings_audio_default">Par défaut (auto)</string>
     <string name="settings_echo_cancellation">Annulation d\'écho &amp; réduction du bruit</string>
+    <string name="settings_skin_smoothing_desc">Lissage sur l\'appareil pour les directs, enregistrements et photos. 0 = désactivé. Les photos de preuve de détection restent originales. Peut être indisponible sur certaines combinaisons d\'appareil photo — la capture est préservée dans tous les cas.</string>
+    <string name="settings_skin_smoothing">Lissage de la peau</string>
+    <string name="settings_audio_gain_boost_desc">Double le niveau audio live sortant pour les voix faibles (après la détection ; la coupure talkback reste prioritaire). S\'applique à la capture live partagée — RTSP, TS/HLS, audio MJPEG et clips pré-roll. La capture WebRTC séparée (WHIP/WHEP) n\'est pas amplifiée.</string>
+    <string name="settings_audio_gain_boost">Amplifier le micro +6 dB</string>
     <string name="settings_audio_bitrate">Débit audio en direct (kbps)</string>
     <string name="settings_audio_channels">Canaux audio en direct</string>
     <string name="settings_mono">Mono</string>
@@ -1357,6 +1361,8 @@
     <string name="option_sports">Sport</string>
     <string name="option_theatre">Théâtre</string>
     <string name="viewer_grid">Grille</string>
+    <string name="viewer_exit_immersive">Quitter le mode immersif</string>
+    <string name="viewer_expand_grid">Agrandir la grille</string>
     <string name="viewer_edit">Modifier l’appareil</string>
     <string name="viewer_modes">Automatique|MPEG-TS|HLS|WebRTC (faible latence)|MJPEG|RTSP|Flux secondaire RTSP (faible débit, sans son)</string>
     <string name="viewer_playback">Lecture · %1$s</string>

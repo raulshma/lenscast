@@ -76,6 +76,8 @@ export const API_DEFAULTS = {
   streamAudioBitrateKbps: WIRE['StreamingSettingsDto.streamAudioBitrateKbps'],
   streamAudioChannels: WIRE['StreamingSettingsDto.streamAudioChannels'],
   streamAudioEchoCancellation: WIRE['StreamingSettingsDto.streamAudioEchoCancellation'],
+  streamAudioGainBoost: WIRE['StreamingSettingsDto.streamAudioGainBoost'],
+  skinSmoothingPercent: WIRE['StreamingSettingsDto.skinSmoothingPercent'],
   recordingAudioEnabled: WIRE['StreamingSettingsDto.recordingAudioEnabled'],
   rtspEnabled: WIRE['StreamingSettingsDto.rtspEnabled'],
   // RTSP TLS is its own toggle (issue #18) — HTTPS on the web port no longer

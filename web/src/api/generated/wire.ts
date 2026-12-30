@@ -530,6 +530,8 @@ export interface StreamingSettingsDto {
   streamAudioBitrateKbps: number
   streamAudioChannels: number
   streamAudioEchoCancellation: boolean
+  streamAudioGainBoost: boolean
+  skinSmoothingPercent: number
   recordingAudioEnabled: boolean
   rtspEnabled: boolean
 /** The RTSP listener's own TLS setting (rtsps://), independent of httpsEnabled */
@@ -1531,6 +1533,8 @@ export const WIRE = {
   "StreamingSettingsDto.streamAudioBitrateKbps": 128,
   "StreamingSettingsDto.streamAudioChannels": 1,
   "StreamingSettingsDto.streamAudioEchoCancellation": true,
+  "StreamingSettingsDto.streamAudioGainBoost": false,
+  "StreamingSettingsDto.skinSmoothingPercent": 0,
   "StreamingSettingsDto.recordingAudioEnabled": true,
   "StreamingSettingsDto.rtspEnabled": false,
   "StreamingSettingsDto.rtspTlsEnabled": false,

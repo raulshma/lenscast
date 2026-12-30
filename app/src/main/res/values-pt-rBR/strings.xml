@@ -547,6 +547,10 @@
     <string name="settings_microphone">Microfone</string>
     <string name="settings_audio_default">Padrão (automático)</string>
     <string name="settings_echo_cancellation">Cancelamento de eco &amp; supressão de ruído</string>
+    <string name="settings_skin_smoothing_desc">Suavização no dispositivo para transmissões ao vivo, gravações e fotos. 0 está desativado. As fotos de evidência de detecção permanecem originais. Pode estar indisponível em algumas combinações de câmera — a captura é preservada de qualquer forma.</string>
+    <string name="settings_skin_smoothing">Suavização de pele</string>
+    <string name="settings_audio_gain_boost_desc">Dobra o nível de áudio ao vivo de saída para fala baixa (após a detecção; o mudo de talkback continua prevalecendo). Aplica-se à captura compartilhada — RTSP, TS/HLS, áudio MJPEG e clipes pré-roll. A captura WebRTC separada (WHIP/WHEP) não é amplificada.</string>
+    <string name="settings_audio_gain_boost">Aumentar microfone +6 dB</string>
     <string name="settings_audio_bitrate">Bitrate de áudio ao vivo (kbps)</string>
     <string name="settings_audio_channels">Canais de áudio ao vivo</string>
     <string name="settings_mono">Mono</string>
@@ -1357,6 +1361,8 @@
     <string name="option_sports">Esportes</string>
     <string name="option_theatre">Teatro</string>
     <string name="viewer_grid">Grade</string>
+    <string name="viewer_exit_immersive">Sair do modo imersivo</string>
+    <string name="viewer_expand_grid">Expandir grade</string>
     <string name="viewer_edit">Editar dispositivo</string>
     <string name="viewer_modes">Automático|MPEG-TS|HLS|WebRTC (baixa latência)|MJPEG|RTSP|Fluxo secundário RTSP (baixo consumo, sem áudio)</string>
     <string name="viewer_playback">Reprodução · %1$s</string>

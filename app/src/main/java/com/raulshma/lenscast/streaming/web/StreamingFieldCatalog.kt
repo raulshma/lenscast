@@ -112,7 +112,9 @@ import com.raulshma.lenscast.data.streamingPortPref
 import com.raulshma.lenscast.data.webBindAddressPref
 import com.raulshma.lenscast.data.streamAudioBitrateKbpsPref
 import com.raulshma.lenscast.data.streamAudioChannelsPref
+import com.raulshma.lenscast.data.skinSmoothingPercentPref
 import com.raulshma.lenscast.data.streamAudioEchoCancellationPref
+import com.raulshma.lenscast.data.streamAudioGainBoostPref
 import com.raulshma.lenscast.data.streamAudioEnabledPref
 import com.raulshma.lenscast.data.telegramBotTokenPref
 import com.raulshma.lenscast.data.telegramChatIdPref
@@ -438,6 +440,8 @@ internal object StreamingFieldCatalog {
         Plain(streamAudioBitrateKbpsPref, "streamAudioBitrateKbps") { it.streamAudioBitrateKbps },
         Plain(streamAudioChannelsPref, "streamAudioChannels") { it.streamAudioChannels },
         Plain(streamAudioEchoCancellationPref, "streamAudioEchoCancellation") { it.streamAudioEchoCancellation },
+        Plain(streamAudioGainBoostPref, "streamAudioGainBoost") { it.streamAudioGainBoost },
+        Plain(skinSmoothingPercentPref, "skinSmoothingPercent") { it.skinSmoothingPercent },
         Plain(recordingAudioEnabledPref, "recordingAudioEnabled") { it.recordingAudioEnabled },
         Plain(rtspEnabledPref, "rtspEnabled") { it.rtspEnabled },
         Plain(rtspTlsEnabledPref, "rtspTlsEnabled") { it.rtspTlsEnabled },

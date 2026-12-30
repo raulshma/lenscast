@@ -540,6 +540,10 @@
     <string name="settings_microphone">麦克风</string>
     <string name="settings_audio_default">默认（自动）</string>
     <string name="settings_echo_cancellation">回声消除 &amp; 降噪</string>
+    <string name="settings_skin_smoothing_desc">在设备上对直播、录像和照片进行磨皮。0 表示关闭。检测证据照片保持原样。某些相机组合上可能不可用——捕获始终会保留。</string>
+    <string name="settings_skin_smoothing">磨皮</string>
+    <string name="settings_audio_gain_boost_desc">将输出的实时音频电平加倍，适合小声说话（在检测之后；对讲静音仍然有效）。适用于共享实时捕获——RTSP、TS/HLS、MJPEG 音频和预录片段。独立的 WebRTC（WHIP/WHEP）捕获不会被增强。</string>
+    <string name="settings_audio_gain_boost">麦克风增益 +6 dB</string>
     <string name="settings_audio_bitrate">直播音频码率 (kbps)</string>
     <string name="settings_audio_channels">直播音频声道</string>
     <string name="settings_mono">单声道</string>
@@ -1346,6 +1350,8 @@
     <string name="option_sports">运动</string>
     <string name="option_theatre">剧场</string>
     <string name="viewer_grid">多画面</string>
+    <string name="viewer_exit_immersive">退出沉浸模式</string>
+    <string name="viewer_expand_grid">展开网格</string>
     <string name="viewer_edit">编辑设备</string>
     <string name="viewer_modes">自动|MPEG-TS|HLS|WebRTC（低延迟）|MJPEG|RTSP|RTSP 子码流（低带宽，无音频）</string>
     <string name="viewer_playback">播放方式 · %1$s</string>

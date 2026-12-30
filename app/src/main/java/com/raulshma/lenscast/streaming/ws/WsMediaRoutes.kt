@@ -7,6 +7,7 @@ import fi.iki.elonen.NanoHTTPD.IHTTPSession
 import fi.iki.elonen.NanoWSD.WebSocket
 import fi.iki.elonen.NanoWSD.WebSocketFrame
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * The WebSocket media routes on the streaming server's port: `/ws/video`
@@ -43,6 +44,11 @@ class WsMediaRoutes(
 ) {
 
     private val videoClients = CopyOnWriteArrayList<VideoSocket>()
+
+    // Talkback hold ownership (issue #48): each talkback socket owns the
+    // hold it opens. Tokens are positive and monotonically unique; 0 is
+    // the audio manager's unowned/internal sentinel.
+    private val nextTalkbackOwner = AtomicLong(1L)
 
     /**
      * The cached parameter sets + their codec identity as ONE immutable
@@ -229,6 +235,7 @@ class WsMediaRoutes(
     }
 
     private inner class TalkbackSocket(handshake: IHTTPSession) : WebSocket(handshake) {
+        private val ownerId: Long = nextTalkbackOwner.getAndIncrement()
         private var keepAlive: Thread? = null
 
         override fun onOpen() {
@@ -238,7 +245,9 @@ class WsMediaRoutes(
         override fun onClose(code: WebSocketFrame.CloseCode, reason: String?, initiatedByRemote: Boolean) {
             stopKeepAlive(keepAlive)
             keepAlive = null
-            audioStreamingManager.stopTalkback()
+            // Only THIS socket's own hold ends — a second socket closing
+            // must never tear down the active holder's stream.
+            audioStreamingManager.stopTalkback(ownerId)
         }
 
         override fun onMessage(message: WebSocketFrame) {
@@ -249,16 +258,13 @@ class WsMediaRoutes(
                 WebSocketFrame.OpCode.Binary -> {
                     val payload = message.binaryPayload ?: return
                     if (payload.isEmpty()) {
-                        audioStreamingManager.stopTalkback()
-                    } else if (!audioStreamingManager.uplinkStreamingActive()) {
-                        audioStreamingManager.startUplinkStream()
-                        audioStreamingManager.writeUplinkStream(payload)
+                        audioStreamingManager.stopTalkback(ownerId)
                     } else {
-                        audioStreamingManager.writeUplinkStream(payload)
+                        audioStreamingManager.playUplink(payload, ownerId)
                     }
                 }
                 WebSocketFrame.OpCode.Text -> {
-                    if (message.textPayload == "stop") audioStreamingManager.stopTalkback()
+                    if (message.textPayload == "stop") audioStreamingManager.stopTalkback(ownerId)
                 }
                 else -> Unit
             }
@@ -268,7 +274,7 @@ class WsMediaRoutes(
 
         override fun onException(exception: java.io.IOException) {
             Log.w(TAG, "WS talkback error: ${exception.message}")
-            audioStreamingManager.stopTalkback()
+            audioStreamingManager.stopTalkback(ownerId)
         }
     }
 

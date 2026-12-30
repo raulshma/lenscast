@@ -82,13 +82,28 @@ internal class WhipOutput(
         },
         startPublisher = { it.start() },
         stopPublisher = { it.stop() },
-        beforeStart = { it.setFrameRate(targetFps) },
+        beforeStart = {
+            it.setFrameRate(targetFps)
+            synchronized(this) { it.setMicrophoneMuted(microphoneMuted) }
+        },
     )
 
     // The stream's target fps — a live control on the publisher, not a
     // connect parameter, so it never routes through the config diff.
     @Volatile
     private var targetFps: Int = com.raulshma.lenscast.core.StreamDefaults.STREAM_FPS
+
+    // Talkback echo suppression (issue #48): the retained mute verdict,
+    // forwarded live to the running publisher and applied to every newly
+    // started one via the beforeStart hook above.
+    @Volatile private var microphoneMuted: Boolean = false
+
+    /** Mutes/un-mutes the publisher's dedicated mic capture live (issue #48). */
+    @Synchronized
+    fun setMicrophoneMuted(muted: Boolean) {
+        microphoneMuted = muted
+        core.currentPublisher()?.setMicrophoneMuted(muted)
+    }
 
     /** Switches the output on/off; true when the flag actually changed. Disabling stops a live output. */
     fun setEnabled(on: Boolean): Boolean = core.setEnabled(on)

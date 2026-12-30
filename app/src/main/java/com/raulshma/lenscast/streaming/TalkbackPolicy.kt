@@ -1,39 +1,30 @@
 package com.raulshma.lenscast.streaming
 
-/**
- * The half-duplex talkback phase: which side of the speaker/mic split the
- * phone is on right now. While a one-shot clip ([TalkbackPhase.Clip], the
- * WS talkback button) or a held PTT stream ([TalkbackPhase.Held], the
- * continuous WebSocket uplink) plays browser audio on the phone speaker,
- * the shared mic capture's fan-out must drop chunks — otherwise the
- * uplink echoes the talker's own voice back to every audio subscriber.
- * Pure verdicts, JVM-tested ([TalkbackPolicyTest]);
- * [AudioStreamingManager] keeps the AudioTracks and the single phase write.
- */
+/** Immutable speaker gate. Deadlines use elapsed realtime, including device sleep. */
 sealed interface TalkbackPhase {
-    /** Nothing plays on the speaker; mic chunks fan out. */
-    data object Idle : TalkbackPhase
-
-    /** One-shot clip holds the speaker until [untilMs] (wall clock). */
-    data class Clip(val untilMs: Long) : TalkbackPhase
-
-    /** Continuous PTT holds the speaker for the duration of the hold. */
-    data object Held : TalkbackPhase
+    val untilMs: Long
+    data object Idle : TalkbackPhase { override val untilMs = 0L }
+    data class Clip(override val untilMs: Long) : TalkbackPhase
+    data class Held(val owner: Long, override val untilMs: Long) : TalkbackPhase
 }
 
 object TalkbackPolicy {
+    const val HELD_INACTIVITY_TIMEOUT_MS = 3_000L
+    const val RELEASE_TAIL_MS = 150L
+    const val HTTP_HOLD_MS = 800L
 
-    /**
-     * The mic-drop verdict: chunks drop while the phase holds the speaker.
-     * Expiry is pure time — a [TalkbackPhase.Clip] holds only strictly
-     * before its `untilMs`, so `nowMs == untilMs` is NOT dropped (the
-     * boundary preserves the old `now < talkUntilMs` semantics). A
-     * [TalkbackPhase.Held] never expires on its own; only an explicit stop
-     * returns to [TalkbackPhase.Idle].
-     */
-    fun shouldDropMic(phase: TalkbackPhase, nowMs: Long): Boolean = when (phase) {
-        TalkbackPhase.Idle -> false
-        is TalkbackPhase.Clip -> nowMs < phase.untilMs
-        TalkbackPhase.Held -> true
+    fun shouldDropMic(phase: TalkbackPhase, nowMs: Long): Boolean = nowMs < phase.untilMs
+
+    /** Null owner denotes an HTTP clip. A live WS hold has exclusive use of the speaker. */
+    fun receive(phase: TalkbackPhase, owner: Long?, nowMs: Long): TalkbackPhase? {
+        if (phase is TalkbackPhase.Held && nowMs < phase.untilMs && phase.owner != owner) return null
+        return if (owner == null) TalkbackPhase.Clip(nowMs + HTTP_HOLD_MS)
+        else TalkbackPhase.Held(owner, nowMs + HELD_INACTIVITY_TIMEOUT_MS)
+    }
+
+    /** Stop followed by close must preserve the drain tail, as must an unrelated close. */
+    fun release(phase: TalkbackPhase, owner: Long, nowMs: Long): TalkbackPhase {
+        if (phase !is TalkbackPhase.Held || owner != phase.owner || nowMs >= phase.untilMs) return phase
+        return TalkbackPhase.Clip(nowMs + RELEASE_TAIL_MS)
     }
 }

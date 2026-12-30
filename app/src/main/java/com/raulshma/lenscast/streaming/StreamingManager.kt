@@ -496,6 +496,40 @@ class StreamingManager internal constructor(
             whepServer.feedVideoFrame(frame.yuvData, frame.width, frame.height, frame.rotation, frame.timestampNs)
         }
     }
+
+    // ── skin smoothing (issue #49): one conflated lane between analysis
+    // and every output consumer. Frames arrive here as private copies;
+    // the lane smooths on its own worker (bounded: conflated, so a slow
+    // device drops smoothing work, never a growing backlog) and fans out
+    // to web/encoded/WHIP/WHEP — before privacy masks and overlays, which
+    // those consumers apply downstream. The encoded lane carries the
+    // smoothed frames into RTSP/HLS/pre-roll exactly once (the pre-roll
+    // buffer stores encoder output, never re-filtered). Motion, ML, and
+    // event snapshots above keep the original frame. Zero = true bypass:
+    // pushFrame fans the original straight through, no copy made.
+    @Volatile private var skinSmoothingPercent: Int = 0
+    private val smoothingEngine = com.raulshma.lenscast.camera.SkinSmoothingEngine()
+    private val smoothingFrameLane by lazy {
+        ConflatedFrameLane("smooth") { frame ->
+            val percent = skinSmoothingPercent
+            if (percent > 0) {
+                smoothingEngine.smoothNv21InPlace(
+                    frame.yuvData, frame.width, frame.height, percent / 100f,
+                )
+            }
+            fanOutOutputFrames(frame.yuvData, frame.width, frame.height, frame.rotation, frame.timestampNs)
+        }
+    }
+
+    /** The skin-smoothing strength 0..100 (issue #49); 0 is the true bypass. */
+    fun setSkinSmoothingStrength(percent: Int) {
+        skinSmoothingPercent = percent.coerceIn(0, 100)
+    }
+
+    fun skinSmoothingStrengthPercent(): Int = skinSmoothingPercent
+
+    /** The camera-mic +6 dB gain switch (issue #48); live, no restart. */
+    fun setAudioGainBoost(enabled: Boolean) = audioStreamingManager.setGainBoostEnabled(enabled)
     // The manager's Web API stack, assembled by the injected app-tier
     // builder ([webApiStackFactory]) — built once, at the first request
     // (today the transport's eager initial server build), with the manager
@@ -1104,6 +1138,15 @@ class StreamingManager internal constructor(
     // lives in [com.raulshma.lenscast.capture.model.ContinuousRecordingPolicy].
     init {
         audioStreamingManager.setChunkListener { pcm16 -> soundDetector.feed(pcm16) }
+        // WebRTC echo suppression (issue #48): the shared capture's
+        // talkback gate propagates to the independent WHIP/WHEP mic
+        // captures for exactly the hold's lifetime (plus the release
+        // tail), and restores when the gate opens. Newly created WebRTC
+        // environments read the retained verdict at build time.
+        audioStreamingManager.talkbackMuteListener = { muted ->
+            whipOutput.setMicrophoneMuted(muted)
+            whepServer.setMicrophoneMuted(muted)
+        }
         graph.continuousRecording.start()
     }
 
@@ -1955,15 +1998,27 @@ class StreamingManager internal constructor(
             motionDetector.feed(yuvData, width, height)
         } catch (_: Exception) {
         }
-        pushFrameToWeb(yuvData, width, height, outputRotation, timestampNs)
-        encodedFrameLane.offer(yuvData, width, height, outputRotation, timestampNs)
+        if (skinSmoothingPercent <= 0) {
+            fanOutOutputFrames(yuvData, width, height, outputRotation, timestampNs)
+        } else {
+            // A private copy travels the smoothing lane; the analysis
+            // thread only pays the memcpy, never the blur.
+            smoothingFrameLane.offer(yuvData.copyOf(), width, height, outputRotation, timestampNs)
+        }
+    }
+
+    /** Every output consumer's fan-out: web MJPEG, the encoded hub (RTSP/
+     * HLS/TS + pre-roll), and the WHIP/WHEP taps on their own lanes. */
+    private fun fanOutOutputFrames(yuvData: ByteArray, width: Int, height: Int, rotation: Int, timestampNs: Long) {
+        pushFrameToWeb(yuvData, width, height, rotation, timestampNs)
+        encodedFrameLane.offer(yuvData, width, height, rotation, timestampNs)
         // The WHIP/WHEP taps run off FrameAnalysis on their own conflated lanes
         // and only enqueue while active/viewed.
         if (whipOutput.isActive()) {
-            whipFrameLane.offer(yuvData, width, height, outputRotation, timestampNs)
+            whipFrameLane.offer(yuvData, width, height, rotation, timestampNs)
         }
         if (whepServer.sessionCount() > 0) {
-            whepFrameLane.offer(yuvData, width, height, outputRotation, timestampNs)
+            whepFrameLane.offer(yuvData, width, height, rotation, timestampNs)
         }
     }
 
@@ -2566,6 +2621,7 @@ class StreamingManager internal constructor(
 
     fun release() {
         framePipeline.release()
+        smoothingFrameLane.close()
         encodedFrameLane.close()
         whipFrameLane.close()
         whepFrameLane.close()

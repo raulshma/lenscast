@@ -55,6 +55,13 @@ internal interface WhipPublisherHandle {
     /** Live target-fps change: the frame throttle's interval moves immediately. */
     fun setFrameRate(fps: Int)
 
+    /**
+     * Talkback echo suppression (issue #48): mute/un-mute this publisher's
+     * dedicated mic capture live, without touching the persisted stream-
+     * audio preference or any CameraX recording. Default no-op for fakes.
+     */
+    fun setMicrophoneMuted(muted: Boolean) = Unit
+
     /** The current lifecycle state — the status row / status snapshot value. */
     fun status(): WhipStatus
 }
@@ -131,6 +138,12 @@ internal class WhipPublisher(
     // only read elsewhere through volatile references (the frame feed).
     @Volatile private var videoSource: VideoSource? = null
 
+    // Talkback echo suppression: the live attempt's audio device module
+    // (null while video-only or between attempts) plus the retained mute
+    // verdict applied to every newly built ADM.
+    @Volatile private var currentAdm: AudioDeviceModule? = null
+    @Volatile private var microphoneMuted: Boolean = false
+
     // ── lifecycle: the shared wanted/started + reconnect/backoff machine ──
 
     private val session = PublisherSession(
@@ -180,6 +193,12 @@ internal class WhipPublisher(
         targetFps = FrameTiming.effectiveFps(fps)
     }
 
+    @Synchronized
+    override fun setMicrophoneMuted(muted: Boolean) {
+        microphoneMuted = muted
+        runCatching { currentAdm?.setMicrophoneMute(muted) }
+    }
+
     // ── one session attempt: factory → PC → offer → answer → hold ──
 
     private suspend fun runAttempt() {
@@ -204,6 +223,12 @@ internal class WhipPublisher(
                     .setUseHardwareNoiseSuppressor(false)
                     .setEnableVolumeLogger(false)
                     .createAudioDeviceModule()
+                    .also { built ->
+                        synchronized(this) {
+                            built.setMicrophoneMute(microphoneMuted)
+                            currentAdm = built
+                        }
+                    }
             }
             val builtFactory = PeerConnectionFactory.builder()
                 .setVideoEncoderFactory(DefaultVideoEncoderFactory(egl.eglBaseContext, true, true))
@@ -274,6 +299,7 @@ internal class WhipPublisher(
             }
         } finally {
             videoSource = null
+            currentAdm = null
             resourceUrl?.let { resource ->
                 if (session.isWanted()) { // a failure path — the session is being abandoned
                     runCatching { deleteSession(resource) }

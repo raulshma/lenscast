@@ -11,6 +11,14 @@ internal object NeonRotation {
         false
     }
 
+    fun trySmooth(
+        frame: ByteArray, scratch: ByteArray, width: Int, height: Int, radius: Int, percent: Int,
+    ): Boolean = loaded && smoothNv21(frame, scratch, width, height, radius, percent)
+
+    private external fun smoothNv21(
+        frame: ByteArray, scratch: ByteArray, width: Int, height: Int, radius: Int, percent: Int,
+    ): Boolean
+
     fun tryRotate(src: ByteArray, dst: ByteArray, width: Int, height: Int, clockwise: Boolean): Boolean =
         loaded && width % 8 == 0 && height % 8 == 0 && rotate(src, dst, width, height, clockwise, false)
 

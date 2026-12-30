@@ -75,9 +75,11 @@ import com.raulshma.lenscast.data.soundDetectionEnabledPref
 import com.raulshma.lenscast.data.soundThresholdPercentPref
 import com.raulshma.lenscast.data.srtEnabledPref
 import com.raulshma.lenscast.data.srtUrlPref
+import com.raulshma.lenscast.data.skinSmoothingPercentPref
 import com.raulshma.lenscast.data.streamAudioBitrateKbpsPref
 import com.raulshma.lenscast.data.streamAudioChannelsPref
 import com.raulshma.lenscast.data.streamAudioEchoCancellationPref
+import com.raulshma.lenscast.data.streamAudioGainBoostPref
 import com.raulshma.lenscast.data.streamAudioEnabledPref
 import com.raulshma.lenscast.data.streamingPortPref
 import com.raulshma.lenscast.data.viewerModePref
@@ -317,6 +319,7 @@ class SettingsApplier(
                     bitrateKbps = it[streamAudioBitrateKbpsPref],
                     channels = it[streamAudioChannelsPref],
                     echoCancellation = it[streamAudioEchoCancellationPref],
+                    gainBoost = it[streamAudioGainBoostPref],
                 )
             }.collectLatest { audio ->
                 // One coalesced write: a single web-capture refresh and a
@@ -324,6 +327,20 @@ class SettingsApplier(
                 // nothing moved — four setters would restart a live RTSP
                 // output up to four times per emission.
                 streamingManager.setAudioConfig(audio.enabled, audio.bitrateKbps, audio.channels, audio.echoCancellation)
+                // The gain switch is a live PCM leg, not a capture config:
+                // it rides the same emission without restarting anything.
+                streamingManager.setAudioGainBoost(audio.gainBoost)
+            }
+        }
+
+        // Skin smoothing (issue #49): one shared strength for the live
+        // lane (streaming manager) and the recording bind effect (camera
+        // service). The first emission is the disk truth, so a stored
+        // strength is live before the first frame/photo.
+        scope.launch {
+            settingsDataStore.live { it[skinSmoothingPercentPref] }.collectLatest { percent ->
+                streamingManager.setSkinSmoothingStrength(percent)
+                cameraService.setSkinSmoothingStrength(percent)
             }
         }
 
@@ -909,6 +926,7 @@ class SettingsApplier(
         val bitrateKbps: Int,
         val channels: Int,
         val echoCancellation: Boolean,
+        val gainBoost: Boolean,
     )
 
     private data class RotationSetting(val degrees: Int, val locked: Boolean)

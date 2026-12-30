@@ -13,6 +13,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
@@ -231,15 +232,36 @@ fun NavigationGraph(viewerMode: Boolean, onSelectMode: (Boolean) -> Unit) {
                         onBack = { navController.popBackStack() },
                         onDashboard = { navController.navigate(Routes.camera(id)) },
                         onGallery = { navController.navigate(Routes.gallery(id)) },
+                        onGrid = {
+                            // Return to the grid (issue #48): signal the
+                            // Devices entry beneath (its grid state — mode,
+                            // anchor, speaker — is the originating one) and
+                            // pop; a deep-linked single view with no Devices
+                            // beneath pushes it instead.
+                            val previous = navController.previousBackStackEntry
+                            if (previous?.destination?.route == Routes.DEVICES) {
+                                val handle = previous.savedStateHandle
+                                handle["openGridSignal"] = (handle.get<Int>("openGridSignal") ?: 0) + 1
+                                navController.popBackStack()
+                            } else {
+                                navController.navigate(Routes.DEVICES) {
+                                    launchSingleTop = true
+                                }
+                                navController.currentBackStackEntry?.savedStateHandle?.set("openGridSignal", 1)
+                            }
+                        },
                     )
                 }
 
-                composable(Routes.DEVICES) {
+                composable(Routes.DEVICES) { devicesEntry ->
                     CompositionLocalProvider(LocalAnimatedVisibilityScope provides this@composable) {
+                        val openGridSignal by devicesEntry.savedStateHandle
+                            .getStateFlow("openGridSignal", 0).collectAsStateWithLifecycle()
                         DevicesScreen(
                             onBack = { navController.popBackStack() },
                             viewerMode = viewerMode,
                             onSwitchMode = { onSelectMode(!viewerMode) },
+                            openGridSignal = openGridSignal,
                             onOpenDevice = { deviceId ->
                                 if (viewerMode) {
                                     app.appScope.launch { app.settingsDataStore.saveViewerDevice(deviceId) }

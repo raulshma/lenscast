@@ -10,6 +10,9 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
+import androidx.activity.compose.LocalActivity
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
@@ -25,6 +28,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.*
@@ -83,17 +90,24 @@ internal fun ViewerFeed(
     val app = context as AppGraph
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val mode = device.playbackMode
-    val sound by rememberUpdatedState(audible)
+    val talking by console.talkbackActive.collectAsState()
+    val sound by rememberUpdatedState(audible && !talking)
     val update by rememberUpdatedState(publish)
     val remote = mode == PlaybackMode.MJPEG || mode == PlaybackMode.WHEP
     var media by remember { mutableStateOf(ViewerPlayback()) }
     LaunchedEffect(media.status) { ViewerLog.record(mode, device.useTls, media.status) }
     val whep by console.whepViewer.collectAsState()
-    LaunchedEffect(audible, whep, media.player) {
-        media.player?.volume = if (audible) 1f else 0f
-        whep?.setAudible(audible)
+    LaunchedEffect(audible, whep, media.player, talking) {
+        // Talkback ducking (issue #48): while the holder speaks, this
+        // device's own speaker goes silent so the mic cannot re-capture
+        // the live camera audio (the camera-side gate already silences
+        // the uplink leg; this is the viewer-side half). Restored with
+        // the hold by the same effect re-running.
+        val hearable = audible && !talking
+        media.player?.volume = if (hearable) 1f else 0f
+        whep?.setAudible(hearable)
         if (mode == PlaybackMode.MJPEG && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-            if (audible) console.startListen() else console.stopListen()
+            if (hearable) console.startListen() else console.stopListen()
         }
     }
     LaunchedEffect(device.id, retry, lifecycle) {
@@ -152,27 +166,58 @@ internal fun ViewerFeed(
     else PlayerSurface(media.player, Modifier.fillMaxSize())
 }
 
+/**
+ * The push-to-talk hold target (issue #48): press-and-hold to talk, release
+ * (or any cancellation) to stop — never auto-resumes. Portrait renders the
+ * large 72 dp target with a 36 dp mic, centered above the action row;
+ * landscape keeps the compact 48 dp row button. The button is hosted
+ * OUTSIDE the playback-controls conditional (see LiveViewerScreen) at a
+ * stable position, so a mid-hold buffering/reflow cannot unmount the
+ * gesture and cut a sustained hold short.
+ */
+@Composable
+internal fun PushToTalkButton(console: DeviceConsoleViewModel, large: Boolean, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val talking by console.talkbackActive.collectAsState()
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    val size = if (large) 72.dp else 48.dp
+    val iconSize = if (large) 36.dp else 24.dp
+    Box(
+        modifier.size(size).pointerInput(console) {
+            detectTapGestures(onPress = {
+                if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                    permission.launch(Manifest.permission.RECORD_AUDIO)
+                } else {
+                    console.startTalkback()
+                    try { tryAwaitRelease() } finally { console.stopTalkback() }
+                }
+            })
+        },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (large) {
+            Box(
+                Modifier.fillMaxSize().background(
+                    if (talking) Color.Green.copy(alpha = 0.85f) else Color.Black.copy(alpha = 0.55f),
+                    CircleShape,
+                ),
+            )
+        }
+        Icon(
+            Icons.Default.Mic,
+            stringResource(R.string.viewer_talk),
+            tint = if (talking) Color.Green else Color.White,
+            modifier = Modifier.size(iconSize),
+        )
+    }
+}
+
 @Composable
 internal fun ViewerActions(console: DeviceConsoleViewModel, onGallery: () -> Unit) {
-    val context = LocalContext.current
     val capabilities by console.capabilities.collectAsState()
     val settings by console.settings.collectAsState()
     val recording by console.isRecording.collectAsState()
     val seconds by console.recordingElapsedSeconds.collectAsState()
-    val talking by console.talkbackActive.collectAsState()
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
-    Box(Modifier.size(48.dp).pointerInput(console) {
-        detectTapGestures(onPress = {
-            if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                permission.launch(Manifest.permission.RECORD_AUDIO)
-            } else {
-                console.startTalkback()
-                try { tryAwaitRelease() } finally { console.stopTalkback() }
-            }
-        })
-    }, contentAlignment = Alignment.Center) {
-        Icon(Icons.Default.Mic, stringResource(R.string.viewer_talk), tint = if (talking) Color.Green else Color.White)
-    }
     if (capabilities.canControl) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { console.updateZoom(settings.zoomRatio / 1.2f) }) {
@@ -277,60 +322,133 @@ internal fun StreamDetails(
     Text(description + "\n" + details, modifier.background(Color.Black.copy(alpha = .75f)).padding(12.dp), color = Color.White)
 }
 
+/**
+ * The companion camera grid (issue #48): three portrait or four landscape
+ * feeds per page, page-swipe paging. Immersive mode hides the header, tile
+ * labels, speaker buttons, gutters, and system bars; a tile tap then first
+ * reveals a transient restore control (auto-hiding), and tapping a tile
+ * while it shows opens the single view — tile opening works in both
+ * states. Back from immersive reveals the chrome; a second Back exits.
+ * Grid state (mode, page anchor, speaker) is hoisted by the caller into
+ * the Devices navigation entry, so opening a tile and returning restores
+ * the originating grid exactly; toggling immersive never re-keys a tile,
+ * so grid players are not restarted by a visibility change.
+ */
 @Composable
-internal fun CameraGrid(devices: List<CompanionDevice>, back: () -> Unit, open: (String) -> Unit) {
-    BackHandler(onBack = back)
-    var anchor by rememberSaveable { mutableIntStateOf(0) }
-    var speaker by rememberSaveable { mutableStateOf<String?>(null) }
-    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()) {
+internal fun CameraGrid(
+    devices: List<CompanionDevice>,
+    immersive: Boolean,
+    onImmersiveChange: (Boolean) -> Unit,
+    anchor: Int,
+    onAnchorChange: (Int) -> Unit,
+    speaker: String?,
+    onSpeakerChange: (String?) -> Unit,
+    back: () -> Unit,
+    open: (String) -> Unit,
+) {
+    BackHandler {
+        if (immersive) onImmersiveChange(false) else back()
+    }
+    // The speaker device left the roster: drop the stale audible pick
+    // rather than holding a feed id that will never sound.
+    LaunchedEffect(devices) {
+        if (speaker != null && devices.none { it.id == speaker }) onSpeakerChange(null)
+    }
+    var transientControls by remember { mutableStateOf(false) }
+    LaunchedEffect(immersive, transientControls) {
+        if (immersive && transientControls) {
+            delay(2_500)
+            transientControls = false
+        }
+    }
+    val view = LocalView.current
+    val window = LocalActivity.current?.window
+    DisposableEffect(view, window, immersive) {
+        val bars = window?.let { WindowCompat.getInsetsController(it, view) }
+        val behavior = bars?.systemBarsBehavior
+        if (immersive && bars != null) {
+            bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            bars.hide(WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose {
+            if (immersive && bars != null && behavior != null) {
+                bars.show(WindowInsetsCompat.Type.systemBars())
+                bars.systemBarsBehavior = behavior
+            }
+        }
+    }
+    BoxWithConstraints(
+        Modifier.fillMaxSize().background(Color.Black)
+            .then(if (immersive) Modifier else Modifier.safeDrawingPadding()),
+    ) {
         val columns = if (maxWidth > maxHeight) 2 else 1
         val count = if (columns == 2) 4 else 3
         val pages = devices.chunked(count)
-        val page = (anchor / count).coerceAtMost(pages.lastIndex)
+        val page = if (pages.isEmpty()) 0 else (anchor / count).coerceIn(pages.indices)
         Column(Modifier.pointerInput(page, count, pages.size) {
             var drag = 0f
             detectHorizontalDragGestures(
                 onDragStart = { drag = 0f },
                 onDragEnd = {
                     val threshold = 56.dp.toPx()
-                    if (kotlin.math.abs(drag) > threshold) {
-                        anchor = (page + if (drag < 0) 1 else -1).coerceIn(pages.indices) * count
+                    if (kotlin.math.abs(drag) > threshold && pages.isNotEmpty()) {
+                        onAnchorChange((page + if (drag < 0) 1 else -1).coerceIn(pages.indices) * count)
                     }
                 },
             ) { _, dx -> drag += dx }
         }) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = back) { Text(stringResource(R.string.companion_title)) }
-                Spacer(Modifier.weight(1f))
-                TextButton(enabled = page > 0, onClick = { anchor = (page - 1) * count }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, stringResource(R.string.gallery_previous_item_cd)) }
-                Text(stringResource(R.string.gallery_viewer_position, page + 1, pages.size), color = Color.White)
-                TextButton(enabled = page < pages.lastIndex, onClick = { anchor = (page + 1) * count }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, stringResource(R.string.gallery_next_item_cd)) }
+            if (!immersive) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = back) { Text(stringResource(R.string.companion_title)) }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(enabled = page > 0, onClick = { onAnchorChange((page - 1) * count) }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, stringResource(R.string.gallery_previous_item_cd)) }
+                    Text(stringResource(R.string.gallery_viewer_position, page + 1, maxOf(1, pages.size)), color = Color.White)
+                    TextButton(enabled = page < pages.lastIndex, onClick = { onAnchorChange((page + 1) * count) }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, stringResource(R.string.gallery_next_item_cd)) }
+                    IconButton(onClick = { onImmersiveChange(true) }) {
+                        Icon(Icons.Default.Fullscreen, stringResource(R.string.viewer_expand_grid), tint = Color.White)
+                    }
+                }
             }
-            val tiles = pages[page]
+            val tiles = pages.getOrElse(page) { emptyList() }
             repeat(count / columns) { row ->
                 Row(Modifier.weight(1f)) {
                     repeat(columns) { column ->
                         val device = tiles.getOrNull(row * columns + column)
-                        Box(Modifier.weight(1f).fillMaxHeight().padding(2.dp)) {
+                        Box(Modifier.weight(1f).fillMaxHeight().padding(if (immersive) 0.dp else 2.dp)) {
                             if (device != null) key(device.id) {
                                 var state by remember { mutableStateOf(ViewerPlayback()) }
                                 ViewerFeed(device, rememberViewerConsole(device), device.id == speaker, 0) { state = it }
-                                Box(Modifier.fillMaxSize().clickable { open(device.id) })
-                                Text(device.name, Modifier.background(Color.Black.copy(alpha = .65f)).padding(6.dp),
-                                    color = Color.White, maxLines = 1)
+                                Box(Modifier.fillMaxSize().clickable {
+                                    if (immersive && !transientControls) transientControls = true else open(device.id)
+                                })
+                                if (!immersive) {
+                                    Text(device.name, Modifier.background(Color.Black.copy(alpha = .65f)).padding(6.dp),
+                                        color = Color.White, maxLines = 1)
+                                    if (state.hasAudio) IconButton(onClick = {
+                                        onSpeakerChange(if (speaker == device.id) null else device.id)
+                                    }, modifier = Modifier.align(Alignment.BottomEnd)) {
+                                        Icon(Icons.AutoMirrored.Filled.VolumeUp, stringResource(R.string.companion_listen_audio),
+                                            tint = if (speaker == device.id) Color.Green else Color.White)
+                                    }
+                                }
                                 if (state.status != ViewerStatus.PLAYING) {
                                     Text(stringResource(if (state.status == ViewerStatus.CONNECTING) R.string.companion_connecting
                                         else R.string.companion_reconnecting), Modifier.align(Alignment.Center), color = Color.White)
                                 }
-                                if (state.hasAudio) IconButton(onClick = {
-                                    speaker = if (speaker == device.id) null else device.id
-                                }, modifier = Modifier.align(Alignment.BottomEnd)) {
-                                    Icon(Icons.AutoMirrored.Filled.VolumeUp, stringResource(R.string.companion_listen_audio),
-                                        tint = if (speaker == device.id) Color.Green else Color.White)
-                                }
                             }
                         }
                     }
+                }
+            }
+        }
+        if (immersive && transientControls) {
+            Row(
+                Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 8.dp)
+                    .background(Color.Black.copy(alpha = 0.66f), RoundedCornerShape(24.dp)),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TextButton(onClick = { onImmersiveChange(false) }) {
+                    Text(stringResource(R.string.viewer_exit_immersive), color = Color.White)
                 }
             }
         }

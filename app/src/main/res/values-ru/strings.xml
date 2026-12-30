@@ -563,6 +563,10 @@
     <string name="settings_microphone">Микрофон</string>
     <string name="settings_audio_default">По умолчанию (авто)</string>
     <string name="settings_echo_cancellation">Эхоподавление &amp; шумоподавление</string>
+    <string name="settings_skin_smoothing_desc">Сглаживание на устройстве для прямых трансляций, записей и фото. 0 — выключено. Фото с доказательствами обнаружения остаются оригинальными. Может быть недоступно на некоторых комбинациях камер — съёмка в любом случае сохраняется.</string>
+    <string name="settings_skin_smoothing">Сглаживание кожи</string>
+    <string name="settings_audio_gain_boost_desc">Удваивает уровень исходящего живого звука для тихой речи (после детектирования; мьют talkback по-прежнему действует). Применяется к общей живой записи — RTSP, TS/HLS, аудио MJPEG и pre-roll клипы. Отдельная запись WebRTC (WHIP/WHEP) не усиливается.</string>
+    <string name="settings_audio_gain_boost">Усилить микрофон +6 дБ</string>
     <string name="settings_audio_bitrate">Битрейт звука в прямом эфире (kbps)</string>
     <string name="settings_audio_channels">Каналы звука в прямом эфире</string>
     <string name="settings_mono">Моно</string>
@@ -1375,6 +1379,8 @@
     <string name="option_sports">Спорт</string>
     <string name="option_theatre">Театр</string>
     <string name="viewer_grid">Сетка</string>
+    <string name="viewer_exit_immersive">Выйти из полноэкранного режима</string>
+    <string name="viewer_expand_grid">Развернуть сетку</string>
     <string name="viewer_edit">Изменить устройство</string>
     <string name="viewer_modes">Автоматически|MPEG-TS|HLS|WebRTC (малая задержка)|MJPEG|RTSP|Дополнительный поток RTSP (низкий битрейт, без звука)</string>
     <string name="viewer_playback">Воспроизведение · %1$s</string>

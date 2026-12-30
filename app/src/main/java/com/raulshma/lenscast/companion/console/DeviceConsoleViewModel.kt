@@ -82,6 +82,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
@@ -724,7 +725,7 @@ class DeviceConsoleViewModel(
             playbackController.stopAll()
             cancelPolls()
             stopAudio()
-            endTalk()
+            endTalkInternal()
             // The dashboard left the screen. The ViewModel is back-stack
             // scoped (navigation to the gallery retains it — onCleared does
             // not run), so an armed countdown would keep ticking and fire
@@ -739,7 +740,7 @@ class DeviceConsoleViewModel(
         playbackController.stopAll()
         cancelPolls()
         stopAudio()
-        endTalk()
+        endTalkInternal()
         selfTimerRunner.dispose()
         val reason = CancellationException("DeviceConsoleViewModel cleared")
         playerScope.cancel(reason)
@@ -1950,6 +1951,13 @@ class DeviceConsoleViewModel(
     private var talkJobs: List<Job> = emptyList()
     private var mic: MicTalkbackSource? = null
 
+    // Hold generation (issue #48): every press bumps it, every end/fail
+    // bumps it again — so a stale collector from hold N (the mic flow
+    // completing late, a send failing after release) can never tear down
+    // hold N+1, and a rapid re-press is safe. Cleanup is scoped to the
+    // generation that owns it, and each failure reports exactly once.
+    private var talkGeneration = 0
+
     /** The mic warn-and-degrade gate — THIS phone's mic, freshly read per consult. */
     private val micGate = MicGate(
         context = appContext,
@@ -1974,6 +1982,7 @@ class DeviceConsoleViewModel(
         if (_talkbackActive.value) return
         val decision = micGate.consult(featureEnabled = true, featureLabel = "Talkback")
         if (decision is MicStartDecision.Degrade) return
+        val generation = ++talkGeneration
         val uplink = talkbackConnect(client)
         talkback = uplink
         _talkbackNeedsLogin.value = false
@@ -1981,16 +1990,10 @@ class DeviceConsoleViewModel(
         talkJobs = listOf(
             scope.launch {
                 uplink.state.collect { st ->
-                    if (st == TalkbackState.FAILED) {
-                        val needsLogin = hasStoredCredential
-                        endTalk()
-                        // The flag rides the notice: the row hint shows until
-                        // the next hold attempt clears it (startTalkback).
-                        if (needsLogin) _talkbackNeedsLogin.value = true
-                        notice(
-                            if (needsLogin) R.string.companion_live_talkback_needs_login
-                            else R.string.companion_live_talkback_failed,
-                        )
+                    when (st) {
+                        TalkbackState.FAILED -> failTalkback(generation, needsLogin = hasStoredCredential)
+                        TalkbackState.CLOSED -> failTalkback(generation)
+                        else -> Unit
                     }
                 }
             },
@@ -2003,16 +2006,40 @@ class DeviceConsoleViewModel(
         // that is already over; endTalk releases the (cancelled) failure
         // collector and the dead session's slot with it.
         if (!_talkbackActive.value) {
-            endTalk()
+            endTalkInternal()
             return
         }
         val source = micFactory?.invoke()
         if (source != null) {
             mic = source
             talkJobs += scope.launch {
-                source.chunks.collect { chunk ->
-                    runCatching { uplink.sendPcm(chunk) }
-                }
+                source.chunks
+                    .onCompletion {
+                        // The mic ended on its own (a read failure or a
+                        // lost permission — the source swallows both into a
+                        // plain completion): the collector finishing while
+                        // this hold is still current and active means the
+                        // uplink would transmit silence behind a stuck
+                        // active flag. Fail the hold honestly, once. Our
+                        // own release bumps the generation first, so a
+                        // normal stop lands here stale and no-ops.
+                        if (generation == talkGeneration && _talkbackActive.value) {
+                            failTalkback(generation)
+                        }
+                    }
+                    .collect { chunk ->
+                        if (generation != talkGeneration) return@collect
+                        try {
+                            uplink.sendPcm(chunk)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            // A dead uplink (WS closed mid-hold) ends the
+                            // hold now — the FAILED-state collector races
+                            // this, and the generation makes exactly one win.
+                            failTalkback(generation)
+                        }
+                    }
             }
             source.start()
         }
@@ -2020,10 +2047,30 @@ class DeviceConsoleViewModel(
 
     /** Release: the `stop` text + close handshake ride [TalkbackSession.stop]. */
     fun stopTalkback() {
-        endTalk()
+        if (!_talkbackActive.value && talkback == null && mic == null) return
+        talkGeneration++
+        endTalkInternal()
     }
 
-    private fun endTalk() {
+    /**
+     * One honest failure ending for hold [generation]: teardown scoped to
+     * that hold, then the sign-in-or-generic notice exactly once. Stale
+     * generations (a collector outliving its hold) no-op.
+     */
+    private fun failTalkback(generation: Int, needsLogin: Boolean = false) {
+        if (generation != talkGeneration || !_talkbackActive.value) return
+        talkGeneration++
+        endTalkInternal()
+        // The flag rides the notice: the row hint shows until the next
+        // hold attempt clears it (startTalkback).
+        if (needsLogin) _talkbackNeedsLogin.value = true
+        notice(
+            if (needsLogin) R.string.companion_live_talkback_needs_login
+            else R.string.companion_live_talkback_failed,
+        )
+    }
+
+    private fun endTalkInternal() {
         talkJobs.forEach { it.cancel() }
         talkJobs = emptyList()
         mic?.stop()

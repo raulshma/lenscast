@@ -114,6 +114,7 @@ class PhotoCaptureManagerTest {
         every { cameraService.acquirePhotoCapture() } returns imageCapture
         val callbackSlot = slot<ImageCapture.OnImageSavedCallback>()
         val outputResults = mockk<ImageCapture.OutputFileResults> {
+            every { imageFormat } returns android.graphics.ImageFormat.JPEG
             every { savedUri } returns Uri.parse("content://media/external/images/media/42")
         }
         every {
@@ -147,6 +148,7 @@ class PhotoCaptureManagerTest {
         every { cameraService.acquirePhotoCapture() } returns imageCapture
         val callbackSlot = slot<ImageCapture.OnImageSavedCallback>()
         val outputResults = mockk<ImageCapture.OutputFileResults> {
+            every { imageFormat } returns android.graphics.ImageFormat.JPEG
             every { savedUri } returns null
         }
         every {
@@ -196,6 +198,7 @@ class PhotoCaptureManagerTest {
         every { captureHistoryStore.add(any()) } throws RuntimeException("disk full")
         val callbackSlot = slot<ImageCapture.OnImageSavedCallback>()
         val outputResults = mockk<ImageCapture.OutputFileResults> {
+            every { imageFormat } returns android.graphics.ImageFormat.JPEG
             every { savedUri } returns Uri.parse("content://media/external/images/media/99")
         }
         every {
@@ -227,6 +230,7 @@ class PhotoCaptureManagerTest {
         val secondOptions = slot<ImageCapture.OutputFileOptions>()
         val callbackSlot = slot<ImageCapture.OnImageSavedCallback>()
         val outputResults = mockk<ImageCapture.OutputFileResults> {
+            every { imageFormat } returns android.graphics.ImageFormat.JPEG
             every { savedUri } returns Uri.parse("content://media/external/images/media/77")
         }
         every {
@@ -237,6 +241,9 @@ class PhotoCaptureManagerTest {
                 capture(callbackSlot),
             )
         } answers {
+            callbackSlot.captured.onImageSaved(mockk<ImageCapture.OutputFileResults> {
+                every { imageFormat } returns android.graphics.ImageFormat.RAW_SENSOR
+            })
             callbackSlot.captured.onImageSaved(outputResults)
         }
 

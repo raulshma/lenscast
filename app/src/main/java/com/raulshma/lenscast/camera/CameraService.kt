@@ -105,16 +105,44 @@ class CameraService internal constructor(
     // This constructor is internal because the seam type is; the public
     // one below keeps every CameraService(context) call site unchanged.
     private val captureOptionsSubmitter: CaptureOptionsSubmitter,
+    // Skin smoothing (issue #49) state + effect, a constructor-held control
+    // so the default binding factory below can supply the effect while
+    // the strength is above zero (default-parameter lambdas cannot read
+    // body properties). See [SkinSmoothingControl].
+    private val skinSmoothing: SkinSmoothingControl = SkinSmoothingControl(),
     // The CameraX bind surface, injectable so the bind ladder runs over a
     // recording fake on the JVM (see [CameraBinding]/[SessionBindExecutor])
     // instead of reflective reach-ins past this service. The factory also
     // takes the live selected-lens read: the production adapter binds the
     // lens selected at attempt time, as the inline ladder did per attempt.
     private val bindingFactory: (ProcessCameraProvider, () -> CameraSelector) -> CameraBinding =
-        { provider, selector -> CameraXBinding(provider, selector) },
+        { provider, selector ->
+            CameraXBinding(provider, selector) {
+                if (skinSmoothing.percent > 0) skinSmoothing.effect else null
+            }
+        },
 ) {
     /** The production shape — the capture-request write rides CameraX. */
     constructor(context: Context) : this(context, DefaultCaptureOptionsSubmitter)
+
+    private var outstandingPhotos = 0
+    private var deferredEffectBind = false
+
+    // Skin smoothing (issue #49) for preview + recordings: the shared
+    // strength lands here from the Settings Applier (see [SkinSmoothingControl]
+    // for why the state lives in a constructor-held control).
+    fun setSkinSmoothingStrength(percent: Int) {
+        val wasEnabled = skinSmoothing.percent > 0
+        skinSmoothing.percent = percent.coerceIn(0, 100)
+        if (wasEnabled == (skinSmoothing.percent > 0)) return
+        // Only crossing zero changes the surface graph. The session arbiter
+        // defers structural changes during an exclusive recording.
+        controlsHandler.post {
+            if (preview != null && liveCamera != null) {
+                if (outstandingPhotos > 0) deferredEffectBind = true else rebindUseCases()
+            }
+        }
+    }
 
     // CameraX binds to one owner for the lifetime of a session. A foreground
     // preview follows its activity until a stream takes over. Mirror the
@@ -2238,6 +2266,7 @@ class CameraService internal constructor(
         acquireKeepAlive()
         if (rebuild) rebindUseCases()
         return imageCapture?.also {
+            outstandingPhotos++
             // A rebuilt session reads the rotation at its bind; a ridden one
             // was bound earlier, so a handheld device's turns since then
             // reach the photo here.
@@ -2253,8 +2282,12 @@ class CameraService internal constructor(
     fun releasePhotoCapture() {
         // Read before the release — the count with this photo's ref still in it.
         val rebuild = PhotoCaptureSessionPolicy.releaseNeedsRebuild(sessionDemand.keepAliveRefCount)
+        outstandingPhotos = (outstandingPhotos - 1).coerceAtLeast(0)
         releaseKeepAlive()
-        if (rebuild) rebindUseCases()
+        if (rebuild || (outstandingPhotos == 0 && deferredEffectBind)) {
+            deferredEffectBind = false
+            rebindUseCases()
+        }
     }
 
     /**

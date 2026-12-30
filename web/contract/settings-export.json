@@ -31,6 +31,8 @@
       "streamAudioBitrateKbps": 128,
       "streamAudioChannels": 1,
       "streamAudioEchoCancellation": true,
+      "streamAudioGainBoost": false,
+      "skinSmoothingPercent": 0,
       "recordingAudioEnabled": true,
       "rtspEnabled": false,
       "rtspTlsEnabled": false,

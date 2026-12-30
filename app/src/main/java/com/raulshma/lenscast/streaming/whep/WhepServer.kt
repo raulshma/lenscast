@@ -168,6 +168,18 @@ class WhepServer internal constructor(
     /** The shared libwebrtc environment, built lazily and only rebuilt while no session holds it. */
     @Volatile private var environment: PeerEnvironment? = null
 
+    // Talkback echo suppression (issue #48): the retained mute verdict,
+    // applied live to the shared environment's audio device module and to
+    // every newly built environment (new viewers join muted mid-hold).
+    @Volatile private var microphoneMuted: Boolean = false
+
+    /** Mutes/un-mutes the shared WebRTC mic capture live (issue #48). */
+    @Synchronized
+    fun setMicrophoneMuted(muted: Boolean) {
+        microphoneMuted = muted
+        runCatching { environment?.adm?.setMicrophoneMute(muted) }
+    }
+
     // ── lifecycle (rides the web transport via the Streaming Manager) ──
 
     /**
@@ -445,6 +457,7 @@ class WhepServer internal constructor(
                     .setUseHardwareNoiseSuppressor(false)
                     .setEnableVolumeLogger(false)
                     .createAudioDeviceModule()
+                    .also { it.setMicrophoneMute(microphoneMuted) }
             }
             val builtFactory = PeerConnectionFactory.builder()
                 .setVideoEncoderFactory(DefaultVideoEncoderFactory(egl.eglBaseContext, true, true))

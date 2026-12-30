@@ -2,6 +2,9 @@ package com.raulshma.lenscast.capture
 
 import android.content.ContentValues
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.ExifInterface
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
@@ -13,6 +16,9 @@ import com.raulshma.lenscast.capture.model.CaptureMediaFormat
 import com.raulshma.lenscast.core.StreamDefaults
 import com.raulshma.lenscast.data.CaptureHistoryStore
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.runBlocking
@@ -51,7 +57,15 @@ class PhotoCaptureManager(
      * simultaneous RAW capture gets its own OutputFileOptions.
      */
     private val rawRequested: () -> Boolean = { false },
+    /**
+     * Live skin-smoothing strength 0..100 (issue #49), read per capture.
+     * Applies to gallery photos and snapshots (the JPEG output only — a
+     * RAW sibling stays raw); detection-evidence reads stay original.
+     */
+    private val smoothingStrengthPercent: () -> Int = { 0 },
 ) {
+
+    private val smoothingScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     // Read-back goes through the same transparent decrypt as every other
     // consumer, so a snapshot saved while encryption is on still returns
@@ -92,18 +106,7 @@ class PhotoCaptureManager(
                 takePictureCallback(
                     destination,
                     onSaved = { filePath, fileSizeBytes ->
-                        try {
-                            recordInHistory(fileName, filePath, fileSizeBytes)
-                        } catch (e: Exception) {
-                            Log.w(TAG, "Failed to record capture in history", e)
-                        }
-                        // History is best-effort; the use-case release and the
-                        // caller's completion signal are unconditional — a throw
-                        // above must not leak the photo slot or strand the
-                        // caller's callback (AutomationReceiver's goAsync window
-                        // would hold until the OS timeout).
-                        cameraService.releasePhotoCapture()
-                        onSaved(filePath, fileSizeBytes)
+                        finishCapture(fileName, filePath, fileSizeBytes, onSaved)
                     },
                     onError = { exception ->
                         cameraService.releasePhotoCapture()
@@ -117,6 +120,29 @@ class PhotoCaptureManager(
             throw t
         }
         return fileName
+    }
+
+    /**
+     * The gallery capture's save tail (issue #49's seam): history is
+     * best-effort; the use-case release and the caller's completion signal
+     * are unconditional — a throw above must not leak the photo slot or
+     * strand the caller's callback (AutomationReceiver's goAsync window
+     * would hold until the OS timeout). Runs on the callback thread (off
+     * path) or dispatched to Main after smoothing (on path).
+     */
+    private fun finishCapture(
+        fileName: String,
+        filePath: String,
+        fileSizeBytes: Long,
+        onSaved: (filePath: String, fileSizeBytes: Long) -> Unit,
+    ) {
+        try {
+            recordInHistory(fileName, filePath, fileSizeBytes)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to record capture in history", e)
+        }
+        cameraService.releasePhotoCapture()
+        onSaved(filePath, fileSizeBytes)
     }
 
     /**
@@ -283,7 +309,7 @@ class PhotoCaptureManager(
     private suspend fun captureSnapshotToMemory(imageCapture: ImageCapture): SnapshotResult {
         val tempFile = File.createTempFile("lenscast_snapshot_", ".jpg", context.cacheDir)
         return try {
-            val saved = takePictureAwait(imageCapture, FileDestination(tempFile))
+            takePictureAwait(imageCapture, FileDestination(tempFile, temporary = true))
                 ?: return SnapshotResult.Error("Snapshot timed out")
             val bytes = withContext(Dispatchers.IO) { tempFile.readBytes() }
             SnapshotResult.Success(bytes)
@@ -351,8 +377,25 @@ class PhotoCaptureManager(
         onError: (ImageCaptureException) -> Unit,
     ) = object : ImageCapture.OnImageSavedCallback {
         override fun onImageSaved(output: ImageCapture.OutputFileResults) {
-            val saved = destination.saved(output)
-            onSaved(saved.path, saved.sizeBytes)
+            // RAW+JPEG delivers two callbacks. Only JPEG completes this request.
+            if (output.imageFormat == android.graphics.ImageFormat.RAW_SENSOR) return
+            if (destination.strength <= 0f) {
+                val saved = destination.saved(output)
+                onSaved(saved.path, saved.sizeBytes)
+                return
+            }
+            smoothingScope.launch {
+                val result = runCatching { destination.saved(output) }
+                withContext(Dispatchers.Main) {
+                    result.fold(
+                        onSuccess = { onSaved(it.path, it.sizeBytes) },
+                        onFailure = {
+                            destination.cleanup()
+                            onError(ImageCaptureException(ImageCapture.ERROR_FILE_IO, "Photo save failed", it))
+                        },
+                    )
+                }
+            }
         }
 
         override fun onError(exception: ImageCaptureException) {
@@ -368,6 +411,7 @@ class PhotoCaptureManager(
 
     /** Where a photo lands, and how a saved result maps back to path + size. */
     private sealed interface PhotoDestination {
+        val strength: Float get() = 0f
         val outputOptions: ImageCapture.OutputFileOptions
 
         /** The DNG sink, present when this destination can hold a RAW file. */
@@ -384,14 +428,41 @@ class PhotoCaptureManager(
         fun cleanup() {}
     }
 
-    private inner class MediaStoreDestination(fileName: String) : PhotoDestination {
+    private inner class MediaStoreDestination(private val fileName: String) : PhotoDestination {
+        override val strength = smoothingStrength()
+        private val staged = if (strength > 0f) File.createTempFile("lenscast_photo_", ".jpg", context.cacheDir) else null
+
+        override fun cleanup() { staged?.delete() }
+
+        @androidx.annotation.RequiresApi(Build.VERSION_CODES.Q)
+        private fun publish(file: File): SavedPhoto {
+            val resolver = context.contentResolver
+            val values = contentValues(fileName, CaptureMediaFormat.MIME_PHOTO).apply {
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+            val uri = checkNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values))
+            try {
+                checkNotNull(resolver.openOutputStream(uri)).use { sink ->
+                    file.inputStream().use { it.copyTo(sink) }
+                }
+                values.clear()
+                values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+                check(resolver.update(uri, values, null, null) == 1)
+                return SavedPhoto(uri.toString(), file.length())
+            } catch (failure: Throwable) {
+                runCatching { resolver.delete(uri, null, null) }
+                throw failure
+            }
+        }
+
         private fun contentValues(name: String, mime: String) = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
             put(MediaStore.MediaColumns.MIME_TYPE, mime)
             put(MediaStore.MediaColumns.RELATIVE_PATH, CaptureMediaFormat.PHOTOS_WRITE_RELATIVE_PATH)
         }
 
-        override val outputOptions = ImageCapture.OutputFileOptions.Builder(
+        override val outputOptions = staged?.let { ImageCapture.OutputFileOptions.Builder(it).build() }
+            ?: ImageCapture.OutputFileOptions.Builder(
             context.contentResolver,
             MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
             contentValues(fileName, CaptureMediaFormat.MIME_PHOTO),
@@ -404,6 +475,14 @@ class PhotoCaptureManager(
         ).build()
 
         override fun saved(output: ImageCapture.OutputFileResults): SavedPhoto {
+            if (staged != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                try {
+                    smoothFile(staged, strength)
+                    return publish(staged)
+                } finally {
+                    cleanup()
+                }
+            }
             val uri = output.savedUri ?: return SavedPhoto("", 0L)
             // Query MediaStore SIZE post-save instead of recording 0 ("Unknown size").
             val size = try {
@@ -417,7 +496,8 @@ class PhotoCaptureManager(
         }
     }
 
-    private class FileDestination(val file: File) : PhotoDestination {
+    private inner class FileDestination(val file: File, val temporary: Boolean = false) : PhotoDestination {
+        override val strength = smoothingStrength()
         private val rawFile = File(file.parentFile, file.nameWithoutExtension + ".dng")
 
         override val outputOptions: ImageCapture.OutputFileOptions =
@@ -426,11 +506,13 @@ class PhotoCaptureManager(
         override val rawOutputOptions: ImageCapture.OutputFileOptions =
             ImageCapture.OutputFileOptions.Builder(rawFile).build()
 
-        override fun saved(output: ImageCapture.OutputFileResults): SavedPhoto =
-            SavedPhoto(file.absolutePath, file.length())
+        override fun saved(output: ImageCapture.OutputFileResults): SavedPhoto {
+            smoothFile(file, strength)
+            return SavedPhoto(file.absolutePath, file.length())
+        }
 
         override fun cleanup() {
-            rawFile.delete()
+            if (temporary) rawFile.delete()
         }
     }
 
@@ -450,6 +532,7 @@ class PhotoCaptureManager(
      * history merge tolerates it, exactly like a provider rejection today).
      */
     private inner class EncryptedMediaStoreDestination(fileName: String) : PhotoDestination {
+        override val strength = smoothingStrength()
         private val tempFile = File.createTempFile("lenscast_enc_", ".jpg", context.cacheDir)
         private val rawTempFile = File.createTempFile("lenscast_enc_", ".dng", context.cacheDir)
         private val values = ContentValues().apply {
@@ -482,6 +565,10 @@ class PhotoCaptureManager(
 
         private fun promote() {
             if (promoted != null) return
+            // Skin smoothing (issue #49) lands on the PLAINTEXT temp here —
+            // the one point where encrypted captures can still be smoothed
+            // before the sink encrypts. The RAW temp is never touched.
+            smoothFile(tempFile, strength)
             val provider = mediaKeyProvider ?: return
             val sink = EncryptedMediaSink(context.contentResolver, provider)
             promoted = runCatching {
@@ -521,6 +608,45 @@ class PhotoCaptureManager(
         runCatching { BackupWorker.enqueue(context, filePath) }
     }
 
+    private fun smoothingStrength(): Float =
+        smoothingStrengthPercent().coerceIn(0, 100) / 100f
+
+    // Keep the original JPEG until its replacement is complete, including
+    // metadata. Filtering in sensor coordinates preserves all EXIF orientations.
+    private fun smoothFile(file: File, strength: Float) {
+        if (strength <= 0f) return
+        runCatching {
+            val options = BitmapFactory.Options().apply { inMutable = true }
+            val decoded = BitmapFactory.decodeFile(file.absolutePath, options) ?: return
+            val temp = try {
+                File.createTempFile("lenscast_filter_", ".jpg", file.parentFile)
+            } catch (e: Exception) {
+                decoded.recycle()
+                throw e
+            }
+            try {
+                val result = com.raulshma.lenscast.camera.smoothBitmap(decoded, strength) ?: return
+                try {
+                    temp.outputStream().use {
+                        check(result.compress(Bitmap.CompressFormat.JPEG, SMOOTHED_JPEG_QUALITY, it))
+                    }
+                } finally {
+                    if (result !== decoded) result.recycle()
+                }
+                val source = ExifInterface(file.absolutePath)
+                val target = ExifInterface(temp.absolutePath)
+                for (tag in PRESERVED_EXIF_TAGS) {
+                    source.getAttribute(tag)?.let { target.setAttribute(tag, it) }
+                }
+                target.saveAttributes()
+                check(temp.length() > 0 && temp.renameTo(file))
+            } finally {
+                decoded.recycle()
+                temp.delete()
+            }
+        }.onFailure { Log.w(TAG, "Keeping original JPEG after smoothing failure", it) }
+    }
+
     private fun loadCapturedBytes(filePath: String): ByteArray? {
         return try {
             // One scheme ladder: content URIs open through the resolver,
@@ -542,6 +668,33 @@ class PhotoCaptureManager(
         // Full-sensor MAXIMIZE_QUALITY + RAW+JPEG captures on HALs with
         // multi-frame HDR/MFNR can take several seconds before writing JPEG.
         private const val SNAPSHOT_TIMEOUT_MS = 15_000L
+        private const val SMOOTHED_JPEG_QUALITY = 95
+
+        private val PRESERVED_EXIF_TAGS = listOf(
+            ExifInterface.TAG_ORIENTATION,
+            ExifInterface.TAG_DATETIME,
+            ExifInterface.TAG_DATETIME_ORIGINAL,
+            ExifInterface.TAG_DATETIME_DIGITIZED,
+            ExifInterface.TAG_MAKE,
+            ExifInterface.TAG_MODEL,
+            ExifInterface.TAG_SOFTWARE,
+            ExifInterface.TAG_ARTIST,
+            ExifInterface.TAG_USER_COMMENT,
+            ExifInterface.TAG_EXPOSURE_TIME,
+            ExifInterface.TAG_F_NUMBER,
+            ExifInterface.TAG_ISO_SPEED_RATINGS,
+            ExifInterface.TAG_FOCAL_LENGTH,
+            ExifInterface.TAG_FLASH,
+            ExifInterface.TAG_WHITE_BALANCE,
+            ExifInterface.TAG_GPS_TIMESTAMP,
+            ExifInterface.TAG_GPS_LATITUDE,
+            ExifInterface.TAG_GPS_LATITUDE_REF,
+            ExifInterface.TAG_GPS_LONGITUDE,
+            ExifInterface.TAG_GPS_LONGITUDE_REF,
+            ExifInterface.TAG_GPS_ALTITUDE,
+            ExifInterface.TAG_GPS_ALTITUDE_REF,
+            ExifInterface.TAG_GPS_PROCESSING_METHOD,
+        )
 
         internal fun generateFileName(): String = MediaFileNaming.photoName(Date())
 

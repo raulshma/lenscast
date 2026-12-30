@@ -9,6 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -27,6 +29,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -46,6 +49,9 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.raulshma.lenscast.AppGraph
 import com.raulshma.lenscast.R
 import com.raulshma.lenscast.companion.playback.ViewerPlayback
@@ -54,7 +60,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun LiveViewerScreen(deviceId: String, onBack: () -> Unit, onDashboard: () -> Unit, onGallery: () -> Unit) {
+internal fun LiveViewerScreen(deviceId: String, onBack: () -> Unit, onDashboard: () -> Unit, onGallery: () -> Unit, onGrid: () -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext as AppGraph
     val device = remember(deviceId) { app.companion.roster.find(deviceId) }
@@ -87,6 +93,23 @@ internal fun LiveViewerScreen(deviceId: String, onBack: () -> Unit, onDashboard:
     }
     val showControls = showPlaybackControls(playback)
     val visible = controls || !showControls
+    val talking by console.talkbackActive.collectAsState()
+    // A hold never outlives its screen or its foreground residency
+    // (issue #48): pause/stop and exit both end the transmission; a new
+    // hold always starts from a fresh press.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, console) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                console.stopTalkback()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            console.stopTalkback()
+        }
+    }
     val view = LocalView.current
     val window = LocalActivity.current?.window
     DisposableEffect(view, window, visible) {
@@ -103,7 +126,8 @@ internal fun LiveViewerScreen(deviceId: String, onBack: () -> Unit, onDashboard:
             }
         }
     }
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
+        val portrait = maxWidth < maxHeight
         ViewerFeed(device, console, audible, retry) { playback = it }
         if (info) StreamDetails(device, playback, console, Modifier.align(Alignment.CenterStart))
         Box(
@@ -132,6 +156,9 @@ internal fun LiveViewerScreen(deviceId: String, onBack: () -> Unit, onDashboard:
                 )
                 IconButton(onClick = { info = !info }) {
                     Icon(Icons.Default.Info, stringResource(R.string.viewer_details), tint = Color.White)
+                }
+                IconButton(onClick = onGrid) {
+                    Icon(Icons.Default.GridView, stringResource(R.string.viewer_grid), tint = Color.White)
                 }
                 IconButton(onClick = onDashboard) {
                     Icon(Icons.Default.Tune, stringResource(R.string.viewer_dashboard), tint = Color.White)
@@ -168,7 +195,7 @@ internal fun LiveViewerScreen(deviceId: String, onBack: () -> Unit, onDashboard:
                     } else {
                         IconButton(onClick = {
                             audible = !audible
-                            playback.player?.volume = if (audible) 1f else 0f
+                            playback.player?.volume = if (audible && !talking) 1f else 0f
                         }) {
                             Icon(
                                 if (audible) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
@@ -180,6 +207,21 @@ internal fun LiveViewerScreen(deviceId: String, onBack: () -> Unit, onDashboard:
                     ViewerActions(console, onGallery)
                 }
             }
+        }
+        // The hold target (issue #48): ONE instance, mounted OUTSIDE the
+        // controls conditional at a stable bottom-center anchor — large
+        // (72 dp) in portrait, compact (48 dp) in landscape, always just
+        // above where the action row sits. Visible while playing and kept
+        // mounted for the whole hold whenever [talking] (across buffering
+        // and control reflow), so a sustained press is never cut by a
+        // UI-state change in either orientation.
+        if ((visible && showControls) || talking) {
+            PushToTalkButton(
+                console,
+                large = portrait,
+                modifier = Modifier.align(Alignment.BottomCenter).safeDrawingPadding()
+                    .padding(bottom = if (portrait) 88.dp else 72.dp),
+            )
         }
     }
 }

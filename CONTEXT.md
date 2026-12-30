@@ -3289,6 +3289,83 @@ stage-loss effect calling `stop()`, and the `onCleanup(() => ptt.dispose())`
 registration. The phase machine itself stays `lib/pttPhase.ts` (see the
 `PttPhase` row below).
 
+### Talkback Hold and Camera Gain
+**`streaming/AudioStreamingManager.kt`** + **`streaming/TalkbackPolicy.kt`** +
+**`streaming/PcmGain.kt`** — the half-duplex speaker/mic split (issue #48).
+The socket token from `WsMediaRoutes` owns a continuous hold. The speaker
+lock serializes HTTP and WebSocket writes, stop and expiry. Each chunk,
+including silence, extends a monotonic deadline by three seconds. A
+competing sender cannot renew that deadline. The owner's stop starts a
+150 ms drain tail. A second stop or unrelated close leaves that tail
+and the HTTP clip gate alone. The expiry job follows the latest deadline
+even when WebRTC owns the only live mic. While the gate holds,
+the shared mic fan-out substitutes equal-length silence for the
+camera microphone samples (detection still taps the raw chunk first), so encoders,
+TS/HLS, and the shared pre-roll keep capture cadence through a long hold
+with pauses instead of starving. The gate propagates to the independent
+WebRTC captures as `setMicrophoneMute` on WHIP/WHEP (`WhipPublisher`/
+`WhepServer`, retained verdict applied to every newly built device
+module, restored when the gate opens; the persisted stream-audio
+preference and CameraX recording are never touched). The +6 dB camera
+gain switch (`streamAudioGainBoost`, off by default) applies in
+`publish()` after the detection tap and only to unmuted outgoing PCM —
+`PcmGainBoost` soft-limits above −6 dBFS and ramps over 100 ms at the negotiated sample rate and channel count.
+Settled unity passes through the captured bytes verbatim. The gain leg is the shared capture only
+(MJPEG audio, RTSP, TS/HLS, pre-roll inherits it); WebRTC capture is
+deliberately not boosted. Companion side: `DeviceConsoleViewModel`'s
+talkback hold is generation-scoped — a mic flow that ends on its own
+(read failure / permission loss) fails the hold honestly exactly once
+instead of transmitting silence behind a stuck active flag, and local
+playback ducks for the hold's duration (`ViewerFeed`). The PTT button
+(`PushToTalkButton`, 72 dp/36 dp icon in portrait, compact in landscape)
+is hosted outside the playback-controls conditional at a stable
+bottom-center anchor, so buffering/reflow cannot unmount the gesture
+mid-hold; pause/stop/exit end the hold, never auto-resume.
+
+### Companion Grid Immersive
+**`companion/ui/ViewerControls.kt` (`CameraGrid`)** + **`DevicesScreen.kt`**
+— the paired-device grid gains an immersive mode (issue #48): the header's
+expand action hides the header, tile labels, speaker buttons, gutters,
+and system bars; a tile tap reveals a transient restore control (2.5 s),
+tile opening works in both states, and Back steps immersive → chrome →
+Devices. Mode, page anchor, and speaker id are hoisted into the Devices
+navigation entry's saveable state, so opening a tile and returning
+restores the originating grid on Back. The single view’s grid action
+selects the other mode when returning from a tile and opens the standard
+grid from the roster. The Devices entry consumes each `openGridSignal`
+once, including across recreation. Toggling immersive never re-keys a tile, so grid players are
+not restarted by a visibility change; a removed speaker device clears
+the stale audible pick.
+
+### Skin Smoothing
+**`camera/SkinSmoothing.kt`** (engine) + **`camera/SkinSmoothingEffect.kt`**
+(CameraEffect) + the StreamingManager smoothing lane + the
+`PhotoCaptureManager` post-step — one adjustable, on-device, edge-
+preserving blend (issue #49; strength 0..100, off by default, zero a true
+bypass) shared by every output: a blur copy blended back where the picture
+is locally flat (GPUPixel's shape, source-built; no face mask in this
+release, so flat backgrounds soften too). Live: `pushFrame` sends a
+private copy down a conflated smoothing lane that fans out to web,
+encoded (RTSP/HLS/pre-roll, filtered once), WHIP, and WHEP before privacy
+masks/overlays — motion, ML, and event snapshots keep the original frame.
+The arm64 implementation in `app/src/main/jni/smoothing.c` operates on
+the private NV21 bytes directly with reduced horizontal scratch. Other
+ABIs use the Kotlin implementation. Both round up partial blocks and use
+the same integer weights and radius.
+
+Preview and recordings use a CameraEffect that preserves the camera
+timestamps. Crossing zero changes the surface graph on a safe bind.
+Strength changes above zero update shader uniforms. The session arbiter
+protects an active recording, so enabling a previously absent effect
+during a take requires the next bind. Effect bind failure retries without
+the effect to preserve capture.
+
+Photo destinations freeze strength at capture. A nonzero setting stages
+the JPEG, filters it in 64-row strips, and renames a completed replacement
+with the original EXIF orientation over the staged file. A filter timeout
+keeps the entire original JPEG. MediaStore publication uses a pending row
+and the encrypted destination filters before encryption. RAW is unchanged.
+
 ### Fullscreen Policy
 **`web/src/lib/fullscreenPolicy.ts`** — the full-screen preview's decisions,
 pure and vitest-pinned (the previewRetryPolicy / transportSwitch shape): the
@@ -7551,7 +7628,7 @@ contracts.
 | `Credentials` | `WebAuthGate` (private) | `streaming/WebAuthGate.kt` | nullable admin / viewer pairs | a blank half clears the whole pair (the blanking convention, now structural) |
 | `SessionPhase` | `WhepSessionRegistry` (per entry) | `streaming/whep/WhepSessionRegistry.kt` | Awaiting / Connected / Disconnected | the per-phase reap deadlines are byte-identical to the old thresholds |
 | `PushPhase` | `PushOutput.phase()` (derived) | `streaming/PushOutput.kt` | Idle / Connecting / Reconnecting / Connected / Refused | derived from wireName × active — distinguishes refused vs reconnecting; the /api/status wire strings are unchanged (OpenApiSpec-pinned); the lifecycle transitions serialize on one `transitionLock` (concurrent starts used to leak a live publisher nobody could stop; a stop between a restart's legs resurrected the output) and a superseded handle's statuses are dropped at the sink |
-| `TalkbackPhase` | `AudioStreamingManager.talkbackPhase` (one @Volatile write per entry point) | `streaming/TalkbackPolicy.kt` | Idle / Clip(untilMs) / Held | the half-duplex mic-drop verdict, read once per chunk — the retired isTalking/talkUntilMs/uplinkStreaming trio raced both ways: one chunk leaked past a PTT open, and a lost update un-muted the mic for a whole clip and echoed the talker's voice to every audio subscriber |
+| `TalkbackPhase` | `AudioStreamingManager.talkbackPhase` (one @Volatile write per entry point) | `streaming/TalkbackPolicy.kt` | Idle / Clip(untilMs) / Held(owner, untilMs) | the half-duplex silence verdict, read once per chunk — the retired isTalking/talkUntilMs/uplinkStreaming trio raced both ways: one chunk leaked past a PTT open, and a lost update un-muted the mic for a whole clip and echoed the talker's voice to every audio subscriber |
 | `DiscoveryRegistrationPolicy` verdicts | `ServiceDiscoveryManager` (@Volatile listeners, `rtspAdvert` change detection) | `streaming/DiscoveryRegistrationPolicy.kt` | no-advert / advert(port, path, auth) | unregister keys on the listener, not a flag — a stop landing before the async registration confirmed used to ghost the advert until process death and mint a duplicate on the next start; a re-invocation with changed params re-registers, so the TXT auth attribute follows the truth |
 | WhepServer reap loop | `reapJob: Job?` (start/stop own it) | `streaming/whep/WhepServer.kt` | armed / cancelled | a start after a stop relaunches — the old once-only flag over an immortal loop was correct only by accident |
 | `EncodedStreamPolicy.needsEncoderBuild` | `EncodedStreamHub.startLocked` guard | `streaming/EncodedStreamPolicy.kt` | Stopped / Running / Running·encoderless (retryable) | a permanent reconfigure failure nulls `activeEncoder` (and so does `stopLocked`), so the ≤500ms frame-path refresh rebuilds — the old wedge left a black pipeline that `isRunning()` reported live, unrecoverable until every sink deactivated |

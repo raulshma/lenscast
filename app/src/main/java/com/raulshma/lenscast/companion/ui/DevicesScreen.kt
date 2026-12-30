@@ -107,6 +107,13 @@ fun DevicesScreen(
     onSwitchMode: () -> Unit,
     onBack: () -> Unit,
     onOpenDevice: (deviceId: String) -> Unit,
+    /**
+     * Monotonic "return to the grid" signal from the single view's grid
+     * action (issue #48): each increment opens the grid over the roster.
+     * Originating grid state (immersive mode, page anchor, speaker) rides
+     * this entry's saveable state, so tile round-trips restore it exactly.
+     */
+    openGridSignal: Int = 0,
 ) {
     val context = LocalContext.current
     val app = context.applicationContext as AppGraph
@@ -162,9 +169,34 @@ fun DevicesScreen(
 
     var editing by remember { mutableStateOf<CompanionDevice?>(null) }
     var grid by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var gridImmersive by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var gridAnchor by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableIntStateOf(0) }
+    var gridSpeaker by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    var consumedGridSignal by androidx.compose.runtime.saveable.rememberSaveable {
+        androidx.compose.runtime.mutableIntStateOf(0)
+    }
+    LaunchedEffect(openGridSignal) {
+        if (openGridSignal > consumedGridSignal) {
+            consumedGridSignal = openGridSignal
+            // Back preserves the originating mode. The explicit grid action
+            // selects the alternate mode when returning from a tile.
+            gridImmersive = grid && !gridImmersive
+            grid = true
+        }
+    }
     val rows = (state as? DevicesUiState.Ready)?.rows.orEmpty()
     if (grid && rows.isNotEmpty()) {
-        CameraGrid(rows.map { it.device }, { grid = false }, onOpenDevice)
+        CameraGrid(
+            devices = rows.map { it.device },
+            immersive = gridImmersive,
+            onImmersiveChange = { gridImmersive = it },
+            anchor = gridAnchor,
+            onAnchorChange = { gridAnchor = it },
+            speaker = gridSpeaker,
+            onSpeakerChange = { gridSpeaker = it },
+            back = { grid = false },
+            open = onOpenDevice,
+        )
         return
     }
     DevicesContent(

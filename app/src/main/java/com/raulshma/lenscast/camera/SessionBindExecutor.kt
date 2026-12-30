@@ -232,22 +232,53 @@ internal class SessionBindExecutor(private val binding: () -> CameraBinding?) {
  * the field per attempt), and CameraX's two bind shapes — `SessionConfig`
  * when a session frame-rate range rides along, the legacy vararg bind
  * otherwise.
+ *
+ * Skin smoothing (issue #49): when [effectProvider] yields an effect, the
+ * SessionConfig bind shape carries it (effects cannot ride the legacy
+ * bind). A failed effect bind retries the same attempt effect-free, once,
+ * and latches the effect off for this binding's lifetime — capture is
+ * preserved and smoothing reports unavailable instead of wedging a rung
+ * of the bind ladder.
  */
 @androidx.annotation.OptIn(androidx.camera.camera2.interop.ExperimentalCamera2Interop::class)
 internal class CameraXBinding(
     private val provider: androidx.camera.lifecycle.ProcessCameraProvider,
     private val selector: () -> androidx.camera.core.CameraSelector,
+    private val effectProvider: () -> androidx.camera.core.CameraEffect? = { null },
 ) : CameraBinding {
+
+    @Volatile private var effectFailed: Boolean = false
+
     override fun unbindAll() {
         provider.unbindAll()
     }
 
-    override fun bind(owner: LifecycleOwner, useCases: List<UseCase>, sessionFps: Range<Int>?): Camera =
-        if (sessionFps != null) {
-            val sessionConfig = androidx.camera.core.SessionConfig.Builder(useCases)
-                .setFrameRateRange(sessionFps)
-                .build()
-            provider.bindToLifecycle(owner, selector(), sessionConfig)
+    override fun bind(owner: LifecycleOwner, useCases: List<UseCase>, sessionFps: Range<Int>?): Camera {
+        val effect = if (effectFailed) null else runCatching { effectProvider() }.getOrNull()
+        if (effect == null) return bindInternal(owner, useCases, sessionFps, null)
+        return try {
+            bindInternal(owner, useCases, sessionFps, effect)
+        } catch (e: Exception) {
+            effectFailed = true
+            android.util.Log.w(
+                "CameraXBinding",
+                "CameraEffect bind failed; retrying without smoothing: ${e.message}",
+            )
+            bindInternal(owner, useCases, sessionFps, null)
+        }
+    }
+
+    private fun bindInternal(
+        owner: LifecycleOwner,
+        useCases: List<UseCase>,
+        sessionFps: Range<Int>?,
+        effect: androidx.camera.core.CameraEffect?,
+    ): Camera =
+        if (sessionFps != null || effect != null) {
+            val builder = androidx.camera.core.SessionConfig.Builder(useCases)
+            sessionFps?.let { builder.setFrameRateRange(it) }
+            effect?.let { builder.addEffect(it) }
+            provider.bindToLifecycle(owner, selector(), builder.build())
         } else {
             provider.bindToLifecycle(owner, selector(), *useCases.toTypedArray())
         }

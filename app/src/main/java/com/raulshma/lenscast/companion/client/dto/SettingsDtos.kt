@@ -154,6 +154,8 @@ data class StreamingSettings(
     val streamAudioBitrateKbps: Int = 128,
     val streamAudioChannels: Int = 1,
     val streamAudioEchoCancellation: Boolean = true,
+    val streamAudioGainBoost: Boolean = false,
+    val skinSmoothingPercent: Int = 0,
     val recordingAudioEnabled: Boolean = true,
     val rtspEnabled: Boolean = false,
     /**

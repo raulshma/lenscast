@@ -9,6 +9,13 @@ import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
 import android.os.Build
+import android.os.SystemClock
+import android.media.AudioTrack
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import com.raulshma.lenscast.core.MicAccess
 import com.raulshma.lenscast.core.StreamDefaults
 import com.raulshma.lenscast.streaming.rtsp.AacFormat
@@ -34,16 +41,29 @@ class AudioStreamingManager(private val context: Context) : RtspAudioSource {
 
     private val isStreaming = AtomicBoolean(false)
 
-    // The half-duplex talkback gate, ONE value instead of the old
-    // isTalking/talkUntilMs/uplinkStreaming trio: the reader thread's
-    // check-then-act over three fields raced both ways (a chunk leaked
-    // after PTT opened; a lost update un-muted the mic for a whole clip
-    // and echoed the talker's own voice to every audio subscriber).
-    // Volatile like the fields it replaces — the reader thread reads, the
-    // WS threads write; expiry is pure time ([TalkbackPolicy]), so the
-    // reader never writes back.
+    // Speaker writes and expiry serialize off-main. The capture thread only reads
+    // one immutable snapshot and never waits for a blocking speaker write.
+    private val speakerLock = Any()
+    private val speakerScope = CoroutineScope(Dispatchers.IO)
+    private var expiry: Job? = null
+    private var speaker: AudioTrack? = null
     @Volatile private var talkbackPhase: TalkbackPhase = TalkbackPhase.Idle
-    @Volatile private var talkbackTrack: android.media.AudioTrack? = null
+
+    // The +6 dB camera-gain switch (issue #48): applied in publish() after
+    // the detection tap, only to unmuted outgoing PCM. Off = the captured
+    // bytes fan out verbatim (byte-identical, this manager never copies).
+    @Volatile private var gainBoostEnabled: Boolean = false
+    private var pcmGain = PcmGainBoost()
+
+    /**
+     * WebRTC echo suppression (issue #48): fired on speaker-hold transitions
+     * so the streaming manager can mute the independent WHIP/WHEP mic
+     * captures (`setMicrophoneMute`) for exactly the shared gate's lifetime.
+     * Wired once by the streaming manager; null in isolation.
+     */
+    @Volatile var talkbackMuteListener: ((muted: Boolean) -> Unit)? = null
+
+    @Volatile private var webRtcMuted: Boolean = false
     private val subscribers = ConcurrentHashMap<Long, AudioSubscriberPipe>()
     private val nextSubscriberId = AtomicLong(1L)
 
@@ -125,6 +145,7 @@ class AudioStreamingManager(private val context: Context) : RtspAudioSource {
 
             audioRecord = recorder
             activeConfig = resolved
+            pcmGain = PcmGainBoost(resolved.sampleRateHz, resolved.channelCount)
             isStreaming.set(true)
             applyPreferredDevice()
             startReader(recorder, resolved)
@@ -275,152 +296,136 @@ class AudioStreamingManager(private val context: Context) : RtspAudioSource {
         // intruder's noise while a talkback clip plays is still an event.
         chunkListener?.invoke(chunk)
         // Half-duplex talkback: while the phone speaker plays browser audio
-        // (one-shot clip or a held PTT stream), drop mic chunks so the uplink
-        // doesn't echo back to the talker. The phase is read ONCE and never
-        // written back — a clip's expiry is pure time, so there is no
-        // check-then-act window for a concurrent PTT open to lose.
-        if (TalkbackPolicy.shouldDropMic(talkbackPhase, System.currentTimeMillis())) return
+        // (one-shot clip or a held PTT stream), the uplink must not echo
+        // back to the talker. The phase is read ONCE and never written back
+        // — a clip's expiry is pure time, so there is no check-then-act
+        // window for a concurrent PTT open to lose. Muted chunks are NOT
+        // dropped from the fan-out (issue #48's sustained-hold gap): an
+        // equal-length silence chunk keeps every subscriber's cadence —
+        // AAC encoders, TS/HLS muxers, and the shared pre-roll keep
+        // receiving samples at capture rate, so a long hold with pauses
+        // surfaces as silence, never as a starved stream.
+        val now = SystemClock.elapsedRealtime()
         val snapshot = subscribers.values.toList()
-        snapshot.forEach { it.enqueue(chunk) }
+        if (TalkbackPolicy.shouldDropMic(talkbackPhase, now)) {
+            val silence = ByteArray(chunk.size)
+            snapshot.forEach { it.enqueue(silence) }
+            return
+        }
+        // The camera gain rides only this unmuted fan-out leg — detection
+        // above already saw the raw chunk, and a muted chunk never reaches
+        // here. Settled unity passes the same bytes through unchanged.
+        val target = if (gainBoostEnabled) PcmGainBoost.BOOST_GAIN else PcmGainBoost.UNITY
+        val outgoing = pcmGain.applyPcm16Le(chunk, target)
+        snapshot.forEach { it.enqueue(outgoing) }
     }
 
-    /**
-     * Push-to-talk uplink: browser PCM16 mono → phone speaker.
-     * Half-duplex: mic fan-out pauses for [holdMs] after each play.
-     */
-    fun playUplink(pcm16: ByteArray, sampleRateHz: Int = 16_000, holdMs: Long = 800): Boolean {
-        if (pcm16.isEmpty()) return false
-        return try {
-            // Held dominates: a clip attempted during a PTT hold must not
-            // replace the Held phase — the clip's expiry would otherwise
-            // un-mute the mic mid-hold and echo the uplink back to the
-            // talker.
-            if (talkbackPhase !is TalkbackPhase.Held) {
-                talkbackPhase = TalkbackPhase.Clip(System.currentTimeMillis() + holdMs)
+    /** The camera-mic +6 dB gain switch (issue #48); live, no capture restart. */
+    fun setGainBoostEnabled(enabled: Boolean) {
+        gainBoostEnabled = enabled
+    }
+
+    private fun applyWebRtcMute(muted: Boolean) {
+        if (webRtcMuted == muted) return
+        webRtcMuted = muted
+        runCatching { talkbackMuteListener?.invoke(muted) }
+            .onFailure { Log.w(TAG, "Could not update WebRTC talkback mute", it) }
+    }
+
+    // One timer follows the latest deadline. Reschedule immediately for a shorter
+    // drain tail. It also runs when the only microphone belongs to WebRTC.
+    private fun setGate(next: TalkbackPhase) {
+        val previous = talkbackPhase
+        talkbackPhase = next
+        applyWebRtcMute(true)
+        if (expiry != null && next.untilMs >= previous.untilMs) return
+        expiry?.cancel()
+        expiry = speakerScope.launch {
+            while (true) {
+                val remaining = synchronized(speakerLock) {
+                    val left = talkbackPhase.untilMs - SystemClock.elapsedRealtime()
+                    if (left <= 0) {
+                        releaseSpeaker()
+                        return@launch
+                    }
+                    left
+                }
+                delay(remaining)
             }
-            var track = talkbackTrack
-            val chMask = AudioFormat.CHANNEL_OUT_MONO
-            val minBuf = android.media.AudioTrack.getMinBufferSize(
-                sampleRateHz, chMask, AudioFormat.ENCODING_PCM_16BIT,
-            ).coerceAtLeast(pcm16.size)
-            if (track == null || track.state != android.media.AudioTrack.STATE_INITIALIZED || track.sampleRate != sampleRateHz) {
-                runCatching { track?.release() }
-                track = android.media.AudioTrack.Builder()
-                    .setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                            .build()
-                    )
-                    .setAudioFormat(
-                        AudioFormat.Builder()
-                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                            .setSampleRate(sampleRateHz)
-                            .setChannelMask(chMask)
-                            .build()
-                    )
-                    .setBufferSizeInBytes(minBuf)
-                    .setTransferMode(android.media.AudioTrack.MODE_STREAM)
-                    .build()
-                talkbackTrack = track
+        }
+    }
+
+    private fun releaseSpeaker() {
+        expiry?.cancel()
+        expiry = null
+        runCatching { speaker?.release() }
+        speaker = null
+        talkbackPhase = TalkbackPhase.Idle
+        applyWebRtcMute(false)
+    }
+
+    private fun newSpeaker(continuous: Boolean): AudioTrack {
+        val rate = 16_000
+        val mono = AudioFormat.CHANNEL_OUT_MONO
+        val minimum = AudioTrack.getMinBufferSize(rate, mono, AUDIO_ENCODING)
+        // HTTP posts arrive in bursts. Bound the buffer independently of the
+        // request size. Continuous WS playback needs less latency at release.
+        val capacity = if (continuous) minimum else maxOf(minimum, 16 * 960)
+        return AudioTrack.Builder()
+            .setAudioAttributes(
+                AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build(),
+            )
+            .setAudioFormat(
+                AudioFormat.Builder().setEncoding(AUDIO_ENCODING).setSampleRate(rate)
+                    .setChannelMask(mono).build(),
+            )
+            .setBufferSizeInBytes(capacity)
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .build()
+    }
+
+    /** Shared 16 kHz PCM16 speaker for HTTP and WS. Non-owners cannot write or renew. */
+    fun playUplink(pcm16: ByteArray, ownerId: Long? = null): Boolean = synchronized(speakerLock) {
+        if (pcm16.isEmpty() || pcm16.size % 2 != 0) return false
+        val now = SystemClock.elapsedRealtime()
+        val next = TalkbackPolicy.receive(talkbackPhase, ownerId, now) ?: return false
+        try {
+            if ((next is TalkbackPhase.Held) != (talkbackPhase is TalkbackPhase.Held) ||
+                now >= talkbackPhase.untilMs
+            ) {
+                speaker?.release()
+                speaker = null
             }
-            track!!.play()
-            var off = 0
-            while (off < pcm16.size) {
-                val n = track.write(pcm16, off, pcm16.size - off)
-                if (n <= 0) break
-                off += n
+            val track = speaker ?: newSpeaker(ownerId != null).also { speaker = it }
+            setGate(next)
+            if (track.playState != AudioTrack.PLAYSTATE_PLAYING) track.play()
+            var offset = 0
+            while (offset < pcm16.size) {
+                val written = track.write(pcm16, offset, pcm16.size - offset)
+                check(written > 0) { "Speaker write failed ($written)" }
+                offset += written
             }
-            Log.d(TAG, "Talkback played ${pcm16.size}B @${sampleRateHz}Hz")
+            // A large clip can spend most of its duration blocked in write().
+            if (ownerId == null) setGate(TalkbackPhase.Clip(SystemClock.elapsedRealtime() + TalkbackPolicy.HTTP_HOLD_MS))
             true
         } catch (e: Exception) {
             Log.w(TAG, "Talkback playback failed", e)
-            // Only the clip gate clears — never clobber a Held PTT stream's
-            // phase from a failed one-shot play.
-            if (talkbackPhase is TalkbackPhase.Clip) talkbackPhase = TalkbackPhase.Idle
+            releaseSpeaker()
             false
         }
     }
 
-    /** True while a continuous PTT stream holds the speaker. */
-    fun uplinkStreamingActive(): Boolean = talkbackPhase is TalkbackPhase.Held
-
-    fun stopTalkback() {
-        // One write ends both halves of the old trio: the clip gate and the
-        // PTT hold.
-        talkbackPhase = TalkbackPhase.Idle
-        runCatching { talkbackTrack?.pause() }
-        runCatching { talkbackTrack?.flush() }
-        runCatching { uplinkTrack?.pause() }
-        runCatching { uplinkTrack?.flush() }
-        runCatching { uplinkTrack?.release() }
-        uplinkTrack = null
-    }
-
-    // ── Continuous talkback stream (WebSocket PTT): PCM16 mono chunks in, ──
-    // ── speaker out, for as long as the button is held.                   ──
-    @Volatile private var uplinkTrack: android.media.AudioTrack? = null
-
-    fun startUplinkStream(sampleRateHz: Int = 16_000): Boolean {
-        if (talkbackPhase is TalkbackPhase.Held) return true
-        return try {
-        val chMask = AudioFormat.CHANNEL_OUT_MONO
-        val minBuf = android.media.AudioTrack.getMinBufferSize(sampleRateHz, chMask, AudioFormat.ENCODING_PCM_16BIT)
-        val track = android.media.AudioTrack.Builder()
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build()
-            )
-            .setAudioFormat(
-                AudioFormat.Builder()
-                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                    .setSampleRate(sampleRateHz)
-                    .setChannelMask(chMask)
-                    .build()
-            )
-            .setBufferSizeInBytes(minBuf)
-            .setTransferMode(android.media.AudioTrack.MODE_STREAM)
-            .build()
-        track.play()
-        uplinkTrack = track
-        talkbackPhase = TalkbackPhase.Held
-        true
-    } catch (e: Exception) {
-        Log.w(TAG, "Uplink stream start failed", e)
-        runCatching { uplinkTrack?.release() }
-        uplinkTrack = null
-        false
-        }
-    }
-
-    /** Blocks until [pcm16] is handed to the audio track; drops on error. */
-    fun writeUplinkStream(pcm16: ByteArray): Boolean {
-        val track = uplinkTrack ?: return false
-        return try {
-            var off = 0
-            while (off < pcm16.size) {
-                val n = track.write(pcm16, off, pcm16.size - off)
-                if (n <= 0) return false
-                off += n
-            }
-            true
-        } catch (e: Exception) {
-            Log.w(TAG, "Uplink stream write failed", e)
-            stopTalkback()
-            false
+    fun stopTalkback(ownerId: Long) = synchronized(speakerLock) {
+        val next = TalkbackPolicy.release(talkbackPhase, ownerId, SystemClock.elapsedRealtime())
+        if (next !== talkbackPhase) {
+            // Let queued samples drain; expiry releases the track.
+            setGate(next)
         }
     }
 
     private fun cleanupRecorder() {
-        runCatching { talkbackTrack?.pause() }
-        runCatching { talkbackTrack?.flush() }
-        runCatching { talkbackTrack?.release() }
-        talkbackTrack = null
-        // The mic-side teardown clears only the clip gate — a Held PTT
-        // stream is the WS path's state, released by [stopTalkback].
-        if (talkbackPhase is TalkbackPhase.Clip) talkbackPhase = TalkbackPhase.Idle
+        // Speaker ownership is independent of the shared microphone lifecycle.
         runCatching { echoCanceler?.release() }
         echoCanceler = null
         runCatching { noiseSuppressor?.release() }

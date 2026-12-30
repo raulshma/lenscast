@@ -544,6 +544,10 @@
     <string name="settings_microphone">Mikrofon</string>
     <string name="settings_audio_default">Standard (automatisch)</string>
     <string name="settings_echo_cancellation">Echounterdrückung &amp; Rauschunterdrückung</string>
+    <string name="settings_skin_smoothing_desc">Glättung auf dem Gerät für Live-Streams, Aufnahmen und Fotos. 0 ist aus. Erkennungs-Beweisfotos bleiben original. Auf manchen Kamera-Kombinationen ggf. nicht verfügbar — die Aufnahme bleibt in jedem Fall erhalten.</string>
+    <string name="settings_skin_smoothing">Hautglättung</string>
+    <string name="settings_audio_gain_boost_desc">Verdoppelt den ausgehenden Live-Audiopegel für leise Sprache (nach der Erkennung; Talkback-Stummschaltung gilt weiterhin). Gilt für die gemeinsame Live-Aufnahme — RTSP, TS/HLS, MJPEG-Audio und Pre-Roll-Clips. Separate WebRTC-Aufnahme (WHIP/WHEP) wird nicht verstärkt.</string>
+    <string name="settings_audio_gain_boost">Mikrofon +6 dB verstärken</string>
     <string name="settings_audio_bitrate">Live-Audio-Bitrate (kbps)</string>
     <string name="settings_audio_channels">Live-Audio-Kanäle</string>
     <string name="settings_mono">Mono</string>
@@ -1353,6 +1357,8 @@
     <string name="option_sports">Sport</string>
     <string name="option_theatre">Theater</string>
     <string name="viewer_grid">Raster</string>
+    <string name="viewer_exit_immersive">Immersiven Modus beenden</string>
+    <string name="viewer_expand_grid">Raster erweitern</string>
     <string name="viewer_edit">Gerät bearbeiten</string>
     <string name="viewer_modes">Automatisch|MPEG-TS|HLS|WebRTC (geringe Latenz)|MJPEG|RTSP|RTSP-Substream (geringe Bandbreite, ohne Ton)</string>
     <string name="viewer_playback">Wiedergabe · %1$s</string>
