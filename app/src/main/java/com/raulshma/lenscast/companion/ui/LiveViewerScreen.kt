@@ -180,7 +180,7 @@ internal fun LiveViewerScreen(deviceId: String, onBack: () -> Unit, onDashboard:
                         else -> R.string.companion_connecting
                     }
                     Text(stringResource(message), color = Color.White)
-                    if (playback.status != ViewerStatus.CONNECTING) {
+                    if (playback.status != ViewerStatus.CONNECTING && playback.status != ViewerStatus.RETRYING) {
                         Button(onClick = { retry++ }) { Text(stringResource(R.string.onboarding_retry)) }
                     }
                 }

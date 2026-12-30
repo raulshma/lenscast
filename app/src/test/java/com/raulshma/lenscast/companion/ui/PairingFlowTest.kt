@@ -183,6 +183,56 @@ class PairingFlowTest {
         assertEquals("After cancellation", (vm.state.value as AddDeviceUiState.Editing).form.name)
     }
 
+    private suspend fun CoroutineScope.savedPairing(form: PairingForm): AddDeviceViewModel {
+        server.enqueue(ok("""{"required":false}"""))
+        server.enqueue(ok(statusJson))
+        val vm = viewModel(this)
+        editManual(vm, form)
+        vm.onTestClicked()
+        awaitTested(vm)
+        vm.onSaveClicked()
+        vm.editDevice(awaitSaved(vm).deviceId)
+        return vm
+    }
+
+    @Test
+    fun `returning to token auth ignores hidden basic fields but requires testing a new token`() = runBlocking {
+        val vm = savedPairing(tokenForm())
+        vm.onAuthKindChange(CompanionAuthKind.BASIC)
+        vm.onUsernameChange("draft")
+        vm.onPasswordChange("draft password")
+        vm.onAuthKindChange(CompanionAuthKind.TOKEN)
+        vm.onNameChange("Kitchen")
+        vm.onTokenChange("replacement")
+        vm.onSaveClicked()
+        assertTrue(vm.state.value is AddDeviceUiState.Editing)
+        vm.onTokenChange("")
+        vm.onSaveClicked()
+        assertTrue(vm.state.value is AddDeviceUiState.Saved)
+        val device = roster.all().single()
+        assertEquals("Kitchen", device.name)
+        assertEquals("tok-123", credentials.get(device.id)?.token)
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun `returning to basic auth ignores a hidden token and reuses only the saved password`() = runBlocking {
+        val vm = savedPairing(basicForm())
+        vm.onAuthKindChange(CompanionAuthKind.TOKEN)
+        vm.onTokenChange("draft")
+        vm.onAuthKindChange(CompanionAuthKind.BASIC)
+        vm.onPasswordChange("replacement")
+        assertFalse(vm.localEdit((vm.state.value as AddDeviceUiState.Editing).form))
+        vm.onPasswordChange("")
+        assertTrue(vm.localEdit((vm.state.value as AddDeviceUiState.Editing).form))
+        server.enqueue(ok("""{"required":false}"""))
+        server.enqueue(ok(statusJson))
+        vm.onTestClicked()
+        val input = awaitTested(vm).input
+        assertEquals("pw", input.password)
+        assertNull(input.token)
+    }
+
     @Test
     fun `offline test failure still permits a local playback change`() = runBlocking {
         server.enqueue(ok("""{"required":false}"""))

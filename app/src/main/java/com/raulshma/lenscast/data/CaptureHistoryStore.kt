@@ -243,6 +243,7 @@ class CaptureHistoryStore(
         playbackStartMs: Long? = null,
         hasAudio: Boolean? = null,
         timingQuality: String? = null,
+        detectionClipId: String? = null,
     ): CaptureHistory {
         return CaptureHistory(
             id = UUID.randomUUID().toString(),
@@ -259,6 +260,7 @@ class CaptureHistoryStore(
             playbackStartMs = playbackStartMs,
             hasAudio = hasAudio,
             timingQuality = timingQuality,
+            detectionClipId = detectionClipId,
         )
     }
 
@@ -317,6 +319,7 @@ class CaptureHistoryStore(
                 fileSizeBytes = incoming.fileSizeBytes.takeIf { it > 0 } ?: existing.fileSizeBytes,
                 durationMs = incoming.durationMs.takeIf { it > 0 } ?: existing.durationMs,
                 trigger = existing.trigger ?: incoming.trigger,
+                detectionClipId = existing.detectionClipId ?: incoming.detectionClipId,
                 favorite = existing.favorite || incoming.favorite,
                 // The playback origin (issue #50): the first stamp is the
                 // truth in either merge order — a MediaStore refresh merging

@@ -164,6 +164,19 @@ class HostedRecordingBackendTest {
     }
 
     @Test
+    fun `a refused foreground microphone request still reaches the video bind and releases the mic`() {
+        shadowOf(context as Application).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        val claims = Collections.synchronizedList(mutableListOf<Boolean>())
+        every { streamingManager.setRecordingAudioCaptureActive(any()) } answers {
+            claims += firstArg<Boolean>()
+        }
+        backend { throw SecurityException("microphone denied") }.start(RecordingConfig(includeAudio = true))
+        awaitMain("the video-only bind to report") { failures.isNotEmpty() }
+        assertEquals(listOf(true, false), claims.toList())
+        assertEquals(RecordingFailurePolicy.DETAIL_CAMERA_BIND_REFUSED, failures.single().second)
+    }
+
+    @Test
     fun `a stop landing while the mic standing resolves keeps the take from ever coming live`() {
         // The two-hop window: beginStart has claimed the mic off-main and is
         // waiting on the host's standing when the stop lands. The stop has

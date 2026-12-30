@@ -431,7 +431,14 @@ class AddDeviceViewModel(
         _state.value = AddDeviceUiState.Editing(AddDeviceMode.MANUAL, form)
     }
 
-    fun localEdit(form: PairingForm) = original?.copy(name = form.name) == form
+    // Keep drafts when switching auth modes, but only use the visible credentials.
+    private fun PairingForm.activeCredentials() = when (authKind) {
+        CompanionAuthKind.TOKEN -> copy(username = "", password = "")
+        CompanionAuthKind.BASIC -> copy(token = "")
+    }
+
+    fun localEdit(form: PairingForm) =
+        original?.activeCredentials()?.copy(name = form.name) == form.activeCredentials()
 
     /** A local edit preserves credentials. Only a tested connection can replace them. */
     fun onSaveClicked(
@@ -545,12 +552,12 @@ class AddDeviceViewModel(
 
     private suspend fun runChain(form: PairingForm, mode: AddDeviceMode) {
         // Never carry a stored secret to an edited endpoint or a newly trusted certificate.
-        val saved = original
-        val reuse = saved != null && saved.copy(name = form.name) == form
-        val secret = if (reuse) editingId?.let(credentials::get) else null
-        val input = PairingAssembler.inputFromForm(
-            if (secret == null) form else form.copy(password = secret.password.orEmpty(), token = secret.token.orEmpty()),
+        val secret = if (localEdit(form)) editingId?.let(credentials::get) else null
+        val draft = if (secret == null) form else form.copy(
+            password = secret.password.orEmpty(),
+            token = secret.token.orEmpty(),
         )
+        val input = PairingAssembler.inputFromForm(draft.activeCredentials())
         if (input == null) {
             fail(mode, form, PairingFailure.INVALID_INPUT)
             return

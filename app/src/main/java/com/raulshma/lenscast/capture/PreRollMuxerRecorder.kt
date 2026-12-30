@@ -294,6 +294,7 @@ internal class PreRollMuxerRecorder(
                         fileSizeBytes = published.sizeBytes,
                         durationMs = durationMs,
                         trigger = session.config.trigger,
+                        detectionClipId = session.config.detectionClipId,
                     )
                     captureHistoryStore.add(entry)
                     BackupWorker.enqueue(context, published.uriString)

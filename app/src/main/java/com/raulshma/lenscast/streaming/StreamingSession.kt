@@ -89,6 +89,32 @@ class StreamingSession(
     // interleave a server promotion after a stream promotion, downgrading a
     // live stream to the camera-free CONNECTED_DEVICE type.
     private val foregroundModeLock = Any()
+    // The recorder owns its camera binding. This hold keeps the host's
+    // camera permission alive from backend selection through finalization.
+    private val recordingHold = AtomicBoolean(false)
+
+    private fun needsIdleCamera() = detectionHold.get() || recordingHold.get()
+
+    internal fun tryHoldRecordingForeground(): Boolean = synchronized(foregroundModeLock) {
+        // A queued server-only handoff may already have retired the host
+        // even though the service has not processed the intent yet.
+        if ((!active.get() && !detectionHold.get()) || !RuntimeForegroundStanding.holdsCameraTypedForeground) {
+            return@synchronized false
+        }
+        recordingHold.compareAndSet(false, true)
+    }
+
+    internal fun releaseRecordingForeground() {
+        synchronized(foregroundModeLock) {
+            if (!recordingHold.getAndSet(false) || active.get() || detectionHold.get()) return
+            if (streamingManager.isServerRunning.value) {
+                sendIdleForegroundIntentBestEffort()
+            } else if (!softRestartInProgress) {
+                stopForegroundServiceLocked()
+            }
+        }
+    }
+
     private val lifecycleMutex = Mutex()
     // The choreography lock: one owner at a time for the two whole-session
     // orchestrations that stop and start the server — a recovery tier
@@ -282,7 +308,7 @@ class StreamingSession(
             synchronized(foregroundModeLock) {
                 detectionHold.set(false)
                 if (active.get()) return@synchronized
-                if (streamingManager.isServerRunning.value) {
+                if (needsIdleCamera() || streamingManager.isServerRunning.value) {
                     sendIdleForegroundIntentBestEffort()
                 } else {
                     stopForegroundServiceLocked()
@@ -300,7 +326,7 @@ class StreamingSession(
      */
     fun reassertDetectionForegroundIfHeld() {
         val sent = synchronized(foregroundModeLock) {
-            if (!detectionHold.get() || active.get()) {
+            if (!needsIdleCamera() || active.get()) {
                 false
             } else {
                 sendIdleForegroundIntentBestEffort()
@@ -323,7 +349,7 @@ class StreamingSession(
             if (active.get()) {
                 sendForegroundIntent(StreamingService.ACTION_START)
                 Log.d(TAG, "Foreground mic verdict re-asserted")
-            } else if (detectionHold.get() || streamingManager.isServerRunning.value) {
+            } else if (needsIdleCamera() || streamingManager.isServerRunning.value) {
                 // Sound detection can hold the mic with no stream session;
                 // the idle mode must gain/lose the MICROPHONE type just like a
                 // live stream does.
@@ -359,7 +385,7 @@ class StreamingSession(
      * while-in-use camera access on Android 14+.
      */
     private fun idleForegroundAction(): String =
-        if (detectionHold.get()) StreamingService.ACTION_SURVEILLANCE else StreamingService.ACTION_SERVER
+        if (needsIdleCamera()) StreamingService.ACTION_SURVEILLANCE else StreamingService.ACTION_SERVER
 
     private fun sendIdleForegroundIntentBestEffort() {
         runCatching { sendForegroundIntent(idleForegroundAction()) }
@@ -376,7 +402,7 @@ class StreamingSession(
      */
     fun stopServerForegroundIfIdle() {
         synchronized(foregroundModeLock) {
-            if (active.get() || softRestartInProgress || detectionHold.get()) return
+            if (active.get() || softRestartInProgress || needsIdleCamera()) return
             stopForegroundServiceLocked()
         }
     }
@@ -413,7 +439,7 @@ class StreamingSession(
             // Publish the session end and the new foreground mode atomically.
             synchronized(foregroundModeLock) {
                 active.set(false)
-                if (detectionHold.get() || streamingManager.isServerRunning.value) {
+                if (needsIdleCamera() || streamingManager.isServerRunning.value) {
                     sendIdleForegroundIntentBestEffort()
                 } else {
                     stopForegroundServiceLocked()
@@ -608,7 +634,7 @@ class StreamingSession(
         }
         if (foregroundStarted) {
             runCatching {
-                if (detectionHold.get() || streamingManager.isServerRunning.value) {
+                if (needsIdleCamera() || streamingManager.isServerRunning.value) {
                     sendForegroundIntent(idleForegroundAction())
                 } else {
                     context.stopService(Intent(context, StreamingService::class.java))

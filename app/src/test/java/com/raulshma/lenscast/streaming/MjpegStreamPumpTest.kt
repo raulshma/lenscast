@@ -91,6 +91,17 @@ class MjpegStreamPumpTest {
     }
 
     @Test
+    fun `a stale snapshot falls back to live capture after the MJPEG encoder goes idle`() {
+        val clock = AtomicLong(0)
+        val pump = MjpegStreamPump(NetworkQualityMonitor(), "LensCastBoundary", clock::get)
+        pump.updateFrame(byteArrayOf(1))
+        clock.set(TimeUnit.SECONDS.toNanos(1))
+        assertNull(pump.latestFrame())
+        pump.updateFrame(byteArrayOf(2))
+        assertArrayEquals(byteArrayOf(2), pump.latestFrame())
+    }
+
+    @Test
     fun `a viewer keeps the address it opened with beside its id`() {
         // Issue #41: the clients list spells each viewer's address by id.
         val pump = MjpegStreamPump(NetworkQualityMonitor(), "LensCastBoundary")

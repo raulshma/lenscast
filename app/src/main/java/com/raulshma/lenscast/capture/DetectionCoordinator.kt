@@ -543,14 +543,15 @@ class DetectionCoordinator(
         // Taken only when the controller launched the start: a recorder
         // already live or on its way (the state read above can lag a start
         // by a dispatch) means there is no clip of this session's.
+        val clipId = UUID.randomUUID().toString()
         val started = runCatching {
-            startBoundedRecording(durationSeconds = seconds.toLong(), isRollover = isRollover)
+            startBoundedRecording(clipId, durationSeconds = seconds.toLong(), isRollover = isRollover)
         }
             .onFailure { Log.w(TAG, "Session clip start failed: ${it.message}") }
             .getOrNull() == RecordingStart.Accepted
         if (!started) return
         sessions.onClipStarted(nowMs(), stopAtMs)
-        watchSessionClip()
+        watchSessionClip(clipId)
     }
 
     /**
@@ -1205,7 +1206,7 @@ class DetectionCoordinator(
                     // The watcher is also what claims `recording` on the
                     // event — at linkage, once the clip finalized — so a
                     // start that never becomes a file never reads Recorded.
-                    val started = runCatching { startBoundedRecording(isSound = isSound) }
+                    val started = runCatching { startBoundedRecording(eventId, isSound = isSound) }
                         .onFailure { Log.w(TAG, "Bounded recording start failed: ${it.message}") }
                         .getOrNull() == RecordingStart.Accepted
                     recordingStarted = started
@@ -1462,6 +1463,7 @@ class DetectionCoordinator(
      * ([ClipRecorder.extendTo]).
      */
     private fun startBoundedRecording(
+        clipId: String,
         isSound: Boolean = false,
         durationSeconds: Long? = null,
         isRollover: Boolean = false,
@@ -1494,85 +1496,54 @@ class DetectionCoordinator(
                 trigger = if (isSound) RecordingTrigger.SOUND else RecordingTrigger.MOTION,
                 preRollSeconds = preRollSeconds,
                 usePreRollMuxer = preRollArmedForClip,
+                detectionClipId = clipId,
             ),
         )
     }
 
-    /**
-     * The event→clip linkage for a sound clip: watches the Recording
-     * Controller's state for the bounded recording this event just started,
-     * waits for it to finalize, and links the resulting clip (MediaStore id
-     * + file name, resolved from the capture history as the newest video
-     * recorded since the event) into the persisted event via
-     * [DetectionEventStore.updateEvent]. Every wait is bounded, so a start
-     * that never came live or a user stop costs one expiring watcher, never
-     * a leaked job — and the event stays honest, keeping null clip fields
-     * when no clip can be attributed.
-     */
+    // Sound has one clip per event. Motion can roll over or share a segment
+    // across sessions, so each segment carries its own ID through finalization.
     private fun watchEventClip(eventId: String) {
         val history = captureHistoryStore ?: return
         scope.launch {
             runCatching {
-                val recording = awaitClipRecording() ?: return@launch
-                awaitClipIdle()
-                linkClip(history, recording, listOf(eventId))
+                awaitClipEnd(eventId)
+                linkClip(history, eventId, listOf(eventId))
             }.onFailure { Log.w(TAG, "Clip linkage watch failed: ${it.message}") }
         }
     }
 
-    /**
-     * The same linkage for a motion session's segment, and the hand-back
-     * that keeps the clip following the motion: once the segment has ended —
-     * it ran out its deadline, something cut it short, or it never came live —
-     * the session rules on whether the motion still needs one, and rolls the
-     * next segment while it does. The segment is listed on every event the
-     * session has it on, a later session that adopted it included.
-     */
-    private fun watchSessionClip() {
+    private fun watchSessionClip(clipId: String) {
         val history = captureHistoryStore
         scope.launch {
             runCatching {
-                val recording = awaitClipRecording()
-                if (recording != null) {
-                    awaitClipIdle()
-                    history?.let { linkClip(it, recording, sessionClipEventIds()) }
-                }
+                awaitClipEnd(clipId)
+                history?.let { linkClip(it, clipId, sessionClipEventIds()) }
             }.onFailure { Log.w(TAG, "Clip linkage watch failed: ${it.message}") }
             sessionStep { sessions.onClipEnded(nowMs(), sessionTiming()) }
         }
     }
 
-    /** The recording a start just asked for, once the service confirms it; null if none does in time. */
-    private suspend fun awaitClipRecording(): RecordingState.Recording? =
-        withTimeoutOrNull(CLIP_START_TIMEOUT_MS) {
-            recordingController.state.first { it is RecordingState.Recording }
-        } as? RecordingState.Recording
+    // A quick stop/restart can conflate Idle out of the state flow. Another
+    // take also ends our wait, but can never supply the file for this clip.
+    private suspend fun awaitClipEnd(clipId: String) {
+        fun matches(state: RecordingState) =
+            state is RecordingState.Recording && state.config?.detectionClipId == clipId
 
-    /** Waits for the confirmed recording to end; false if it is still running when the wait runs out. */
-    private suspend fun awaitClipIdle(): Boolean =
-        withTimeoutOrNull(CLIP_LINK_TIMEOUT_MS) { recordingController.state.first { it is RecordingState.Idle } } != null
+        withTimeoutOrNull(CLIP_START_TIMEOUT_MS) { recordingController.state.first(::matches) } ?: return
+        withTimeoutOrNull(CLIP_LINK_TIMEOUT_MS) { recordingController.state.first { !matches(it) } }
+    }
 
     private fun sessionClipEventIds(): List<String> = synchronized(sessionLock) { sessions.clipEventIds() }
 
-    /**
-     * Links the clip that just finalized to each of [eventIds]: the newest
-     * video the capture history recorded since [recording] began, by
-     * MediaStore id and file name. The window is what keeps a recording a
-     * user starts later from being claimed as this event's clip.
-     */
     private suspend fun linkClip(
         history: CaptureHistoryStore,
-        recording: RecordingState.Recording,
+        clipId: String,
         eventIds: List<String>,
     ) {
-        val windowEndMs = nowMs() + CLIP_TIMESTAMP_SLACK_MS
-        val clip = history.history.value
-            .filter {
-                it.type == CaptureType.VIDEO &&
-                    it.timestamp >= recording.startedAtMs - CLIP_TIMESTAMP_SLACK_MS &&
-                    it.timestamp <= windowEndMs
-            }
-            .maxByOrNull { it.timestamp } ?: return
+        val clip = history.history.value.firstOrNull {
+            it.type == CaptureType.VIDEO && it.detectionClipId == clipId
+        } ?: return
         val mediaId = DetectionEvent.clipMediaIdFromContentUri(clip.filePath) ?: return
         val linked = DetectionEventClip(clipMediaId = mediaId, clipFileName = clip.fileName)
         eventIds.forEach { eventId ->
@@ -1672,9 +1643,6 @@ class DetectionCoordinator(
          * second.
          */
         private const val EPISODE_TICK_MS = 1_000L
-
-        /** Clock-granularity slack when matching history entries to the recording's start stamp. */
-        private const val CLIP_TIMESTAMP_SLACK_MS = 1_000L
 
         /**
          * Minute-of-day over the caller's clock — the shared [LocalWallClock]

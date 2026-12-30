@@ -4,7 +4,15 @@ import android.content.Context
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.raulshma.lenscast.capture.ContinuousRecordingController
+import com.raulshma.lenscast.capture.RecordingController
+import com.raulshma.lenscast.capture.RecordingStart
+import com.raulshma.lenscast.capture.RecordingState
+import com.raulshma.lenscast.capture.model.RecordingConfig
 import com.raulshma.lenscast.core.StreamDefaults
+import io.mockk.every
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
 import com.raulshma.lenscast.streaming.rtsp.RtspInputFormat
 import io.mockk.mockk
 import java.io.File
@@ -98,6 +106,29 @@ class SettingsDataStoreLiveTest {
         store.set(rtspPortPref, seededPort)
         store.set(rtmpUrlPref, seededUrl)
         store.set(rtspInputFormatPref, seededFormat)
+    }
+
+    @Test
+    fun `first continuous segment uses the saved duration and audio together even before shared flows hydrate`() = runBlocking {
+        val request = CompletableDeferred<RecordingConfig>()
+        val recorder = mockk<RecordingController>()
+        every { recorder.state } returns MutableStateFlow(RecordingState.Idle)
+        every { recorder.start(any()) } answers {
+            request.complete(firstArg())
+            RecordingStart.StartDenied
+        }
+        store.saveEntries(
+            listOf(
+                SettingEntry(continuousRecordingPref, true),
+                SettingEntry(continuousSegmentMinutesPref, 1),
+                SettingEntry(recordingAudioEnabledPref, false),
+            ),
+        )
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default).also { scopes += it }
+        ContinuousRecordingController(store, recorder, scope).start()
+        val first = withTimeout(10_000) { request.await() }
+        assertEquals(StreamDefaults.CONTINUOUS_SEGMENT_MIN_MINUTES * 60L, first.durationSeconds)
+        assertEquals(false, first.includeAudio)
     }
 
     @Test

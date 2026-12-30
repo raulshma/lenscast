@@ -201,9 +201,11 @@ it in `lastFailure`:
 ## Recording timeline (NVR day view)
 
 `GET /api/recordings/sessions?day=YYYY-MM-DD` returns the requested local
-day's video captures as an NVR timeline — the shape the built-in dashboard's
-recording timeline consumes, and a natural feed for a home-automation
-day-view card:
+day's video captures and detection markers. Add `&type=motion&label=person,car`
+to request only motion markers labelled person or car. These optional
+filters leave the recording sessions and their trigger attribution intact.
+Continuous recording accepts segments of 5 to 60 minutes. Values outside
+that range are clamped when saved.
 
 ```json
 {

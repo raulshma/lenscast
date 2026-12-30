@@ -93,6 +93,8 @@ data class CaptureHistory(
      * is absent. Only a `verified` span may answer an event's jump target.
      */
     val timingQuality: String? = null,
+    /** Unique per detection segment, including rollovers shared by several events. */
+    val detectionClipId: String? = null,
 )
 
 // Fields that never reached the worker (start/end windows, capture mode,
@@ -122,6 +124,8 @@ data class RecordingConfig(
     val preRollSeconds: Int = 0,
     /** Whether to route this take through the EncodedStreamHub + MediaMuxer backend. */
     val usePreRollMuxer: Boolean = preRollSeconds > 0,
+    /** Unique per detection segment, including rollovers shared by several events. */
+    val detectionClipId: String? = null,
 ) {
     companion object {
         // The bounded-recording ceilings the capture screen's sliders offer;

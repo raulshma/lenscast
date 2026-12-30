@@ -43,7 +43,7 @@ class RecordingSessionsWebHandler(
 
     private val adapter by lazy { AppJson.moshi.adapter(RecordingSessionsResponseDto::class.java) }
 
-    fun sessions(day: String?): String {
+    fun sessions(day: String?, type: String? = null, label: String? = null): String {
         val window = RecordingSessionIndex.dayWindow(day, nowMs())
         val captures = captureHistoryStore.history.value
         // The whole log: a busy day's sessions reach back past the log's
@@ -54,7 +54,8 @@ class RecordingSessionsWebHandler(
             events = events,
             window = window,
         )
-        val markers = resolveMarkers(window, captures, events)
+        val labels = label.orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        val markers = resolveMarkers(window, captures, events, type?.trim(), labels)
         return adapter.toJson(
             RecordingSessionsResponseDto(
                 sessions = sessions.map { session ->
@@ -90,6 +91,8 @@ class RecordingSessionsWebHandler(
         window: RecordingSessionIndex.DayWindow,
         captures: List<CaptureHistory>,
         events: List<DetectionEvent>,
+        type: String?,
+        labels: Set<String>,
     ): Pair<List<RecordingMarkerDto>, Boolean> {
         val index: RetainedMarkerIndex? = eventStore.markerIndex
         val (sources, truncated) = if (index != null) {
@@ -117,7 +120,12 @@ class RecordingSessionsWebHandler(
                     )
                 } to (events.size >= DetectionEventLogPolicy.MAX_EVENTS)
         }
-        val resolved = RecordingMarkerResolver.resolve(sources, captures)
+        // Keep the entire recording timeline and its trigger attribution intact.
+        val matching = sources.filter { marker ->
+            (type.isNullOrEmpty() || marker.type == type) &&
+                (labels.isEmpty() || marker.labels.any { it in labels })
+        }
+        val resolved = RecordingMarkerResolver.resolve(matching, captures)
         return resolved.map { marker ->
             RecordingMarkerDto(
                 id = marker.id,

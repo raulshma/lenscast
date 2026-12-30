@@ -28,7 +28,7 @@ class MjpegStreamPump(
      * snapshot read in [latestFrame] and the wait-loop read in the client
      * streams never take the lock to look.
      */
-    private class LatestFrame(val jpeg: ByteArray, val version: Long)
+    private class LatestFrame(val jpeg: ByteArray, val version: Long, val receivedNanos: Long)
 
     private val frameLock = Object()
     @Volatile private var latest: LatestFrame? = null
@@ -44,8 +44,7 @@ class MjpegStreamPump(
      */
     @Volatile private var staleReapEnabled = StreamDefaults.MJPEG_STALE_REAP_ENABLED_DEFAULT
 
-    /** Monotonic stamp of the newest frame's arrival — the reap's reference. */
-    @Volatile private var lastFrameNanos = 0L
+    private val snapshotMaxAgeNanos = TimeUnit.SECONDS.toNanos(1)
 
     fun setStaleReapEnabled(enabled: Boolean) {
         staleReapEnabled = enabled
@@ -63,14 +62,17 @@ class MjpegStreamPump(
     fun isEnabled(): Boolean = enabled
 
     fun updateFrame(jpegData: ByteArray) {
-        lastFrameNanos = clockNanos()
         synchronized(frameLock) {
-            latest = LatestFrame(jpegData, (latest?.version ?: 0L) + 1L)
+            latest = LatestFrame(jpegData, (latest?.version ?: 0L) + 1L, clockNanos())
             frameLock.notifyAll()
         }
     }
 
-    fun latestFrame(): ByteArray? = latest?.jpeg
+    // Encoding stops when the last MJPEG viewer leaves. Let the snapshot
+    // responder take a live photo instead of replaying that viewer's last JPEG.
+    fun latestFrame(): ByteArray? = latest?.takeIf {
+        clockNanos() - it.receivedNanos < snapshotMaxAgeNanos
+    }?.jpeg
 
     fun getClientCount(): Int = registry.count
 
@@ -224,7 +226,7 @@ class MjpegStreamPump(
                     // this stream's open time so a viewer joining mid-stall
                     // gets a full timeout of grace instead of an instant reap.
                     if (staleReapEnabled) {
-                        val reference = maxOf(lastFrameNanos, openedAtNanos)
+                        val reference = maxOf(snapshot?.receivedNanos ?: openedAtNanos, openedAtNanos)
                         if (clockNanos() - reference > staleTimeoutNanos) {
                             Log.w(
                                 TAG,

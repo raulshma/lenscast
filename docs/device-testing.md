@@ -181,6 +181,28 @@ adb logcat -d | grep -E 'AndroidRuntime|FATAL'   # crash sweep at the end
   PUT it back, and stop lanes you started — device-testing sessions share
   the phone with its owner.
 
+## Background recording and event linkage (issue #30)
+
+Use a camera with a working live stream and a second device as the viewer.
+Save the initial settings and running outputs. Use a scene without private
+content and keep any external alert destinations disabled during the test.
+
+1. Arm motion recording while LensCast is visible, press Home and trigger
+   motion. Check that the viewer continues receiving frames. In
+   `GET /api/detection/events`, the event should have no recording action
+   until the file is saved. Check the final clip name and media ID against
+   the playable file. Repeat with pre-roll enabled.
+2. Start a bounded recording with detection off while streaming, then stop
+   the stream mid-clip. Inspect `adb shell dumpsys activity services
+   com.raulshma.lenscast`. The runtime service should retain the camera
+   foreground type until finalization. With only the server left running,
+   it should return to server-only mode afterward.
+3. Repeat with camera-only foreground access. If Android refuses the
+   microphone request, verify that the clip still plays without audio.
+   A failed video start must leave the live stream running and the event
+   unlinked even if another video is saved immediately afterward.
+4. Restore settings and running outputs. Remove only the test captures.
+
 ## Capturing what the detector sees
 
 The motion-capture route records every sample the motion detector takes —

@@ -30,6 +30,14 @@ class CaptureHistoryStoreMergeTest {
     )
 
     @Test
+    fun `media discovery before or after finalization preserves the detection clip identity`() {
+        val media = entry("adopted", "/m/clip.mp4", timestamp = 100)
+        val saved = media.copy(id = "saved", detectionClipId = "segment-1")
+        assertEquals("segment-1", CaptureHistoryStore.mergeFields(media, saved).detectionClipId)
+        assertEquals("segment-1", CaptureHistoryStore.mergeFields(saved, media).detectionClipId)
+    }
+
+    @Test
     fun `new entry is prepended and list stays newest-first`() {
         val existing = listOf(
             entry("a", "/m/a.mp4", timestamp = 200),

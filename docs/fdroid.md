@@ -62,6 +62,15 @@ Maintainers run `fdroid checkbuild` / verify on their build server; the
 app appears in the repo after the next index signing (typically a few
 days after merge).
 
+## Retesting issues reported on F-Droid
+
+When asking an F-Droid user to retest, check the [published package versions](https://f-droid.org/api/v1/packages/com.raulshma.lenscast)
+for a build containing the fix on their ABI. Record when that build became
+available and allow at least seven days from publication before closing the
+issue, as agreed in [#47](https://github.com/raulshma/lenscast/issues/47).
+If the publication date is unclear, count from the first confirmed availability.
+A GitHub release or a successful build alone does not start the retest window.
+
 ## Local verification
 
 ```bash

@@ -290,5 +290,10 @@ class RecordingSessionsWebHandlerTest {
         assertEquals(120_000L, marker.offsetMs)
         assertEquals(listOf("person"), marker.labels)
         assertEquals(45_000L, marker.durationMs)
+        val filtered = decode<RecordingSessionsResponseDto>(handler.sessions(day, "sound", "person"))
+        assertEquals(response.sessions, filtered.sessions)
+        assertEquals(emptyList<Any>(), filtered.markers)
+        assertEquals(emptyList<Any>(), decode<RecordingSessionsResponseDto>(handler.sessions(day, label = "cat")).markers)
+        assertEquals(response.markers, decode<RecordingSessionsResponseDto>(handler.sessions(day, "motion", "cat, person")).markers)
     }
 }

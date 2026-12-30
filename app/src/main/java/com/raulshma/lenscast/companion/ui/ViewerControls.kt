@@ -126,7 +126,10 @@ internal fun ViewerFeed(
                     }
                 } else {
                     val api = app.companion.apiClient(device)
-                    playLiveViewer(context, api, { sound }, { app.companion.credentials.get(device.id) }) {
+                    playLiveViewer(
+                        context, api, { sound }, { app.companion.credentials.get(device.id) },
+                        cameraAudio = { console.viewerCameraStatus?.streaming?.audioEnabled },
+                    ) {
                         media = it
                         update(it)
                     }

@@ -54,6 +54,11 @@ the ref keeps the camera bound the moment anything makes the app eligible.
 Every idle foreground handoff goes through `idleForegroundAction()`, so a
 detection hold can never be downgraded to CONNECTED_DEVICE (that re-typing is
 what severs while-in-use camera access).
+A hosted or pre-roll take also retains the camera-typed foreground
+promotion through finalization. The recording owns its own camera binding.
+Ending streaming or disarming detection cannot downgrade that promotion
+until the recorder releases it. A refused microphone upgrade leaves the
+existing camera grant intact so the take can proceed silently.
 Web API Stream
 Handler, CameraViewModel, and StreamWatchdog are one-call clients — none of
 them hand-roll the choreography anymore.
@@ -290,7 +295,7 @@ as its `RecordingBackend.Callbacks`): all three report through
 state, `extendTo`, `stop`, and `ContinuousRecordingController` arbitration.
 `launchStartLocked` picks between them per start — pre-roll first (only it can
 prepend the buffered seconds), then the hosted backend while
-`hostHoldsCameraStanding()` reads true, else the service. The standing is read
+`tryHoldRecordingForeground()` reads true, else the service. The standing is read
 per start, never latched, so a host that promotes mid-session (an armed
 detector taking its camera standing) routes the very next take through it.
 The host standing comes from Runtime Foreground Standing; see Hosted Recording
@@ -373,7 +378,7 @@ actually landed (and `includeAudio` is gated on `MicAccess.isGranted`, so the
 standing names the platform's grant, not the request), and `onDestroy` clears
 it — the same funnel that removes the notification, so the two can never
 disagree about whether a grant is live. Its reader is Recording Controller's
-`hostHoldsCameraStanding`, which decides whether a recording may promote a
+`tryHoldRecordingForeground`, which decides whether a recording may promote a
 service of its own at all.
 
 ### Capture Video Publisher
@@ -540,7 +545,9 @@ suppressed-until stamp and arming stays blocked for the 60 s cooldown.
 **`capture/ContinuousRecordingController.kt`** — keeps the loop alive over
 the Recording Controller's public API (no new service, no RecordingService
 contact), hosted at the Streaming Manager but owned by the capture module.
-It combines the store's continuous-recording preferences with the
+The enable flag, segment length and audio preference come from one
+`SettingsDataStore.live` projection so the first segment uses the complete
+saved edit, including on cold start. It combines that projection with the
 controller's `RecordingState` flow, treats any live recording as the loop
 (never double-starts over a user's own start), stops the loop when the
 toggle goes off, and repairs the chain when an Idle outlives the grace
@@ -629,6 +636,10 @@ is cut into segments of three minutes that roll over while motion goes on. A
 start the recorder never confirms — the continuous loop or a user's
 recording holds it — leaves the event without a clip, and the next episode
 asks again; while the loop holds the recorder the link fields stay null.
+The coordinator assigns each segment a unique detectionClipId. CameraX and
+pre-roll carry it from RecordingConfig into CaptureHistory. Sound uses the
+event ID directly. Motion uses one ID per segment because it can roll over
+or span multiple events. Only an exact match can claim a saved clip.
 Each finalized segment is linked (`clipMediaId`/`clipFileName`) back into
 every event it belongs to, and the event carries them all as `clips` — one
 line per segment in the feed, the first still in the two old fields for a
@@ -3775,6 +3786,10 @@ persisted configuration, credential control, destructive media actions,
 browser subscriptions — is pinned as exactly the POST rows left off).
 
 ### Frame Pipeline
+The MJPEG pump expires its snapshot cache after one second. When the
+last viewer leaves and JPEG encoding stops, the next snapshot can use
+the live capture fallback.
+
 **`streaming/FramePipeline.kt`** — the web frame path: YUV in, overlaid JPEG
 out. Owns the frame-interval throttle (thermal + adaptive), JPEG quality
 resolution, YUV→JPEG conversion with reusable buffers, the conflated queue,
@@ -6385,6 +6400,10 @@ Fullscreen keeps the existing controls and system bar visibility for up
 to 650 ms of buffering on the same Media3 player. Initial connections,
 new players and failures bypass this grace period.
 
+If a TS join has no audio track while the camera reports live audio for
+three playback samples, the viewer rejoins once. The next audio outage
+or a confirmed audio track resets this guard.
+
 For RTSP and Sub, each Media3 attempt resolves status again and uses only
 the advertised plain RTSP port on the paired host. Inactive or blank status
 gets four delayed rechecks before manual Retry. Transient I/O uses the
@@ -6476,6 +6495,8 @@ Sheet hygiene is idempotent: a normal
 dismiss runs `onDismissRequested` twice (the sheet's `onDismissRequest`
 and the `DisposableEffect` disposal).
 
+Switching authentication methods preserves both drafts. Only the selected
+method's fields count toward connection changes or enter a test request.
 Cancel restores the current draft. A cancelled probe must check cancellation
 before publishing a late result. If a test failed, an unchanged connection
 still permits a local rename or playback choice without contacting the

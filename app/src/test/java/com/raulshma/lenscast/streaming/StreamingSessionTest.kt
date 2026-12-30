@@ -950,6 +950,27 @@ class StreamingSessionTest {
     }
 
     @Test
+    fun `recording retains camera foreground after stream and detector stop until finalization`() {
+        runWithMainPumped { session.begin() }
+        RuntimeForegroundStanding.record(ForegroundStanding(ForegroundMode.Streaming, includeAudio = true))
+        try {
+            assertTrue(session.tryHoldRecordingForeground())
+            runWithMainPumped { session.holdCameraForDetection() }
+            runWithMainPumped { session.end() }
+            runWithMainPumped { session.releaseDetectionHold() }
+            session.ensureServerForeground()
+            assertEquals(StreamingService.ACTION_SURVEILLANCE, startedServiceIntents().last().action)
+            drainStoppedServices()
+            session.stopServerForegroundIfIdle()
+            assertNull(shadowOf(appContext).nextStoppedService)
+            session.releaseRecordingForeground()
+            assertFalse(session.tryHoldRecordingForeground())
+        } finally {
+            RuntimeForegroundStanding.record(ForegroundStanding.None)
+        }
+    }
+
+    @Test
     fun `an idle server transition never stops the service while detection holds the camera`() {
         runWithMainPumped { session.holdCameraForDetection() }
         drainStoppedServices()

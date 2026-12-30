@@ -1402,9 +1402,10 @@ class RecordingControllerTest {
     ): ContinuousRecordingController =
         ContinuousRecordingController(
             mockk {
-                every { continuousRecording } returns inputs.enabled
-                every { continuousSegmentMinutes } returns inputs.segmentMinutes
-                every { recordingAudioEnabled } returns inputs.audioEnabled
+                every { live<ContinuousRecordingController.LoopSettings>(any()) } returns
+                    kotlinx.coroutines.flow.combine(inputs.enabled, inputs.segmentMinutes, inputs.audioEnabled) { on, minutes, audio ->
+                        ContinuousRecordingController.LoopSettings(on, minutes, audio)
+                    }
             },
             controller,
             scope = testScope,

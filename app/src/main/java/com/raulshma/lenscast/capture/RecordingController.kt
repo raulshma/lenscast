@@ -107,14 +107,15 @@ class RecordingController(
     preRollBackendFactory: ((RecordingBackend.Callbacks) -> RecordingBackend)? = null,
     hostedBackendFactory: ((RecordingBackend.Callbacks) -> RecordingBackend)? = null,
     /**
-     * Whether the runtime host already holds a while-in-use CAMERA foreground
+     * Retain the runtime host's existing while-in-use CAMERA foreground
      * standing. True is the only condition under which a recording may run
      * inside the host's promotion instead of promoting a service of its own:
      * a newly started service cannot take a while-in-use `startForeground`
      * from the background, so with no host standing [RecordingService]'s
      * promotion is refused outright and the clip is lost.
      */
-    private val hostHoldsCameraStanding: () -> Boolean = { false },
+    private val tryHoldRecordingForeground: () -> Boolean = { false },
+    private val releaseRecordingForeground: () -> Unit = {},
 ) : ClipRecorder, RecordingBackend.Callbacks {
 
     private val lock = Any()
@@ -181,6 +182,15 @@ class RecordingController(
     private val hostedBackend: RecordingBackend? = hostedBackendFactory?.invoke(this)
 
     private var activeBackend: RecordingBackend? = null
+    private var foregroundHeld = false
+
+    private fun retireBackendLocked() {
+        activeBackend = null
+        if (foregroundHeld) {
+            foregroundHeld = false
+            releaseRecordingForeground()
+        }
+    }
 
     /**
      * Start recording with [config] and say what became of it
@@ -421,7 +431,7 @@ class RecordingController(
             // shape); nothing else would retire its in-flight mark.
             startInFlight = false
             stopRequested = false
-            activeBackend = null
+            retireBackendLocked()
             // A policy-initiated stop marked itself in [policyStopPending]
             // before sending its intent; every other stop report — a user
             // stop already handled in [stop], an error, service death — is
@@ -498,15 +508,17 @@ class RecordingController(
     private fun launchStartLocked(config: RecordingConfig): Boolean {
         pendingStopAtMs = null
         startInFlight = true
+        val muxer = preRollBackend?.takeIf { config.usePreRollMuxer }
+        foregroundHeld = (muxer != null || hostedBackend != null) && tryHoldRecordingForeground()
         val backend = when {
             // The pre-roll muxer is its own in-process path and never promotes;
             // it wins over the hosted backend because only it can prepend the
             // buffered seconds.
-            config.usePreRollMuxer && preRollBackend != null -> preRollBackend
+            muxer != null -> muxer
             // Inside the host's promotion — the only way a recording can start
             // while the app is in the background, since a newly started service
             // is refused a while-in-use promotion there.
-            hostedBackend != null && hostHoldsCameraStanding() -> hostedBackend
+            hostedBackend != null && foregroundHeld -> hostedBackend
             else -> serviceBackend
         }
         activeBackend = backend
@@ -515,7 +527,7 @@ class RecordingController(
             // Nothing is on its way, so no report will ever retire the mark —
             // left standing it would refuse every later start as busy.
             startInFlight = false
-            activeBackend = null
+            retireBackendLocked()
         }
         return launched
     }

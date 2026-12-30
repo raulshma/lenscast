@@ -4,14 +4,18 @@ import android.util.Log
 import com.raulshma.lenscast.capture.model.ContinuousRecordingPolicy
 import com.raulshma.lenscast.capture.model.RecordingConfig
 import com.raulshma.lenscast.data.SettingsDataStore
+import com.raulshma.lenscast.data.continuousRecordingPref
+import com.raulshma.lenscast.data.continuousSegmentMinutesPref
+import com.raulshma.lenscast.data.recordingAudioEnabledPref
+import kotlin.math.max
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlin.math.max
 
 /**
  * Keeps the NVR-style continuous loop alive over the RecordingController's
@@ -39,7 +43,7 @@ import kotlin.math.max
  * module: everything it decides lives in [ContinuousRecordingPolicy].
  */
 class ContinuousRecordingController(
-    private val settingsDataStore: SettingsDataStore,
+    settingsDataStore: SettingsDataStore,
     private val recordingController: RecordingController,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
     private val nowMs: () -> Long = System::currentTimeMillis,
@@ -90,20 +94,19 @@ class ContinuousRecordingController(
     /** The pending suppression stamp, or 0L when none (a lapsed stamp and 0L are observationally identical). */
     private fun suppressionUntilMs(): Long = (loopState as? LoopState.Suppressing)?.untilMs ?: 0L
 
-    /**
-     * Starts observing. Idempotent enough for single-call use; the observation
-     * runs for the scope's lifetime (the process — the hosting manager lives
-     * as long as the app).
-     */
+    internal data class LoopSettings(val enabled: Boolean, val segmentMinutes: Int, val audioEnabled: Boolean)
+
+    // Enabling the loop and changing its parameters can be one DataStore edit.
+    // Independent shared flows can otherwise arm the entire repeat chain with
+    // the previous duration or microphone preference.
+    private val settings = settingsDataStore.live {
+        LoopSettings(it[continuousRecordingPref], it[continuousSegmentMinutesPref], it[recordingAudioEnabledPref])
+    }
+
     fun start() {
         scope.launch {
-            combine(
-                settingsDataStore.continuousRecording,
-                settingsDataStore.continuousSegmentMinutes,
-                settingsDataStore.recordingAudioEnabled,
-                recordingController.state,
-            ) { enabled, segmentMinutes, audioEnabled, state ->
-                Inputs(enabled, segmentMinutes, audioEnabled, state)
+            combine(settings, recordingController.state) { prefs, state ->
+                Inputs(prefs.enabled, prefs.segmentMinutes, prefs.audioEnabled, state)
             }.collect { evaluate(it) }
         }
     }
@@ -314,12 +317,10 @@ class ContinuousRecordingController(
     }
 
     /** The live decision inputs, re-read for a scheduled re-check. */
-    private fun currentInputs(): Inputs = Inputs(
-        enabled = settingsDataStore.continuousRecording.value,
-        segmentMinutes = settingsDataStore.continuousSegmentMinutes.value,
-        audioEnabled = settingsDataStore.recordingAudioEnabled.value,
-        state = recordingController.state.value,
-    )
+    private suspend fun currentInputs(): Inputs {
+        val prefs = settings.first()
+        return Inputs(prefs.enabled, prefs.segmentMinutes, prefs.audioEnabled, recordingController.state.value)
+    }
 
     /**
      * The delayed re-arm: the same verdicts as the live path ([shouldArm] +
@@ -330,11 +331,12 @@ class ContinuousRecordingController(
      * over anything live or on its way, so the Idle verdict and the start
      * must not be separable, and the ours flag follows the start's verdict.
      */
-    private fun tryArm() {
+    private suspend fun tryArm() {
+        val prefs = settings.first()
         val armed = synchronized(lock) {
             val idle = recordingController.state.value is RecordingState.Idle
             val fire = ContinuousRecordingPolicy.shouldArm(
-                enabled = settingsDataStore.continuousRecording.value,
+                enabled = prefs.enabled,
                 recordingStateIsIdle = idle,
                 alreadyArmed = loopState is LoopState.Maintaining,
             ) && ContinuousRecordingPolicy.canArm(nowMs(), suppressionUntilMs())
@@ -348,8 +350,8 @@ class ContinuousRecordingController(
                 return@synchronized false
             }
             val config = ContinuousRecordingPolicy.segmentConfig(
-                segmentMinutes = settingsDataStore.continuousSegmentMinutes.value,
-                audioEnabled = settingsDataStore.recordingAudioEnabled.value,
+                segmentMinutes = prefs.segmentMinutes,
+                audioEnabled = prefs.audioEnabled,
             )
             val accepted = recordingController.start(config) == RecordingStart.Accepted
             if (accepted) loopState = LoopState.Maintaining(ours = true, graceIdleSinceMs = null)

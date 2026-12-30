@@ -191,7 +191,17 @@ internal class HostedRecordingBackend(
         if (!config.includeAudio || !MicAccess.isGranted(context)) return false
         val manager = streamingManager()
         manager.setRecordingAudioCaptureActive(true)
-        if (ensureHostMicrophoneStanding?.invoke() == true) return true
+        val granted = try {
+            ensureHostMicrophoneStanding?.invoke() == true
+        } catch (e: SecurityException) {
+            Log.w(TAG, "Microphone promotion refused, keeping camera-only recording", e)
+            false
+        } catch (e: IllegalStateException) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            Log.w(TAG, "Microphone promotion unavailable, keeping camera-only recording", e)
+            false
+        }
+        if (granted) return true
         manager.setRecordingAudioCaptureActive(false)
         return false
     }

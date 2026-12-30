@@ -580,9 +580,13 @@ class ApiRouter(
                 tags = listOf("recording"),
                 parameters = listOf(
                     RouteParameter("day", "Local calendar day, `YYYY-MM-DD`; absent means today", DATE_PATTERN),
+                    RouteParameter("type", "Filter markers by event type"),
+                    RouteParameter("label", "Comma-separated marker labels (any match)"),
                 ),
                 result = "RecordingSessionsResponseDto",
-                handle = { r -> ApiResponse.ok(recordingSessions.sessions(r.query["day"])) },
+                handle = { r ->
+                    ApiResponse.ok(recordingSessions.sessions(r.query["day"], r.query["type"], r.query["label"]))
+                },
             ),
 
             // ── gallery ──

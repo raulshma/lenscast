@@ -500,6 +500,7 @@ internal class RecordingTakeSession(
                     playbackStartMs = estimate.playbackStartMs,
                     hasAudio = hasAudio,
                     timingQuality = estimate.timingQuality,
+                    detectionClipId = recordingConfig?.detectionClipId,
                 )
                 captureHistoryStore.add(entry)
                 BackupWorker.enqueue(context.applicationContext, filePath)

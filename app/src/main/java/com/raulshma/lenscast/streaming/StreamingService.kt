@@ -66,9 +66,8 @@ class StreamingService : Service() {
     /**
      * The last successful typed foreground start, cleared on teardown
      * ([onDestroy] funnels both the self-stop of a failed promotion and the
-     * session/server stopService calls). One decision reads it — the
-     * heartbeat branch's streaming guard, which must not re-type a live
-     * camera stream's FGS — and no start path does. Main-thread service
+     * session/server stopService calls). Heartbeats and refused
+     * re-promotions must preserve an existing camera grant. Main-thread service
      * callbacks write it; volatile keeps a diagnostic reader honest.
      *
      * Instance state on purpose: the guard asks what THIS service last
@@ -155,9 +154,7 @@ class StreamingService : Service() {
             // session-recovery path, in-spec.
             ACTION_HEARTBEAT -> {
                 Log.d(TAG, "Heartbeat alarm fired (mode=$foregroundMode)")
-                if (foregroundMode != ForegroundMode.Streaming &&
-                    foregroundMode != ForegroundMode.Surveillance
-                ) {
+                if (!hasCameraForeground()) {
                     startServerForeground(url = null, includeAudio = false, rearmPersistedOutputs = false)
                 }
                 reliabilityRelay?.onHeartbeatDelivered()
@@ -198,6 +195,9 @@ class StreamingService : Service() {
         reliabilityRelay?.onUserSwipedAway()
     }
 
+    private fun hasCameraForeground() =
+        foregroundMode == ForegroundMode.Streaming || foregroundMode == ForegroundMode.Surveillance
+
     private fun startStreamingForeground(url: String?, includeAudio: Boolean) {
         val promoted = promote(
             channelId = STREAMING_CHANNEL_ID,
@@ -206,6 +206,7 @@ class StreamingService : Service() {
             includeAudio = includeAudio,
             mode = ForegroundMode.Streaming,
         )
+        if (!promoted && hasCameraForeground()) return
         if (!promoted) {
             // The CAMERA/MICROPHONE promotion is denied while the app is not
             // visible — MIUI's while-in-use camera policy throws
@@ -247,6 +248,7 @@ class StreamingService : Service() {
             includeAudio = includeAudio,
             mode = ForegroundMode.Surveillance,
         )
+        if (!promoted && hasCameraForeground()) return
         if (!promoted) {
             Log.w(TAG, "Surveillance foreground promotion denied; holding the server-only promotion")
             promoteServerOnly(url, includeAudio)

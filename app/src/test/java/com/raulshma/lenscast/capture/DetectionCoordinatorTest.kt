@@ -571,17 +571,27 @@ class DetectionCoordinatorTest {
         assertEquals(listOf("push"), unlinked.dispatchedActions)
         assertNull(unlinked.clipMediaId)
 
-        // The segment finalizes: a video entry in the recording's window,
-        // then the recorder goes idle and the watcher links it.
+        // A newer, unrelated clip must never win the link, even in the same second.
+        val clipId = requireNotNull(recorder.starts.single().config.detectionClipId)
         history.add(
             CaptureHistory(
                 id = "clip-77",
+                detectionClipId = clipId,
                 type = CaptureType.VIDEO,
                 fileName = "VID_77.mp4",
                 filePath = "content://media/external/video/media/77",
                 timestamp = BASE_NOW_MS,
                 fileSizeBytes = 123_456L,
                 durationMs = 5_000L,
+            ),
+        )
+        history.add(
+            history.history.value.single().copy(
+                id = "clip-78",
+                detectionClipId = "different-segment",
+                fileName = "VID_78.mp4",
+                filePath = "content://media/external/video/media/78",
+                timestamp = BASE_NOW_MS + 1,
             ),
         )
         recorder.end()

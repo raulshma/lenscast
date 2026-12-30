@@ -49,6 +49,11 @@ internal data class ViewerPlayback(
     val source: String = "",
 )
 
+// Media3 may report an unknown live edge as a sentinel or its arithmetic
+// derivative. Neither represents a plausible live player buffer.
+internal fun viewerBufferForLog(ms: Long): String =
+    if (ms in 0..TimeUnit.HOURS.toMillis(1)) ms.toString() else "unknown"
+
 internal enum class ViewerSource { TS, HLS, RTSP }
 
 // No retry with different credentials or a different scheme. Old cameras
@@ -112,6 +117,25 @@ internal class VideoProgress(private var lastMs: Long) {
     }
 }
 
+// A TS client joining while CameraX owns the microphone can prepare a
+// video-only program. Once live audio returns, give Media3 one fresh join
+// per outage. A permanently absent track must not cause a reconnect loop.
+internal class TsAudioRecovery {
+    private var attempted = false
+    private var missingSamples = 0
+
+    fun shouldRejoin(cameraAudio: Boolean?, hasTrack: Boolean): Boolean {
+        if (cameraAudio != true || hasTrack) {
+            if (cameraAudio == false || hasTrack) attempted = false
+            missingSamples = 0
+            return false
+        }
+        if (attempted || ++missingSamples < 3) return false
+        attempted = true
+        return true
+    }
+}
+
 internal class RtspUnavailable : IOException()
 
 // Only the port comes from status. The host always belongs to the pairing.
@@ -147,6 +171,7 @@ internal suspend fun playLiveViewer(
     api: LenscastApiClient,
     audible: () -> Boolean,
     credentials: () -> StoredCredentials?,
+    cameraAudio: () -> Boolean?,
     publish: (ViewerPlayback) -> Unit,
 ) {
     val dataSource = OkHttpDataSource.Factory(viewerEngine(api))
@@ -180,6 +205,7 @@ internal suspend fun playLiveViewer(
         PlaybackMode.HLS -> ViewerSource.HLS
         else -> ViewerSource.TS
     }
+    val audioRecovery = TsAudioRecovery()
     var retryMs = 1_000L
     while (currentCoroutineContext().isActive) {
         val startedMs = SystemClock.elapsedRealtime()
@@ -215,11 +241,11 @@ internal suspend fun playLiveViewer(
                         Player.STATE_BUFFERING -> {
                             bufferingSinceMs = now
                             trace(Stage.REBUFFER)
-                            if (BuildConfig.DEBUG) Log.d(TAG, "$source rebufferMsSinceStart=${now - startedMs} bufferedMs=${player.totalBufferedDuration}")
+                            if (BuildConfig.DEBUG) Log.d(TAG, "$source rebufferMsSinceStart=${now - startedMs} bufferedMs=${viewerBufferForLog(player.totalBufferedDuration)}")
                         }
                         Player.STATE_READY -> bufferingSinceMs?.let { start ->
                             trace(Stage.RECOVERED, now - start)
-                            if (BuildConfig.DEBUG) Log.d(TAG, "$source recoveredMs=${now - start} bufferedMs=${player.totalBufferedDuration}")
+                            if (BuildConfig.DEBUG) Log.d(TAG, "$source recoveredMs=${now - start} bufferedMs=${viewerBufferForLog(player.totalBufferedDuration)}")
                             bufferingSinceMs = null
                         }
                     }
@@ -283,6 +309,12 @@ internal suspend fun playLiveViewer(
                     movingSamples = if (rendered > lastRendered) movingSamples + 1 else 0
                     if (movingSamples >= 3) retryMs = 1_000
                     lastRendered = rendered
+                    if (source == ViewerSource.TS && player.isPlaying &&
+                        audioRecovery.shouldRejoin(cameraAudio(), player.currentTracks.containsType(C.TRACK_TYPE_AUDIO))
+                    ) {
+                        Log.d(TAG, "Rejoining video-only TS after camera audio became available")
+                        ended.complete(null)
+                    }
                     if (progress.stalled(SystemClock.elapsedRealtime(), rendered)) {
                         trace(Stage.STALL)
                         ended.complete(null)

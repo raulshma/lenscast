@@ -26,6 +26,26 @@ import javax.net.ssl.SSLHandshakeException
 @Config(sdk = [34], application = Application::class)
 class LiveViewerPlayerTest {
     @Test
+    fun `video only TS rejoins once when the camera resumes audio`() {
+        val recovery = TsAudioRecovery()
+        repeat(5) { assertFalse(recovery.shouldRejoin(false, false)) }
+        repeat(2) { assertFalse(recovery.shouldRejoin(true, false)) }
+        assertTrue(recovery.shouldRejoin(true, false))
+        repeat(10) { assertFalse(recovery.shouldRejoin(true, false)) }
+        assertFalse(recovery.shouldRejoin(null, false))
+        assertFalse(recovery.shouldRejoin(true, true))
+        repeat(2) { assertFalse(recovery.shouldRejoin(true, false)) }
+        assertTrue(recovery.shouldRejoin(true, false))
+    }
+
+    @Test
+    fun `unknown live buffer durations are not logged as measurements`() {
+        assertEquals("unknown", viewerBufferForLog(Long.MAX_VALUE - 100))
+        assertEquals("unknown", viewerBufferForLog(Long.MIN_VALUE + 1))
+        assertEquals("250", viewerBufferForLog(250))
+    }
+
+    @Test
     fun `temporary inactivity refreshes the port and preserves paired host and sub path`() = kotlinx.coroutines.test.runTest {
         val device = CompanionDevice("cam", "Door", "127.0.0.1", 8080, auth = CompanionAuthKind.BASIC,
             addedAtMs = 0, playbackMode = com.raulshma.lenscast.companion.model.PlaybackMode.SUB)

@@ -50,6 +50,7 @@ class RecordingControllerBackendSelectionTest {
     private val queued = mutableListOf<Intent>()
 
     private var hostStanding = false
+    private var releases = 0
 
     @Before
     fun setUp() {
@@ -74,7 +75,8 @@ class RecordingControllerBackendSelectionTest {
         scope = testScope,
         preRollBackendFactory = { RecordingFake(preRollStarts, preRollStops) },
         hostedBackendFactory = { RecordingFake(hostedStarts, hostedStops) },
-        hostHoldsCameraStanding = { hostStanding },
+        tryHoldRecordingForeground = { hostStanding },
+        releaseRecordingForeground = { releases++ },
     )
 
     /** The service backend's queue — the path a recording must NOT take without host standing. */
@@ -170,7 +172,10 @@ class RecordingControllerBackendSelectionTest {
             RecordingState.Recording(startedAtMs = 1_700_000_000_000L, config = config),
             controller.state.value,
         )
+        controller.onServiceFinalizing()
+        assertEquals(0, releases)
         controller.onServiceStopped()
+        assertEquals(1, releases)
         assertEquals(RecordingState.Idle, controller.state.value)
     }
 

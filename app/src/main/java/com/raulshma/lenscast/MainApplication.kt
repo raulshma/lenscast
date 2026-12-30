@@ -320,9 +320,8 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
                     callbacks = callbacks,
                 )
             },
-            hostHoldsCameraStanding = {
-                com.raulshma.lenscast.streaming.RuntimeForegroundStanding.holdsCameraTypedForeground
-            },
+            tryHoldRecordingForeground = { streamingSession.tryHoldRecordingForeground() },
+            releaseRecordingForeground = { streamingSession.releaseRecordingForeground() },
         )
     }
     // The one timelapse pipeline, shared by the capture screen's manual
