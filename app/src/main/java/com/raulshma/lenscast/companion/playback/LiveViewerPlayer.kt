@@ -2,6 +2,7 @@ package com.raulshma.lenscast.companion.playback
 
 import android.content.Context
 import android.net.Uri
+import androidx.core.net.toUri
 import com.raulshma.lenscast.companion.model.CompanionDevice
 import com.raulshma.lenscast.companion.model.StoredCredentials
 import com.raulshma.lenscast.companion.ui.ViewerLog
@@ -121,7 +122,7 @@ internal fun viewerRtspUri(
     secret: StoredCredentials?,
 ): Uri? {
     if (!active || advertised.isBlank()) return null
-    val endpoint = Uri.parse(advertised)
+    val endpoint = advertised.toUri()
     if (endpoint.scheme != "rtsp" || endpoint.port !in 1..65535) throw RtspUnavailable()
     val user = secret?.username?.takeIf { it.isNotEmpty() }
     val login = if (user == null) "" else Uri.encode(user) + ":" + Uri.encode(secret.password) + "@"
