@@ -108,6 +108,7 @@ internal abstract class MediaCodecVideoEncoder(
         startFailureMessage = "Failed to start $encoderName encoder",
         outputErrorMessage = "Encoder output error",
         createCodec = {
+            resetParameterSets()
             pendingFrames.set(0)
             droppedFrames = 0
             MediaCodecAdapter(MediaCodec.createEncoderByType(mimeType))
@@ -142,6 +143,9 @@ internal abstract class MediaCodecVideoEncoder(
     override fun setInputFormat(format: RtspInputFormat) {
         preferredInputFormat = format
     }
+
+    // Encoder objects are cached across sizes, but codec-specific data belongs to one start.
+    protected abstract fun resetParameterSets()
 
     override fun start(): Boolean = harness.start()
 

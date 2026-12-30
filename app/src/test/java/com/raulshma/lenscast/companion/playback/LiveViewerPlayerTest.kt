@@ -25,6 +25,45 @@ import javax.net.ssl.SSLHandshakeException
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class LiveViewerPlayerTest {
+    @Test
+    fun `temporary inactivity refreshes the port and preserves paired host and sub path`() = kotlinx.coroutines.test.runTest {
+        val device = CompanionDevice("cam", "Door", "127.0.0.1", 8080, auth = CompanionAuthKind.BASIC,
+            addedAtMs = 0, playbackMode = com.raulshma.lenscast.companion.model.PlaybackMode.SUB)
+        var requests = 0
+        val uri = resolveRtsp {
+            requests++
+            viewerRtspUri(device, requests >= 3, "rtsp://untrusted.example:9554/stream", null)
+        }
+        assertEquals(3, requests)
+        assertEquals("rtsp://127.0.0.1:9554/sub", uri.toString())
+        assertThrows(RtspUnavailable::class.java) { viewerRtspUri(device, true, "rtsps://host:8554", null) }
+        assertThrows(RtspUnavailable::class.java) { viewerRtspUri(device, true, "rtsp://host:99999", null) }
+    }
+
+    @Test
+    fun `inactive status has bounded retries`() = kotlinx.coroutines.test.runTest {
+        var reads = 0
+        val failure = runCatching { resolveRtsp { reads++; null } }.exceptionOrNull()
+        assertTrue(failure is RtspUnavailable)
+        assertEquals(5, reads)
+    }
+
+    @Test
+    fun `only rendered video extends the stall deadline`() {
+        val progress = VideoProgress(0)
+        assertFalse(progress.stalled(10_000, 10))
+        assertFalse(progress.stalled(24_999, 10))
+        assertTrue(progress.stalled(25_000, 10))
+        assertTrue(VideoProgress(0).stalled(15_000, 0))
+    }
+
+    @Test
+    fun `RTSP authentication refusals stop retries but a transient SDP failure retries`() {
+        assertEquals(ViewerStatus.AUTH, viewerFailure(IOException("DESCRIBE 401")))
+        assertEquals(ViewerStatus.AUTH, viewerFailure(IOException("SETUP 403")))
+        assertEquals(ViewerStatus.RETRYING, viewerFailure(IOException("DESCRIBE 503")))
+    }
+
     private fun refusal(code: Int) = IOException(
         InvalidResponseCodeException(
             code, null, null, emptyMap(), DataSpec.Builder().setUri("https://camera/stream.ts").build(), byteArrayOf(),

@@ -151,6 +151,8 @@ internal class RtspOutput(
     private val onActiveChanged: (Boolean) -> Unit = {},
     /** The encoded-stream hub's live bitrate seam: the H.264 encoder is the hub's, so a bitrate change lands there, not in any server instance. */
     private val onVideoBitrateChanged: (Int) -> Unit = {},
+    /** Resize the shared encoder while the listener is closed, including when RTSP is disabled. */
+    private val onResolutionChanged: (Int, Int) -> Unit = { _, _ -> },
     /** True while HTTPS/TLS mode is on — the advertised scheme becomes rtsps and the listener wraps in SSL. */
     private val secure: () -> Boolean = { false },
     /**
@@ -447,7 +449,10 @@ internal class RtspOutput(
         val old = config
         config = transform(old)
         val changed = RtspConfigDiff.of(old, config)
+        val resize = RtspField.VIDEO_WIDTH in changed || RtspField.VIDEO_HEIGHT in changed
         when {
+            resize -> if (active.get()) restartServer(resize = true)
+                else onResolutionChanged(config.videoWidth, config.videoHeight)
             trigger == RestartTrigger.WHILE_ACTIVE && active.get() -> restartServer()
             trigger == RestartTrigger.AUDIO_LADDER || RtspConfigDiff.needsRestart(changed) ->
                 restartIfAudioTrackWanted()
@@ -482,9 +487,11 @@ internal class RtspOutput(
      */
     fun isAudioWanted(): Boolean = audioWanted()
 
-    private fun restartServer() {
+    private fun restartServer(resize: Boolean = false) {
         stopServer()
         notifyState()
+        // Old sessions must be closed before resize, new DESCRIBEs must see only the new codec.
+        if (resize) onResolutionChanged(config.videoWidth, config.videoHeight)
         startServer()
         notifyState()
     }

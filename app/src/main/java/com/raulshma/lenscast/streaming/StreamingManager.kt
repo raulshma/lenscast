@@ -283,6 +283,7 @@ class StreamingManager internal constructor(
         authSpec = { rtspAuthSpecFromDisk() },
         releaseAudio = ::releaseRtspOwnedAudio,
         onVideoBitrateChanged = encodedHub::setVideoBitrate,
+        onResolutionChanged = encodedHub::setVideoResolution,
         onStateChanged = { running, url ->
             _isRtspRunning.value = running
             _rtspUrl.value = url
@@ -2331,7 +2332,6 @@ class StreamingManager internal constructor(
      */
     fun setRtspResolution(resolution: RtspResolution) {
         rtspOutput.setResolution(resolution)
-        encodedHub.setVideoResolution(resolution.width, resolution.height)
     }
 
     /**

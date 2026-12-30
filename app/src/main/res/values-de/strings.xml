@@ -1065,6 +1065,8 @@
     <string name="companion_auth_kind_basic">Benutzername und Passwort</string>
     <string name="companion_role_admin">Admin</string>
     <string name="companion_role_viewer">Betrachter</string>
+    <string name="companion_test_before_save">Teste vor dem Speichern die Verbindung.</string>
+    <string name="companion_write_failed">Änderung nicht bestätigt. Prüfe die Kameraverbindung und versuche es erneut.</string>
     <string name="companion_test">Verbindung testen</string>
     <string name="companion_testing">Wird getestet…</string>
     <string name="companion_test_ok">Verbunden als %1$s</string>

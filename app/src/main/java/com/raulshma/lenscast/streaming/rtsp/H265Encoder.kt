@@ -18,7 +18,11 @@ import java.nio.ByteBuffer
  */
 internal class H265Encoder : MediaCodecVideoEncoder(ENCODER_NAME, MediaFormat.MIMETYPE_VIDEO_HEVC) {
 
-    private val streamAssembler = H265StreamAssembler()
+    @Volatile private var streamAssembler = H265StreamAssembler()
+
+    override fun resetParameterSets() {
+        streamAssembler = H265StreamAssembler()
+    }
 
     override val sps: ByteArray?
         get() = streamAssembler.sps

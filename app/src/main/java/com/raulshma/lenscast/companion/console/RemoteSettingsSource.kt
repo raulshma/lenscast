@@ -39,6 +39,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -499,17 +500,33 @@ class RemoteSettingsSource(
     @Volatile
     private var writeTail: Job = Job().apply { complete() }
 
+    private val writes = MutableStateFlow(SettingsSource.WriteStatus())
+    override val writeStatus: StateFlow<SettingsSource.WriteStatus> = writes
+    override fun dismissWriteFailure() {
+        writes.update { it.copy(failed = false) }
+    }
+
     /**
      * One ordered write: joins [writeTail] before taking [writeMutex] (a
      * failed predecessor releases its successor — join does not propagate
      * failure), so funnel submissions run in submission order.
      */
     private fun launchWrite(block: suspend () -> Unit) {
+        writes.update { it.copy(pending = it.pending + 1) }
         val previous = writeTail
         val next = scope.launch {
             previous.join()
-            writeMutex.withLock { block() }
+            writeMutex.withLock {
+                try {
+                    block()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    writes.update { it.copy(failed = true) }
+                }
+            }
         }
+        next.invokeOnCompletion { writes.update { it.copy(pending = it.pending - 1) } }
         writeTail = next
     }
 
@@ -533,7 +550,7 @@ class RemoteSettingsSource(
             try {
                 val fresh = client.getSettings()
                 val merged = transform(fresh.streaming)
-                client.putSettings(SettingsUpdate(streaming = merged))
+                check(client.putSettings(SettingsUpdate(streaming = merged)).success)
                 // Confirmed: the write's merged answer, with the submitted
                 // write-only secrets redacted back to the read-side values
                 // before they are published (the GETs' blanks — the embedded
@@ -551,7 +568,7 @@ class RemoteSettingsSource(
                 pendingStreamingEdits.remove(transform)
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) {
                 // The write did not confirm — it may or may not have been
                 // accepted. Drop ONLY this edit from the optimistic
                 // overlay (later pending edits stay), then re-read so the
@@ -561,6 +578,7 @@ class RemoteSettingsSource(
                 pendingStreamingEdits.remove(transform)
                 pendingEditsRevision.value += 1
                 readDoc(client)
+                throw e
             }
         }
     }
@@ -584,16 +602,17 @@ class RemoteSettingsSource(
                 val next = transform(current)
                 val patch = RemoteSettingsMapper.toPatch(current, next, fresh.camera)
                 if (patch != null) {
-                    client.putSettings(patch)
+                    check(client.putSettings(patch).success)
                     _doc.value = fresh.copy(camera = requireNotNull(patch.camera))
                 } else if (current.zoomRatio != next.zoomRatio) {
-                    client.setZoom(next.zoomRatio.toDouble())
+                    check(client.setZoom(next.zoomRatio.toDouble()).success)
                     readDoc(client)
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
-                // The beat reconciles with the device's truth.
+            } catch (e: Exception) {
+                readDoc(client)
+                throw e
             }
         }
     }
@@ -607,14 +626,9 @@ class RemoteSettingsSource(
         val client = api ?: return
         if (!canEdit) return
         launchWrite {
-            try {
-                val defaults = RemoteSettingsMapper.toRemoteSection(CameraSettings())
-                client.putSettings(SettingsUpdate(camera = defaults))
-                readDoc(client)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-            }
+            val defaults = RemoteSettingsMapper.toRemoteSection(CameraSettings())
+            check(client.putSettings(SettingsUpdate(camera = defaults)).success)
+            readDoc(client)
         }
     }
 
@@ -675,23 +689,17 @@ class RemoteSettingsSource(
         val client = api ?: return
         if (!canEdit) return
         launchWrite {
-            try {
-                val current = client.authConfig()
-                val next = transform(current)
-                client.putAuthConfig(
-                    enabled = next.enabled,
-                    username = next.username.orEmpty(),
-                    password = null, // redacted read: keep the stored hash
-                    viewerEnabled = next.viewerEnabled ?: false,
-                    viewerUsername = next.viewerUsername,
-                    viewerPassword = null, // keep
-                )
-                _auth.value = toAuthSettings(next)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // The beat reconciles with the device's redacted truth.
-            }
+            val current = client.authConfig()
+            val next = transform(current)
+            check(client.putAuthConfig(
+                enabled = next.enabled,
+                username = next.username.orEmpty(),
+                password = null, // redacted read: keep the stored hash
+                viewerEnabled = next.viewerEnabled ?: false,
+                viewerUsername = next.viewerUsername,
+                viewerPassword = null, // keep
+            ).success)
+            _auth.value = toAuthSettings(next)
         }
     }
 
@@ -699,20 +707,15 @@ class RemoteSettingsSource(
         val client = api ?: return
         if (!canEdit) return
         launchWrite {
-            try {
-                val current = client.authConfig()
-                client.putAuthConfig(
-                    enabled = current.enabled,
-                    username = current.username.orEmpty(),
-                    password = password, // the one rotation carrier
-                    viewerEnabled = current.viewerEnabled ?: false,
-                    viewerUsername = current.viewerUsername,
-                    viewerPassword = null,
-                )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-            }
+            val current = client.authConfig()
+            check(client.putAuthConfig(
+                enabled = current.enabled,
+                username = current.username.orEmpty(),
+                password = password, // the one rotation carrier
+                viewerEnabled = current.viewerEnabled ?: false,
+                viewerUsername = current.viewerUsername,
+                viewerPassword = null,
+            ).success)
         }
     }
 

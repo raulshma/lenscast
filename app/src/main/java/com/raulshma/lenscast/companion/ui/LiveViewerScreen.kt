@@ -175,6 +175,7 @@ internal fun LiveViewerScreen(deviceId: String, onBack: () -> Unit, onDashboard:
                         ViewerStatus.PIN_MISMATCH -> R.string.companion_pair_error_pin
                         ViewerStatus.CERTIFICATE -> R.string.companion_pair_error_tls
                         ViewerStatus.UNAVAILABLE -> R.string.viewer_rtsp_unavailable
+                        ViewerStatus.FAILED -> R.string.companion_rung_failed
                         ViewerStatus.RETRYING -> R.string.companion_reconnecting
                         else -> R.string.companion_connecting
                     }

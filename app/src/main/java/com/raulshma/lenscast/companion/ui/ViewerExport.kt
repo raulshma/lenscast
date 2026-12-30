@@ -20,6 +20,7 @@ import com.raulshma.lenscast.R
 import com.raulshma.lenscast.capture.model.CaptureHistory
 import com.raulshma.lenscast.capture.model.CaptureType
 import com.raulshma.lenscast.companion.model.PlaybackMode
+import com.raulshma.lenscast.companion.playback.ViewerSource
 import com.raulshma.lenscast.companion.playback.ViewerStatus
 import com.raulshma.lenscast.companion.playback.viewerEngine
 import kotlinx.coroutines.*
@@ -31,10 +32,24 @@ import java.util.concurrent.TimeUnit
 internal object ViewerLog {
     private val events = ArrayDeque<String>()
 
+    enum class Stage { OPEN, STATUS, FIRST_FRAME, REBUFFER, RECOVERED, STALL, END, RELEASE }
+
+    private val attempts = java.util.concurrent.atomic.AtomicLong()
+    fun nextAttempt() = attempts.incrementAndGet()
+
+    @Synchronized
+    fun playback(id: Long, source: ViewerSource, stage: Stage, ms: Long, rendered: Int = 0, dropped: Int = 0) {
+        appendEvent("attempt=$id source=${source.name} stage=$stage ms=$ms rendered=$rendered dropped=$dropped")
+    }
+
     @Synchronized
     fun record(mode: PlaybackMode, tls: Boolean, status: ViewerStatus, code: Int? = null) {
+        appendEvent("mode=$mode apiTLS=$tls status=$status error=${code ?: "-"}")
+    }
+
+    private fun appendEvent(event: String) {
         if (events.size == 200) events.removeFirst()
-        events.addLast("${System.currentTimeMillis()} mode=$mode apiTLS=$tls status=$status error=${code ?: "-"}")
+        events.addLast("${System.currentTimeMillis()} $event")
     }
 
     @Synchronized

@@ -28,6 +28,23 @@ import java.util.concurrent.atomic.AtomicLong
  * substitute fakes.
  */
 interface EncodedSource {
+    data class VideoParameters(
+        val codec: RtspVideoCodec,
+        val sps: ByteArray,
+        val pps: ByteArray,
+        val vps: ByteArray?,
+    )
+
+    fun videoParameters(sub: Boolean): VideoParameters? {
+        val codec = if (sub) RtspVideoCodec.H264 else videoCodec
+        return VideoParameters(
+            codec,
+            (if (sub) subSps else sps) ?: return null,
+            (if (sub) subPps else pps) ?: return null,
+            if (codec == RtspVideoCodec.H265) vps ?: return null else null,
+        )
+    }
+
     val sps: ByteArray?
 
     val pps: ByteArray?
@@ -880,6 +897,11 @@ internal class EncodedStreamHub(
     // first start and after a stop (no active encoder — [activeEncoder] is
     // null) everything answers null and requestKeyFrame no-ops — the same
     // shape as a started-but-CSD-less encoder.
+
+    // Serialize the whole snapshot against main and sub encoder replacement.
+    override fun videoParameters(sub: Boolean) = synchronized(stateLock) {
+        super<EncodedSource>.videoParameters(sub)
+    }
 
     override val sps: ByteArray?
         get() = activeEncoder?.sps

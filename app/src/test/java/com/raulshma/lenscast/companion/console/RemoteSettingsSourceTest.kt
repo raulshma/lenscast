@@ -623,6 +623,33 @@ class RemoteSettingsSourceTest {
         }
 
     @Test
+    fun `a refused camera edit is visible and a later write still lands`() = runBlocking {
+        val parent = Job()
+        val src = source(parent)
+        val normal = settingsDispatcher()
+        val reject = AtomicBoolean(true)
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.method == "PUT" && reject.getAndSet(false)) return ok("""{"success":false}""")
+                return normal.dispatch(request)
+            }
+        }
+        try {
+            withTimeout(30_000) { src.settings.first { it.iso == 1600 } }
+            src.updateQuickSetting(QuickSettingType.ISO, "3200")
+            withTimeout(30_000) { src.writeStatus.first { it.failed && it.pending == 0 } }
+            assertEquals(1600, readBackClient().getSettings().camera.iso)
+            src.dismissWriteFailure()
+            src.updateQuickSetting(QuickSettingType.ISO, "800")
+            withTimeout(30_000) { src.writeStatus.first { it.pending == 0 } }
+            assertFalse(src.writeStatus.value.failed)
+            assertEquals(800, readBackClient().getSettings().camera.iso)
+        } finally {
+            parent.cancel()
+        }
+    }
+
+    @Test
     fun `a camera write PUTs the camera section whole and omits the streaming section`() =
         runBlocking {
             val parent = Job()
@@ -799,12 +826,16 @@ class RemoteSettingsSourceTest {
             // The optimistic echo renders while the write is in flight —
             // gated, so this observation cannot race the 403's arrival.
             assertTrue(withTimeout(30_000) { src.flow(motionDetectionEnabledPref).first { it } })
+            assertEquals(1, src.writeStatus.value.pending)
             release403.countDown()
             // Only the failure handling — the catch dropping the failed edit
             // from the optimistic overlay and re-reading the device — can
             // publish motion=false again: while the edit is pending, the
             // overlay renders true no matter how many polls land.
             assertFalse(withTimeout(30_000) { src.flow(motionDetectionEnabledPref).first { !it } })
+            withTimeout(30_000) { src.writeStatus.first { it.failed && it.pending == 0 } }
+            src.dismissWriteFailure()
+            assertFalse(src.writeStatus.value.failed)
         } finally {
             release403.countDown()
             parent.cancel()

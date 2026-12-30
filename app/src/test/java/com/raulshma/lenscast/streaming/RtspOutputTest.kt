@@ -96,6 +96,7 @@ class RtspOutputTest {
         val startFailures = mutableListOf<Pair<String, Int>>()
         val releaseCalls = mutableListOf<Unit>()
         val states = mutableListOf<Pair<Boolean, String>>()
+        val resizeEvents = mutableListOf<String>()
         val hubBitrateCalls = mutableListOf<Int>()
         var audioConfigCalls = 0
 
@@ -107,8 +108,12 @@ class RtspOutputTest {
             },
             authSpec = { authSpecs.lastOrNull() },
             releaseAudio = { releaseCalls += Unit },
+            onResolutionChanged = { w, h -> resizeEvents += "$w x $h" },
             onVideoBitrateChanged = { hubBitrateCalls += it },
-            onStateChanged = { running, url -> states += running to url },
+            onStateChanged = { running, url ->
+                states += running to url
+                resizeEvents += if (running) "serving" else "stopped"
+            },
             onStartFailed = { host, port -> startFailures += host to port },
             serverFactory = { port, bindHost ->
                 factoryPorts += port
@@ -561,6 +566,7 @@ class RtspOutputTest {
 
         h.output.setResolution(RtspResolution.P1080)
 
+        assertEquals(listOf("serving", "stopped", "1920 x 1080", "serving"), h.resizeEvents)
         // A dimension change is NEEDS_RESTART in the diff — it must not
         // attempt a live apply.
         assertEquals(2, h.servers.size)

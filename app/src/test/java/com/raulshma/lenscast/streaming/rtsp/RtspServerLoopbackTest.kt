@@ -55,6 +55,11 @@ class RtspServerLoopbackTest {
         override val vps: ByteArray? = null
         override val videoCodec: RtspVideoCodec = RtspVideoCodec.H264
         override val audioSpecificConfig: ByteArray = byteArrayOf(0x12, 0x10)
+        val unavailableReads = AtomicInteger(0)
+        override fun videoParameters(sub: Boolean): EncodedSource.VideoParameters? {
+            if (!sub && unavailableReads.getAndDecrement() > 0) return null
+            return super<EncodedSource>.videoParameters(sub)
+        }
         val keyFrameRequests = AtomicInteger(0)
         val subKeyFrameRequests = AtomicInteger(0)
 
@@ -378,6 +383,27 @@ class RtspServerLoopbackTest {
     }
 
     // ── DESCRIBE SDP inputs: main vs sub parameter sets ──
+
+    @Test(timeout = 30_000)
+    fun `describe waits for parameters or returns temporary failure and leaves sub independent`() {
+        val source = fakeSource()
+        val (server, port) = startServer(source)
+        try {
+            RawRtspClient(port).use { client ->
+                source.unavailableReads.set(100)
+                val pending = client.request("DESCRIBE", streamUrl(port))
+                assertTrue(pending.statusLine, pending.statusLine.contains(" 503 "))
+                assertEquals("1", pending.header("retry-after"))
+                assertTrue(client.request("DESCRIBE", "rtsp://127.0.0.1:$port/sub").ok)
+                source.unavailableReads.set(2)
+                val ready = client.request("DESCRIBE", streamUrl(port))
+                assertTrue(ready.ok)
+                assertTrue(ready.body.contains(b64(mainSps)))
+            }
+        } finally {
+            server.stop()
+        }
+    }
 
     @Test(timeout = 30_000)
     fun `describe advertises the main then sub parameter sets from the right source fields`() {

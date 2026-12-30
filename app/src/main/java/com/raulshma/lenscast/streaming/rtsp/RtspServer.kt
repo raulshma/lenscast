@@ -737,39 +737,31 @@ class RtspServer(
             // media-section control is always the track-level trackID=0 (see
             // SdpBuilder), resolved against this base by every client.
             val controlPath = if (isSub) RtspUriPolicy.SUB_STREAM_PATH else RtspUriPolicy.DEFAULT_STREAM_PATH
-            val sdp = if (isSub) {
-                // The sub-stream's own video-only SDP: its encoder's parameter
-                // sets, its fixed bitrate, control anchored at /sub.
-                SdpBuilder.build(
-                    sessionId = sessionId,
-                    ip = host,
-                    videoBitrate = StreamDefaults.RTSP_SUB_VIDEO_BITRATE,
-                    audioEnabled = false,
-                    audioSampleRateHz = config.audioSampleRateHz,
-                    audioChannelCount = config.audioChannelCount,
-                    sps = encodedSource.subSps,
-                    pps = encodedSource.subPps,
-                    audioSpecificConfig = null,
-                    codec = RtspVideoCodec.H264,
-                    vps = null,
-                    addressType = addressType,
-                )
-            } else {
-                SdpBuilder.build(
-                    sessionId = sessionId,
-                    ip = host,
-                    videoBitrate = config.videoBitrate,
-                    audioEnabled = config.audioEnabled,
-                    audioSampleRateHz = config.audioSampleRateHz,
-                    audioChannelCount = config.audioChannelCount,
-                    sps = encodedSource.sps,
-                    pps = encodedSource.pps,
-                    audioSpecificConfig = encodedSource.audioSpecificConfig,
-                    codec = encodedSource.videoCodec,
-                    vps = encodedSource.vps,
-                    addressType = addressType,
-                )
+            // Only the requesting client's thread waits. The codec drain remains free to publish CSD.
+            var parameters = encodedSource.videoParameters(isSub)
+            var remaining = 40
+            while (parameters == null && running.get() && remaining-- > 0) {
+                Thread.sleep(25)
+                parameters = encodedSource.videoParameters(isSub)
             }
+            if (parameters == null) {
+                sendResponse(output, "503 Service Unavailable", mapOf("Retry-After" to "1"))
+                return
+            }
+            val sdp = SdpBuilder.build(
+                sessionId = sessionId,
+                ip = host,
+                videoBitrate = if (isSub) StreamDefaults.RTSP_SUB_VIDEO_BITRATE else config.videoBitrate,
+                audioEnabled = !isSub && config.audioEnabled,
+                audioSampleRateHz = config.audioSampleRateHz,
+                audioChannelCount = config.audioChannelCount,
+                sps = parameters.sps,
+                pps = parameters.pps,
+                audioSpecificConfig = if (isSub) null else encodedSource.audioSpecificConfig,
+                codec = parameters.codec,
+                vps = parameters.vps,
+                addressType = addressType,
+            )
             sendResponse(
                 output, "200 OK", mapOf(
                     "Content-Type" to "application/sdp",

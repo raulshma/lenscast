@@ -339,6 +339,7 @@ fun AppSettingsScreen(
 
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Scaffold(
+        snackbarHost = { SettingsWriteFeedback(source) },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             MediumFlexibleTopAppBar(
@@ -632,6 +633,7 @@ fun AppSettingsScreen(
                         isRemote = !capabilities.bindErrorDisplay,
                     )
                     SliderSetting(
+                        commitOnRelease = source.writeStatus != null,
                         title = stringResource(R.string.settings_jpeg_quality),
                         value = jpegQuality.value.toFloat(),
                         range = jpegQualitySliderRange,
@@ -658,6 +660,7 @@ fun AppSettingsScreen(
                         )
                     }
                     SliderSetting(
+                        commitOnRelease = source.writeStatus != null,
                         title = stringResource(R.string.settings_hls_dvr),
                         value = hlsDvrSegments.value.toFloat(),
                         range = StreamDefaultsRange.HLS_DVR_SEGMENTS,
@@ -737,6 +740,7 @@ fun AppSettingsScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         SliderSetting(
+                            commitOnRelease = source.writeStatus != null,
                             title = stringResource(R.string.settings_segment_length),
                             value = continuousSegmentMinutes.value.toFloat(),
                             range = StreamDefaultsRange.CONTINUOUS_SEGMENT_MINUTES,
@@ -752,6 +756,7 @@ fun AppSettingsScreen(
                 SettingsSection(title = stringResource(R.string.settings_section_storage)) {
                     val canEdit = capabilities.canEdit
                     SliderSetting(
+                        commitOnRelease = source.writeStatus != null,
                         title = stringResource(R.string.settings_storage_quota),
                         value = storageQuotaMb.value.toFloat(),
                         range = storageQuotaSliderRange,
@@ -769,6 +774,7 @@ fun AppSettingsScreen(
                     // row here; both ride the streaming settings document
                     // remotely): 0 days = keep forever.
                     SliderSetting(
+                        commitOnRelease = source.writeStatus != null,
                         title = stringResource(R.string.settings_event_retention),
                         value = eventRetentionDays.value.toFloat(),
                         range = StreamDefaults.RETENTION_DAYS_MIN.toFloat()..StreamDefaults.RETENTION_DAYS_MAX.toFloat(),
@@ -777,6 +783,7 @@ fun AppSettingsScreen(
                         enabled = canEdit,
                     )
                     SliderSetting(
+                        commitOnRelease = source.writeStatus != null,
                         title = stringResource(R.string.settings_audit_retention),
                         value = auditRetentionDays.value.toFloat(),
                         range = StreamDefaults.RETENTION_DAYS_MIN.toFloat()..StreamDefaults.RETENTION_DAYS_MAX.toFloat(),
@@ -1212,6 +1219,7 @@ fun AppSettingsScreen(
                         enabled = canEdit,
                     )
                     SliderSetting(
+                        commitOnRelease = source.writeStatus != null,
                         title = stringResource(R.string.settings_audio_bitrate),
                         value = streamAudioBitrateKbps.value.toFloat(),
                         range = audioBitrateSliderRange,

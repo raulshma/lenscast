@@ -167,6 +167,43 @@ class PairingFlowTest {
     )
 
     @Test
+    fun `cancel restores draft and a late fingerprint cannot reopen the trust dialog`() = runBlocking {
+        val release = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val vm = viewModel(this, fingerprintProbe = {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { release.await() }
+            CertificateFingerprintProbe.Result.Digest("a".repeat(64))
+        })
+        editManual(vm, tokenForm().copy(useTls = true))
+        vm.onTestClicked()
+        awaitState(vm) { it is AddDeviceUiState.Testing }
+        vm.cancelTest()
+        vm.onNameChange("After cancellation")
+        release.complete(Unit)
+        kotlinx.coroutines.yield()
+        assertEquals("After cancellation", (vm.state.value as AddDeviceUiState.Editing).form.name)
+    }
+
+    @Test
+    fun `offline test failure still permits a local playback change`() = runBlocking {
+        server.enqueue(ok("""{"required":false}"""))
+        server.enqueue(ok(statusJson))
+        val vm = viewModel(this)
+        editManual(vm, tokenForm())
+        vm.onTestClicked()
+        awaitTested(vm)
+        vm.onSaveClicked()
+        val id = awaitSaved(vm).deviceId
+        vm.editDevice(id)
+        server.enqueue(MockResponse().setResponseCode(503))
+        vm.onTestClicked()
+        awaitFailure(vm)
+        val mode = com.raulshma.lenscast.companion.model.PlaybackMode.RTSP
+        vm.onSaveClicked(mode)
+        assertEquals(mode, roster.find(id)?.playbackMode)
+        assertEquals("tok-123", credentials.get(id)?.token)
+    }
+
+    @Test
     fun `editing a local preference preserves identity and never exposes or retests the secret`() = runBlocking {
         server.enqueue(ok("""{"required":false}"""))
         server.enqueue(ok(statusJson))

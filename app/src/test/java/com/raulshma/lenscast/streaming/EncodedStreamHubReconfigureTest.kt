@@ -80,7 +80,8 @@ class EncodedStreamHubReconfigureTest {
 
         override fun requestKeyFrame() {}
 
-        override val sps: ByteArray get() = byteArrayOf(0x67, 0x64, 0x00, 0x1F)
+        var waitingForFormat = false
+        override val sps: ByteArray? get() = if (waitingForFormat) null else byteArrayOf(0x67, 0x64, 0x00, 0x1F)
 
         override val pps: ByteArray get() = byteArrayOf(0x68.toByte(), 0xEB.toByte(), 0xEC.toByte())
 
@@ -210,6 +211,21 @@ class EncodedStreamHubReconfigureTest {
         assertNull(hub.sps)
         assertNull(hub.pps)
         assertNull(hub.vps)
+    }
+
+    @Test
+    fun `new size is unavailable to SDP until its parameter sets arrive`() {
+        val encoder = FakeVideoEncoder()
+        val hub = hubWith(encoder)
+        hub.refresh()
+        assertTrue(hub.videoParameters(false) != null)
+        encoder.waitingForFormat = true
+        hub.setVideoResolution(1920, 1080)
+        assertNull(hub.videoParameters(false))
+        encoder.waitingForFormat = false
+        assertTrue(hub.videoParameters(false) != null)
+        assertNull(hub.videoParameters(true))
+        hub.stop()
     }
 
     @Test

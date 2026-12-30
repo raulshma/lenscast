@@ -24,6 +24,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -415,6 +417,7 @@ class AddDeviceViewModel(
     private var original: PairingForm? = null
 
     fun editDevice(id: String) {
+        cancelTest()
         val device = roster.find(id) ?: return
         discovery.stop()
         editingId = id
@@ -436,9 +439,13 @@ class AddDeviceViewModel(
         codec: String? = null,
     ) {
         val old = editingId?.let { roster.find(it) ?: return }
-        val draft = _state.value as? AddDeviceUiState.Editing
-        if (old != null && draft != null && localEdit(draft.form)) {
-            roster.upsert(old.copy(name = draft.form.name.trim().ifEmpty { old.name }, playbackMode = mode))
+        val draft = when (val current = _state.value) {
+            is AddDeviceUiState.Editing -> current.form
+            is AddDeviceUiState.Failed -> current.form
+            else -> null
+        }
+        if (old != null && draft != null && localEdit(draft)) {
+            roster.upsert(old.copy(name = draft.name.trim().ifEmpty { old.name }, playbackMode = mode))
             _state.value = AddDeviceUiState.Saved(old.id)
             _effects.trySend(AddDeviceEffect.Paired(old.id))
             return
@@ -505,11 +512,15 @@ class AddDeviceViewModel(
      * strands a spinner; the draft form survives in state.
      */
     fun onDismissRequested() {
+        discovery.stop()
+        cancelTest()
+    }
+
+    fun cancelTest() {
         pairJob?.cancel()
         pairJob = null
         tofuDecision?.complete(false)
         tofuDecision = null
-        discovery.stop()
         _state.update { current ->
             when (current) {
                 is AddDeviceUiState.Testing -> AddDeviceUiState.Editing(
@@ -549,7 +560,9 @@ class AddDeviceViewModel(
         var effectiveFingerprint = input.tlsFingerprint
         if (input.useTls && effectiveFingerprint == null) {
             _state.update { AddDeviceUiState.Testing(mode, form, PairingStep.TLS) }
-            when (val probe = fingerprintProbe(probeUrl(input))) {
+            val probe = fingerprintProbe(probeUrl(input))
+            currentCoroutineContext().ensureActive()
+            when (probe) {
                 is CertificateFingerprintProbe.Result.Digest -> {
                     tofuDecision = CompletableDeferred()
                     _state.update {
@@ -728,7 +741,9 @@ class AddDeviceViewModel(
         genericFailure: PairingFailure,
         block: suspend () -> T,
     ): ProbeStepOutcome<T> = try {
-        ProbeStepOutcome.Value(block())
+        val value = block()
+        currentCoroutineContext().ensureActive()
+        ProbeStepOutcome.Value(value)
     } catch (e: CancellationException) {
         throw e
     } catch (e: CompanionApiException.PinMismatch) {
@@ -750,6 +765,7 @@ class AddDeviceViewModel(
     }
 
     private suspend fun fail(mode: AddDeviceMode, form: PairingForm, failure: PairingFailure) {
+        currentCoroutineContext().ensureActive()
         _state.update { AddDeviceUiState.Failed(mode, form, failure) }
     }
 

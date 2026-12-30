@@ -2,7 +2,6 @@ package com.raulshma.lenscast.companion.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
-import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -17,7 +16,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.core.net.toUri
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -110,7 +108,7 @@ internal fun ViewerFeed(
             if (hearable) console.startListen() else console.stopListen()
         }
     }
-    LaunchedEffect(device.id, retry, lifecycle) {
+    LaunchedEffect(device.id, mode, retry, lifecycle) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             update(ViewerPlayback())
             console.activateViewer(mode)
@@ -128,23 +126,7 @@ internal fun ViewerFeed(
                     }
                 } else {
                     val api = app.companion.apiClient(device)
-                    val rtsp = mode == PlaybackMode.RTSP || mode == PlaybackMode.SUB
-                    val uri = if (rtsp) {
-                        val streaming = api.getStatus().streaming
-                        val endpoint = streaming.rtspUrl.toUri()
-                        // Only take the port from status. Never follow an advertised host or downgrade TLS.
-                        if (!streaming.rtspStreamingActive || endpoint.scheme != "rtsp" || endpoint.port !in 1..65535) {
-                            update(ViewerPlayback(status = ViewerStatus.UNAVAILABLE))
-                            return@repeatOnLifecycle
-                        }
-                        val secret = app.companion.credentials.get(device.id)
-                        val user = secret?.username?.takeIf { it.isNotEmpty() }
-                        val login = if (user == null) "" else Uri.encode(user) + ":" + Uri.encode(secret.password) + "@"
-                        val host = device.host.removeSurrounding("[", "]").let { if (':' in it) "[$it]" else it }
-                        Uri.Builder().scheme("rtsp").encodedAuthority(login + host + ":" + endpoint.port)
-                            .appendPath(if (mode == PlaybackMode.SUB) "sub" else "stream").build()
-                    } else null
-                    playLiveViewer(context, api, { sound }, uri) {
+                    playLiveViewer(context, api, { sound }, { app.companion.credentials.get(device.id) }) {
                         media = it
                         update(it)
                     }
@@ -152,7 +134,7 @@ internal fun ViewerFeed(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                val status = viewerFailure(e)
+                val status = viewerFailure(e).let { if (it == ViewerStatus.RETRYING) ViewerStatus.FAILED else it }
                 ViewerLog.record(mode, device.useTls, status)
                 update(ViewerPlayback(status = status))
             } finally {

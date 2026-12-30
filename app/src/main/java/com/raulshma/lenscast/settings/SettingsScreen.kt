@@ -170,6 +170,7 @@ fun CameraSettingsScreen(
 
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Scaffold(
+        snackbarHost = { SettingsWriteFeedback(source) },
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
             MediumFlexibleTopAppBar(
@@ -240,6 +241,7 @@ fun CameraSettingsScreen(
                     // capabilities.canEdit.
                     val canEdit = capabilities.canEdit
                     SliderSetting(
+                        commitOnRelease = source.writeStatus != null,
                         title = stringResource(R.string.settings_exposure_compensation),
                         value = settings.exposureCompensation.toFloat(),
                         range = exposureRange.start.toFloat()..exposureRange.endInclusive.toFloat(),
@@ -268,6 +270,7 @@ fun CameraSettingsScreen(
                     )
                     if (settings.focusMode == FocusMode.MANUAL) {
                         SliderSetting(
+                            commitOnRelease = source.writeStatus != null,
                             title = stringResource(R.string.settings_focus_distance),
                             value = settings.focusDistance ?: 0f,
                             range = QuickSettingCatalog.focusDistanceRange(),
@@ -290,6 +293,7 @@ fun CameraSettingsScreen(
                     )
                     if (settings.whiteBalance == WhiteBalance.MANUAL) {
                         SliderSetting(
+                            commitOnRelease = source.writeStatus != null,
                             title = stringResource(R.string.settings_color_temperature),
                             value = (settings.colorTemperature ?: CameraSettings.DEFAULT_COLOR_TEMPERATURE_K).toFloat(),
                             range = QuickSettingCatalog.colorTemperatureRange(),
@@ -303,6 +307,7 @@ fun CameraSettingsScreen(
             item {
                 SettingsSection(title = stringResource(R.string.settings_section_lens)) {
                     SliderSetting(
+                        commitOnRelease = source.writeStatus != null,
                         title = stringResource(R.string.settings_zoom),
                         value = settings.zoomRatio,
                         range = zoomRange,
@@ -323,6 +328,7 @@ fun CameraSettingsScreen(
                         enabled = canEdit,
                     )
                     SliderSetting(
+                        commitOnRelease = source.writeStatus != null,
                         title = stringResource(R.string.settings_frame_rate),
                         value = settings.frameRate.toFloat(),
                         range = QuickSettingCatalog.frameRateRange(),
@@ -350,6 +356,7 @@ fun CameraSettingsScreen(
                     // Skin smoothing (issue #49): one shared strength for
                     // live streams, recordings, and photos; 0 is off.
                     SliderSetting(
+                        commitOnRelease = source.writeStatus != null,
                         title = stringResource(R.string.settings_skin_smoothing),
                         value = skinSmoothingPercent.value.toFloat(),
                         range = 0f..100f,
@@ -411,6 +418,7 @@ fun CameraSettingsScreen(
                 val canEdit = capabilities.canEdit
                 SettingsSection(title = stringResource(R.string.settings_section_photo_capture)) {
                     SliderSetting(
+                        commitOnRelease = source.writeStatus != null,
                         title = stringResource(R.string.settings_jpeg_quality),
                         value = photoJpegQuality.value.toFloat(),
                         range = PhotoCapturePlan.PHOTO_JPEG_QUALITY_MIN.toFloat()..
@@ -588,7 +596,12 @@ fun SliderSetting(
     onValueChange: (Float) -> Unit,
     steps: Int = 0,
     enabled: Boolean = true,
+    commitOnRelease: Boolean = false,
 ) {
+    // Each remote write takes a serialized GET + PUT. Keep a drag responsive
+    // without queueing a network round trip for every pointer move.
+    var draft by remember(range, enabled, commitOnRelease) { mutableStateOf<Float?>(null) }
+    val displayed = draft ?: value
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -600,15 +613,19 @@ fun SliderSetting(
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = CameraDashboardPolicy.sliderValueLabel(value),
+                text = CameraDashboardPolicy.sliderValueLabel(displayed),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.primary,
                 fontFamily = FontFamily.Monospace,
             )
         }
         Slider(
-            value = value,
-            onValueChange = onValueChange,
+            value = displayed,
+            onValueChange = { if (commitOnRelease) draft = it else onValueChange(it) },
+            onValueChangeFinished = {
+                draft?.let { if (it != value) onValueChange(it) }
+                draft = null
+            },
             valueRange = range,
             steps = steps,
             enabled = enabled,
@@ -785,5 +802,22 @@ fun FilterChip(
             color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
             else MaterialTheme.colorScheme.onSurfaceVariant
         )
+    }
+}
+
+@Composable
+internal fun SettingsWriteFeedback(source: SettingsSource) {
+    val status by (source.writeStatus ?: return).collectAsState()
+    if (status.failed) {
+        androidx.compose.material3.Snackbar(
+            modifier = Modifier.padding(12.dp),
+            action = {
+                TextButton(onClick = source::dismissWriteFailure) {
+                    Text(stringResource(android.R.string.ok))
+                }
+            },
+        ) { Text(stringResource(R.string.companion_write_failed)) }
+    } else if (status.pending > 0) {
+        androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
     }
 }

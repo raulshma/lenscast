@@ -123,7 +123,7 @@ fun AddDeviceSheet(
     var preference by androidx.compose.runtime.saveable.rememberSaveable(existing?.id) {
         androidx.compose.runtime.mutableStateOf(existing?.playbackMode ?: PlaybackMode.AUTO)
     }
-    LaunchedEffect(viewModel) {
+    LaunchedEffect(viewModel, existing?.id) {
         if (existing == null) viewModel.onSheetOpened() else viewModel.editDevice(existing.id)
     }
 
@@ -218,7 +218,9 @@ fun AddDeviceSheet(
                         onPasswordChange = viewModel::onPasswordChange,
                         onTest = viewModel::onTestClicked,
                         onSave = { viewModel.onSaveClicked(preference, codec) },
-                        localEdit = current is AddDeviceUiState.Editing && viewModel.localEdit(editing.form),
+                        onCancelTest = viewModel::cancelTest,
+                        localEdit = (current is AddDeviceUiState.Editing || current is AddDeviceUiState.Failed) &&
+                            viewModel.localEdit(editing.form),
                         playbackPicker = {
                             PlaybackPicker(preference) { preference = it; codec = null }
                             if (current is AddDeviceUiState.Tested && current.role != "viewer" &&
@@ -303,6 +305,7 @@ internal fun AddDevicePane(
     onSave: () -> Unit,
     modifier: Modifier = Modifier,
     localEdit: Boolean = false,
+    onCancelTest: () -> Unit = {},
     playbackPicker: @Composable () -> Unit = {},
 ) {
     Column(
@@ -425,6 +428,9 @@ internal fun AddDevicePane(
                     fontWeight = FontWeight.SemiBold,
                 )
             }
+            if (testing == null && tested == null && !localEdit) {
+                Text(stringResource(R.string.companion_test_before_save), style = MaterialTheme.typography.bodySmall)
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -447,6 +453,9 @@ internal fun AddDevicePane(
                     }
                 } else {
                     CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                    TextButton(onClick = onCancelTest) {
+                        Text(stringResource(R.string.companion_cancel))
+                    }
                     Text(
                         text = stringResource(
                             when (testing.step) {

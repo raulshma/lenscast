@@ -1086,6 +1086,8 @@
     <string name="companion_auth_kind_basic">Имя пользователя и пароль</string>
     <string name="companion_role_admin">Администратор</string>
     <string name="companion_role_viewer">Зритель</string>
+    <string name="companion_test_before_save">Перед сохранением проверьте подключение.</string>
+    <string name="companion_write_failed">Не удалось подтвердить изменение. Проверьте подключение к камере и повторите попытку.</string>
     <string name="companion_test">Проверить соединение</string>
     <string name="companion_testing">Проверка…</string>
     <string name="companion_test_ok">Подключено как %1$s</string>

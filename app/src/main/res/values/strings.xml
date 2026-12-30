@@ -1081,6 +1081,8 @@
     <string name="companion_auth_kind_basic">Username and password</string>
     <string name="companion_role_admin">Admin</string>
     <string name="companion_role_viewer">Viewer</string>
+    <string name="companion_test_before_save">Test the connection before saving.</string>
+    <string name="companion_write_failed">Could not confirm a change. Check the camera connection and try again.</string>
     <string name="companion_test">Test connection</string>
     <string name="companion_testing">Testing…</string>
     <string name="companion_test_ok">Connected as %1$s</string>

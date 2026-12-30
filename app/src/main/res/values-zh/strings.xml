@@ -1059,6 +1059,8 @@
     <string name="companion_auth_kind_basic">用户名和密码</string>
     <string name="companion_role_admin">管理员</string>
     <string name="companion_role_viewer">观看者</string>
+    <string name="companion_test_before_save">保存前请测试连接。</string>
+    <string name="companion_write_failed">无法确认更改。请检查相机连接后重试。</string>
     <string name="companion_test">测试连接</string>
     <string name="companion_testing">正在测试…</string>
     <string name="companion_test_ok">已以 %1$s 身份连接</string>

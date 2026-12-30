@@ -36,6 +36,34 @@ switch modes from **Devices**. An existing broadcast should continue.
 4. Switch back with **Use this phone as a camera**. Check that the camera
    setup or dashboard opens and the web server starts.
 
+## Viewer recovery and editing (issue #48)
+
+Use a trusted LAN for plain RTSP. Record the original mode, resolution,
+audio and running outputs first. Keep the paired camera and restore those
+settings after the checks.
+
+1. From Devices → Edit, change only the playback mode to RTSP and save.
+   Try a connection test with an unreachable address. Cancel during the
+   probe, then verify the draft stays editable. Restore the original address
+   before saving. Changed connection details should require a successful
+   test. A failed test of an unchanged address still allows local edits.
+2. Open the dashboard as an admin. Drag a remote slider, release, reopen
+   settings and check the value on the camera. Expect one submitted edit.
+   Simulate a failed write and check that the notice is dismissible and the
+   next successful change persists. Verify a viewer-role pairing remains
+   read-only for device settings.
+3. On the camera, switch the RTSP tier from 720p to 1080p and back ten
+   times. Wait for a rendered frame after each switch. Repeat with audio
+   off. Check the viewer info dimensions and the main SDP SPS, allowing
+   for portrait rotation. Try joining during restart and once fully settled.
+   A short interruption should heal automatically. Leaving RTSP off should
+   give a manual Retry option. Check /sub separately.
+4. In both Auto and RTSP, compare first connection, Home and resume, Back
+   and reselect, and a cold relaunch. Check the viewer logs below, look for
+   one media session per feed, and check for orphan clients after exit.
+   Export diagnostics from Devices immediately after a failure. Attempt
+   numbers restart with the viewer process.
+
 ## Reach the server
 
 ```bash

@@ -162,6 +162,10 @@ import kotlinx.coroutines.sync.withLock
  * app) — see [SettingsLanes] for the partition.
  */
 interface SettingsSource {
+    /** Only a remote backend queues writes across network round trips. */
+    data class WriteStatus(val pending: Int = 0, val failed: Boolean = false)
+    val writeStatus: StateFlow<WriteStatus>? get() = null
+    fun dismissWriteFailure() = Unit
 
     /** This backend's [SettingsCapabilities] verdict table (constant per backend instance). */
     val capabilities: SettingsCapabilities

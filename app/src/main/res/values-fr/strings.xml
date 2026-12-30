@@ -1077,6 +1077,8 @@
     <string name="companion_auth_kind_basic">Nom d\'utilisateur et mot de passe</string>
     <string name="companion_role_admin">Admin</string>
     <string name="companion_role_viewer">Spectateur</string>
+    <string name="companion_test_before_save">Testez la connexion avant de sauvegarder.</string>
+    <string name="companion_write_failed">Modification non confirmée. Vérifiez la connexion à la caméra et réessayez.</string>
     <string name="companion_test">Tester la connexion</string>
     <string name="companion_testing">Test en cours…</string>
     <string name="companion_test_ok">Connecté en tant que %1$s</string>

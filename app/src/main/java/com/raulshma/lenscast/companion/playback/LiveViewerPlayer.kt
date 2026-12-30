@@ -1,6 +1,12 @@
 package com.raulshma.lenscast.companion.playback
 
 import android.content.Context
+import android.net.Uri
+import com.raulshma.lenscast.companion.model.CompanionDevice
+import com.raulshma.lenscast.companion.model.StoredCredentials
+import com.raulshma.lenscast.companion.ui.ViewerLog
+import com.raulshma.lenscast.companion.ui.ViewerLog.Stage
+import kotlinx.coroutines.CancellationException
 import android.os.SystemClock
 import androidx.media3.exoplayer.DecoderCounters
 import androidx.media3.exoplayer.analytics.AnalyticsListener
@@ -33,7 +39,7 @@ import javax.net.ssl.SSLPeerUnverifiedException
 
 private const val TAG = "LiveViewerPlayer"
 
-internal enum class ViewerStatus { CONNECTING, PLAYING, RETRYING, AUTH, CERTIFICATE, PIN_MISMATCH, UNAVAILABLE }
+internal enum class ViewerStatus { CONNECTING, PLAYING, RETRYING, AUTH, CERTIFICATE, PIN_MISMATCH, UNAVAILABLE, FAILED }
 
 internal data class ViewerPlayback(
     val player: Player? = null,
@@ -42,7 +48,7 @@ internal data class ViewerPlayback(
     val source: String = "",
 )
 
-private enum class ViewerSource { TS, HLS, RTSP }
+internal enum class ViewerSource { TS, HLS, RTSP }
 
 // No retry with different credentials or a different scheme. Old cameras
 // without /stream.ts can serve their muxed HLS playlist on the same origin.
@@ -56,6 +62,8 @@ internal fun viewerFailure(error: Throwable?): ViewerStatus {
         // A generic SSLException can also mean a dropped live socket.
         causes.any { it is SSLHandshakeException || it is SSLPeerUnverifiedException } -> ViewerStatus.CERTIFICATE
         causes.any { it is InvalidResponseCodeException && it.responseCode in listOf(401, 403) } -> ViewerStatus.AUTH
+        // Media3 1.11.1 exposes the RTSP response as "METHOD status" in the cause.
+        causes.any { it is IOException && it.message?.matches(rtspAuthFailure) == true } -> ViewerStatus.AUTH
         else -> ViewerStatus.RETRYING
     }
 }
@@ -92,13 +100,52 @@ internal fun viewerHlsConfig() = HlsRungConfig.live().copy(
     bufferForPlaybackAfterRebufferMs = 3_000,
 )
 
+private val rtspAuthFailure = Regex("(OPTIONS|DESCRIBE|SETUP|PLAY|GET_PARAMETER) (401|403)")
+
+internal class VideoProgress(private var lastMs: Long) {
+    private var previous = 0
+    fun stalled(nowMs: Long, rendered: Int): Boolean {
+        if (rendered > previous) lastMs = nowMs
+        previous = rendered
+        return nowMs - lastMs >= 15_000
+    }
+}
+
+internal class RtspUnavailable : IOException()
+
+// Only the port comes from status. The host always belongs to the pairing.
+internal fun viewerRtspUri(
+    device: CompanionDevice,
+    active: Boolean,
+    advertised: String,
+    secret: StoredCredentials?,
+): Uri? {
+    if (!active || advertised.isBlank()) return null
+    val endpoint = Uri.parse(advertised)
+    if (endpoint.scheme != "rtsp" || endpoint.port !in 1..65535) throw RtspUnavailable()
+    val user = secret?.username?.takeIf { it.isNotEmpty() }
+    val login = if (user == null) "" else Uri.encode(user) + ":" + Uri.encode(secret.password) + "@"
+    val host = device.host.removeSurrounding("[", "]").let { if (':' in it) "[$it]" else it }
+    return Uri.Builder().scheme("rtsp").encodedAuthority(login + host + ":" + endpoint.port)
+        .appendPath(if (device.playbackMode == PlaybackMode.SUB) "sub" else "stream").build()
+}
+
+internal suspend fun resolveRtsp(read: suspend () -> Uri?): Uri {
+    // A resolution restart briefly publishes inactive and clears the URL.
+    repeat(5) { attempt ->
+        read()?.let { return it }
+        if (attempt < 4) delay(250L shl attempt)
+    }
+    throw RtspUnavailable()
+}
+
 /** One clock and one audio sink for the whole view. Never open the separate PCM feed. */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal suspend fun playLiveViewer(
     context: Context,
     api: LenscastApiClient,
     audible: () -> Boolean,
-    rtspUri: android.net.Uri? = null,
+    credentials: () -> StoredCredentials?,
     publish: (ViewerPlayback) -> Unit,
 ) {
     val dataSource = OkHttpDataSource.Factory(viewerEngine(api))
@@ -126,16 +173,28 @@ internal suspend fun playLiveViewer(
                 })
             }
     }
-    var source = when {
-        rtspUri != null -> ViewerSource.RTSP
-        api.device().playbackMode == PlaybackMode.HLS -> ViewerSource.HLS
+    val device = api.device()
+    var source = when (device.playbackMode) {
+        PlaybackMode.RTSP, PlaybackMode.SUB -> ViewerSource.RTSP
+        PlaybackMode.HLS -> ViewerSource.HLS
         else -> ViewerSource.TS
     }
-    var player = createPlayer(source)
     var retryMs = 1_000L
-    try {
-        while (currentCoroutineContext().isActive) {
-            val startedMs = SystemClock.elapsedRealtime()
+    while (currentCoroutineContext().isActive) {
+        val startedMs = SystemClock.elapsedRealtime()
+        val id = ViewerLog.nextAttempt()
+        fun trace(stage: Stage, ms: Long = SystemClock.elapsedRealtime() - startedMs) =
+            ViewerLog.playback(id, source, stage, ms)
+        trace(Stage.OPEN)
+        val failure = try {
+            val rtspUri = if (source == ViewerSource.RTSP) {
+                trace(Stage.STATUS)
+                resolveRtsp {
+                    val streaming = api.getStatus().streaming
+                    viewerRtspUri(device, streaming.rtspStreamingActive, streaming.rtspUrl, credentials())
+                }
+            } else null
+            val player = createPlayer(source)
             val ended = CompletableDeferred<Throwable?>()
             val listener = object : Player.Listener {
                 private var firstFrame = false
@@ -144,28 +203,28 @@ internal suspend fun playLiveViewer(
                 override fun onRenderedFirstFrame() {
                     if (firstFrame) return
                     firstFrame = true
+                    trace(Stage.FIRST_FRAME)
                     if (BuildConfig.DEBUG) Log.d(TAG, "$source firstFrameMs=${SystemClock.elapsedRealtime() - startedMs}")
                 }
 
                 override fun onPlaybackStateChanged(playbackState: Int) {
-                    if (!BuildConfig.DEBUG || !firstFrame) return
+                    if (!firstFrame) return
                     val now = SystemClock.elapsedRealtime()
                     when (playbackState) {
                         Player.STATE_BUFFERING -> {
                             bufferingSinceMs = now
-                            Log.d(TAG, "$source rebufferMsSinceStart=${now - startedMs} bufferedMs=${player.totalBufferedDuration}")
+                            trace(Stage.REBUFFER)
+                            if (BuildConfig.DEBUG) Log.d(TAG, "$source rebufferMsSinceStart=${now - startedMs} bufferedMs=${player.totalBufferedDuration}")
                         }
                         Player.STATE_READY -> bufferingSinceMs?.let { start ->
-                            Log.d(TAG, "$source recoveredMs=${now - start} bufferedMs=${player.totalBufferedDuration}")
+                            trace(Stage.RECOVERED, now - start)
+                            if (BuildConfig.DEBUG) Log.d(TAG, "$source recoveredMs=${now - start} bufferedMs=${player.totalBufferedDuration}")
                             bufferingSinceMs = null
                         }
                     }
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
-                    com.raulshma.lenscast.companion.ui.ViewerLog.record(
-                        api.device().playbackMode, api.device().useTls, ViewerStatus.RETRYING, error.errorCode,
-                    )
                     Log.w(TAG, "Live viewer playback error (${error.errorCodeName})")
                     ended.complete(error)
                 }
@@ -174,7 +233,6 @@ internal suspend fun playLiveViewer(
                     if (player.playbackState == Player.STATE_ENDED) ended.complete(null)
                     if (ended.isCompleted) return
                     val playing = player.isPlaying
-                    if (playing) retryMs = 1_000
                     publish(
                         ViewerPlayback(
                             player,
@@ -185,56 +243,74 @@ internal suspend fun playLiveViewer(
                     )
                 }
             }
-            val item = when (source) {
-                ViewerSource.RTSP -> MediaItem.Builder().setUri(checkNotNull(rtspUri))
-                ViewerSource.TS -> MediaItem.Builder()
-                    .setUri(api.tsStreamUrl())
-                    .setMimeType(MimeTypes.VIDEO_MP2T)
-                ViewerSource.HLS -> MediaItem.Builder()
-                    .setUri(api.hlsPlaylistUrl())
-                    .setMimeType(MimeTypes.APPLICATION_M3U8)
-                    .setLiveConfiguration(
-                        MediaItem.LiveConfiguration.Builder()
-                            .setTargetOffsetMs(hls.targetOffsetMs)
-                            .setMinOffsetMs(hls.minOffsetMs)
-                            .setMaxOffsetMs(hls.maxOffsetMs).build(),
-                    )
-            }
-            player.volume = if (audible()) 1f else 0f
-            player.addListener(listener)
-            publish(ViewerPlayback(player))
-            if (source == ViewerSource.RTSP) {
-                player.setMediaSource(RtspMediaSource.Factory().setForceUseRtpTcp(true).createMediaSource(item.build()))
-            } else {
-                player.setMediaItem(item.build())
-            }
-            player.prepare()
-            player.play()
-            // A silent BUFFERING stall need not produce a player error.
-            // Check progress even when the connection still accepts bytes.
-            var previous = player.currentPosition
-            while (!ended.isCompleted) {
-                withTimeoutOrNull(15_000) { ended.await() }
-                val position = player.currentPosition
-                if (position == previous) ended.complete(null)
-                previous = position
-            }
-            val failure = ended.await()
-            player.removeListener(listener)
-            player.stop()
-            val status = viewerFailure(failure)
-            publish(ViewerPlayback(status = status))
-            if (status != ViewerStatus.RETRYING) return
-            if (api.device().playbackMode == PlaybackMode.AUTO && source == ViewerSource.TS && viewerFallback(failure)) {
-                source = ViewerSource.HLS
+            try {
+                val item = when (source) {
+                    ViewerSource.RTSP -> MediaItem.Builder().setUri(checkNotNull(rtspUri))
+                    ViewerSource.TS -> MediaItem.Builder()
+                        .setUri(api.tsStreamUrl())
+                        .setMimeType(MimeTypes.VIDEO_MP2T)
+                    ViewerSource.HLS -> MediaItem.Builder()
+                        .setUri(api.hlsPlaylistUrl())
+                        .setMimeType(MimeTypes.APPLICATION_M3U8)
+                        .setLiveConfiguration(
+                            MediaItem.LiveConfiguration.Builder()
+                                .setTargetOffsetMs(hls.targetOffsetMs)
+                                .setMinOffsetMs(hls.minOffsetMs)
+                                .setMaxOffsetMs(hls.maxOffsetMs).build(),
+                        )
+                }
+                player.volume = if (audible()) 1f else 0f
+                player.addListener(listener)
+                publish(ViewerPlayback(player))
+                if (source == ViewerSource.RTSP) {
+                    player.setMediaSource(RtspMediaSource.Factory().setForceUseRtpTcp(true).createMediaSource(item.build()))
+                } else {
+                    player.setMediaItem(item.build())
+                }
+                player.prepare()
+                player.play()
+                // Audio can keep the timeline moving while the video decoder has frozen.
+                val progress = VideoProgress(SystemClock.elapsedRealtime())
+                var movingSamples = 0
+                var lastRendered = 0
+                while (!ended.isCompleted) {
+                    withTimeoutOrNull(1_000) { ended.await() }
+                    if (ended.isCompleted) break
+                    val counters = player.videoDecoderCounters
+                    counters?.ensureUpdated()
+                    val rendered = counters?.renderedOutputBufferCount ?: 0
+                    movingSamples = if (rendered > lastRendered) movingSamples + 1 else 0
+                    if (movingSamples >= 3) retryMs = 1_000
+                    lastRendered = rendered
+                    if (progress.stalled(SystemClock.elapsedRealtime(), rendered)) {
+                        trace(Stage.STALL)
+                        ended.complete(null)
+                    }
+                }
+                trace(Stage.END)
+                ended.await()
+            } finally {
+                player.removeListener(listener)
+                val counters = player.videoDecoderCounters
+                counters?.ensureUpdated()
                 player.release()
-                player = createPlayer(source)
-                continue
+                ViewerLog.playback(id, source, Stage.RELEASE, SystemClock.elapsedRealtime() - startedMs,
+                    counters?.renderedOutputBufferCount ?: 0, counters?.droppedBufferCount ?: 0)
             }
-            delay(retryMs)
-            retryMs = (retryMs * 2).coerceAtMost(15_000)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            e
         }
-    } finally {
-        player.release()
+        val status = if (failure is RtspUnavailable) ViewerStatus.UNAVAILABLE else viewerFailure(failure)
+        ViewerLog.record(device.playbackMode, device.useTls, status, (failure as? PlaybackException)?.errorCode)
+        publish(ViewerPlayback(status = status))
+        if (status != ViewerStatus.RETRYING) return
+        if (device.playbackMode == PlaybackMode.AUTO && source == ViewerSource.TS && viewerFallback(failure)) {
+            source = ViewerSource.HLS
+            continue
+        }
+        delay(retryMs)
+        retryMs = (retryMs * 2).coerceAtMost(15_000)
     }
 }

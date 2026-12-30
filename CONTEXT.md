@@ -3942,6 +3942,14 @@ frame that aspect-fills with a centered horizontal crop, and a small
 capture (SD_480P's 720×480) passes through unchanged and aspect-fills the
 same way — no distortion either way.
 
+A live resize closes the listener and its sessions, resizes the shared
+encoder through the output callback, then reopens the listener. The same
+callback sets the hub target while RTSP is off. Every MediaCodec creation
+starts with a fresh AVC or HEVC assembler. DESCRIBE takes a video parameter
+snapshot under the hub lifecycle lock, independently for main and sub.
+The client thread retries missing parameters for up to 40 intervals of
+25 ms and returns 503 with Retry-After if the format is still missing.
+
 ### RTSP Video Codec
 **`streaming/rtsp/RtspVideoCodec.kt`** — the wire name → codec mapper
 (`h264` default, `h265`) behind the encoded-stream hub's encoder selection,
@@ -6377,6 +6385,14 @@ Fullscreen keeps the existing controls and system bar visibility for up
 to 650 ms of buffering on the same Media3 player. Initial connections,
 new players and failures bypass this grace period.
 
+For RTSP and Sub, each Media3 attempt resolves status again and uses only
+the advertised plain RTSP port on the paired host. Inactive or blank status
+gets four delayed rechecks before manual Retry. Transient I/O uses the
+playback backoff. Each failed attempt releases its listener and player
+before reconnecting. Three consecutive samples with rendered frames reset
+the delay. A 15-second gap in rendered video triggers recovery even when
+the audio clock advances.
+
 ### Viewer Controls
 **`companion/ui/ViewerControls.kt`** — the fullscreen view and each visible
 grid tile share ViewerFeed. A composition-scoped console supplies role-aware
@@ -6400,6 +6416,10 @@ media id over the paired same-origin client. Downloads use pending MediaStore
 rows on API 29+ and the system document picker on earlier Android versions.
 App Settings opens local and authorized remote audit cards in dedicated
 dialogs. Only observing the remote audit flow starts its activation fetch.
+
+The per-process attempt number ties Media3 source, first frame, rebuffer
+and recovery timing, stalls and final decoder counts together. Exported
+events omit camera identifiers, network addresses and exception text.
 
 ### Companion Mode
 **`companion/`** — the phone-app remote that VIEWs and CONTROLs other
@@ -6455,6 +6475,11 @@ deliberate 401 swallow that lets the status read exercise the token.
 Sheet hygiene is idempotent: a normal
 dismiss runs `onDismissRequested` twice (the sheet's `onDismissRequest`
 and the `DisposableEffect` disposal).
+
+Cancel restores the current draft. A cancelled probe must check cancellation
+before publishing a late result. If a test failed, an unchanged connection
+still permits a local rename or playback choice without contacting the
+camera or replacing credentials.
 
 ### Camera Console Seam
 **`camera/CameraConsole.kt` + `camera/model/ConsoleCapabilities.kt`** — the
@@ -6627,6 +6652,11 @@ the device's 403), and `CompanionGraph` caches one instance per device so
 two routes over the same seam (gallery grid + viewer) read one item list.
 `RemoteCaptureSource`'s two polled lanes (interval + recording) run on
 `Lane` (see Lane).
+
+Remote settings track the number of outstanding writes and retain a
+failure notice until dismissed. The camera and app settings screens show
+progress and share the notice. Remote sliders keep the gesture local and
+submit on release to avoid queuing a GET and PUT for every pointer move.
 
 ### Screen Source Seams
 **`gallery/GallerySource.kt`, `capture/EventsSource.kt`,
