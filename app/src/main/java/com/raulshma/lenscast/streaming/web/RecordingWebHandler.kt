@@ -65,7 +65,8 @@ class RecordingWebHandler(private val recordingController: RecordingController) 
     suspend fun start(body: String): String {
         val config = configAdapter.fromJson(if (body.isNotEmpty()) body else "{}")
             ?: RecordingConfig()
-        val response = when (recordingController.start(config)) {
+        // Only the local detector can associate a recording with an event.
+        val response = when (recordingController.start(config.copy(detectionClipId = null))) {
             RecordingStart.Accepted -> RecordingStartResponse()
             RecordingStart.AlreadyActive -> refused(REASON_RECORDING_ACTIVE, HINT_RECORDING_ACTIVE)
             RecordingStart.StillFinalizing -> refused(REASON_RECORDING_FINALIZING, HINT_RECORDING_FINALIZING)

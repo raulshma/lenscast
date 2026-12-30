@@ -34,10 +34,11 @@ class RecordingWebHandlerTest {
         val sent = slot<RecordingConfig>()
         every { controller.start(capture(sent)) } returns RecordingStart.Accepted
 
-        val body = RecordingWebHandler(controller).start("""{"durationSeconds":10}""")
+        val body = RecordingWebHandler(controller).start("""{"durationSeconds":10,"detectionClipId":"external"}""")
 
         assertEquals("""{"success":true}""", body)
         assertEquals(10L, sent.captured.durationSeconds)
+        assertEquals(null, sent.captured.detectionClipId)
     }
 
     @Test

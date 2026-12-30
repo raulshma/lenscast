@@ -93,8 +93,8 @@ class LocalEventsSourceTest {
         val src = source()
         val first = withTimeout(30.seconds) { src.events.first { it.size == 50 } }
         assertEquals(50, first.size)
-        assertEquals(60, src.totalCount.first())
-        assertEquals(60, src.unreadCount.first())
+        assertEquals(60, withTimeout(30.seconds) { src.totalCount.first { it == 60 } })
+        assertEquals(60, withTimeout(30.seconds) { src.unreadCount.first { it == 60 } })
 
         src.loadOlder()
         val all = withTimeout(30.seconds) { src.events.first { it.size == 60 } }
@@ -125,7 +125,7 @@ class LocalEventsSourceTest {
         withTimeout(30.seconds) {
             src.events.first { list -> list.first { it.id == "e1" }.acknowledgedAtMs == null }
         }
-        assertEquals(2, src.unreadCount.first())
+        assertEquals(2, withTimeout(30.seconds) { src.unreadCount.first { it == 2 } })
         Unit
     }
 
@@ -139,7 +139,7 @@ class LocalEventsSourceTest {
         src.deleteEvents(listOf("e1"))
         val remaining = withTimeout(30.seconds) { src.events.first { it.size == 1 } }
         assertEquals(listOf("e2"), remaining.map { it.id })
-        assertEquals(1, src.totalCount.first())
+        assertEquals(1, withTimeout(30.seconds) { src.totalCount.first { it == 1 } })
         awaitAudit { it.action == "local.events.delete" && it.detail.contains("e1") }
         Unit
     }
@@ -156,9 +156,9 @@ class LocalEventsSourceTest {
         src.applyFilter(DetectionEventQuery(acknowledged = false))
         val unreadOnly = withTimeout(30.seconds) { src.events.first { it.size == 2 } }
         assertEquals(setOf("e1", "e3"), unreadOnly.map { it.id }.toSet())
-        assertEquals(2, src.totalCount.first())
+        assertEquals(2, withTimeout(30.seconds) { src.totalCount.first { it == 2 } })
         // The unread badge count stays unfiltered.
-        assertEquals(2, src.unreadCount.first())
+        assertEquals(2, withTimeout(30.seconds) { src.unreadCount.first { it == 2 } })
         Unit
     }
 
@@ -170,7 +170,7 @@ class LocalEventsSourceTest {
 
         src.clear()
         withTimeout(30.seconds) { src.events.first { it.isEmpty() } }
-        assertEquals(0, src.totalCount.first())
+        assertEquals(0, withTimeout(30.seconds) { src.totalCount.first { it == 0 } })
         // The mutations tail keeps the list honest after a store-side clear too.
         store.record(event("e2"))
         val back = withTimeout(30.seconds) { src.events.first { it.size == 1 } }

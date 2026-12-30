@@ -509,6 +509,7 @@ internal object WireShape {
                     usePreRollMuxer = true,
                 )
             },
+            neverSent = setOf("detectionClipId"),
         ),
         Sample("RecordingSessionsResponseDto", ::recordingSessionsSample, "recording-sessions.json"),
         Sample(
