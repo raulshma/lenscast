@@ -1,3 +1,4 @@
+import { API_DEFAULTS } from '../api/defaults'
 import { For, Show } from 'solid-js'
 import { createCameraControls, type CameraControlsDeps } from '../hooks/useCameraControls'
 import { zoomReadout } from '../lib/cameraControlsPolicy'
@@ -12,8 +13,8 @@ import { t } from '../lib/i18n'
  * lives in the shared useCameraControls factory — this file is markup only:
  * glass-pill styling from App.css, classic inline SVGs per house convention.
  *
- * Layout is five `.cam-strip-group` sections split by hairline dividers —
- * zoom, lens, exposure, picture (focus + WB), utility (torch + collapse) —
+ * Layout is six `.cam-strip-group` sections split by hairline dividers —
+ * zoom, lens, exposure, smoothing, picture (focus + WB), utility (torch + collapse) —
  * so the strip wraps at group boundaries on narrow previews instead of
  * orphaning single controls.
  */
@@ -172,6 +173,18 @@ export default function CameraControlsStrip(props: CameraControlsDeps) {
               {plusSvg()}
             </button>
           </div>
+
+          <Show when={cam.smoothing() != null}>
+            <label class="cam-strip-group">
+              <span>{t('video.smoothing')}</span>
+              <input
+                type="range" min={API_DEFAULTS.smoothingMinPercent} max={API_DEFAULTS.smoothingMaxPercent} step={1} class="cam-strip-slider"
+                aria-label={t('video.smoothing')} value={cam.smoothing()!} disabled={locked()}
+                onInput={(e) => cam.setSmoothing(e.currentTarget.valueAsNumber)}
+              />
+              <span class="cam-strip-readout">{cam.smoothing()}%</span>
+            </label>
+          </Show>
 
           {/* Focus / white balance quick-selects (MANUAL WB stays settings-only),
               each with a micro-label so the two "Auto" boxes tell themselves apart. */}

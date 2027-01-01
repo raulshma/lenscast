@@ -263,6 +263,8 @@ class StatusWebHandlerTest {
         every { streaming.isRtspEnabled } returns MutableStateFlow(fixture.rtsp.enabled)
         every { streaming.isRtspRunning } returns MutableStateFlow(fixture.rtsp.active)
         every { streaming.rtspUrl } returns MutableStateFlow(fixture.rtsp.url)
+        every { streaming.rtspServerError } returns MutableStateFlow(null)
+        every { streaming.subStreamState() } returns "ready"
         every { streaming.isRtmpEnabled } returns MutableStateFlow(fixture.rtmp.enabled)
         every { streaming.isRtmpActive() } returns fixture.rtmp.active
         every { streaming.rtmpStatus } returns MutableStateFlow(fixture.rtmp.status)
@@ -312,6 +314,7 @@ class StatusWebHandlerTest {
         assertEquals(true, streamingDto.rtspEnabled)
         assertEquals(true, streamingDto.rtspStreamingActive)
         assertEquals("rtsp://handler-phone:8554/live", streamingDto.rtspUrl)
+        assertEquals("ready", streamingDto.rtspSubState)
         assertEquals(true, streamingDto.rtmpEnabled)
         assertEquals(true, streamingDto.rtmpActive)
         assertEquals("error", streamingDto.rtmpStatus)

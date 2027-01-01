@@ -7,6 +7,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class StorageManagerTest {
+    @Test
+    fun `a quota larger than the disk still allows low space recovery`() {
+        val mib = 1024L * 1024
+        val floor = StorageManager.LOW_SPACE_FLOOR_BYTES
+        val quota = StorageManager.quotaBytes(262144)
+        assertEquals(256L * 1024 * mib, quota)
+        assertEquals(null, StorageManager.lowSpaceTarget(600 * mib, quota, floor))
+        assertEquals(600 * mib - 1, StorageManager.lowSpaceTarget(600 * mib, quota, floor - 1))
+        assertEquals(0L, StorageManager.lowSpaceTarget(50 * mib, quota, 0))
+        assertEquals(250 * mib, StorageManager.lowSpaceTarget(490 * mib, 500 * mib, floor - 1))
+    }
+
     private fun entry(id: String, ts: Long, size: Long) = CaptureHistory(
         id = id,
         type = CaptureType.PHOTO,

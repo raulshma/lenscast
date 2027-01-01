@@ -38,3 +38,18 @@ export function streamPreviewProps(state: NextState) {
     connectionLost: state.connectionLost,
   }
 }
+
+/** System and the live inspector share the same listener actions and settings writers. */
+export function streamingCardProps(state: NextState) {
+  return {
+    status: state.status,
+    streamActionLoading: state.streamActionLoading,
+    handleStartRtspStream: state.handleStartRtspStream,
+    handleStopRtspStream: state.handleStopRtspStream,
+    readOnly: state.isViewer,
+    settings: state.settings,
+    updateStreamingAndSave: state.updateStreamingAndSave,
+    updateStreamingDebounced: state.updateStreamingDebounced,
+    setRecordingConfigAudio: (v: boolean) => state.setRecordingConfig({ ...state.recordingConfig(), includeAudio: v }),
+  }
+}

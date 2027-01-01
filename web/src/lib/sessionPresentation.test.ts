@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { sessionLabel } from './sessionPresentation'
 import { setLocale } from './i18n'
 
@@ -8,7 +8,10 @@ import { setLocale } from './i18n'
 beforeAll(() => {
   process.env.TZ = 'UTC'
   setLocale('en')
+  vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 11, 1))
 })
+
+afterAll(() => { vi.restoreAllMocks() })
 
 describe('sessionLabel', () => {
   it('names the session, then says when it runs out — the day and the minute, not the bare clock', () => {

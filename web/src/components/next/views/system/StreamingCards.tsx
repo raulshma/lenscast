@@ -1,29 +1,39 @@
 import { Show, createSignal } from 'solid-js'
-import type { AllSettings, RtspInputFormat, RtspVideoCodec } from '../../../../types'
+import type { AllSettings, DeviceStatus, RtspInputFormat, RtspVideoCodec } from '../../../../types'
 import { API_DEFAULTS } from '../../../../api/defaults'
 import { t } from '../../../../lib/i18n'
 import { bindModeOf, isCustomIpLiteral, seedForCustomBind, unbracketBindValue } from '../../../../lib/bindAddress'
 import { streamToggle } from '../../../../lib/streamToggle'
-import { Panel, ToggleField, SliderField, FieldRow, Select, Led, TextInput } from '../../ui'
-import { SettingItem, useGuardedStreamingSave } from '../../ui/SettingItem'
+import { copyText } from '../../../../lib/share'
+import { Button, Panel, ToggleField, SliderField, FieldRow, Select, Led, TextInput } from '../../ui'
+import { SettingItem, useGuardedStreamingSave, useInspectorReadOnly } from '../../ui/SettingItem'
 import {
   AdaptiveBitrateField,
   KeepAwakeField,
   RtspEnabledField,
   StreamAudioField,
   StreamResolutionField,
+  StreamBitrateField,
+  AdaptiveEncodedField,
+  RecordingBitrateField,
+  SmoothingField,
   WebEnabledField,
   WebQualityField,
   type StreamingFieldProps,
 } from './cards/fields'
 
-// The five inline streaming/audio/https/rtsp/keep-awake cards, ported onto
+// The shared video, streaming, audio, HTTPS, RTSP and keep-awake cards use
 // the next UI's component kit. Same exports, same props, same bindings —
 // the classic App tab (AppSettingsPanel) and the next UI's System view
 // compose the same settings from one source. Only the markup moved from
 // SettingsCard/ToggleRow/field-* to Panel/ToggleField/SliderField/FieldRow.
 
 export interface StreamingCardProps {
+  readOnly?: () => boolean
+  status?: () => DeviceStatus | null
+  streamActionLoading?: () => boolean
+  handleStartRtspStream?: () => void
+  handleStopRtspStream?: () => void
   settings: () => AllSettings | null
   updateStreamingAndSave: (patch: Partial<AllSettings['streaming']>) => void
   updateStreamingDebounced: (patch: Partial<AllSettings['streaming']>) => void
@@ -31,7 +41,7 @@ export interface StreamingCardProps {
 }
 
 function useToggles(props: StreamingCardProps) {
-  const { readOnly, save, saveDebounced } = useGuardedStreamingSave(props)
+  const { readOnly, save, saveDebounced } = useGuardedStreamingSave(props, props.readOnly)
   const s = () => props.settings()
   const streaming = () => s()?.streaming
   const setRecordingAudio = (enabled: boolean) => {
@@ -44,7 +54,6 @@ function useToggles(props: StreamingCardProps) {
     saveDebounced,
     setRecordingAudio,
     adaptiveBitrate: streamToggle(streaming, 'adaptiveBitrateEnabled', save),
-    adaptiveEncoded: streamToggle(streaming, 'adaptiveEncodedBitrateEnabled', save),
     mdns: streamToggle(streaming, 'mdnsEnabled', save),
     onvif: streamToggle(streaming, 'onvifEnabled', save),
     mediaEncryption: streamToggle(streaming, 'mediaEncryptionEnabled', save),
@@ -56,13 +65,36 @@ function useToggles(props: StreamingCardProps) {
   }
 }
 
-export function WebStreamCard(props: StreamingCardProps) {
-  const { s, readOnly, save, saveDebounced, adaptiveEncoded, mdns, onvif } = useToggles(props)
+export function VideoCard(props: StreamingCardProps) {
+  const readOnly = useInspectorReadOnly(props.readOnly)
+  return (
+    <Panel title={t('video.title')}>
+      <SettingItem id="streaming.resolution">
+        <StreamResolutionField {...props} readOnly={readOnly} variant="builtin" />
+      </SettingItem>
+      <SettingItem id="streaming.videoBitrate">
+        <StreamBitrateField {...props} readOnly={readOnly} variant="builtin" />
+      </SettingItem>
+      <SettingItem id="streaming.adaptiveEncoded">
+        <AdaptiveEncodedField {...props} readOnly={readOnly} variant="builtin" />
+      </SettingItem>
+      <SettingItem id="streaming.recordingBitrate">
+        <RecordingBitrateField {...props} readOnly={readOnly} variant="builtin" />
+      </SettingItem>
+      <SettingItem id="streaming.skinSmoothing">
+        <SmoothingField {...props} readOnly={readOnly} variant="builtin" />
+      </SettingItem>
+    </Panel>
+  )
+}
+
+export function WebStreamCard(props: StreamingCardProps & { includeLegacyVideo?: boolean }) {
+  const { s, readOnly, save, saveDebounced, mdns, onvif } = useToggles(props)
   const webStreamingEnabled = () => s()?.streaming?.webStreamingEnabled ?? API_DEFAULTS.webStreamingEnabled
   const fieldProps: StreamingFieldProps = {
     settings: props.settings,
-    updateStreamingAndSave: save,
-    updateStreamingDebounced: saveDebounced,
+    updateStreamingAndSave: props.updateStreamingAndSave,
+    updateStreamingDebounced: props.updateStreamingDebounced,
     readOnly,
     variant: 'builtin',
   }
@@ -73,11 +105,13 @@ export function WebStreamCard(props: StreamingCardProps) {
         <WebEnabledField {...fieldProps} />
       </SettingItem>
 
-      {/* Shared stream tier across Web (MJPEG, WHEP, HLS, WS), RTSP, WHIP,
-          and RTMP — keep accessible even when RTSP or Web Stream is off. */}
-      <SettingItem id="streaming.resolution">
-        <StreamResolutionField {...fieldProps} />
-      </SettingItem>
+      {/* Preserve existing inspector layouts until a separate Video section is present. */}
+      <Show when={props.includeLegacyVideo}>
+        <SettingItem id="streaming.resolution">
+          <StreamResolutionField {...fieldProps} />
+        </SettingItem>
+        <AdaptiveEncodedField {...fieldProps} />
+      </Show>
 
       <SettingItem id="streaming.webQuality">
         <WebQualityField {...fieldProps} />
@@ -86,14 +120,6 @@ export function WebStreamCard(props: StreamingCardProps) {
       <SettingItem id="streaming.adaptiveBitrate">
         <AdaptiveBitrateField {...fieldProps} />
       </SettingItem>
-      <ToggleField
-        label={t('webstream.adaptiveEncoded')}
-        hint={t('webstream.adaptiveEncodedDesc')}
-        checked={adaptiveEncoded.checked()}
-        disabled={readOnly()}
-        onChange={adaptiveEncoded.onToggle}
-      />
-
       <ToggleField
         label={t('webstream.showPreview')}
         checked={s()?.streaming?.showPreview ?? API_DEFAULTS.showPreview}
@@ -127,8 +153,8 @@ export function AudioCard(props: StreamingCardProps) {
       <SettingItem id="streaming.audioEnabled">
         <StreamAudioField
           settings={props.settings}
-          updateStreamingAndSave={save}
-          updateStreamingDebounced={saveDebounced}
+          updateStreamingAndSave={props.updateStreamingAndSave}
+          updateStreamingDebounced={props.updateStreamingDebounced}
           readOnly={readOnly}
           variant="builtin"
         />
@@ -282,6 +308,8 @@ export function HttpsCard(props: StreamingCardProps) {
 
 export function RtspCard(props: StreamingCardProps) {
   const { s, readOnly, save, saveDebounced, rtspTls, rtspSubStream, rtspBasicAuthCompat } = useToggles(props)
+  const live = () => props.status?.()?.streaming
+  const active = () => live()?.rtspStreamingActive === true
   const rtspVideoCodec = () => s()?.streaming?.rtspVideoCodec ?? API_DEFAULTS.rtspVideoCodec
   // The port is typed, not just dragged: a slider cannot express 8554
   // precisely on a phone. The draft keeps an in-progress edit alive while
@@ -299,18 +327,47 @@ export function RtspCard(props: StreamingCardProps) {
   }
 
   return (
-    <Panel title={t('rtsp.title')} badge={<Led tone={s()?.streaming?.rtspEnabled ?? API_DEFAULTS.rtspEnabled ? 'ok' : 'off'} />}>
+    <Panel title={t('rtsp.title')} badge={<Led tone={active() ? 'ok' : 'off'} />}>
       <SettingItem id="streaming.rtspEnabled">
         <RtspEnabledField
           settings={props.settings}
-          updateStreamingAndSave={save}
-          updateStreamingDebounced={saveDebounced}
+          updateStreamingAndSave={props.updateStreamingAndSave}
+          updateStreamingDebounced={props.updateStreamingDebounced}
           readOnly={readOnly}
           variant="builtin"
         />
       </SettingItem>
 
       <Show when={s()?.streaming?.rtspEnabled}>
+        <Show when={live()}>
+          <FieldRow label={active() ? t('rtsp.listening') : t('rtsp.stopped')}>
+            <Button
+              variant={active() ? 'secondary' : 'primary'}
+              loading={props.streamActionLoading?.()}
+              disabled={readOnly() || !live()?.rtspEnabled || !(active() ? props.handleStopRtspStream : props.handleStartRtspStream)}
+              onClick={() => {
+                if (readOnly()) return
+                if (active()) props.handleStopRtspStream?.()
+                else props.handleStartRtspStream?.()
+              }}
+            >
+              {active() ? t('preview.rtspStreamStopTitle') : t('preview.rtspStreamStartTitle')}
+            </Button>
+          </FieldRow>
+          <Show when={!active() && live()?.rtspError}>
+            <div class="nx-banner nx-banner-danger" role="alert">{live()?.rtspError}</div>
+          </Show>
+          <Show when={active() && live()?.rtspUrl} keyed>{url => {
+            const [copyResult, setCopyResult] = createSignal<string>()
+            return <>
+              <code style={{ 'overflow-wrap': 'anywhere' }}>{url}</code>
+              <Button size="sm" onClick={async () => {
+                setCopyResult(await copyText(url) ? t('share.copied') : t('auth.copyFailed'))
+              }}>{t('share.copyUrl')}</Button>
+              <Show when={copyResult()}><span role="status">{copyResult()}</span></Show>
+            </>
+          }}</Show>
+        </Show>
         {/* TLS is the RTSP listener's own setting (issue #18): toggling the
             web HTTPS card no longer flips the RTSP scheme. A change restarts
             a live RTSP output — the same restart-time property as the port. */}
@@ -411,8 +468,8 @@ export function KeepAwakeCard(props: StreamingCardProps) {
       <SettingItem id="streaming.keepAwake">
         <KeepAwakeField
           settings={props.settings}
-          updateStreamingAndSave={save}
-          updateStreamingDebounced={saveDebounced}
+          updateStreamingAndSave={props.updateStreamingAndSave}
+          updateStreamingDebounced={props.updateStreamingDebounced}
           readOnly={readOnly}
           variant="builtin"
         />

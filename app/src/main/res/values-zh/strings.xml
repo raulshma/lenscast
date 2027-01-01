@@ -48,8 +48,8 @@
     <string name="camera_connection_quality_title">连接质量</string>
     <string name="camera_quality_label">画质</string>
     <string name="camera_per_client_stats">各客户端统计</string>
-    <string name="camera_wifi_banner_active">未连接 Wi-Fi</string>
-    <string name="camera_wifi_banner_idle">未连接 Wi-Fi — 服务器可能无法访问</string>
+    <string name="camera_wifi_banner_active">无 Wi-Fi 或以太网连接</string>
+    <string name="camera_wifi_banner_idle">无 Wi-Fi 或以太网连接，服务器可能无法访问。</string>
     <string name="camera_server_status_live">直播进行中</string>
     <string name="camera_server_status_ready">服务器就绪</string>
     <string name="camera_server_status_offline">离线</string>
@@ -483,7 +483,7 @@
     <string name="settings_bind_address_invalid">请输入有效的 IP 地址（例如 192.168.1.5 或 100.64.0.5）。</string>
     <string name="settings_bind_warning">只有绑定地址可以访问此服务器；其他接口将拒绝连接。</string>
     <string name="settings_bind_warning_remote">在配对设备上保存绑定地址可能会断开此应用与它的连接。仅当您能重新打开该设备的设置时才这样做。</string>
-    <string name="settings_adaptive_bitrate">自适应码率</string>
+    <string name="settings_adaptive_bitrate">MJPEG 自适应码率</string>
     <string name="settings_adaptive_encoded_bitrate">编码码率自适应</string>
     <string name="settings_adaptive_encoded_bitrate_description">网络变慢（或设备发热）时自动降低编码器码率，带宽恢复后再回升 — 在 RTSP、WebSocket 和 HLS 发送路径上实测</string>
     <string name="settings_hls_dvr">HLS DVR 窗口</string>
@@ -498,8 +498,8 @@
     <string name="settings_continuous_recording_description">以 NVR 方式背靠背循环录制分段；旧分段会按拍摄内容保留期自动清除</string>
     <string name="settings_segment_length">分段长度（分钟）</string>
     <string name="settings_section_storage">存储</string>
-    <string name="settings_storage_quota">存储配额 (MB)</string>
-    <string name="settings_storage_quota_description">LensCast 媒体超过配额后，最早的拍摄内容将被自动删除（100 MB – 32 GB）</string>
+    <string name="settings_storage_quota">存储配额 (MiB)</string>
+    <string name="settings_storage_quota_description">LensCast 媒体超过配额后，最早的拍摄内容将被自动删除（100 MiB – 256 GiB）</string>
     <string name="settings_encrypt_captures">加密存储的拍摄内容</string>
     <string name="settings_encrypt_captures_description">使用硬件保护的密钥以 AES-256-GCM 加密新照片和视频。现有拍摄内容仍可正常查看；启用期间，视频缩略图显示占位图（播放不受影响），备份将以解密形式上传</string>
     <string name="settings_section_background">后台</string>
@@ -514,7 +514,7 @@
     <string name="settings_keep_awake">保持设备唤醒</string>
     <string name="settings_keep_awake_description">应用运行期间保持 CPU 唤醒，即使屏幕锁定，自动化规则也会准时触发。耗电较多；退出应用后即释放。深度休眠（未充电且静止）仍可能将其挂起——请配合上方的电池优化豁免一起使用。</string>
     <string name="settings_section_rtsp">RTSP 视频流</string>
-    <string name="settings_enable_rtsp">启用 RTSP 直播</string>
+    <string name="settings_enable_rtsp">允许 RTSP 推流</string>
     <string name="settings_rtsp_port">RTSP 端口</string>
     <string name="settings_rtsp_port_invalid">请输入 %1$d 到 %2$d 之间的端口</string>
     <string name="settings_rtsp_bind_address">RTSP 绑定地址</string>
@@ -690,7 +690,7 @@
     <string name="settings_backup_auto_upload">自动上传新拍摄内容</string>
     <string name="settings_backup_url">WebDAV 集合 URL</string>
     <string name="settings_backup_password">密码（留空保持不变）</string>
-    <string name="settings_backup_wifi_only">仅通过 Wi-Fi 上传</string>
+    <string name="settings_backup_wifi_only">仅通过 Wi-Fi 或以太网上传</string>
 
     <!-- 镜头芯片：相机界面根据镜头类型构建标签，而非固定字符串。 -->
     <string name="lens_front">前置</string>
@@ -1404,4 +1404,17 @@
     <string name="viewer_save_failed">无法保存文件</string>
     <string name="viewer_codec_note">可选。选择编码并保存将为所有用户重启主码流。不选择则保留当前编码。</string>
     <string name="viewer_rtsp_unavailable">请在可信网络上启用明文 RTSP，或选择自动以使用 HTTP 或 HTTPS。</string>
+    <string name="settings_video_bitrate">视频流码率 (kbps)</string>
+    <string name="settings_recording_bitrate">录像码率 (kbps)</string>
+    <string name="settings_video_bitrate_help">自适应码率以此为上限。预录使用视频流码率。</string>
+    <string name="settings_recording_bitrate_help">下次录像时生效。自动模式使用所选画质。</string>
+    <string name="settings_rtsp_stopped">已启用，未启动</string>
+    <string name="settings_rtsp_listening">正在监听</string>
+    <string name="settings_storage_gib">%1$d GiB</string>
+    <string name="settings_rtsp_disabled">RTSP 已禁用</string>
+    <string name="settings_rtsp_start_failed">无法启动 RTSP</string>
+    <string name="settings_start_rtsp">启动 RTSP</string>
+    <string name="settings_stream_size">视频流分辨率和宽高比</string>
+    <string name="viewer_try_main">尝试 RTSP 主码流</string>
+    <string name="viewer_sub_unavailable">RTSP 子码流不可用。请检查相机是否已启用子码流并支持第二个编码器。</string>
 </resources>

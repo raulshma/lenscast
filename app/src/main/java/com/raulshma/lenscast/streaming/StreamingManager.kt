@@ -524,8 +524,11 @@ class StreamingManager internal constructor(
 
     /** The skin-smoothing strength 0..100 (issue #49); 0 is the true bypass. */
     fun setSkinSmoothingStrength(percent: Int) {
-        skinSmoothingPercent = percent.coerceIn(0, 100)
+        skinSmoothingPercent = percent.coerceIn(StreamDefaults.SMOOTHING_MIN_PERCENT, StreamDefaults.SMOOTHING_MAX_PERCENT)
     }
+
+    /** Sampled only when constructing the next CameraX recorder. */
+    @Volatile internal var recordingBitrateKbps = StreamDefaults.BITRATE_AUTO_KBPS
 
     fun skinSmoothingStrengthPercent(): Int = skinSmoothingPercent
 
@@ -1045,6 +1048,8 @@ class StreamingManager internal constructor(
     override fun getRtspHealth(): RtspHealth = rtspOutput.healthSnapshot()
 
     fun getRtspClientCount(): Int = getRtspHealth().playingClients
+
+    internal fun subStreamState(): String = encodedHub.subStreamState().wireName
 
     fun isRtspServerHealthy(): Boolean = if (rtspOutput.isActive()) getRtspHealth().healthy else true
 
@@ -2330,8 +2335,8 @@ class StreamingManager internal constructor(
      * resolution's aspect also steers the camera's streaming analysis window,
      * applied by the Settings Applier's dedicated camera seam.
      */
-    fun setRtspResolution(resolution: RtspResolution) {
-        rtspOutput.setResolution(resolution)
+    fun setRtspResolution(resolution: RtspResolution, bitrateKbps: Int = StreamDefaults.BITRATE_AUTO_KBPS) {
+        rtspOutput.setResolution(resolution, bitrateKbps)
     }
 
     /**

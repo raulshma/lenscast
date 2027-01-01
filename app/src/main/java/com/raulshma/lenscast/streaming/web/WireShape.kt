@@ -999,6 +999,8 @@ internal object WireShape {
                                   + "stored value; an explicit null resets an optional field).",
         "StreamingSettingsDto.rtspTlsEnabled" to "The RTSP listener's own TLS setting (rtsps://), "
                                                  + "independent of httpsEnabled",
+        "StreamingSettingsDto.videoBitrateKbps" to "Main encoder target and adaptive ceiling in kbps. Zero uses the resolution default.",
+        "StreamingSettingsDto.recordingBitrateKbps" to "CameraX video target in kbps for the next recording. Zero uses automatic quality.",
         "StreamingSettingsDto.rtspResolution" to "`480p` | `720p` | `720p43` | `1080p` | `1080p43` | `1440p` | `2160p`",
         "StreamingSettingsDto.rtspVideoCodec" to "`h264` | `h265`",
         "StreamingSettingsDto.rtmpUrl" to "Write-only: responses are blank",
@@ -1081,6 +1083,8 @@ internal object WireShape {
                                               + "pre-issue-41 firmware",
 
         // StreamingStatusDto
+        "StreamingStatusDto.rtspSubState" to "Sub-stream encoder readiness on this camera.",
+        "StreamingStatusDto.rtspError" to "Last RTSP listener start failure while enabled and stopped. Cleared on successful start.",
         "StreamingStatusDto.rtmpStatus" to "`idle` | `connecting` | `connected` | `error`",
         "StreamingStatusDto.rtmpError" to "The readable reason while `rtmpStatus` is `error`; omitted "
                                           + "otherwise",
@@ -1545,6 +1549,11 @@ internal object WireShape {
             StreamDefaults.RETENTION_DAYS_MIN,
             StreamDefaults.RETENTION_DAYS_MAX,
         ),
+        "StreamingSettingsDto.skinSmoothingPercent" to Bounds(
+            StreamDefaults.SMOOTHING_MIN_PERCENT, StreamDefaults.SMOOTHING_MAX_PERCENT,
+        ),
+        "StreamingSettingsDto.videoBitrateKbps" to Bounds(StreamDefaults.BITRATE_AUTO_KBPS, StreamDefaults.VIDEO_BITRATE_MAX_KBPS),
+        "StreamingSettingsDto.recordingBitrateKbps" to Bounds(StreamDefaults.BITRATE_AUTO_KBPS, StreamDefaults.RECORDING_BITRATE_MAX_KBPS),
         "StreamingSettingsDto.storageQuotaMb" to Bounds(
             StreamDefaults.STORAGE_QUOTA_MB_MIN,
             StreamDefaults.STORAGE_QUOTA_MB_MAX,
@@ -2412,6 +2421,10 @@ internal object WireShape {
 
     /** The same block with all three pushes in their error phase. */
     private fun streamingStatusErrorsSample(): StreamingStatusDto = streamingStatusSample().copy(
+        rtspStreamingActive = false,
+        rtspUrl = "",
+        rtspSubState = "idle",
+        rtspError = "RTSP server failed to start on [::]:8554",
         rtmpEnabled = true,
         rtmpActive = true,
         rtmpStatus = "error",

@@ -1,5 +1,6 @@
 package com.raulshma.lenscast.companion.client.dto
 
+import com.raulshma.lenscast.core.StreamDefaults
 import com.squareup.moshi.JsonClass
 
 /**
@@ -155,7 +156,9 @@ data class StreamingSettings(
     val streamAudioChannels: Int = 1,
     val streamAudioEchoCancellation: Boolean = true,
     val streamAudioGainBoost: Boolean = false,
-    val skinSmoothingPercent: Int = 0,
+    val skinSmoothingPercent: Int = StreamDefaults.SMOOTHING_MIN_PERCENT,
+    val videoBitrateKbps: Int = StreamDefaults.BITRATE_AUTO_KBPS,
+    val recordingBitrateKbps: Int = StreamDefaults.BITRATE_AUTO_KBPS,
     val recordingAudioEnabled: Boolean = true,
     val rtspEnabled: Boolean = false,
     /**
@@ -304,8 +307,8 @@ data class StreamingSettings(
     val statsRetentionDays: Int = 0,
     /** Audit-trail retention window in days; 0 keeps the trail forever. */
     val auditRetentionDays: Int = 0,
-    /** The capture-history storage quota in MB (100 MB–32 GB). */
-    val storageQuotaMb: Int = 2_048,
+    /** The capture-history storage quota in MB (100 MB–256 GiB). */
+    val storageQuotaMb: Int = StreamDefaults.STORAGE_QUOTA_MB_DEFAULT,
     val mediaEncryptionEnabled: Boolean = false,
     val mlDetectionEnabled: Boolean = false,
     val mlMinScorePercent: Int = 60,

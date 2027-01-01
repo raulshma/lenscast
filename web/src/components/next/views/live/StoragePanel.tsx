@@ -1,7 +1,8 @@
 import { Show } from 'solid-js'
 import type { AllSettings } from '../../../../types'
 import { API_DEFAULTS } from '../../../../api/defaults'
-import { clampQuotaMb, clampRetentionDays } from '../../../../lib/storageForecast'
+import StorageQuotaInput from '../../../StorageQuotaInput'
+import { clampRetentionDays } from '../../../../lib/storageForecast'
 import { createStorageForecast } from '../../../../hooks/useStorageForecast'
 import { formatBytes } from '../../../../format'
 import { t, tCount } from '../../../../lib/i18n'
@@ -16,7 +17,7 @@ interface Props {
 
 /**
  * Retention (captures, events, statistics) and quota, ported from the
- * classic StorageCard onto the kit with bindings unchanged: number inputs
+ * classic StorageCard onto the kit with bindings unchanged: retention fields
  * debounce-save while typing, only when the text parses as an integer, and
  * clamp explicitly (min/max stop the spinners but not free-typed text). The
  * forecast line hides itself when the data is too thin to be honest. The
@@ -25,7 +26,7 @@ interface Props {
  */
 
 export default function StoragePanel(props: Props) {
-  const { readOnly, saveDebounced } = useGuardedStreamingSave(props)
+  const { readOnly, save, saveDebounced } = useGuardedStreamingSave(props)
   const s = () => props.settings()
   const stream = () => s()?.streaming
 
@@ -85,18 +86,10 @@ export default function StoragePanel(props: Props) {
 
       <SettingItem id="storage.quota">
       <FieldRow label={t('storage.quota')}>
-        <TextInput
-          disabled={readOnly()}
-          class="nx-input-num"
-          type="number"
-          small
-          mono
-          value={String(stream()?.storageQuotaMb ?? API_DEFAULTS.storageQuotaMb)}
-          onInput={(raw) => {
-            const v = clampQuotaMb(raw)
-            if (v !== null) saveDebounced({ storageQuotaMb: v })
-          }}
-          ariaLabel={t('storage.quota')}
+        <StorageQuotaInput
+          class="nx-input nx-input-num nx-input-sm nx-mono" disabled={readOnly()}
+          value={stream()?.storageQuotaMb}
+          onCommit={(storageQuotaMb) => save({ storageQuotaMb })}
         />
       </FieldRow>
       </SettingItem>

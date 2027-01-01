@@ -46,6 +46,8 @@ object StatusSnapshotBuilder {
         val rtspEnabled: Boolean,
         val rtspStreamingActive: Boolean,
         val rtspUrl: String,
+        val rtspError: String? = null,
+        val rtspSubState: String? = null,
         /** The RTMP push output: enabled gate, live flag, lifecycle wire name, and error text. */
         val rtmpEnabled: Boolean = false,
         val rtmpActive: Boolean = false,
@@ -289,6 +291,8 @@ object StatusSnapshotBuilder {
                 rtspEnabled = streaming.rtspEnabled,
                 rtspStreamingActive = streaming.rtspStreamingActive,
                 rtspUrl = streaming.rtspUrl,
+                rtspSubState = streaming.rtspSubState,
+                rtspError = streaming.rtspError?.takeIf { streaming.rtspEnabled && !streaming.rtspStreamingActive },
                 rtmpEnabled = streaming.rtmpEnabled,
                 rtmpActive = streaming.rtmpPhase?.liveOutput() ?: streaming.rtmpActive,
                 rtmpStatus = streaming.rtmpStatus,

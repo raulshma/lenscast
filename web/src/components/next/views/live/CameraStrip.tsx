@@ -1,3 +1,4 @@
+import { API_DEFAULTS } from '../../../../api/defaults'
 import { For, Show } from 'solid-js'
 import type { NextState } from '../../NextState'
 import { createCameraControls } from '../../../../hooks/useCameraControls'
@@ -24,6 +25,7 @@ export default function CameraStrip(props: { state: NextState }) {
     settings: state.settings,
     isViewer: state.isViewer,
     updateCamera: state.updateCamera,
+    updateStreamingDebounced: state.updateStreamingDebounced,
     handleSelectLens: state.handleSelectLens,
   })
   // Every camera write is admin-only on the device (RoleGatePolicy): the
@@ -134,6 +136,18 @@ export default function CameraStrip(props: { state: NextState }) {
             <IconPlus size={16} />
           </IconButton>
         </div>
+
+        <Show when={cam.smoothing() != null}>
+          <div class="nx-cam-strip-group">
+            <span>{t('video.smoothing')}</span>
+            <Slider
+              ariaLabel={t('video.smoothing')}
+              min={API_DEFAULTS.smoothingMinPercent} max={API_DEFAULTS.smoothingMaxPercent} step={1} value={cam.smoothing()!}
+              disabled={locked()} onChange={cam.setSmoothing}
+            />
+            <span class="nx-mono nx-cam-strip-readout">{cam.smoothing()}%</span>
+          </div>
+        </Show>
 
         {/* Focus / white balance quick-selects (MANUAL WB stays settings-only). */}
         <Show when={cam.focusMode()}>

@@ -162,6 +162,8 @@ private object Keys {
     val RTSP_PORT = intPreferencesKey("rtsp_port")
     val RTSP_BIND_ADDRESS = stringPreferencesKey("rtsp_bind_address")
     val RTSP_INPUT_FORMAT = stringPreferencesKey("rtsp_input_format")
+    val VIDEO_BITRATE_KBPS = intPreferencesKey("video_bitrate_kbps")
+    val RECORDING_BITRATE_KBPS = intPreferencesKey("recording_bitrate_kbps")
     val RTSP_RESOLUTION = stringPreferencesKey("rtsp_resolution")
     val RTSP_VIDEO_CODEC = stringPreferencesKey("rtsp_video_codec")
     val RTMP_ENABLED = stringPreferencesKey("rtmp_enabled")
@@ -488,9 +490,19 @@ internal val streamAudioGainBoostPref =
 /** Skin-smoothing strength 0..100 (issue #49): off (0) by default — a true bypass. */
 internal val skinSmoothingPercentPref = intPref(
     Keys.SKIN_SMOOTHING_PERCENT,
-    0,
-    IntBounds(0, 100),
+    StreamDefaults.SMOOTHING_MIN_PERCENT,
+    IntBounds(StreamDefaults.SMOOTHING_MIN_PERCENT, StreamDefaults.SMOOTHING_MAX_PERCENT),
 )
+
+private fun bitratePref(key: Preferences.Key<Int>, max: Int) = SettingPref(
+    keyName = key.name,
+    default = StreamDefaults.BITRATE_AUTO_KBPS,
+    decode = { prefs -> StreamDefaults.bitrateKbps(prefs[key] ?: StreamDefaults.BITRATE_AUTO_KBPS, max) },
+    encode = { prefs, value -> prefs[key] = StreamDefaults.bitrateKbps(value, max) },
+)
+
+internal val videoBitrateKbpsPref = bitratePref(Keys.VIDEO_BITRATE_KBPS, StreamDefaults.VIDEO_BITRATE_MAX_KBPS)
+internal val recordingBitrateKbpsPref = bitratePref(Keys.RECORDING_BITRATE_KBPS, StreamDefaults.RECORDING_BITRATE_MAX_KBPS)
 
 internal val recordingAudioEnabledPref = boolPref(Keys.RECORDING_AUDIO_ENABLED, defaultTrue = true)
 
@@ -2263,6 +2275,7 @@ class SettingsDataStore(
     suspend fun auditRetentionDaysFromDisk(): Int = disk(auditRetentionDaysPref)
 
     val storageQuotaMb: StateFlow<Int> = shared(storageQuotaMbPref)
+    internal suspend fun storageQuotaMbFromDisk(): Int = disk(storageQuotaMbPref)
 
     val mediaEncryptionEnabled: StateFlow<Boolean> = shared(mediaEncryptionEnabledPref)
 

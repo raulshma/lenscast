@@ -11,6 +11,8 @@
     "streamAudioEchoCancellation": true,
     "streamAudioGainBoost": false,
     "skinSmoothingPercent": 0,
+    "videoBitrateKbps": 3500,
+    "recordingBitrateKbps": 12000,
     "recordingAudioEnabled": true,
     "rtspEnabled": true,
     "rtspTlsEnabled": true,

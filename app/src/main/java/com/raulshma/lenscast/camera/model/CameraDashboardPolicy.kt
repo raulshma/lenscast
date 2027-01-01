@@ -10,7 +10,7 @@ import com.raulshma.lenscast.core.ThermalState
 import java.util.Locale
 
 /**
- * The pure camera-dashboard verdicts and display formats: the wifi banner
+ * The pure camera-dashboard verdicts and display formats: the LAN banner
  * predicate + variant, the server-status tier and status-line ladders, the
  * stream-shutter button's shared web/RTSP ladder, the thermal ladder, the
  * network-quality badge color ladder, the connection panel's visibility
@@ -26,15 +26,15 @@ object CameraDashboardPolicy {
 
     // ── Wifi banner ──
 
-    /** The banner shows only when the server runs but the device left wifi. */
-    fun shouldShowWifiBanner(wifiConnected: Boolean, isServerRunning: Boolean): Boolean =
-        !wifiConnected && isServerRunning
+    /** The banner shows only when the server runs but the device left the LAN. */
+    fun shouldShowLanBanner(lanConnected: Boolean, isServerRunning: Boolean): Boolean =
+        !lanConnected && isServerRunning
 
     /** Shorter banner while a stream is live — reachability still matters less than the live session. */
-    enum class WifiBannerVariant { STREAM_ACTIVE, STREAM_IDLE }
+    enum class LanBannerVariant { STREAM_ACTIVE, STREAM_IDLE }
 
-    fun wifiBannerVariant(streamActive: Boolean): WifiBannerVariant =
-        if (streamActive) WifiBannerVariant.STREAM_ACTIVE else WifiBannerVariant.STREAM_IDLE
+    fun lanBannerVariant(streamActive: Boolean): LanBannerVariant =
+        if (streamActive) LanBannerVariant.STREAM_ACTIVE else LanBannerVariant.STREAM_IDLE
 
     // ── Server status ──
 

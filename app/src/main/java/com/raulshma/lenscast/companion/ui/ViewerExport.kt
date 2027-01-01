@@ -23,6 +23,7 @@ import com.raulshma.lenscast.companion.model.PlaybackMode
 import com.raulshma.lenscast.companion.playback.ViewerSource
 import com.raulshma.lenscast.companion.playback.ViewerStatus
 import com.raulshma.lenscast.companion.playback.viewerEngine
+import com.raulshma.lenscast.streaming.EncodedStreamPolicy.SubState
 import kotlinx.coroutines.*
 import okhttp3.Request
 import java.io.OutputStream
@@ -43,8 +44,14 @@ internal object ViewerLog {
     }
 
     @Synchronized
-    fun record(mode: PlaybackMode, tls: Boolean, status: ViewerStatus, code: Int? = null) {
-        appendEvent("mode=$mode apiTLS=$tls status=$status error=${code ?: "-"}")
+    fun record(mode: PlaybackMode, tls: Boolean, status: ViewerStatus, code: Int? = null, rtspCode: Int? = null) {
+        val response = rtspCode?.let { " rtspCode=$it" }.orEmpty()
+        appendEvent("mode=$mode apiTLS=$tls status=$status error=${code ?: "-"}$response")
+    }
+
+    @Synchronized
+    fun cameraSubState(id: Long, state: SubState?) {
+        appendEvent("attempt=$id cameraSub=${state?.wireName ?: "unknown"}")
     }
 
     private fun appendEvent(event: String) {
@@ -123,7 +130,8 @@ internal fun DiagnosticExport() {
         save(ExportFile("LensCast-${System.currentTimeMillis()}.txt", "text/plain") {
             val manager = (context as AppGraph).streamingManager
             val snapshot = "streaming=${manager.isStreaming.value} web=${manager.isWebStreamActive()} " +
-                "mjpegClients=${manager.clientCount.value} rtspHealthy=${manager.isRtspServerHealthy()}"
+                "mjpegClients=${manager.clientCount.value} rtspHealthy=${manager.isRtspServerHealthy()} " +
+                "rtspRunning=${manager.isRtspRunning.value} localSub=${manager.subStreamState()}"
             it.write((ViewerLog.report() + snapshot).toByteArray())
         })
     }) { Text(stringResource(R.string.viewer_logs)) }

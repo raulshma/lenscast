@@ -36,9 +36,10 @@ user-configured**; LensCast never enables egress on its own:
   server, ICE queries only that server.
 - **WebDAV / Telegram backup** — auto-uploads new captures to the WebDAV
   collection or Telegram chat you configure (api.telegram.org for
-  Telegram), with an optional Wi-Fi-only
-  mode. Note: uploads are sent as readable files (decrypted), so the
-  remote copy is not encrypted-media-at-rest.
+  Telegram). The existing Wi-Fi-only setting now permits Wi-Fi and Ethernet.
+  With that restriction on, a lost connection defers the upload. If you
+  enable the tamper response, its urgent uploads may use cellular data.
+  LensCast decrypts files before upload, so the recipient can read them.
 - **Webhook / MQTT alerts** — pushes detection-event payloads (including
   a snapshot image) to the webhook URL or MQTT broker you configure
   (e.g. ntfy, Home Assistant).

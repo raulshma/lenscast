@@ -4,6 +4,7 @@ import android.util.Log
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+import java.net.URLConnection
 
 /**
  * Minimal WebDAV client for capture backup: MKCOL for missing collections,
@@ -18,6 +19,7 @@ class WebDavUploader(
     private val baseUrl: String,
     private val username: String,
     private val password: String,
+    private val openConnection: (URL) -> URLConnection = URL::openConnection,
 ) {
 
     /** Stream PUT for a capture source: the size is known via [openWithSize] before the open. */
@@ -77,7 +79,7 @@ class WebDavUploader(
         body: java.io.InputStream?,
         contentType: String = "application/octet-stream",
     ): Int {
-        val connection = (URI(url).toURL().openConnection() as HttpURLConnection).apply {
+        val connection = (openConnection(URI(url).toURL()) as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = TIMEOUT_MS
             readTimeout = TIMEOUT_MS
@@ -117,7 +119,7 @@ class WebDavUploader(
 /**
  * The WebDAV adapter over [BackupTargetUploader] — a thin translation of the
  * worker's sealed source shapes onto [WebDavUploader]'s upload entry points
- * through the shared [openWithSize] ladder. No retry, constraint, or Wi-Fi
+ * through the shared [openWithSize] ladder. No retry, constraint, or LAN
  * logic lives here; the worker owns those.
  */
 class WebDavBackupTarget(private val uploader: WebDavUploader) : BackupTargetUploader {

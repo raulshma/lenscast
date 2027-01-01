@@ -836,6 +836,61 @@ export function StreamResolutionField(props: StreamingFieldProps) {
   )
 }
 
+function bitrateField(
+  key: 'videoBitrateKbps' | 'recordingBitrateKbps',
+  label: MessageKey,
+  hint: MessageKey,
+  max: number,
+) {
+  return (props: StreamingFieldProps) => {
+    const f = useFields(props)
+    const auto = API_DEFAULTS[key]
+    const value = () => f.streaming()?.[key] ?? auto
+    return (
+      <SliderField
+        label={t(label)} hint={t(hint)}
+        min={auto} max={max} step={500}
+        value={value()} display={value() === auto ? t('common.auto') : String(value())}
+        disabled={f.streamingDisabled() || f.streaming()?.[key] == null}
+        onChange={(rate) => f.saveStreaming({ [key]: rate }, true)}
+      />
+    )
+  }
+}
+
+export const StreamBitrateField = bitrateField(
+  'videoBitrateKbps', 'video.streamRate', 'video.streamHint', API_DEFAULTS.videoBitrateMaxKbps,
+)
+export const RecordingBitrateField = bitrateField(
+  'recordingBitrateKbps', 'video.recordingRate', 'video.recordingHint', API_DEFAULTS.recordingBitrateMaxKbps,
+)
+
+export function AdaptiveEncodedField(props: StreamingFieldProps) {
+  const f = useFields(props)
+  return (
+    <ToggleField
+      label={t('webstream.adaptiveEncoded')}
+      hint={t('webstream.adaptiveEncodedDesc')}
+      checked={f.streaming()?.adaptiveEncodedBitrateEnabled ?? API_DEFAULTS.adaptiveEncodedBitrateEnabled}
+      disabled={f.streamingDisabled()}
+      onChange={(adaptiveEncodedBitrateEnabled) => f.saveStreaming({ adaptiveEncodedBitrateEnabled })}
+    />
+  )
+}
+
+export function SmoothingField(props: StreamingFieldProps) {
+  const f = useFields(props)
+  return (
+    <SliderField
+      label={t('video.smoothing')}
+      min={API_DEFAULTS.smoothingMinPercent} max={API_DEFAULTS.smoothingMaxPercent}
+      value={f.streaming()?.skinSmoothingPercent ?? API_DEFAULTS.skinSmoothingPercent}
+      disabled={f.streamingDisabled() || f.streaming()?.skinSmoothingPercent == null}
+      onChange={(skinSmoothingPercent) => f.saveStreaming({ skinSmoothingPercent }, true)}
+    />
+  )
+}
+
 export function AdaptiveBitrateField(props: StreamingFieldProps) {
   const f = useFields(props)
   return (
@@ -843,8 +898,10 @@ export function AdaptiveBitrateField(props: StreamingFieldProps) {
       label={t('webstream.adaptive')}
       hint={t('webstream.adaptiveDesc')}
       checked={f.streaming()?.adaptiveBitrateEnabled ?? API_DEFAULTS.adaptiveBitrateEnabled}
-      disabled={f.streamingDisabled()}
-      onChange={(value) => f.saveStreaming({ adaptiveBitrateEnabled: value })}
+      disabled={f.streamingDisabled() || !f.webEnabled()}
+      onChange={(value) => {
+        if (f.webEnabled()) f.saveStreaming({ adaptiveBitrateEnabled: value })
+      }}
     />
   )
 }
@@ -1274,6 +1331,10 @@ export const CONTROL_FIELDS: Record<string, Component<ControlFieldProps>> = {
   'streaming.webEnabled': WebEnabledField,
   'streaming.webQuality': WebQualityField,
   'streaming.resolution': StreamResolutionField,
+  'streaming.videoBitrate': StreamBitrateField,
+  'streaming.adaptiveEncoded': AdaptiveEncodedField,
+  'streaming.recordingBitrate': RecordingBitrateField,
+  'streaming.skinSmoothing': SmoothingField,
   'streaming.adaptiveBitrate': AdaptiveBitrateField,
   'streaming.audioEnabled': StreamAudioField,
   'streaming.rtspEnabled': RtspEnabledField,

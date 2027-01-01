@@ -64,6 +64,7 @@ class StreamWebHandlerLifecycleTest {
         every { manager.isRtspRunning } returns MutableStateFlow(false)
         every { manager.streamUrl } returns streamUrl
         every { manager.rtspUrl } returns rtspUrl
+        every { manager.rtspServerError } returns MutableStateFlow(null)
         every { manager.isRtmpEnabled } returns rtmpEnabled
         every { manager.isWhipEnabled } returns whipEnabled
         every { manager.isSrtEnabled } returns srtEnabled
@@ -214,6 +215,15 @@ class StreamWebHandlerLifecycleTest {
         verify(exactly = 1) { manager.startRtspStreaming() }
         verify(exactly = 0) { manager.startWebStreaming() }
         verifyNoStops()
+        coVerify(exactly = 0) { session.begin() }
+    }
+
+    @Test
+    fun `startRtsp returns the listener failure when binding the requested port fails`() = runBlocking {
+        val handler = handler()
+        every { manager.startRtspStreaming() } returns false
+        every { manager.rtspServerError } returns MutableStateFlow("Could not bind port 8554")
+        assertEquals("Could not bind port 8554", decode(handler.startRtsp()).error)
         coVerify(exactly = 0) { session.begin() }
     }
 

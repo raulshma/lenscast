@@ -87,6 +87,8 @@ import com.raulshma.lenscast.data.recordingAudioEnabledPref
 import com.raulshma.lenscast.data.rtmpEnabledPref
 import com.raulshma.lenscast.data.rtmpUrlPref
 import com.raulshma.lenscast.data.rtspBasicAuthCompatPref
+import com.raulshma.lenscast.data.recordingBitrateKbpsPref
+import com.raulshma.lenscast.data.videoBitrateKbpsPref
 import com.raulshma.lenscast.data.rtspEnabledPref
 import com.raulshma.lenscast.data.rtspInputFormatPref
 import com.raulshma.lenscast.data.rtspBindAddressPref
@@ -442,6 +444,8 @@ internal object StreamingFieldCatalog {
         Plain(streamAudioEchoCancellationPref, "streamAudioEchoCancellation") { it.streamAudioEchoCancellation },
         Plain(streamAudioGainBoostPref, "streamAudioGainBoost") { it.streamAudioGainBoost },
         Plain(skinSmoothingPercentPref, "skinSmoothingPercent") { it.skinSmoothingPercent },
+        Plain(videoBitrateKbpsPref, "videoBitrateKbps") { it.videoBitrateKbps },
+        Plain(recordingBitrateKbpsPref, "recordingBitrateKbps") { it.recordingBitrateKbps },
         Plain(recordingAudioEnabledPref, "recordingAudioEnabled") { it.recordingAudioEnabled },
         Plain(rtspEnabledPref, "rtspEnabled") { it.rtspEnabled },
         Plain(rtspTlsEnabledPref, "rtspTlsEnabled") { it.rtspTlsEnabled },

@@ -54,8 +54,8 @@
     <string name="camera_connection_quality_title">Connection Quality</string>
     <string name="camera_quality_label">Quality</string>
     <string name="camera_per_client_stats">Per-Client Stats</string>
-    <string name="camera_wifi_banner_active">Not on WiFi</string>
-    <string name="camera_wifi_banner_idle">Not on WiFi — server may not be reachable</string>
+    <string name="camera_wifi_banner_active">No Wi-Fi or Ethernet</string>
+    <string name="camera_wifi_banner_idle">No Wi-Fi or Ethernet. The server may be unreachable.</string>
     <string name="camera_server_status_live">Live stream active</string>
     <string name="camera_server_status_ready">Server ready</string>
     <string name="camera_server_status_offline">Offline</string>
@@ -487,9 +487,9 @@
     <string name="settings_bind_address_invalid">Enter a valid IP address (for example 192.168.1.5 or 100.64.0.5).</string>
     <string name="settings_bind_warning">Only the bound address can reach this server; other interfaces will refuse connections.</string>
     <string name="settings_bind_warning_remote">Saving a bound address on the paired device may disconnect this app from it. Only do this if you can reopen the device settings.</string>
-    <string name="settings_adaptive_bitrate">Adaptive Bitrate</string>
+    <string name="settings_adaptive_bitrate">Adaptive MJPEG Bitrate</string>
     <string name="settings_adaptive_encoded_bitrate">Adaptive Encoded Bitrate</string>
-    <string name="settings_adaptive_encoded_bitrate_description">Scales the RTSP/WebRTC encoder bitrate down on a slow network (or in the heat) and back up when bandwidth recovers — measured at the RTSP, WebSocket, and HLS send paths</string>
+    <string name="settings_adaptive_encoded_bitrate_description">Scales the shared video encoder bitrate down on a slow network (or in the heat) and back up when bandwidth recovers — measured at the RTSP, WebSocket, and HLS send paths</string>
     <string name="settings_hls_dvr">HLS DVR Window</string>
     <string name="settings_hls_dvr_description">Retained HLS segments (~2 s each); 0 keeps the live-only playlist, higher values let players seek recent history</string>
     <string name="settings_rtsp_sub_stream">RTSP Sub-Stream (480p)</string>
@@ -502,8 +502,8 @@
     <string name="settings_continuous_recording_description">Records NVR-style loop segments back to back; old segments age out through the capture-retention window</string>
     <string name="settings_segment_length">Segment Length (minutes)</string>
     <string name="settings_section_storage">Storage</string>
-    <string name="settings_storage_quota">Storage Quota (MB)</string>
-    <string name="settings_storage_quota_description">Once LensCast media passes the quota, the oldest captures are deleted automatically (100 MB – 32 GB)</string>
+    <string name="settings_storage_quota">Storage Quota (MiB)</string>
+    <string name="settings_storage_quota_description">Once LensCast media passes the quota, the oldest captures are deleted automatically (100 MiB – 256 GiB)</string>
     <string name="settings_encrypt_captures">Encrypt Captures at Rest</string>
     <string name="settings_encrypt_captures_description">Encrypts new photos and videos with AES-256-GCM under a hardware-backed key. Existing captures stay readable either way; while enabled, video thumbnails show a placeholder (playback still works) and backups upload decrypted</string>
     <string name="settings_section_background">Background</string>
@@ -518,7 +518,7 @@
     <string name="settings_keep_awake">Keep Device Awake</string>
     <string name="settings_keep_awake_description">Holds the CPU awake while the app runs, so automation rules fire on schedule even with the screen locked. Uses more battery; released when you quit the app. Deep doze (unplugged and stationary) can still suspend it — pair it with the battery-optimization exemption above.</string>
     <string name="settings_section_rtsp">RTSP Stream</string>
-    <string name="settings_enable_rtsp">Enable RTSP Streaming</string>
+    <string name="settings_enable_rtsp">Allow RTSP streaming</string>
     <string name="settings_rtsp_port">RTSP Port</string>
     <string name="settings_rtsp_port_invalid">Enter a port between %1$d and %2$d</string>
     <string name="settings_rtsp_bind_address">RTSP Bind Address</string>
@@ -703,7 +703,7 @@
     <string name="settings_backup_auto_upload">Auto-upload New Captures</string>
     <string name="settings_backup_url">WebDAV Collection URL</string>
     <string name="settings_backup_password">Password (leave blank to keep)</string>
-    <string name="settings_backup_wifi_only">Upload on Wi-Fi only</string>
+    <string name="settings_backup_wifi_only">Upload only on Wi-Fi or Ethernet</string>
 
     <!-- ── Gallery share chooser ── -->
     <plurals name="gallery_share_chooser">
@@ -1428,4 +1428,17 @@
     <string name="viewer_rtsp_unavailable">Enable plain RTSP on a trusted network, or choose Automatic for HTTP or HTTPS.</string>
     <string name="viewer_zoom_format" translatable="false">%1$.1f×</string>
     <string name="viewer_time_format" translatable="false">%1$02d:%2$02d</string>
+    <string name="settings_video_bitrate">Stream bitrate (kbps)</string>
+    <string name="settings_recording_bitrate">Recording bitrate (kbps)</string>
+    <string name="settings_video_bitrate_help">Adaptive streaming uses this as its ceiling. Pre-roll uses the stream bitrate.</string>
+    <string name="settings_recording_bitrate_help">Applies to the next recording. Auto uses the selected quality.</string>
+    <string name="settings_rtsp_stopped">Enabled, stopped</string>
+    <string name="settings_rtsp_listening">Listening</string>
+    <string name="settings_storage_gib">%1$d GiB</string>
+    <string name="settings_rtsp_disabled">RTSP is disabled</string>
+    <string name="settings_rtsp_start_failed">Could not start RTSP</string>
+    <string name="settings_start_rtsp">Start RTSP</string>
+    <string name="settings_stream_size">Stream resolution and aspect ratio</string>
+    <string name="viewer_try_main">Try main RTSP stream</string>
+    <string name="viewer_sub_unavailable">RTSP sub-stream unavailable. Check that the camera has Sub enabled and can run a second encoder.</string>
 </resources>

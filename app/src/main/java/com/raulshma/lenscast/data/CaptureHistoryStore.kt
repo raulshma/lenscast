@@ -33,10 +33,12 @@ class CaptureHistoryStore(
      */
     private val retentionDays: () -> Int = { 0 },
     /**
-     * The live storage quota in MB, read per sweep — same live-read contract
-     * as [retentionDays]. The default is the store's historical fixed quota.
+     * The display quota for the gallery and system status. A cold shared
+     * flow may still render its default while disk hydration is pending.
      */
     private val quotaMb: () -> Int = { StreamDefaults.STORAGE_QUOTA_MB_DEFAULT },
+    /** The persisted quota for destructive decisions, read once per sweep. */
+    private val evictionQuotaMb: () -> Int = quotaMb,
     /**
      * Runs after every successful delete (manual, batch, retention sweep,
      * quota eviction) with the removed entries. The composition root hangs
@@ -93,30 +95,34 @@ class CaptureHistoryStore(
 
     fun add(entry: CaptureHistory) {
         _history.value = mergeEntry(_history.value, entry)
-        enforceQuota()
-        enforceLowSpaceFloor()
+        evictionLimit()?.let { limit ->
+            enforceQuota(limit)
+            enforceLowSpaceFloor(limit)
+        }
         enforceRetention()
         save()
     }
 
-    /**
-     * The configured quota in bytes — [StorageManager.quotaBytes] over the
-     * live MB provider, so every enforcement pass and the storage bar read
-     * the same setting.
-     */
+    private fun evictionLimit(): Long? = try {
+        StorageManager.quotaBytes(evictionQuotaMb())
+    } catch (error: java.io.IOException) {
+        Log.w(TAG, "Deferring quota eviction until the saved limit is readable", error)
+        null
+    }
+
+    /** Display only. Never use a shared-flow placeholder to select eviction victims. */
     fun quotaBytes(): Long = StorageManager.quotaBytes(quotaMb())
 
     /**
      * The low-disk watchdog, run after each capture: quota enforcement alone
      * can leave the volume under its safety floor when a large capture lands
      * on an already tight disk. Below [StorageManager.LOW_SPACE_FLOOR_BYTES]
-     * free, evict down to half the quota — the floor is the "stop storing"
-     * line, not a target.
+     * free, restore the floor even if the quota is larger than the volume.
      */
-    private fun enforceLowSpaceFloor() {
-        if (!hasFreeSpace()) {
-            enforceQuota(quotaBytes = quotaBytes() / 2)
-        }
+    private fun enforceLowSpaceFloor(quotaBytes: Long) {
+        val free = availableBytes() ?: return
+        if (free >= StorageManager.LOW_SPACE_FLOOR_BYTES) return
+        StorageManager.lowSpaceTarget(totalBytes(), quotaBytes, free)?.let { enforceQuota(it) }
     }
 
     /** Storage manager: total bytes + quota verdicts, pure for tests. */
@@ -140,17 +146,16 @@ class CaptureHistoryStore(
         StorageManager.storageBar(totalBytes(), quotaBytes())
 
     /** Guard before a capture: false when free space is below the safety floor. */
-    fun hasFreeSpace(minFreeBytes: Long = StorageManager.LOW_SPACE_FLOOR_BYTES): Boolean {
-        return try {
-            val free = context.filesDir.freeSpace + context.cacheDir.freeSpace
-            free >= minFreeBytes
-        } catch (_: Exception) {
-            true
-        }
-    }
+    fun hasFreeSpace(minFreeBytes: Long = StorageManager.LOW_SPACE_FLOOR_BYTES): Boolean =
+        availableBytes()?.let { it >= minFreeBytes } ?: true
+
+    // filesDir and cacheDir share a volume. Adding their free space counts it twice.
+    private fun availableBytes(): Long? = runCatching { context.filesDir.usableSpace }.getOrNull()
 
     /** Auto-delete-oldest until under quota; returns evicted ids. */
-    fun enforceQuota(quotaBytes: Long = quotaBytes()): List<String> {
+    fun enforceQuota(): List<String> = evictionLimit()?.let { enforceQuota(it) }.orEmpty()
+
+    fun enforceQuota(quotaBytes: Long): List<String> {
         val victims = StorageManager.evictionOrder(_history.value, totalBytes(), quotaBytes)
         if (victims.isEmpty()) return emptyList()
         return deleteAll(victims.map { it.id })

@@ -538,6 +538,10 @@ export interface StreamingSettingsDto {
   streamAudioEchoCancellation: boolean
   streamAudioGainBoost: boolean
   skinSmoothingPercent: number
+/** Main encoder target and adaptive ceiling in kbps. Zero uses the resolution default. */
+  videoBitrateKbps: number
+/** CameraX video target in kbps for the next recording. Zero uses automatic quality. */
+  recordingBitrateKbps: number
   recordingAudioEnabled: boolean
   rtspEnabled: boolean
 /** The RTSP listener's own TLS setting (rtsps://), independent of httpsEnabled */
@@ -805,6 +809,10 @@ export interface StreamingStatusDto {
   rtspEnabled: boolean
   rtspStreamingActive: boolean
   rtspUrl: string
+/** Last RTSP listener start failure while enabled and stopped. Cleared on successful start. */
+  rtspError?: string | null
+/** Sub-stream encoder readiness on this camera. */
+  rtspSubState?: string | null
   rtmpEnabled?: boolean
   rtmpActive?: boolean
 /** `idle` | `connecting` | `connected` | `error` */
@@ -1572,6 +1580,8 @@ export const WIRE = {
   "StreamingSettingsDto.streamAudioEchoCancellation": true,
   "StreamingSettingsDto.streamAudioGainBoost": false,
   "StreamingSettingsDto.skinSmoothingPercent": 0,
+  "StreamingSettingsDto.videoBitrateKbps": 0,
+  "StreamingSettingsDto.recordingBitrateKbps": 0,
   "StreamingSettingsDto.recordingAudioEnabled": true,
   "StreamingSettingsDto.rtspEnabled": false,
   "StreamingSettingsDto.rtspTlsEnabled": false,
@@ -1816,6 +1826,9 @@ export const WIRE_BOUNDS = {
   "StreamingSettingsDto.jpegQuality": { min: 10, max: 100 },
   "StreamingSettingsDto.streamAudioBitrateKbps": { min: 32, max: 320 },
   "StreamingSettingsDto.streamAudioChannels": { min: 1, max: 2 },
+  "StreamingSettingsDto.skinSmoothingPercent": { min: 0, max: 100 },
+  "StreamingSettingsDto.videoBitrateKbps": { min: 0, max: 8000 },
+  "StreamingSettingsDto.recordingBitrateKbps": { min: 0, max: 50000 },
   "StreamingSettingsDto.rtspPort": { min: 1024, max: 65535 },
   "StreamingSettingsDto.hlsDvrSegments": { min: 0, max: 120 },
   "StreamingSettingsDto.overlayFontSize": { min: 8, max: 120 },
@@ -1842,7 +1855,7 @@ export const WIRE_BOUNDS = {
   "StreamingSettingsDto.eventRetentionDays": { min: 0, max: 365 },
   "StreamingSettingsDto.statsRetentionDays": { min: 0, max: 365 },
   "StreamingSettingsDto.auditRetentionDays": { min: 0, max: 365 },
-  "StreamingSettingsDto.storageQuotaMb": { min: 100, max: 32768 },
+  "StreamingSettingsDto.storageQuotaMb": { min: 100, max: 262144 },
   "StreamingSettingsDto.mlMinScorePercent": { min: 10, max: 95 },
   "StreamingSettingsDto.continuousSegmentMinutes": { min: 5, max: 60 },
   "StreamingSettingsDto.photoJpegQuality": { min: 60, max: 100 },

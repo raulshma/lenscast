@@ -16,7 +16,7 @@ import AuthCard from './AuthCard'
 import AuditCard from './AuditCard'
 import ConfigBackupCard from './ConfigBackupCard'
 import AutomationCard from './AutomationCard'
-import { WebStreamCard, AudioCard, HttpsCard, RtspCard, KeepAwakeCard } from './next/views/system/StreamingCards'
+import { VideoCard, WebStreamCard, AudioCard, HttpsCard, RtspCard, KeepAwakeCard } from './next/views/system/StreamingCards'
 
 interface Props {
   settings: () => AllSettings | null
@@ -25,6 +25,8 @@ interface Props {
   updateStreamingAndSave: (patch: Partial<AllSettings['streaming']>) => void
   updateStreamingDebounced: (patch: Partial<AllSettings['streaming']>) => void
   setRecordingConfigAudio: (v: boolean) => void
+  handleStartRtspStream: () => void
+  handleStopRtspStream: () => void
   handleStartWhip: () => void
   handleStopWhip: () => void
   handleStartRtmp: () => void
@@ -42,7 +44,9 @@ export default function AppSettingsPanel(props: Props) {
   return (
     <section class="settings-panel" id="app-settings-panel">
       {/* Streaming */}
+      <VideoCard {...props} />
       <WebStreamCard
+        readOnly={props.readOnly}
         settings={props.settings}
         updateStreamingAndSave={props.updateStreamingAndSave}
         updateStreamingDebounced={props.updateStreamingDebounced}
@@ -66,12 +70,7 @@ export default function AppSettingsPanel(props: Props) {
       />
 
       {/* RTSP */}
-      <RtspCard
-        settings={props.settings}
-        updateStreamingAndSave={props.updateStreamingAndSave}
-        updateStreamingDebounced={props.updateStreamingDebounced}
-        setRecordingConfigAudio={props.setRecordingConfigAudio}
-      />
+      <RtspCard {...props} />
 
       <WhipCard
         settings={props.settings}

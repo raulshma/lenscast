@@ -355,20 +355,7 @@ fun CameraSettingsScreen(
                     )
                     // Skin smoothing (issue #49): one shared strength for
                     // live streams, recordings, and photos; 0 is off.
-                    SliderSetting(
-                        commitOnRelease = source.writeStatus != null,
-                        title = stringResource(R.string.settings_skin_smoothing),
-                        value = skinSmoothingPercent.value.toFloat(),
-                        range = 0f..100f,
-                        steps = 99,
-                        onValueChange = { skinSmoothingPercent.set(it.toInt()) },
-                        enabled = capabilities.canEdit,
-                    )
-                    Text(
-                        text = stringResource(R.string.settings_skin_smoothing_desc),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    SmoothingSetting(source, skinSmoothingPercent)
                 }
             }
 
@@ -589,6 +576,24 @@ fun SettingsSection(
 }
 
 @Composable
+internal fun SmoothingSetting(source: SettingsSource, skinSmoothingPercent: SettingHandle<Int>) {
+    SliderSetting(
+        commitOnRelease = source.writeStatus != null,
+        title = stringResource(QuickSettingCatalog.smoothingTitle),
+        value = skinSmoothingPercent.value.toFloat(),
+        range = QuickSettingCatalog.smoothingRange,
+        steps = QuickSettingCatalog.smoothingSteps,
+        onValueChange = { skinSmoothingPercent.set(it.toInt()) },
+        enabled = source.capabilities.canEdit,
+    )
+    Text(
+        text = stringResource(R.string.settings_skin_smoothing_desc),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+}
+
+@Composable
 fun SliderSetting(
     title: String,
     value: Float,
@@ -597,6 +602,7 @@ fun SliderSetting(
     steps: Int = 0,
     enabled: Boolean = true,
     commitOnRelease: Boolean = false,
+    zeroLabel: String? = null,
 ) {
     // Each remote write takes a serialized GET + PUT. Keep a drag responsive
     // without queueing a network round trip for every pointer move.
@@ -613,7 +619,7 @@ fun SliderSetting(
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Text(
-                text = CameraDashboardPolicy.sliderValueLabel(displayed),
+                text = if (displayed == 0f && zeroLabel != null) zeroLabel else CameraDashboardPolicy.sliderValueLabel(displayed),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.primary,
                 fontFamily = FontFamily.Monospace,

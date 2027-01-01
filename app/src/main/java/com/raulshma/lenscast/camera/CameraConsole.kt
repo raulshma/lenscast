@@ -70,7 +70,7 @@ interface CameraConsole {
     val settings: StateFlow<CameraSettings>
     val streamStatus: StateFlow<StreamStatus>
     val thermalState: StateFlow<ThermalState>
-    val wifiConnected: StateFlow<Boolean>
+    val lanConnected: StateFlow<Boolean>
     val adaptiveBitrateState: StateFlow<AdaptiveBitrateController.AdaptiveState>
     val connectionQualityStats: StateFlow<NetworkQualityMonitor.NetworkStatsSnapshot?>
 

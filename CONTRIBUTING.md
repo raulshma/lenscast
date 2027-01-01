@@ -234,6 +234,10 @@ Before pushing the branch:
 4. Verify the draft release's assets, then publish it.
 5. For F-Droid: update `fdroid/com.raulshma.lenscast.yml` (see
    [docs/fdroid.md](docs/fdroid.md) for the full procedure).
+6. For reports awaiting an F-Droid retest, record the first confirmed
+   publication date for each affected ABI. Allow at least seven days from
+   that date before closing, following the [retest policy](docs/fdroid.md#retesting-issues-reported-on-f-droid).
+   GitHub betas do not start that window.
 
 ## Cutting a beta
 

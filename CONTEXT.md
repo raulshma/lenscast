@@ -2323,6 +2323,10 @@ Degrades to the plain keyed list without WAAPI, under `prefers-reduced-motion`,
 or in jsdom.
 
 ### Custom Section Fields
+Video registers resolution, both bitrates, encoded adaptation and skin
+smoothing separately. A saved inspector with Web Streaming alone keeps
+its resolution and encoded adaptation controls until Video is added.
+
 **`web/src/components/next/views/system/cards/fields.tsx`** +
 **`web/src/components/next/views/live/controlItemCatalog.ts`** — the one home
 of every custom-pinnable control's rendering and write: a field component per
@@ -2989,6 +2993,11 @@ serialized either: a key touched while one is in flight leaves with the
 next flush without waiting for it.
 
 ### Camera Controls Strip
+Both web strips expose skin smoothing when the device advertises it. The
+shortcut writes the same streaming preference as Video, with zero as off.
+On Android, the local and paired camera controls share the setting through
+their settings source. Viewer pairings cannot write it.
+
 **`web/src/hooks/useCameraControls.ts`** — the floating camera strip's
 behavior, one factory consumed by two thin skins: the classic
 `web/src/components/CameraControlsStrip.tsx` (inline SVGs, glass-pill CSS)
@@ -3357,6 +3366,10 @@ not restarted by a visibility change; a removed speaker device clears
 the stale audible pick.
 
 ### Skin Smoothing
+The camera controls shortcut and the settings slider share
+`skinSmoothingPercentPref` through the local or paired SettingsSource.
+The web Video card writes the same field.
+
 **`camera/SkinSmoothing.kt`** (engine) + **`camera/SkinSmoothingEffect.kt`**
 (CameraEffect) + the StreamingManager smoothing lane + the
 `PhotoCaptureManager` post-step — one adjustable, on-device, edge-
@@ -3900,6 +3913,9 @@ disable adaptive encoded bitrate. The tap fires only from the writer threads
 measuring blocking writes, never from the drain thread's offers.
 
 ### RTSP Output
+The RTSP settings action runs through StreamToggle. The running status
+and URL describe the listener, independent of the persisted enable flag.
+
 **`streaming/RtspOutput.kt`** — the manager-side RTSP owner: retained
 `RtspConfig` while stopped, server lifecycle, the audio `InputStream` handle,
 URL building, and the audio-wanted/mic-arbitration decision. The
@@ -3964,6 +3980,14 @@ starts with a fresh AVC or HEVC assembler. DESCRIBE takes a video parameter
 snapshot under the hub lifecycle lock, independently for main and sub.
 The client thread retries missing parameters for up to 40 intervals of
 25 ms and returns 503 with Retry-After if the format is still missing.
+
+### Video bitrate settings
+**`settings/SettingsApplier.kt`** reads `videoBitrateKbps` and resolution
+together. Zero selects the tier default. A manual value sets the shared
+encoder target and adaptive ceiling. Only a size change restarts RTSP.
+`recordingBitrateKbps` is independent. The next CameraX recorder samples
+that target at construction, with zero leaving bitrate selection to CameraX.
+Pre-roll uses the shared encoder. Sub remains a fixed 500 kbps stream.
 
 ### RTSP Video Codec
 **`streaming/rtsp/RtspVideoCodec.kt`** — the wire name → codec mapper
@@ -5758,9 +5782,14 @@ adaptation ladder keeps its default-aware view — the split is documented
 and locked by test.
 
 ### Connectivity Monitor
-**`core/ConnectivityMonitor.kt`** — app-scoped observer of Wi-Fi connectivity.
-One network callback, exposed as `isWifiConnected: StateFlow`. Callers observe
-the flow; nobody takes one-shot connectivity snapshots.
+**`core/ConnectivityMonitor.kt`** — a single network callback tracks Wi-Fi
+and Ethernet independently. The camera banner uses `isLanConnected`.
+Wi-Fi automations still read `isWifiConnected`. At upload time BackupWorker
+reads one disk settings document. Restricted uploads use the network
+selected by `NetworkUtils.activeLanNetwork` for every request, including
+WebDAV directory creation. A lost route causes a retry. The existing `backupWifiOnly` key permits
+Wi-Fi and Ethernet and rejects cellular. Expedited tamper uploads retain
+their explicit bypass.
 
 ### Keyguard Monitor
 **`core/KeyguardMonitor.kt`** — app-scoped observer of the device's keyguard
@@ -6042,6 +6071,10 @@ stays clean. `nowMs` stays caller-supplied (the wall clock at all three call
 sites). Pinned by `UprightStampedFrameTest`.
 
 ### Status Snapshot Builder
+The streaming block reports the camera’s Sub encoder state and the last
+RTSP listener error while enabled and stopped. A successful restart
+clears that error.
+
 **`streaming/web/StatusSnapshotBuilder.kt`** — the pure `/api/status`
 aggregation: typed `StreamingInputs`/`ThermalInputs`/`BatteryInputs`/
 `WatchdogInputs`/`AdaptiveInputs`/`NetworkInputs`/`EncodedStreamInputs`/
@@ -6350,15 +6383,25 @@ a headless triage page must never 500. The one write is POST
 `/api/system/restart` (issue #18's dashboard App-Restart button — see App
 Relaunch).
 
+### Storage Quota Input
+**`web/src/components/StorageQuotaInput.tsx`** keeps a quota edit local
+in both dashboards. Blur or Enter submits a valid whole MiB value once.
+Escape, blank input and out-of-range values keep the previous quota.
+A typing pause cannot inadvertently lower the eviction threshold.
+
 ### Storage Quota
 **`data/CaptureHistoryStore.kt` (`quotaMb` provider)** — the once-hard-coded
-2 GB quota is now the persisted `storage_quota_mb` setting (100 MB–32 GB,
-clamped by its descriptor), read per enforcement pass the same live-read way
-as retention days. Every pass (append, low-disk floor, `enforceQuota`, the
-storage bar, `/api/system`) routes through `StorageManager.quotaBytes` over
-the live value — the default stays 2 GB, so existing installs behave
+2 GB quota is now the persisted `storage_quota_mb` setting (100 MiB–256 GiB,
+clamped by its descriptor). An append samples `storageQuotaMbFromDisk()`
+once for both quota and low-space eviction. Manual cleanup uses the same
+disk read. A read failure defers eviction. The storage bar and `/api/system`
+render the shared flow. Both paths use `StorageManager.quotaBytes` — the default stays 2 GB, so existing installs behave
 identically until the knob is turned (in-app Storage section, web
 StorageCard).
+The low-space pass counts the app volume once. When less than 200 MiB
+remains, it targets half the quota or the amount that recovers the
+shortfall, whichever leaves more free space. This works even with a
+quota larger than the device.
 
 ### Wear Companion
 **`wear/`** — the Wear OS remote, deliberately zero-coupled from `:app`: it
@@ -6428,6 +6471,12 @@ preferences. Editing preserves the device id and creation time. Saved secrets
 stay out of the form and are reused only for an unchanged connection.
 
 ### Viewer Export
+For each RTSP attempt, the viewer records the paired camera’s Sub
+readiness from `/api/status`. An unknown or missing value stays unknown.
+The export labels the handset’s own Sub state separately and includes
+only validated RTSP response codes. A retrying Sub viewer can explicitly switch to main
+for this visit without writing a new device preference.
+
 **`companion/ui/ViewerExport.kt`** — diagnostic export builds a bounded
 in-memory history of typed viewer events plus app, OS and local stream facts.
 The audit CSV remains separate. Remote gallery copies stream the selected
@@ -6464,6 +6513,9 @@ probe chain (TLS → auth → sign-in). Playback is the ladder `PlayerLadder`
 (WHEP → HLS → MJPEG) in `playback/`, driven by the console backend.
 
 ### Companion Add Device Sheet
+Editing opens fully expanded so a swipe scrolls the form without requiring
+keyboard focus. Adding a device retains its original sheet behavior.
+
 **`companion/ui/AddDeviceSheet.kt` + `companion/ui/AddDeviceViewModel.kt`** —
 the add-device modal's mode surface: a two-segment selector, **Discover** →
 **Add manually**, with the QR scan mode parked behind the icon-only toggle at

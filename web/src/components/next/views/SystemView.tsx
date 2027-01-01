@@ -1,7 +1,7 @@
 import { For, Show, createEffect, type JSX } from 'solid-js'
 import { API_DEFAULTS } from '../../../api/defaults'
 import type { NightVisionMode } from '../../../types'
-import type { NextState } from '../NextState'
+import { streamingCardProps, type NextState } from '../NextState'
 import { t } from '../../../lib/i18n'
 import { hashRouter, isSystemTab, SYSTEM_TABS, type SystemTab } from '../../../lib/router'
 import { Skeleton } from '../ui'
@@ -24,7 +24,7 @@ import RecordingPanel from './system/cards/RecordingPanel'
 import WatchdogPanel from './system/cards/WatchdogPanel'
 // Streaming tab — WebStream/Audio/Https/Rtsp/KeepAwake were migrated in
 // place inside StreamingCards.tsx; WHIP/RTMP have dedicated ports.
-import { WebStreamCard, AudioCard, HttpsCard, RtspCard, KeepAwakeCard } from './system/StreamingCards'
+import { VideoCard, WebStreamCard, AudioCard, HttpsCard, RtspCard, KeepAwakeCard } from './system/StreamingCards'
 import WhipPanel from './system/cards/WhipPanel'
 import RtmpPanel from './system/cards/RtmpPanel'
 // Storage tab — retention/device reuse the Live inspector's telemetry panels
@@ -101,12 +101,7 @@ export default function SystemView(props: { state: NextState }) {
 
   const tabLabel = (name: SystemTab): string => t(`system.tab.${name}`)
 
-  const streamingCardProps = () => ({
-    settings: state.settings,
-    updateStreamingAndSave: state.updateStreamingAndSave,
-    updateStreamingDebounced: state.updateStreamingDebounced,
-    setRecordingConfigAudio: (v: boolean) => state.setRecordingConfig({ ...state.recordingConfig(), includeAudio: v }),
-  })
+  const streamingCards = streamingCardProps(state)
 
   const sectionId = (key: string): string => `nx-system-section-${key}`
 
@@ -247,12 +242,13 @@ export default function SystemView(props: { state: NextState }) {
 
           {/* ── Streaming ── */}
           <Show when={tab() === 'streaming'}>
-            <Rack id={sectionId('web')} title={t('system.section.web')}>
-              <WebStreamCard {...streamingCardProps()} />
-              <AudioCard {...streamingCardProps()} />
+            <Rack id={sectionId('web')} title={t('system.tab.streaming')}>
+              <VideoCard {...streamingCards} />
+              <WebStreamCard {...streamingCards} />
+              <AudioCard {...streamingCards} />
             </Rack>
             <Rack id={sectionId('protocols')} title={t('system.section.protocols')}>
-              <RtspCard {...streamingCardProps()} />
+              <RtspCard {...streamingCards} />
               <Show when={state.settings()?.streaming}>
                 <WhipPanel
                   settings={state.settings}
@@ -275,8 +271,8 @@ export default function SystemView(props: { state: NextState }) {
               </Show>
             </Rack>
             <Rack id={sectionId('service')} title={t('system.section.service')}>
-              <HttpsCard {...streamingCardProps()} />
-              <KeepAwakeCard {...streamingCardProps()} />
+              <HttpsCard {...streamingCards} />
+              <KeepAwakeCard {...streamingCards} />
             </Rack>
           </Show>
 

@@ -156,6 +156,11 @@ fun AddDeviceSheet(
     }
 
     ModalBottomSheet(
+        // Editing a saved camera must expose Playback without first focusing a text field.
+        // Keep scrolling in the form rather than handing the first swipe to sheet expansion.
+        sheetState = androidx.compose.material3.rememberModalBottomSheetState(
+            skipPartiallyExpanded = existing != null,
+        ),
         onDismissRequest = {
             viewModel.onDismissRequested()
             onDismiss()

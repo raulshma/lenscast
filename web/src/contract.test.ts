@@ -507,6 +507,7 @@ describe('refusal-reason vocabularies', () => {
 // fixture carries non-default values elsewhere — zones, URLs — which the
 // document-vs-fixture loop above already covers by key set).
 const STREAMING_DEFAULT_KEYS = [
+  'videoBitrateKbps', 'recordingBitrateKbps',
   'webStreamingEnabled', 'jpegQuality', 'adaptiveBitrateEnabled', 'adaptiveEncodedBitrateEnabled',
   'showPreview', 'streamAudioEnabled', 'streamAudioBitrateKbps', 'streamAudioChannels',
   'streamAudioEchoCancellation', 'recordingAudioEnabled', 'rtspEnabled', 'rtspTlsEnabled',

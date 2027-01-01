@@ -1,10 +1,25 @@
 package com.raulshma.lenscast.streaming
 
+import com.raulshma.lenscast.streaming.EncodedStreamPolicy.SubState
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class EncodedStreamPolicyTest {
+
+    @Test
+    fun `sub readiness reports the first missing prerequisite and rejects unknown wire text`() {
+        assertEquals(SubState.DISABLED, EncodedStreamPolicy.subState(false, true, true, true))
+        assertEquals(SubState.IDLE, EncodedStreamPolicy.subState(true, false, true, true))
+        assertEquals(SubState.UNAVAILABLE, EncodedStreamPolicy.subState(true, true, false, true))
+        assertEquals(SubState.WAITING, EncodedStreamPolicy.subState(true, true, true, false))
+        assertEquals(SubState.READY, EncodedStreamPolicy.subState(true, true, true, true))
+        SubState.entries.forEach { assertEquals(it, SubState.fromWire(it.wireName)) }
+        assertNull(SubState.fromWire(null))
+        assertNull(SubState.fromWire("rtsp://private/"))
+    }
 
     // ── shouldRun: the encode pipeline's start/stop verdict over sink activity ──
 

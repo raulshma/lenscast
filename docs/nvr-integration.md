@@ -28,6 +28,22 @@ connected. HLS and WebCodecs are H.264-only: with the RTSP codec set to
 H.265 those two sinks go dark until the codec returns to H.264 (the RTSP
 stream itself keeps flowing).
 
+## Start RTSP
+
+Open **App Settings → RTSP Stream** or the web console’s RTSP card.
+Turn on **Allow RTSP streaming**. If the status reads **Enabled, stopped**,
+press **Start RTSP**. Once it reads **Listening**, use the displayed URL.
+Stopping the listener leaves your settings in place.
+
+**Video** sets resolution and the main encoder’s bitrate even when web
+streaming is off. Auto selects 2 Mbps through 1080p, 4 Mbps at 1440p
+and 8 Mbps at 2160p. Use a manual target to limit bandwidth. The adaptive
+encoder may lower it further. JPEG quality affects the JPEG stream.
+
+On a PoE tablet, Ethernet counts as a LAN connection. Restricted backups
+require a Wi-Fi or Ethernet default route. A connected Ethernet adapter
+alone does not allow uploads over a cellular default route.
+
 ## Home Assistant (generic camera)
 
 ```yaml
@@ -364,7 +380,7 @@ once to rule credential encoding in or out before reporting.
 
 An optional low-resolution sub-stream dedicated to detection is available:
 enable **RTSP Sub-Stream** (in the RTSP settings, off by default) and the
-device serves a fixed 640x480 H.264 stream (500 kbps cap) at
+device serves a 640×480 H.264 stream (480×640 in portrait) (500 kbps cap) at
 `rtsp://PHONE_IP:8554/sub` — a separate RTSP URL with its own SDP, running
 only while the RTSP output is live. It carries video only (no audio track),
 which is exactly what a detect role wants:

@@ -3,6 +3,7 @@ package com.raulshma.lenscast.camera.model
 import androidx.annotation.StringRes
 import com.raulshma.lenscast.R
 import com.raulshma.lenscast.camera.CameraSettingsEditor
+import com.raulshma.lenscast.core.StreamDefaults
 import java.util.Locale
 
 /**
@@ -33,7 +34,7 @@ enum class QuickSettingType {
 
 /** Icon selector per control; mapped to material vectors at the UI seam. */
 enum class QuickSettingIcon {
-    EXPOSURE, ISO, WHITE_BALANCE, FOCUS, ZOOM, HDR, RESOLUTION, FRAME_RATE, STABILIZATION, NIGHT_VISION, TORCH
+    EXPOSURE, ISO, WHITE_BALANCE, FOCUS, ZOOM, HDR, RESOLUTION, FRAME_RATE, STABILIZATION, NIGHT_VISION, TORCH, SMOOTHING
 }
 
 /** The device's live ranges, as far as the quick-setting editors need them. */
@@ -110,6 +111,12 @@ private fun sliderWrite(
 fun chipLabel(option: String): String = option.replace("_", " ")
 
 object QuickSettingCatalog {
+
+    // Streaming preferences use their own SettingHandle instead of editing CameraSettings.
+    val smoothingIcon = QuickSettingIcon.SMOOTHING
+    val smoothingTitle = R.string.settings_skin_smoothing
+    val smoothingRange = StreamDefaults.SMOOTHING_MIN_PERCENT.toFloat()..StreamDefaults.SMOOTHING_MAX_PERCENT.toFloat()
+    const val smoothingSteps = StreamDefaults.SMOOTHING_MAX_PERCENT - StreamDefaults.SMOOTHING_MIN_PERCENT - 1
 
     /** Formatted "%.1f" is pinned to [Locale.US] so labels never shift with device locale. */
     fun zoomLabel(ratio: Float): String = "${String.format(Locale.US, "%.1f", ratio)}x"

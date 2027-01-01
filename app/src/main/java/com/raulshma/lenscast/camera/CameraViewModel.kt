@@ -81,7 +81,7 @@ class CameraViewModel(
 
     // Live app-scoped state exposed directly — no ViewModel mirrors for state
     // that outlives this ViewModel.
-    override val wifiConnected: StateFlow<Boolean> = connectivityMonitor.isWifiConnected
+    override val lanConnected: StateFlow<Boolean> = connectivityMonitor.isLanConnected
     override val thermalState: StateFlow<ThermalState> = thermalMonitor.thermalState
     override val adaptiveBitrateState: StateFlow<AdaptiveBitrateController.AdaptiveState> =
         streamingManager.adaptiveBitrateState

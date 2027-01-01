@@ -5,6 +5,8 @@ import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URI
+import java.net.URL
+import java.net.URLConnection
 import java.security.SecureRandom
 
 /**
@@ -19,6 +21,7 @@ import java.security.SecureRandom
 class TelegramUploader(
     private val botToken: String,
     private val chatId: String,
+    private val openConnection: (URL) -> URLConnection = URL::openConnection,
 ) : BackupTargetUploader {
 
     override suspend fun upload(source: BackupUploadSource, remoteName: String): Boolean {
@@ -90,7 +93,7 @@ class TelegramUploader(
         writeBody: (java.io.OutputStream) -> Unit,
     ): Boolean {
         val connection = (
-            URI("https://api.telegram.org/bot$botToken/sendDocument").toURL().openConnection()
+            openConnection(URI("https://api.telegram.org/bot$botToken/sendDocument").toURL())
                 as HttpURLConnection
             ).apply {
             requestMethod = "POST"

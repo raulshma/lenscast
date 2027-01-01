@@ -288,6 +288,10 @@ internal class RecordingTakeSession(
 
             val recorder = Recorder.Builder()
                 .setQualitySelector(QualitySelector.from(quality))
+                .apply {
+                    val kbps = streamingManager().recordingBitrateKbps
+                    if (kbps > 0) setTargetVideoEncodingBitRate(kbps * 1000)
+                }
                 .build()
 
             val videoCapture = VideoCapture.withOutput(recorder)

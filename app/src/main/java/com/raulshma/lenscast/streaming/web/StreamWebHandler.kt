@@ -170,7 +170,11 @@ class StreamWebHandler(
                 StreamActionResponse(success = false, error = "${kind.displayName} streaming is disabled")
             )
             is StreamStartOutcome.StartFailed -> actionAdapter.toJson(
-                StreamActionResponse(success = false, error = "Failed to start ${kind.slug} streaming")
+                StreamActionResponse(
+                    success = false,
+                    error = (if (kind == StreamKind.RTSP) streamingManager.rtspServerError.value else null)
+                        ?: "Failed to start ${kind.slug} streaming",
+                )
             )
             // Never answer "failed" while the stream is still live — the
             // toggle already rolled it back; rethrow so the transport reports.

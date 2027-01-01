@@ -69,6 +69,14 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.raulshma.lenscast.AppGraph
 import com.raulshma.lenscast.R
 import com.raulshma.lenscast.core.NetworkUtils
+import com.raulshma.lenscast.camera.StreamOutcomeReporter
+import com.raulshma.lenscast.camera.model.StreamStartOutcome
+import com.raulshma.lenscast.camera.model.StreamToggle
+import com.raulshma.lenscast.core.AuditActions
+import com.raulshma.lenscast.data.rtspResolutionPref
+import com.raulshma.lenscast.streaming.StreamingTransports
+import com.raulshma.lenscast.streaming.rtsp.RtspResolution
+import kotlinx.coroutines.launch
 import com.raulshma.lenscast.core.StreamDefaults
 import com.raulshma.lenscast.data.adaptiveBitrateEnabledPref
 import com.raulshma.lenscast.data.auditRetentionDaysPref
@@ -92,6 +100,8 @@ import com.raulshma.lenscast.data.rtmpEnabledPref
 import com.raulshma.lenscast.data.rtmpUrlPref
 import com.raulshma.lenscast.data.rtspBasicAuthCompatPref
 import com.raulshma.lenscast.data.rtspBindAddressPref
+import com.raulshma.lenscast.data.recordingBitrateKbpsPref
+import com.raulshma.lenscast.data.videoBitrateKbpsPref
 import com.raulshma.lenscast.data.rtspEnabledPref
 import com.raulshma.lenscast.data.rtspInputFormatPref
 import com.raulshma.lenscast.data.rtspPortPref
@@ -261,6 +271,9 @@ fun AppSettingsScreen(
     val streamAudioGainBoost = source.rememberSetting(streamAudioGainBoostPref)
     val recordingAudioEnabled = source.rememberSetting(recordingAudioEnabledPref)
     val rtspEnabled = source.rememberSetting(rtspEnabledPref)
+    val streamSize = source.rememberSetting(rtspResolutionPref)
+    val videoRate = source.rememberSetting(videoBitrateKbpsPref)
+    val recordingRate = source.rememberSetting(recordingBitrateKbpsPref)
     val rtspPort = source.rememberSetting(rtspPortPref)
     val rtspBindAddress = source.rememberSetting(rtspBindAddressPref)
     val rtspBasicAuthCompat = source.rememberSetting(rtspBasicAuthCompatPref)
@@ -601,6 +614,39 @@ fun AppSettingsScreen(
                 }
             }
 
+            item {
+                SettingsSection(title = stringResource(R.string.settings_section_video)) {
+                    val canEdit = capabilities.canEdit
+                    val sizes = RtspResolution.entries.associateBy {
+                        it.wireName.removeSuffix("43") + if (it.width * 3 == it.height * 4) " (4:3)" else " (16:9)"
+                    }
+                    DropdownSetting(
+                        title = stringResource(R.string.settings_stream_size),
+                        options = sizes.keys.toList(),
+                        selected = sizes.entries.first { it.value == streamSize.value }.key,
+                        onSelect = { streamSize.set(sizes.getValue(it)) },
+                        enabled = canEdit,
+                    )
+                    BitrateSetting(videoRate, R.string.settings_video_bitrate, R.string.settings_video_bitrate_help,
+                        StreamDefaults.VIDEO_BITRATE_MAX_KBPS, canEdit)
+                    SwitchSetting(
+                        title = stringResource(R.string.settings_adaptive_encoded_bitrate),
+                        checked = adaptiveEncodedBitrateEnabled.value,
+                        onCheckedChange = { adaptiveEncodedBitrateEnabled.set(it) },
+                        enabled = canEdit,
+                    )
+                    if (adaptiveEncodedBitrateEnabled.value) {
+                        Text(
+                            text = stringResource(R.string.settings_adaptive_encoded_bitrate_description),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    BitrateSetting(recordingRate, R.string.settings_recording_bitrate, R.string.settings_recording_bitrate_help,
+                        StreamDefaults.RECORDING_BITRATE_MAX_KBPS, canEdit)
+                }
+            }
+
             // The keys are the landing points of [initialSection].
             item(key = AppSettingsSection.STREAMING) {
                 SettingsSection(title = stringResource(R.string.settings_section_streaming)) {
@@ -638,27 +684,14 @@ fun AppSettingsScreen(
                         value = jpegQuality.value.toFloat(),
                         range = jpegQualitySliderRange,
                         onValueChange = { jpegQuality.set(it.toInt()) },
-                        enabled = canEdit,
+                        enabled = canEdit && webStreamingEnabled.value,
                     )
                     SwitchSetting(
                         title = stringResource(R.string.settings_adaptive_bitrate),
                         checked = adaptiveBitrateEnabled.value,
                         onCheckedChange = { adaptiveBitrateEnabled.set(it) },
-                        enabled = canEdit,
+                        enabled = canEdit && webStreamingEnabled.value,
                     )
-                    SwitchSetting(
-                        title = stringResource(R.string.settings_adaptive_encoded_bitrate),
-                        checked = adaptiveEncodedBitrateEnabled.value,
-                        onCheckedChange = { adaptiveEncodedBitrateEnabled.set(it) },
-                        enabled = canEdit,
-                    )
-                    if (adaptiveEncodedBitrateEnabled.value) {
-                        Text(
-                            text = stringResource(R.string.settings_adaptive_encoded_bitrate_description),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
                     SliderSetting(
                         commitOnRelease = source.writeStatus != null,
                         title = stringResource(R.string.settings_hls_dvr),
@@ -756,12 +789,23 @@ fun AppSettingsScreen(
                 SettingsSection(title = stringResource(R.string.settings_section_storage)) {
                     val canEdit = capabilities.canEdit
                     SliderSetting(
-                        commitOnRelease = source.writeStatus != null,
+                        commitOnRelease = true,
                         title = stringResource(R.string.settings_storage_quota),
                         value = storageQuotaMb.value.toFloat(),
                         range = storageQuotaSliderRange,
                         steps = StreamDefaultsRange.STORAGE_QUOTA_STEPS,
                         onValueChange = { storageQuotaMb.set(it.toInt()) },
+                        enabled = canEdit,
+                    )
+                    val presetFormat = stringResource(R.string.settings_storage_gib)
+                    val presets = generateSequence(1) { it * 2 }
+                        .takeWhile { it <= StreamDefaults.STORAGE_QUOTA_MB_MAX / 1024 }
+                        .associateBy { presetFormat.format(it) }
+                    DropdownSetting(
+                        title = stringResource(R.string.settings_section_storage),
+                        options = presets.keys.toList(),
+                        selected = presets.entries.firstOrNull { it.value * 1024 == storageQuotaMb.value }?.key ?: stringResource(R.string.option_bind_custom),
+                        onSelect = { storageQuotaMb.set(presets.getValue(it) * 1024) },
                         enabled = canEdit,
                     )
                     Text(
@@ -884,6 +928,9 @@ fun AppSettingsScreen(
                         enabled = canEdit,
                     )
                     if (rtspEnabled.value) {
+                        if (capabilities.bindErrorDisplay) {
+                            RtspListenerControls(app, canEdit)
+                        }
                         PortTextField(
                             port = rtspPort.value,
                             range = StreamDefaults.RTSP_PORT_MIN..StreamDefaults.RTSP_PORT_MAX,
@@ -1313,5 +1360,66 @@ private fun openFullScreenIntentSettings(context: Context) {
         context.startActivity(
             Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:${context.packageName}"))
         )
+    }
+}
+
+@Composable
+private fun BitrateSetting(
+    setting: SettingHandle<Int>,
+    title: Int,
+    help: Int,
+    max: Int,
+    enabled: Boolean,
+) {
+    SliderSetting(
+        title = stringResource(title),
+        value = setting.value.toFloat(),
+        range = StreamDefaults.BITRATE_AUTO_KBPS.toFloat()..max.toFloat(),
+        steps = max / StreamDefaults.VIDEO_BITRATE_MIN_KBPS - 1,
+        zeroLabel = stringResource(R.string.option_auto),
+        onValueChange = { setting.set(it.toInt()) },
+        enabled = enabled,
+        commitOnRelease = true,
+    )
+    Text(stringResource(help), style = MaterialTheme.typography.bodySmall)
+}
+
+@Composable
+private fun RtspListenerControls(app: AppGraph, canEdit: Boolean) {
+    val manager = app.streamingManager
+    val running by manager.isRtspRunning.collectAsState()
+    val enabled by manager.isRtspEnabled.collectAsState()
+    val url by manager.rtspUrl.collectAsState()
+    val context = LocalContext.current
+    var busy by remember { mutableStateOf(false) }
+    val toggle = remember(app) { StreamToggle(StreamingTransports(manager, app.streamingSession)) }
+    Text(stringResource(if (running) R.string.settings_rtsp_listening else R.string.settings_rtsp_stopped))
+    if (running && url.isNotBlank()) {
+        androidx.compose.foundation.text.selection.SelectionContainer { Text(url) }
+    }
+    OutlinedButton(
+        enabled = canEdit && enabled && !busy,
+        onClick = {
+            val stop = running
+            busy = true
+            app.appScope.launch(kotlinx.coroutines.Dispatchers.Main) {
+                try {
+                    val result = if (stop) toggle.stopRtsp() else toggle.startRtsp()
+                    StreamOutcomeReporter({}, {
+                        val message = if (result is StreamStartOutcome.Disabled) R.string.settings_rtsp_disabled
+                            else R.string.settings_rtsp_start_failed
+                        android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+                    }).handleStreamOutcome(result)
+                    if (result == StreamStartOutcome.Started || result == StreamStartOutcome.Stopped) {
+                        runCatching { app.auditLog.recordLocal(if (stop) AuditActions.STREAM_STOP else AuditActions.STREAM_START, "rtsp") }
+                    }
+                } finally {
+                    busy = false
+                }
+            }
+        },
+    ) {
+        Text(if (running) stringResource(R.string.camera_stream_stop_cd, stringResource(R.string.camera_badge_rtsp))
+             else stringResource(R.string.settings_start_rtsp))
     }
 }

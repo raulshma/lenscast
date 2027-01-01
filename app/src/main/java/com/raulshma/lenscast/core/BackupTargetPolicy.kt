@@ -21,6 +21,9 @@ enum class BackupTarget(val wireName: String) {
  */
 object BackupTargetPolicy {
 
+    internal fun allowsLanUpload(wifi: Boolean, ethernet: Boolean, cellular: Boolean): Boolean =
+        (wifi || ethernet) && !cellular
+
     /** The persisted/API default: `"webdav"`. */
     const val DEFAULT_WIRE_NAME = "webdav"
 

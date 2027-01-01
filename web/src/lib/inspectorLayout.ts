@@ -69,7 +69,7 @@ export const BUILTIN_PRESETS: readonly BuiltinInspectorPreset[] = [
     id: 'streaming-links',
     nameKey: 'next.inspector.preset.streamingLinks',
     widthPx: 340,
-    sections: ['channels', 'web-stream', 'audio', 'rtsp', 'whip', 'rtmp', 'clients', 'share']
+    sections: ['channels', 'video', 'web-stream', 'audio', 'rtsp', 'whip', 'rtmp', 'clients', 'share']
       .map((sectionId) => ({ sectionId })),
   },
   {

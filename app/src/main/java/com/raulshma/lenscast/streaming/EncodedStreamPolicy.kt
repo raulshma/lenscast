@@ -10,6 +10,23 @@ package com.raulshma.lenscast.streaming
  */
 object EncodedStreamPolicy {
 
+    enum class SubState(val wireName: String) {
+        DISABLED("disabled"), IDLE("idle"), UNAVAILABLE("encoderUnavailable"),
+        WAITING("awaitingParameters"), READY("ready");
+
+        companion object {
+            fun fromWire(value: String?): SubState? = entries.firstOrNull { it.wireName == value }
+        }
+    }
+
+    fun subState(enabled: Boolean, running: Boolean, encoder: Boolean, parameters: Boolean): SubState = when {
+        !enabled -> SubState.DISABLED
+        !running -> SubState.IDLE
+        !encoder -> SubState.UNAVAILABLE
+        !parameters -> SubState.WAITING
+        else -> SubState.READY
+    }
+
     /** The sink-activity snapshot the verdict reads. */
     data class Inputs(
         val webActive: Boolean,

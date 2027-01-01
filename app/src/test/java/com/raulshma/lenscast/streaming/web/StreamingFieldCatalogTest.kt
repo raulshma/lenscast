@@ -303,6 +303,7 @@ internal object StreamingFieldProbes {
     fun probeValue(key: String, defaults: Map<String, Any?>): Any? = when (key) {
         "rtspInputFormat" -> "NV21"
         "rtspResolution" -> "1080p"
+        "videoBitrateKbps", "recordingBitrateKbps" -> 3500
         "rtspVideoCodec" -> "h265"
         "photoResolution" -> "MATCH_STREAM"
         "photoAspectRatio" -> "R4_3"

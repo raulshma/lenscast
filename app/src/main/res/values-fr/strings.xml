@@ -48,8 +48,8 @@
     <string name="camera_connection_quality_title">Qualité de connexion</string>
     <string name="camera_quality_label">Qualité</string>
     <string name="camera_per_client_stats">Statistiques par client</string>
-    <string name="camera_wifi_banner_active">Pas sur le Wi-Fi</string>
-    <string name="camera_wifi_banner_idle">Pas sur le Wi-Fi — le serveur est peut-être inaccessible</string>
+    <string name="camera_wifi_banner_active">Ni Wi-Fi ni Ethernet</string>
+    <string name="camera_wifi_banner_idle">Ni Wi-Fi ni Ethernet. Le serveur est peut-être inaccessible.</string>
     <string name="camera_server_status_live">Flux en direct actif</string>
     <string name="camera_server_status_ready">Serveur prêt</string>
     <string name="camera_server_status_offline">Hors ligne</string>
@@ -490,7 +490,7 @@
     <string name="settings_bind_address_invalid">Saisissez une adresse IP valide (par exemple 192.168.1.5 ou 100.64.0.5).</string>
     <string name="settings_bind_warning">Seule l\'adresse de liaison peut atteindre ce serveur ; les autres interfaces refuseront les connexions.</string>
     <string name="settings_bind_warning_remote">L\'enregistrement d\'une adresse de liaison sur l\'appareil appairé peut déconnecter cette application. Ne le faites que si vous pouvez rouvrir les réglages de l\'appareil.</string>
-    <string name="settings_adaptive_bitrate">Débit adaptatif</string>
+    <string name="settings_adaptive_bitrate">Débit MJPEG adaptatif</string>
     <string name="settings_adaptive_encoded_bitrate">Débit encodé adaptatif</string>
     <string name="settings_adaptive_encoded_bitrate_description">Réduit le débit de l\'encodeur sur un réseau lent (ou en cas de chaleur) et le rétablit quand la bande passante revient — mesuré sur les envois RTSP, WebSocket et HLS</string>
     <string name="settings_hls_dvr">Fenêtre DVR HLS</string>
@@ -505,8 +505,8 @@
     <string name="settings_continuous_recording_description">Enregistre des segments en boucle à la manière d\'un NVR, bout à bout ; les segments plus anciens expirent au fil de la fenêtre de rétention des captures</string>
     <string name="settings_segment_length">Durée des segments (minutes)</string>
     <string name="settings_section_storage">Stockage</string>
-    <string name="settings_storage_quota">Quota de stockage (Mo)</string>
-    <string name="settings_storage_quota_description">Une fois que les médias LensCast dépassent le quota, les captures les plus anciennes sont supprimées automatiquement (100 Mo – 32 Go)</string>
+    <string name="settings_storage_quota">Quota de stockage (Mio)</string>
+    <string name="settings_storage_quota_description">Une fois que les médias LensCast dépassent le quota, les captures les plus anciennes sont supprimées automatiquement (100 Mio – 256 Gio)</string>
     <string name="settings_encrypt_captures">Chiffrer les captures au repos</string>
     <string name="settings_encrypt_captures_description">Chiffre les nouvelles photos et vidéos en AES-256-GCM sous une clé protégée par le matériel. Les captures existantes restent lisibles quoi qu\'il en soit ; pendant l\'activation, les miniatures vidéo affichent un espace réservé (la lecture fonctionne) et les sauvegardes sont téléversées déchiffrées</string>
     <string name="settings_section_background">Arrière-plan</string>
@@ -521,7 +521,7 @@
     <string name="settings_keep_awake">Garder l\'appareil actif</string>
     <string name="settings_keep_awake_description">Maintient le CPU éveillé tant que l\'application tourne, afin que les règles d\'automatisation se déclenchent à l\'heure même écran verrouillé. Consomme plus de batterie ; quitter l\'application libère le maintien. Le Doze profond (débranché et immobile) peut quand même le suspendre — associez-le à l\'exemption d\'optimisation de la batterie ci-dessus.</string>
     <string name="settings_section_rtsp">Flux RTSP</string>
-    <string name="settings_enable_rtsp">Activer la diffusion RTSP</string>
+    <string name="settings_enable_rtsp">Autoriser la diffusion RTSP</string>
     <string name="settings_rtsp_port">Port RTSP</string>
     <string name="settings_rtsp_port_invalid">Saisissez un port entre %1$d et %2$d</string>
     <string name="settings_rtsp_bind_address">Adresse de liaison RTSP</string>
@@ -700,7 +700,7 @@
     <string name="settings_backup_auto_upload">Téléverser automatiquement les nouvelles captures</string>
     <string name="settings_backup_url">URL de la collection WebDAV</string>
     <string name="settings_backup_password">Mot de passe (laisser vide pour conserver)</string>
-    <string name="settings_backup_wifi_only">Téléverser uniquement en Wi-Fi</string>
+    <string name="settings_backup_wifi_only">Envoi par Wi-Fi ou Ethernet uniquement</string>
 
     <!-- Pastilles d'objectifs : l'écran caméra construit les libellés à partir du type d'objectif, jamais de chaînes fixes. -->
     <string name="lens_front">Front</string>
@@ -1415,4 +1415,17 @@
     <string name="viewer_save_failed">Impossible d’enregistrer le fichier</string>
     <string name="viewer_codec_note">Modification facultative de la caméra. Choisir un codec et enregistrer redémarre le flux principal pour tous. Ne rien cocher pour conserver le codec actuel.</string>
     <string name="viewer_rtsp_unavailable">Activez RTSP en clair sur un réseau de confiance ou choisissez Automatique pour HTTP ou HTTPS.</string>
+    <string name="settings_video_bitrate">Débit du flux (kbit/s)</string>
+    <string name="settings_recording_bitrate">Débit d’enregistrement (kbit/s)</string>
+    <string name="settings_video_bitrate_help">Plafond du débit adaptatif. Le pré-enregistrement utilise le débit du flux.</string>
+    <string name="settings_recording_bitrate_help">Pour le prochain enregistrement. Le mode auto utilise la qualité choisie.</string>
+    <string name="settings_rtsp_stopped">Activée, arrêtée</string>
+    <string name="settings_rtsp_listening">En écoute</string>
+    <string name="settings_storage_gib">%1$d Gio</string>
+    <string name="settings_rtsp_disabled">RTSP est désactivé</string>
+    <string name="settings_rtsp_start_failed">Impossible de démarrer RTSP</string>
+    <string name="settings_start_rtsp">Démarrer RTSP</string>
+    <string name="settings_stream_size">Résolution et format du flux</string>
+    <string name="viewer_try_main">Essayer le flux RTSP principal</string>
+    <string name="viewer_sub_unavailable">Flux secondaire RTSP indisponible. Vérifiez son activation et la prise en charge d’un deuxième encodeur.</string>
 </resources>

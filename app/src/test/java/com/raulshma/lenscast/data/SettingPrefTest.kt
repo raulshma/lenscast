@@ -186,13 +186,24 @@ class SettingPrefTest {
     }
 
     @Test
+    fun `video targets keep auto and bound manual values before bps conversion`() {
+        assertEquals(0, videoBitrateKbpsPref.roundTrip(-1))
+        assertEquals(0, recordingBitrateKbpsPref.roundTrip(0))
+        assertEquals(500, videoBitrateKbpsPref.roundTrip(1))
+        assertEquals(8000, videoBitrateKbpsPref.roundTrip(Int.MAX_VALUE))
+        assertEquals(50000, recordingBitrateKbpsPref.roundTrip(Int.MAX_VALUE))
+        assertEquals(4096, recordingBitrateKbpsPref.roundTrip(4096))
+    }
+
+    @Test
     fun `storage quota saver clamps to the quota bounds`() {
         assertEquals(100, storageQuotaMbPref.roundTrip(1))
         assertEquals(
             StreamDefaults.STORAGE_QUOTA_MB_DEFAULT,
             storageQuotaMbPref.roundTrip(StreamDefaults.STORAGE_QUOTA_MB_DEFAULT),
         )
-        assertEquals(32768, storageQuotaMbPref.roundTrip(1_000_000))
+        assertEquals(262144, storageQuotaMbPref.roundTrip(1_000_000))
+        assertEquals(256L * 1024 * 1024 * 1024, StorageManager.quotaBytes(262144))
     }
 
     @Test

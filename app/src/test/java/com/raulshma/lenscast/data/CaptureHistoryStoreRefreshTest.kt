@@ -36,6 +36,21 @@ class CaptureHistoryStoreRefreshTest {
     @get:Rule
     val tmp = TemporaryFolder()
 
+    @Test
+    fun `append and manual cleanup never evict against a stale display quota`() {
+        val context = mockk<Context>()
+        every { context.filesDir } returns tmp.root
+        val resolver = mockk<ContentResolver>()
+        every { resolver.query(any(), any(), any(), any(), any()) } returns null
+        every { context.contentResolver } returns resolver
+        val store = CaptureHistoryStore(context, quotaMb = { 100 }, evictionQuotaMb = { 262144 })
+        val entry = store.createPhotoEntry("kept.jpg", "content://media/external/images/media/5", 200L * 1024 * 1024)
+        store.add(entry)
+        assertEquals(100L * 1024 * 1024, store.quotaBytes())
+        assertTrue(store.enforceQuota().isEmpty())
+        assertTrue(store.history.value.contains(entry))
+    }
+
     /** The photo the device holds: MediaStore id 7, under the LensCast folder. */
     private val devicePhoto = "content://media/external/images/media/7"
 

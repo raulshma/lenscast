@@ -62,6 +62,8 @@ import com.raulshma.lenscast.data.rtmpEnabledPref
 import com.raulshma.lenscast.data.rtmpUrlPref
 import com.raulshma.lenscast.data.rtspBasicAuthCompatPref
 import com.raulshma.lenscast.data.rtspBindAddressPref
+import com.raulshma.lenscast.data.recordingBitrateKbpsPref
+import com.raulshma.lenscast.data.videoBitrateKbpsPref
 import com.raulshma.lenscast.data.rtspEnabledPref
 import com.raulshma.lenscast.data.rtspInputFormatPref
 import com.raulshma.lenscast.data.rtspPortPref
@@ -382,6 +384,12 @@ class SettingsApplier(
             }
         }
 
+        scope.launch {
+            settingsDataStore.live { it[recordingBitrateKbpsPref] }.collectLatest {
+                streamingManager.recordingBitrateKbps = it
+            }
+        }
+
         // RTSP settings
         scope.launch {
             settingsDataStore.live {
@@ -391,6 +399,7 @@ class SettingsApplier(
                     bindAddress = it[rtspBindAddressPref],
                     format = it[rtspInputFormatPref],
                     resolution = it[rtspResolutionPref],
+                    bitrateKbps = it[videoBitrateKbpsPref],
                     codec = it[rtspVideoCodecPref],
                 )
             }.collectLatest { rtsp ->
@@ -398,7 +407,7 @@ class SettingsApplier(
                 streamingManager.setRtspPort(rtsp.port)
                 streamingManager.setRtspBindAddress(rtsp.bindAddress)
                 streamingManager.setRtspInputFormat(rtsp.format)
-                streamingManager.setRtspResolution(rtsp.resolution)
+                streamingManager.setRtspResolution(rtsp.resolution, rtsp.bitrateKbps)
                 streamingManager.setRtspVideoCodec(rtsp.codec)
             }
         }
@@ -956,6 +965,7 @@ class SettingsApplier(
         val bindAddress: String,
         val format: RtspInputFormat,
         val resolution: RtspResolution,
+        val bitrateKbps: Int,
         val codec: RtspVideoCodec,
     )
 

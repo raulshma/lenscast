@@ -72,6 +72,8 @@ class StatusWebHandler(
                 rtspEnabled = streamingManager.isRtspEnabled.value,
                 rtspStreamingActive = streamingManager.isRtspRunning.value,
                 rtspUrl = streamingManager.rtspUrl.value,
+                rtspSubState = streamingManager.subStreamState(),
+                rtspError = streamingManager.rtspServerError.value,
                 rtmpEnabled = streamingManager.isRtmpEnabled.value,
                 rtmpActive = streamingManager.isRtmpActive(),
                 rtmpStatus = streamingManager.rtmpStatus.value.wireName,

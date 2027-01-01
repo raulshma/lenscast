@@ -46,6 +46,14 @@ class LiveViewerPlayerTest {
     }
 
     @Test
+    fun `only a typed RTSP response reaches viewer diagnostics`() {
+        assertEquals(503, rtspResponseCode(IOException("outer", IOException("DESCRIBE 503"))))
+        assertEquals(404, rtspResponseCode(IOException("SETUP 404")))
+        assertEquals(null, rtspResponseCode(IOException("rtsp://private/ 404")))
+        assertEquals(null, rtspResponseCode(IOException("PLAY 503 extra")))
+    }
+
+    @Test
     fun `temporary inactivity refreshes the port and preserves paired host and sub path`() = kotlinx.coroutines.test.runTest {
         val device = CompanionDevice("cam", "Door", "127.0.0.1", 8080, auth = CompanionAuthKind.BASIC,
             addedAtMs = 0, playbackMode = com.raulshma.lenscast.companion.model.PlaybackMode.SUB)

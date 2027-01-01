@@ -89,7 +89,7 @@ async function main() {
     updatedAtMs: 1,
     activePresetId: 'streaming-links',
     column: { widthPx: widths[0], widthPreset: 'custom', collapsed: false },
-    sections: ['channels', 'web-stream', 'audio', 'rtsp', 'whip', 'rtmp', 'clients', 'share'].map((sectionId) => ({
+    sections: ['channels', 'video', 'web-stream', 'audio', 'rtsp', 'whip', 'rtmp', 'clients', 'share'].map((sectionId) => ({
       id: sectionId, kind: 'builtin', sectionId, visible: true, collapsed: false,
       hiddenItems: [], customTitle: null, items: [],
     })),
@@ -106,7 +106,7 @@ async function main() {
   }, layoutDoc)
   await page.goto(url, { waitUntil: 'domcontentloaded' })
   await page.waitForSelector('aside.nx-inspector', { timeout: 15000 })
-  await page.waitForSelector('[data-section-id="web-stream"] .nx-field-row', { timeout: 15000 })
+  await page.waitForSelector('[data-section-id="video"] .nx-field-row', { timeout: 15000 })
   await page.waitForTimeout(800)
 
   const aside = page.locator('aside.nx-inspector')

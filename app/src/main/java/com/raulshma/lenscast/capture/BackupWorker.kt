@@ -13,9 +13,20 @@ import com.raulshma.lenscast.core.MediaCrypto
 import com.raulshma.lenscast.core.TelegramUploader
 import com.raulshma.lenscast.core.WebDavBackupTarget
 import com.raulshma.lenscast.core.WebDavUploader
+import com.raulshma.lenscast.core.NetworkUtils
+import com.raulshma.lenscast.data.backupEnabledPref
+import com.raulshma.lenscast.data.backupTargetPref
+import com.raulshma.lenscast.data.backupWebdavUrlPref
+import com.raulshma.lenscast.data.backupWebdavUsernamePref
+import com.raulshma.lenscast.data.backupWebdavPasswordPref
+import com.raulshma.lenscast.data.backupWifiOnlyPref
+import com.raulshma.lenscast.data.telegramChatIdPref
+import com.raulshma.lenscast.data.telegramBotTokenPref
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.net.URL
+import java.net.URLConnection
 
 /**
  * Uploads one captured media file to the configured backup target — WebDAV
@@ -24,14 +35,14 @@ import java.io.File
  * request per file (enqueued by the capture producers), so the app can die,
  * the network can be slow, or the target can be down without losing the
  * upload — WorkManager retries with its backoff policy. Constraints,
- * retries, and the Wi-Fi-only gate are identical across targets.
+ * retries, and the LAN-only gate are identical across targets.
  *
  * Two upload-time behaviors beyond the plain file case: media encrypted at
  * rest is uploaded *decrypted* (a [BackupUploadSource.StreamSource] over the
  * resolver's transparent stream, sized from the plaintext math — a backup
  * that only the device's Keystore could read would not be a backup), and the
  * tamper-response path enqueues [enqueueExpedited] requests that skip the
- * Wi-Fi-only gate and retry on an aggressive linear backoff, because a
+ * LAN-only gate and retry on an aggressive linear backoff, because a
  * yanked camera is not coming back to the network.
  */
 class BackupWorker(
@@ -42,42 +53,50 @@ class BackupWorker(
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val app = applicationContext.applicationContext as? MainApplication
             ?: return@withContext Result.failure()
-        val store = app.settingsDataStore
+        val settings = app.settingsDataStore.read { it }
 
         val filePath = inputData.getString(KEY_FILE_PATH)
         if (filePath.isNullOrBlank()) return@withContext Result.failure()
-        if (!store.backupEnabled.value) return@withContext Result.success()
+        if (!settings[backupEnabledPref]) return@withContext Result.success()
 
         // The routing verdict: the selected target only when its credentials
         // are configured; null fails this attempt exactly like a missing
         // WebDAV URL always did — no silent cross-target fallback.
-        val webdavUrl = store.backupWebdavUrl.value.trim()
+        val webdavUrl = settings[backupWebdavUrlPref].trim()
         val target = BackupTargetPolicy.resolve(
-            target = BackupTargetPolicy.parse(store.backupTarget.value),
+            target = BackupTargetPolicy.parse(settings[backupTargetPref]),
             webdavConfigured = webdavUrl.startsWith("http"),
-            telegramConfigured = store.telegramBotToken.value.isNotBlank() &&
-                store.telegramChatId.value.isNotBlank(),
+            telegramConfigured = settings[telegramBotTokenPref].isNotBlank() &&
+                settings[telegramChatIdPref].isNotBlank(),
         ) ?: return@withContext Result.failure()
 
         // The tamper response's bypass: a power-cut expedite uploads over
-        // whatever network exists — waiting for Wi-Fi means waiting forever.
+        // whatever network exists — waiting for the LAN means waiting forever.
         val bypassWifiOnly = inputData.getBoolean(KEY_BYPASS_WIFI_ONLY, false)
-        if (!bypassWifiOnly && store.backupWifiOnly.value && !app.connectivityMonitor.isWifiConnected.value) {
-            Log.d(TAG, "Deferring backup of ${File(filePath).name}: not on Wi-Fi")
-            return@withContext Result.retry()
-        }
+        // Each WebDAV directory request and the final upload must use the checked
+        // route. Losing it triggers retry instead of switching to cellular.
+        val openConnection: (URL) -> URLConnection =
+            if (!bypassWifiOnly && settings[backupWifiOnlyPref]) {
+                val network = NetworkUtils.activeLanNetwork(applicationContext)
+                    ?: return@withContext Result.retry()
+                network::openConnection
+            } else {
+                URL::openConnection
+            }
 
         val uploader: BackupTargetUploader = when (target) {
             BackupTarget.WEBDAV -> WebDavBackupTarget(
                 WebDavUploader(
                     baseUrl = webdavUrl,
-                    username = store.backupWebdavUsername.value,
-                    password = store.backupWebdavPassword.value,
+                    username = settings[backupWebdavUsernamePref],
+                    password = settings[backupWebdavPasswordPref],
+                    openConnection = openConnection,
                 ),
             )
             BackupTarget.TELEGRAM -> TelegramUploader(
-                botToken = store.telegramBotToken.value.trim(),
-                chatId = store.telegramChatId.value.trim(),
+                botToken = settings[telegramBotTokenPref].trim(),
+                chatId = settings[telegramChatIdPref].trim(),
+                openConnection = openConnection,
             )
         }
 
@@ -151,7 +170,7 @@ class BackupWorker(
         /**
          * The tamper response's urgent variant: expedited (degrading to a
          * regular request where the OS refuses), aggressive linear backoff,
-         * and the Wi-Fi-only gate lifted for this request. The capture's
+         * and the LAN-only gate lifted for this request. The capture's
          * normal request — if one is still queued — is cancelled first, so
          * the same file cannot upload twice.
          */

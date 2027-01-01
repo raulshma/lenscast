@@ -71,6 +71,13 @@ class SettingsDataStoreLiveTest {
         store = newStore(shareInScope = CoroutineScope(SupervisorJob() + parkedDispatcher()))
     }
 
+    @Test
+    fun `eviction reads the saved quota while the gallery still shows the placeholder`() = runBlocking {
+        store.saveStorageQuotaMb(StreamDefaults.STORAGE_QUOTA_MB_MAX)
+        assertEquals(StreamDefaults.STORAGE_QUOTA_MB_DEFAULT, store.storageQuotaMb.value)
+        assertEquals(StreamDefaults.STORAGE_QUOTA_MB_MAX, store.storageQuotaMbFromDisk())
+    }
+
     @After
     fun tearDown() {
         scopes.forEach { it.cancel() }

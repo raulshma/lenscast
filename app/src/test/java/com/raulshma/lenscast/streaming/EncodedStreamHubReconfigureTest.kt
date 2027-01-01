@@ -157,6 +157,31 @@ class EncodedStreamHubReconfigureTest {
     }
 
     @Test
+    fun `enabling Sub on a live main stream separates encoder start from SDP readiness`() {
+        val main = FakeVideoEncoder()
+        val sub = FakeVideoEncoder().apply { waitingForFormat = true }
+        val hub = hubWith(main, sub)
+        hub.refresh()
+        assertFalse(hub.isSubEncoderRunning())
+        hub.setSubStreamEnabled(true)
+        hub.refresh()
+        assertTrue(hub.isSubEncoderRunning())
+        assertEquals(EncodedStreamPolicy.SubState.WAITING, hub.subStreamState())
+        assertNull(hub.videoParameters(true))
+        assertTrue(hub.videoParameters(false) != null)
+        sub.waitingForFormat = false
+        assertEquals(EncodedStreamPolicy.SubState.READY, hub.subStreamState())
+        assertTrue(hub.videoParameters(true) != null)
+        hub.setSubStreamEnabled(false)
+        hub.refresh()
+        assertEquals(EncodedStreamPolicy.SubState.DISABLED, hub.subStreamState())
+        assertFalse(hub.isSubEncoderRunning())
+        assertNull(hub.videoParameters(true))
+        assertTrue(main.started)
+        hub.stop()
+    }
+
+    @Test
     fun `a permanent reconfigure failure nulls the encoder so the source answers null`() {
         val encoder = FakeVideoEncoder()
         val hub = hubWith(encoder)

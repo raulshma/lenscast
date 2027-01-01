@@ -497,6 +497,7 @@ export default function LiveView(props: {
                   state={state}
                   kind={section().kind}
                   sectionId={section().sectionId}
+                  hasVideoSection={visibleSections().some(s => s.kind === 'builtin' && s.sectionId === 'video')}
                   items={section().items}
                   readOnly={state.isViewer()}
                 />

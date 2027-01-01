@@ -112,6 +112,7 @@ export default function LegacyShell(props: Props) {
               settings={state.settings}
               isViewer={state.isViewer}
               updateCamera={state.updateCamera}
+              updateStreamingDebounced={state.updateStreamingDebounced}
               handleSelectLens={state.handleSelectLens}
             />
           )}
@@ -155,6 +156,8 @@ export default function LegacyShell(props: Props) {
           setActiveTab={state.setActiveTab}
         >
           <AppSettingsPanel
+            handleStartRtspStream={state.handleStartRtspStream}
+            handleStopRtspStream={state.handleStopRtspStream}
             settings={state.settings}
             status={state.status}
             streamActionLoading={state.streamActionLoading}

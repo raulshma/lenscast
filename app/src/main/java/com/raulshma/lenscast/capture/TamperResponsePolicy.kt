@@ -7,7 +7,7 @@ package com.raulshma.lenscast.capture
  * Coordinator; this policy decides the *preservation* response — flush the
  * detection-event log so the recorded event is on disk before the power
  * dies, and (when backup is armed at all) promote every pending un-uploaded
- * capture's backup to an expedited request that skips the Wi-Fi-only gate.
+ * capture's backup to an expedited request that skips the LAN-only gate.
  *
  * The Wi-Fi bypass is deliberate, not incidental: the most likely next act
  * after a power cut is the camera leaving the network for good, so evidence
@@ -22,7 +22,7 @@ object TamperResponsePolicy {
         val flushEventLog: Boolean,
         /** Expedite the pending captures' backups (cancel + re-enqueue). */
         val expediteBackup: Boolean,
-        /** The expedited requests ignore the Wi-Fi-only backup setting. */
+        /** The expedited requests ignore the LAN-only backup setting. */
         val bypassWifiOnly: Boolean,
     )
 

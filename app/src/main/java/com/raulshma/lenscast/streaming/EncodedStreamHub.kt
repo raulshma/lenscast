@@ -346,6 +346,17 @@ internal class EncodedStreamHub(
 
     fun isSubStreamEnabled(): Boolean = subEnabled
 
+    fun isSubEncoderRunning(): Boolean = subEncoder != null
+
+    fun subStreamState() = synchronized(stateLock) {
+        EncodedStreamPolicy.subState(
+            enabled = subEnabled,
+            running = running.get(),
+            encoder = isSubEncoderRunning(),
+            parameters = subSps != null && subPps != null,
+        )
+    }
+
     private fun ensureSubEncoderLocked() {
         if (!subEnabled || !running.get()) {
             stopSubEncoderLocked()

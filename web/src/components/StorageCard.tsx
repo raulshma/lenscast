@@ -1,7 +1,8 @@
 import { Show } from 'solid-js'
 import type { AllSettings } from '../types'
 import { API_DEFAULTS } from '../api/defaults'
-import { clampQuotaMb, clampRetentionDays } from '../lib/storageForecast'
+import StorageQuotaInput from './StorageQuotaInput'
+import { clampRetentionDays } from '../lib/storageForecast'
 import { createStorageForecast } from '../hooks/useStorageForecast'
 import { formatBytes } from '../format'
 import SettingsCard from './SettingsCard'
@@ -17,7 +18,7 @@ interface Props {
  * Capture, detection-event and statistics retention windows, in days, plus
  * the storage quota in MB. 0 keeps everything; items older than the window
  * are deleted (for the statistics: counted out), and media past the quota
- * ages out oldest-first. Number inputs follow the MQTT card's broker-port
+ * ages out oldest-first. Retention inputs follow the MQTT card's broker-port
  * pattern: debounce-save while typing, only when the text parses as an
  * integer — the input's min/max stop the spinners but not free-typed text,
  * so each save clamps explicitly.
@@ -76,18 +77,10 @@ export default function StorageCard(props: Props) {
           <span class="field-label">{t('storage.quota')}</span>
           <span class="field-value">{stream()?.storageQuotaMb ?? API_DEFAULTS.storageQuotaMb}</span>
         </div>
-        <input
-          id="storage-quota-mb"
-          type="number"
-          class="field-input field-input-full"
-          min={API_DEFAULTS.storageQuotaMinMb}
-          max={API_DEFAULTS.storageQuotaMaxMb}
-          step={100}
-          value={stream()?.storageQuotaMb ?? API_DEFAULTS.storageQuotaMb}
-          onInput={(e) => {
-            const v = clampQuotaMb(e.currentTarget.value)
-            if (v !== null) props.updateStreamingDebounced({ storageQuotaMb: v })
-          }}
+        <StorageQuotaInput
+          id="storage-quota-mb" class="field-input field-input-full"
+          value={stream()?.storageQuotaMb}
+          onCommit={(storageQuotaMb) => props.updateStreamingAndSave({ storageQuotaMb })}
         />
       </div>
 

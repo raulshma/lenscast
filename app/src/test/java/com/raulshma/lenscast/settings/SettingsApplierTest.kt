@@ -71,6 +71,8 @@ import com.raulshma.lenscast.data.rtspEnabledPref
 import com.raulshma.lenscast.data.rtspInputFormatPref
 import com.raulshma.lenscast.data.rtspBindAddressPref
 import com.raulshma.lenscast.data.rtspPortPref
+import com.raulshma.lenscast.data.recordingBitrateKbpsPref
+import com.raulshma.lenscast.data.videoBitrateKbpsPref
 import com.raulshma.lenscast.data.rtspResolutionPref
 import com.raulshma.lenscast.data.rtspSubStreamEnabledPref
 import com.raulshma.lenscast.data.rtspTlsEnabledPref
@@ -223,6 +225,8 @@ class SettingsApplierTest {
         val rtspBindAddress = "127.0.0.1"
         val rtspFormat = RtspInputFormat.NV12
         val rtspResolution = RtspResolution.P720_43
+        val videoRate = 3500
+        val recordingRate = 12000
         val rtspCodec = RtspVideoCodec.H265
         val rtspTls = !rtspTlsEnabledPref.default
         val rtspSubStream = !rtspSubStreamEnabledPref.default
@@ -302,6 +306,8 @@ class SettingsApplierTest {
             Seeded(rtspBindAddressPref, rtspBindAddress),
             Seeded(rtspInputFormatPref, rtspFormat),
             Seeded(rtspResolutionPref, rtspResolution),
+            Seeded(videoBitrateKbpsPref, videoRate),
+            Seeded(recordingBitrateKbpsPref, recordingRate),
             Seeded(rtspVideoCodecPref, rtspCodec),
             Seeded(rtspTlsEnabledPref, rtspTls),
             Seeded(rtspSubStreamEnabledPref, rtspSubStream),
@@ -583,7 +589,9 @@ class SettingsApplierTest {
         verify(exactly = 1) { streamingManager.setRtspBindAddress(seed.rtspBindAddress) }
         verify(exactly = 0) { streamingManager.setRtspBindAddress(rtspBindAddressPref.default) }
         verify(exactly = 1) { streamingManager.setRtspInputFormat(seed.rtspFormat) }
-        verify(exactly = 1) { streamingManager.setRtspResolution(seed.rtspResolution) }
+        verify(exactly = 1) { streamingManager.setRtspResolution(seed.rtspResolution, seed.videoRate) }
+        verify(exactly = 1) { streamingManager.recordingBitrateKbps = seed.recordingRate }
+        verify(exactly = 0) { streamingManager.recordingBitrateKbps = 0 }
         verify(exactly = 1) { streamingManager.setRtspVideoCodec(seed.rtspCodec) }
         verify(exactly = 1) { streamingManager.setRtspTlsEnabled(seed.rtspTls) }
         verify(exactly = 1) { streamingManager.setRtspSubStreamEnabled(seed.rtspSubStream) }
@@ -980,13 +988,22 @@ class SettingsApplierTest {
     }
 
     @Test
+    fun `stream and next recording bitrate writes are independent`() = applierTest { rig ->
+        rig.set(videoBitrateKbpsPref, 0)
+        verify(exactly = 1) { streamingManager.setRtspResolution(seed.rtspResolution, 0) }
+        rig.set(recordingBitrateKbpsPref, 6000)
+        verify(exactly = 1) { streamingManager.recordingBitrateKbps = 6000 }
+        verify(exactly = 2) { streamingManager.setRtspResolution(any(), any()) }
+    }
+
+    @Test
     fun `one rtsp field change re-applies the whole rtsp group in one pass`() = applierTest { rig ->
         rig.set(rtspPortPref, 9655)
         verify(exactly = 1) { streamingManager.setRtspPort(9655) }
         verify(exactly = 2) { streamingManager.setRtspPort(any()) }
         verify(exactly = 2) { streamingManager.setRtspEnabled(seed.rtspEnabled) }
         verify(exactly = 2) { streamingManager.setRtspInputFormat(seed.rtspFormat) }
-        verify(exactly = 2) { streamingManager.setRtspResolution(seed.rtspResolution) }
+        verify(exactly = 2) { streamingManager.setRtspResolution(seed.rtspResolution, seed.videoRate) }
         verify(exactly = 2) { streamingManager.setRtspVideoCodec(seed.rtspCodec) }
     }
 

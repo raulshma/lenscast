@@ -1,7 +1,7 @@
 import { Show, type JSX } from 'solid-js'
 import { API_DEFAULTS } from '../../../../api/defaults'
 import type { NightVisionMode } from '../../../../types'
-import type { NextState } from '../../NextState'
+import { streamingCardProps, type NextState } from '../../NextState'
 import { t } from '../../../../lib/i18n'
 import LensPanel from '../system/cards/LensPanel'
 import ExposurePanel from '../system/cards/ExposurePanel'
@@ -16,7 +16,7 @@ import PrivacyMaskingPanel from '../system/cards/PrivacyMaskingPanel'
 import IntervalCapturePanel from '../system/cards/IntervalCapturePanel'
 import RecordingPanel from '../system/cards/RecordingPanel'
 import WatchdogPanel from '../system/cards/WatchdogPanel'
-import { WebStreamCard, AudioCard, HttpsCard, RtspCard, KeepAwakeCard } from '../system/StreamingCards'
+import { VideoCard, WebStreamCard, AudioCard, HttpsCard, RtspCard, KeepAwakeCard } from '../system/StreamingCards'
 import WhipPanel from '../system/cards/WhipPanel'
 import RtmpPanel from '../system/cards/RtmpPanel'
 import StoragePanel from './StoragePanel'
@@ -48,6 +48,7 @@ interface Props {
   items: readonly string[]
   customTitle?: string | null
   readOnly: boolean
+  hasVideoSection?: boolean
 }
 
 /**
@@ -74,12 +75,7 @@ export default function InspectorSectionContent(props: Props): JSX.Element {
   if (props.kind === 'custom') {
     return <CustomSectionPanel state={state} itemIds={props.items} readOnly={props.readOnly} />
   }
-  const streamingProps = () => ({
-    settings: state.settings,
-    updateStreamingAndSave: state.updateStreamingAndSave,
-    updateStreamingDebounced: state.updateStreamingDebounced,
-    setRecordingConfigAudio: (v: boolean) => state.setRecordingConfig({ ...state.recordingConfig(), includeAudio: v }),
-  })
+  const streamingCards = streamingCardProps(state)
   const streamStatusProps = () => ({
     settings: state.settings,
     status: state.status,
@@ -202,12 +198,14 @@ export default function InspectorSectionContent(props: Props): JSX.Element {
           />
         </Show>
       )
+    case 'video':
+      return <VideoCard {...streamingCards} />
     case 'web-stream':
-      return <WebStreamCard {...streamingProps()} />
+      return <WebStreamCard {...streamingCards} includeLegacyVideo={props.hasVideoSection === false} />
     case 'audio':
-      return <AudioCard {...streamingProps()} />
+      return <AudioCard {...streamingCards} />
     case 'rtsp':
-      return <RtspCard {...streamingProps()} />
+      return <RtspCard {...streamingCards} />
     case 'whip':
       return (
         <Show when={state.settings()?.streaming}>
@@ -221,9 +219,9 @@ export default function InspectorSectionContent(props: Props): JSX.Element {
         </Show>
       )
     case 'https':
-      return <HttpsCard {...streamingProps()} />
+      return <HttpsCard {...streamingCards} />
     case 'keep-awake':
-      return <KeepAwakeCard {...streamingProps()} />
+      return <KeepAwakeCard {...streamingCards} />
     case 'recording-timeline':
       return <RecordingTimelinePanel />
     case 'multicam':

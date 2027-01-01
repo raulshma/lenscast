@@ -52,6 +52,10 @@ const CUSTOM_IDS = [
   'streaming.webEnabled',
   'streaming.webQuality',
   'streaming.resolution',
+  'streaming.videoBitrate',
+  'streaming.adaptiveEncoded',
+  'streaming.recordingBitrate',
+  'streaming.skinSmoothing',
   'streaming.adaptiveBitrate',
   'streaming.audioEnabled',
   'streaming.rtspEnabled',
@@ -221,7 +225,7 @@ afterEach(() => {
 })
 
 describe('CustomSectionPanel catalog and ordering', () => {
-  it('covers exactly the forty custom catalog IDs and renders every one in the supplied order', () => {
+  it('covers exactly the custom catalog IDs and renders every one in the supplied order', () => {
     expect([...new Set(customControlItems().map((item) => item.id))].sort()).toEqual([...CUSTOM_IDS].sort())
     const requested = [
       'masking.edit',
@@ -403,6 +407,25 @@ describe('CustomSectionPanel camera bindings', () => {
 })
 
 describe('CustomSectionPanel streaming and detection bindings', () => {
+  it('pins each Video control independently of the Web toggle', () => {
+    const panel = mountPanel([
+      'streaming.webEnabled', 'streaming.videoBitrate', 'streaming.recordingBitrate',
+      'streaming.adaptiveEncoded', 'streaming.skinSmoothing', 'streaming.adaptiveBitrate',
+    ])
+    fireEvent.click(panel.inRow('streaming.webEnabled').getByRole('checkbox'))
+    expect((panel.inRow('streaming.adaptiveBitrate').getByRole('checkbox') as HTMLInputElement).disabled).toBe(true)
+    fireEvent.click(panel.inRow('streaming.adaptiveEncoded').getByRole('checkbox'))
+    expect(panel.updateStreamingAndSave).toHaveBeenCalledWith({
+      adaptiveEncodedBitrateEnabled: !settingsFixture.streaming.adaptiveEncodedBitrateEnabled,
+    })
+    for (const [id, value] of [['videoBitrate', '3500'], ['recordingBitrate', '2500'], ['skinSmoothing', '50']]) {
+      fireEvent.input(panel.inRow('streaming.' + id).getByRole('slider'), { target: { value } })
+    }
+    expect(panel.updateStreamingDebounced.mock.calls).toEqual([
+      [{ videoBitrateKbps: 3500 }], [{ recordingBitrateKbps: 2500 }], [{ skinSmoothingPercent: 50 }],
+    ])
+  })
+
   it('uses immediate saves for toggles/resolution and the existing debouncer for JPEG quality', () => {
     const panel = mountPanel([
       'streaming.webEnabled',

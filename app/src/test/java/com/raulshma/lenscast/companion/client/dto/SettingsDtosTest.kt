@@ -139,6 +139,8 @@ class SettingsDtosTest {
         assertEquals(14, streaming.eventRetentionDays)
         assertEquals(21, streaming.statsRetentionDays)
         assertEquals(0, streaming.auditRetentionDays)
+        assertEquals(3_500, streaming.videoBitrateKbps)
+        assertEquals(12_000, streaming.recordingBitrateKbps)
         assertEquals(8_192, streaming.storageQuotaMb)
 
         // Zones decode whole (they are echoed back untouched on PUT) —
@@ -230,6 +232,8 @@ class SettingsDtosTest {
         assertTrue(streaming.mlIncludePerson)
         assertFalse(streaming.tamperDetectionEnabled)
         assertEquals(0, streaming.captureRetentionDays)
+        assertEquals(0, streaming.videoBitrateKbps)
+        assertEquals(0, streaming.recordingBitrateKbps)
         assertEquals(2_048, streaming.storageQuotaMb)
         assertEquals("not_downloaded", streaming.mlModelState)
         assertEquals("TOP_LEFT", streaming.overlayPosition)
@@ -344,6 +348,8 @@ class SettingsDtosTest {
         assertEquals("not_downloaded", streaming.mlModelState)
         assertEquals(-1.0, streaming.mlModelProgress, 0.0)
         assertEquals(false, streaming.ecoIdleFpsEnabled)
+        assertEquals(0, streaming.videoBitrateKbps)
+        assertEquals(0, streaming.recordingBitrateKbps)
         assertEquals(2_048, streaming.storageQuotaMb)
         assertTrue(streaming.maskingZones.isEmpty())
         assertTrue(streaming.motionZones.isEmpty())

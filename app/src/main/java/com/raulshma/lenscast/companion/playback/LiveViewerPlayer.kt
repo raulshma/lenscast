@@ -33,6 +33,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import com.raulshma.lenscast.streaming.EncodedStreamPolicy.SubState
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLHandshakeException
@@ -69,7 +70,7 @@ internal fun viewerFailure(error: Throwable?): ViewerStatus {
         causes.any { it is SSLHandshakeException || it is SSLPeerUnverifiedException } -> ViewerStatus.CERTIFICATE
         causes.any { it is InvalidResponseCodeException && it.responseCode in listOf(401, 403) } -> ViewerStatus.AUTH
         // Media3 1.11.1 exposes the RTSP response as "METHOD status" in the cause.
-        causes.any { it is IOException && it.message?.matches(rtspAuthFailure) == true } -> ViewerStatus.AUTH
+        rtspResponseCode(error) in listOf(401, 403) -> ViewerStatus.AUTH
         else -> ViewerStatus.RETRYING
     }
 }
@@ -106,7 +107,13 @@ internal fun viewerHlsConfig() = HlsRungConfig.live().copy(
     bufferForPlaybackAfterRebufferMs = 3_000,
 )
 
-private val rtspAuthFailure = Regex("(OPTIONS|DESCRIBE|SETUP|PLAY|GET_PARAMETER) (401|403)")
+// Extract only a validated response code. Exception text may contain the paired URL.
+private val rtspResponse = Regex("(?:OPTIONS|DESCRIBE|SETUP|PLAY|GET_PARAMETER) ([1-5][0-9]{2})")
+
+internal fun rtspResponseCode(error: Throwable?): Int? =
+    generateSequence(error) { it.cause }.take(16).filterIsInstance<IOException>().firstNotNullOfOrNull {
+        rtspResponse.matchEntire(it.message.orEmpty())?.groupValues?.get(1)?.toInt()
+    }
 
 internal class VideoProgress(private var lastMs: Long) {
     private var previous = 0
@@ -210,6 +217,7 @@ internal suspend fun playLiveViewer(
     while (currentCoroutineContext().isActive) {
         val startedMs = SystemClock.elapsedRealtime()
         val id = ViewerLog.nextAttempt()
+        ViewerLog.record(device.playbackMode, device.useTls, ViewerStatus.CONNECTING)
         fun trace(stage: Stage, ms: Long = SystemClock.elapsedRealtime() - startedMs) =
             ViewerLog.playback(id, source, stage, ms)
         trace(Stage.OPEN)
@@ -218,6 +226,7 @@ internal suspend fun playLiveViewer(
                 trace(Stage.STATUS)
                 resolveRtsp {
                     val streaming = api.getStatus().streaming
+                    ViewerLog.cameraSubState(id, SubState.fromWire(streaming.rtspSubState))
                     viewerRtspUri(device, streaming.rtspStreamingActive, streaming.rtspUrl, credentials())
                 }
             } else null
@@ -336,7 +345,10 @@ internal suspend fun playLiveViewer(
             e
         }
         val status = if (failure is RtspUnavailable) ViewerStatus.UNAVAILABLE else viewerFailure(failure)
-        ViewerLog.record(device.playbackMode, device.useTls, status, (failure as? PlaybackException)?.errorCode)
+        ViewerLog.record(
+            device.playbackMode, device.useTls, status, (failure as? PlaybackException)?.errorCode,
+            rtspCode = if (source == ViewerSource.RTSP) rtspResponseCode(failure) else null,
+        )
         publish(ViewerPlayback(status = status))
         if (status != ViewerStatus.RETRYING) return
         if (device.playbackMode == PlaybackMode.AUTO && source == ViewerSource.TS && viewerFallback(failure)) {

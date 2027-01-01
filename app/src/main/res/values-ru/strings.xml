@@ -48,8 +48,8 @@
     <string name="camera_connection_quality_title">Качество соединения</string>
     <string name="camera_quality_label">Качество</string>
     <string name="camera_per_client_stats">Статистика по клиентам</string>
-    <string name="camera_wifi_banner_active">Нет Wi-Fi</string>
-    <string name="camera_wifi_banner_idle">Нет Wi-Fi — сервер может быть недоступен</string>
+    <string name="camera_wifi_banner_active">Нет Wi-Fi или Ethernet</string>
+    <string name="camera_wifi_banner_idle">Нет Wi-Fi или Ethernet. Сервер может быть недоступен.</string>
     <string name="camera_server_status_live">Идёт прямая трансляция</string>
     <string name="camera_server_status_ready">Сервер готов</string>
     <string name="camera_server_status_offline">Не в сети</string>
@@ -506,7 +506,7 @@
     <string name="settings_bind_address_invalid">Введите допустимый IP-адрес (например, 192.168.1.5 или 100.64.0.5).</string>
     <string name="settings_bind_warning">Только адрес привязки может подключаться к этому серверу; другие интерфейсы будут отклонять подключения.</string>
     <string name="settings_bind_warning_remote">Сохранение адреса привязки на сопряжённом устройстве может отключить это приложение от него. Делайте это только если сможете снова открыть настройки устройства.</string>
-    <string name="settings_adaptive_bitrate">Адаптивный битрейт</string>
+    <string name="settings_adaptive_bitrate">Адаптивный битрейт MJPEG</string>
     <string name="settings_adaptive_encoded_bitrate">Адаптивный битрейт кодированного потока</string>
     <string name="settings_adaptive_encoded_bitrate_description">Снижает битрейт кодировщика в медленной сети (или при перегреве) и восстанавливает его при улучшении канала — измеряется по отправке RTSP, WebSocket и HLS</string>
     <string name="settings_hls_dvr">Окно DVR для HLS</string>
@@ -521,8 +521,8 @@
     <string name="settings_continuous_recording_description">Ведёт кольцевые сегменты записи один за другим, как NVR; старые сегменты удаляются по истечении окна хранения снимков</string>
     <string name="settings_segment_length">Длина сегмента (в минутах)</string>
     <string name="settings_section_storage">Хранилище</string>
-    <string name="settings_storage_quota">Квота хранилища (МБ)</string>
-    <string name="settings_storage_quota_description">Когда медиафайлы LensCast превышают квоту, самые старые снимки удаляются автоматически (100 МБ – 32 ГБ)</string>
+    <string name="settings_storage_quota">Квота хранилища (МиБ)</string>
+    <string name="settings_storage_quota_description">Когда медиафайлы LensCast превышают квоту, самые старые снимки удаляются автоматически (100 МиБ – 256 ГиБ)</string>
     <string name="settings_encrypt_captures">Шифровать снимки при хранении</string>
     <string name="settings_encrypt_captures_description">Шифрует новые фото и видео алгоритмом AES-256-GCM под ключом, защищённым на аппаратном уровне. Существующие снимки в любом случае остаются читаемыми; пока включено, вместо миниатюр видео показывается заполнитель (воспроизведение работает), а резервные копии загружаются в расшифрованном виде</string>
     <string name="settings_section_background">Фоновая работа</string>
@@ -537,7 +537,7 @@
     <string name="settings_keep_awake">Не давать устройству засыпать</string>
     <string name="settings_keep_awake_description">Держит CPU активной, пока приложение работает, поэтому правила автоматизации срабатывают по расписанию даже при заблокированном экране. Расходует больше батареи; при выходе из приложения удержание снимается. Глубокий Doze (без зарядки и в покое) всё же может приостановить его — сочетайте с отключением оптимизации батареи выше.</string>
     <string name="settings_section_rtsp">RTSP-поток</string>
-    <string name="settings_enable_rtsp">Включить RTSP-трансляцию</string>
+    <string name="settings_enable_rtsp">Разрешить передачу RTSP</string>
     <string name="settings_rtsp_port">Порт RTSP</string>
     <string name="settings_rtsp_port_invalid">Введите порт от %1$d до %2$d</string>
     <string name="settings_rtsp_bind_address">Адрес привязки RTSP</string>
@@ -717,7 +717,7 @@
     <string name="settings_backup_auto_upload">Автоматически загружать новые снимки</string>
     <string name="settings_backup_url">URL коллекции WebDAV</string>
     <string name="settings_backup_password">Пароль (оставьте пустым, чтобы не менять)</string>
-    <string name="settings_backup_wifi_only">Загружать только по Wi-Fi</string>
+    <string name="settings_backup_wifi_only">Загружать только по Wi-Fi или Ethernet</string>
 
     <!-- Плашки объективов: экран камеры собирает подписи по типу объектива, а не из фиксированных строк. -->
     <string name="lens_front">Фронтальная</string>
@@ -1433,4 +1433,17 @@
     <string name="viewer_save_failed">Не удалось сохранить файл</string>
     <string name="viewer_codec_note">Необязательная настройка камеры. При сохранении выбранного кодека основной поток перезапустится для всех. Чтобы оставить текущий кодек, ничего не выбирайте.</string>
     <string name="viewer_rtsp_unavailable">Включите RTSP без шифрования в доверенной сети или выберите автоматический режим для HTTP или HTTPS.</string>
+    <string name="settings_video_bitrate">Битрейт потока (кбит/с)</string>
+    <string name="settings_recording_bitrate">Битрейт записи (кбит/с)</string>
+    <string name="settings_video_bitrate_help">Верхний предел адаптивного битрейта. Предзапись использует битрейт потока.</string>
+    <string name="settings_recording_bitrate_help">Для следующей записи. В режиме «Авто» используется выбранное качество.</string>
+    <string name="settings_rtsp_stopped">Разрешено, остановлено</string>
+    <string name="settings_rtsp_listening">Ожидание подключений</string>
+    <string name="settings_storage_gib">%1$d ГиБ</string>
+    <string name="settings_rtsp_disabled">RTSP отключён</string>
+    <string name="settings_rtsp_start_failed">Не удалось запустить RTSP</string>
+    <string name="settings_start_rtsp">Запустить RTSP</string>
+    <string name="settings_stream_size">Разрешение и пропорции потока</string>
+    <string name="viewer_try_main">Попробовать основной поток RTSP</string>
+    <string name="viewer_sub_unavailable">Дополнительный поток RTSP недоступен. Убедитесь, что он включён и камера поддерживает второй кодировщик.</string>
 </resources>

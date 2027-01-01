@@ -34,6 +34,7 @@ export interface CameraControlsDeps {
   settings: () => AllSettings | null
   isViewer: () => boolean
   updateCamera: (patch: Partial<CameraSettings>) => void
+  updateStreamingDebounced: (patch: Partial<AllSettings['streaming']>) => void
   handleSelectLens: (index: number) => Promise<void>
 }
 
@@ -60,6 +61,8 @@ export interface CameraControls {
    */
   deviceEvRange: () => ControlRange | null
   stepExposure: (direction: 1 | -1) => void
+  smoothing: () => number | undefined
+  setSmoothing: (percent: number) => void
   focusMode: () => FocusMode | null
   setFocusMode: (mode: FocusMode) => void
   whiteBalance: () => WhiteBalance | null
@@ -174,6 +177,11 @@ export function createCameraControls(deps: CameraControlsDeps): CameraControls {
   // ── Focus / white balance quick-settings (MANUAL WB stays settings-only:
   //    it needs a Kelvin slider the strip does not carry) ──
   const focusMode = () => deps.settings()?.camera?.focusMode ?? null
+  const smoothing = () => deps.settings()?.streaming?.skinSmoothingPercent
+  const setSmoothing = (percent: number) => {
+    if (deps.isViewer() || smoothing() == null) return
+    deps.updateStreamingDebounced({ skinSmoothingPercent: percent })
+  }
   const setFocusMode = (mode: FocusMode) => deps.updateCamera({ focusMode: mode })
   const whiteBalance = () => deps.settings()?.camera?.whiteBalance ?? null
   const setWhiteBalance = (wb: WhiteBalance) => deps.updateCamera({ whiteBalance: wb })
@@ -207,6 +215,7 @@ export function createCameraControls(deps: CameraControlsDeps): CameraControls {
     zoomRatio, zoomMax, setZoom, zoomIn, zoomOut, resetWide,
     torchOn, toggleTorch,
     exposure, deviceEvRange, stepExposure,
+    smoothing, setSmoothing,
     focusMode, setFocusMode,
     whiteBalance, setWhiteBalance,
     lensOptions, selectedLensIndex, selectLens,

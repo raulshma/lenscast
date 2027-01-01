@@ -91,6 +91,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NightsStay
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PictureInPictureAlt
+import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PowerSettingsNew
@@ -199,6 +200,10 @@ import com.raulshma.lenscast.camera.model.PreviewAdjustIndicatorState
 import com.raulshma.lenscast.camera.model.PreviewAdjustPolicy
 import com.raulshma.lenscast.camera.model.PreviewGestures
 import com.raulshma.lenscast.camera.model.ProToolsPolicy
+import com.raulshma.lenscast.data.skinSmoothingPercentPref
+import com.raulshma.lenscast.settings.SettingsSource
+import com.raulshma.lenscast.settings.SmoothingSetting
+import com.raulshma.lenscast.settings.rememberSetting
 import com.raulshma.lenscast.camera.model.QuickSettingCatalog
 import com.raulshma.lenscast.camera.model.QuickSettingsUiState
 import com.raulshma.lenscast.camera.model.QuickSettingDescriptor
@@ -261,6 +266,7 @@ private fun QuickSettingIcon.vector(): ImageVector = when (this) {
     QuickSettingIcon.STABILIZATION -> Icons.Default.Handyman
     QuickSettingIcon.NIGHT_VISION -> Icons.Default.NightsStay
     QuickSettingIcon.TORCH -> Icons.Default.FlashlightOn
+    QuickSettingIcon.SMOOTHING -> Icons.Default.Face
 }
 
 /**
@@ -316,6 +322,7 @@ fun CameraScreen(
     // seam and reads [ConsoleCapabilities] to hide what a backend can't
     // honor — this is the only place that knows which one was picked.
     val console: CameraConsole
+    val settingsSource: SettingsSource
     val remote: DeviceConsoleViewModel?
     if (remoteDeviceId == null) {
         val local: CameraViewModel = viewModel(
@@ -327,6 +334,7 @@ fun CameraScreen(
             )
         )
         console = local
+        settingsSource = app.localSettingsSource
         remote = null
     } else {
         val deviceConsole: DeviceConsoleViewModel = viewModel(
@@ -334,6 +342,9 @@ fun CameraScreen(
             factory = app.companion.consoleFactory(remoteDeviceId, context.applicationContext),
         )
         console = deviceConsole
+        settingsSource = remember(app, remoteDeviceId) {
+            app.companion.settingsSource(remoteDeviceId, context.applicationContext)
+        }
         remote = deviceConsole
     }
 
@@ -344,7 +355,7 @@ fun CameraScreen(
     val isRecording by console.isRecording.collectAsState()
     val recordingState by console.recordingState.collectAsState()
     val recordingElapsedSeconds by console.recordingElapsedSeconds.collectAsState()
-    val wifiConnected by console.wifiConnected.collectAsState()
+    val lanConnected by console.lanConnected.collectAsState()
     val availableLenses by console.availableLenses.collectAsState()
     val selectedLensIndex by console.selectedLensIndex.collectAsState()
     val settings by console.settings.collectAsState()
@@ -557,12 +568,13 @@ fun CameraScreen(
                 capabilities = capabilities,
                 deviceName = deviceName,
                 remoteDeviceId = remoteDeviceId,
+                settingsSource = settingsSource,
                 streamStatus = streamStatus,
                 thermalState = thermalState,
                 isRecording = isRecording,
                 recordingState = recordingState,
                 recordingElapsedSeconds = recordingElapsedSeconds,
-                wifiConnected = wifiConnected,
+                lanConnected = lanConnected,
                 availableLenses = availableLenses,
                 selectedLensIndex = selectedLensIndex,
                 settings = settings,
@@ -692,12 +704,13 @@ private fun ImmersiveCameraView(
     deviceName: String?,
     /** The backend selector; null on the local backend — the top bar's quit gate. */
     remoteDeviceId: String?,
+    settingsSource: SettingsSource,
     streamStatus: com.raulshma.lenscast.camera.model.StreamStatus,
     thermalState: ThermalState,
     isRecording: Boolean,
     recordingState: com.raulshma.lenscast.capture.RecordingState,
     recordingElapsedSeconds: Int,
-    wifiConnected: Boolean,
+    lanConnected: Boolean,
     availableLenses: List<CameraLensInfo>,
     selectedLensIndex: Int,
     settings: CameraSettings,
@@ -824,8 +837,8 @@ private fun ImmersiveCameraView(
         // The band elements' verdicts, named once: the slot's null-gate and
         // the lambda's gating read the same policy folds — the band row must
         // not exist when neither element would render.
-        val showWifiBanner = CameraDashboardPolicy.shouldShowWifiBanner(
-            wifiConnected,
+        val showLanBanner = CameraDashboardPolicy.shouldShowLanBanner(
+            lanConnected,
             streamStatus.isServerRunning,
         )
         val showQualityCard = CameraDashboardPolicy.qualityIndicatorVisible(
@@ -891,19 +904,19 @@ private fun ImmersiveCameraView(
                     null
                 },
                 // The band slot, null when neither element shows — an empty band
-                // row would spend 4dp of header air on nothing. The wifi banner
+                // row would spend 4dp of header air on nothing. The LAN banner
                 // rides a filling Box so the quality card hugs the row's END
                 // whether it is alone (the common case: streaming over a healthy
-                // wifi — the banner is a wifi-down alert, not a status line) or
+                // LAN — the banner is a LAN-down alert, not a status line) or
                 // sharing the row, and the banner hugs the start, yielding width
                 // to the card under pressure — the old layout pinned the card
                 // TopEnd at a hardcoded 56dp offset from the one-row header.
-                band = if (showWifiBanner || showQualityCard) {
+                band = if (showLanBanner || showQualityCard) {
                     {
                         Box(modifier = Modifier.weight(1f, fill = true)) {
-                            if (showWifiBanner) {
-                                WifiBanner(
-                                    variant = CameraDashboardPolicy.wifiBannerVariant(streamStatus.isActive),
+                            if (showLanBanner) {
+                                LanBanner(
+                                    variant = CameraDashboardPolicy.lanBannerVariant(streamStatus.isActive),
                                 )
                             }
                         }
@@ -938,6 +951,7 @@ private fun ImmersiveCameraView(
         }
 
         CameraBottomOverlay(
+            settingsSource = settingsSource,
             streamStatus = streamStatus,
             availableLenses = availableLenses,
             selectedLensIndex = selectedLensIndex,
@@ -1039,7 +1053,7 @@ internal fun CameraTopOverlay(
     /** Content rendered at the status row's end (the remote rung chip);
      *  null hides the slot. Internal for the two-row geometry test. */
     statusTrailing: (@Composable () -> Unit)? = null,
-    /** Content rendered in the band under the two rows (the wifi banner and
+    /** Content rendered in the band under the two rows (the LAN banner and
      *  the connection-quality card, via [RowScope.weight]); null hides the
      *  band — the band flows under whatever rows exist, so nothing in the
      *  file may position itself against this header with a literal offset. */
@@ -1403,11 +1417,11 @@ internal fun CameraTopOverlay(
             }
         }
 
-        // Row 3 — the band slot: the wifi banner and the connection-quality
+        // Row 3 — the band slot: the LAN banner and the connection-quality
         // card flow under whatever rows exist above (they used to hardcode a
         // 56dp offset against the one-row header, which a second row would
         // have overwritten). The slot is empty on the remote branch — the
-        // wifi banner and the quality card are local-server chrome.
+        // LAN banner and the quality card are local-server chrome.
         val bandContent = band
         if (bandContent != null) {
             Row(
@@ -1658,6 +1672,7 @@ private fun CameraControlButton(
 
 @Composable
 private fun CameraBottomOverlay(
+    settingsSource: SettingsSource,
     streamStatus: com.raulshma.lenscast.camera.model.StreamStatus,
     availableLenses: List<CameraLensInfo>,
     selectedLensIndex: Int,
@@ -1713,6 +1728,7 @@ private fun CameraBottomOverlay(
             )
         ) {
             HorizontalQuickSettingsBar(
+                settingsSource = settingsSource,
                 settings = settings,
                 activeSetting = activeSetting,
                 onSettingTap = onQuickSettingTap,
@@ -2089,6 +2105,7 @@ private fun ShutterButton(
 
 @Composable
 private fun HorizontalQuickSettingsBar(
+    settingsSource: SettingsSource,
     settings: CameraSettings,
     activeSetting: QuickSettingType?,
     onSettingTap: (QuickSettingType) -> Unit,
@@ -2106,6 +2123,7 @@ private fun HorizontalQuickSettingsBar(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            SmoothingShortcut(settingsSource)
             QuickSettingCatalog.entries.forEach { descriptor ->
                 QuickSettingPill(
                     icon = descriptor.icon.vector(),
@@ -2113,6 +2131,24 @@ private fun HorizontalQuickSettingsBar(
                     isActive = activeSetting == descriptor.type,
                     onClick = { onSettingTap(descriptor.type) }
                 )
+            }
+        }
+    }
+}
+
+// Smoothing lives in streaming settings, outside the camera document edited by the other pills.
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SmoothingShortcut(source: SettingsSource) {
+    if (!source.capabilities.canEdit) return
+    val strength = source.rememberSetting(skinSmoothingPercentPref)
+    var open by remember(source) { mutableStateOf(false) }
+    val title = stringResource(QuickSettingCatalog.smoothingTitle)
+    QuickSettingPill(QuickSettingCatalog.smoothingIcon.vector(), "$title · ${strength.value}%", open) { open = true }
+    if (open) {
+        ModalBottomSheet(onDismissRequest = { open = false }) {
+            Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 32.dp)) {
+                SmoothingSetting(source, strength)
             }
         }
     }
@@ -2747,14 +2783,14 @@ private fun CameraPreview(
 }
 
 /**
- * The no-wifi banner (the wifi-prediction visual): an amber pill warning
+ * The no-LAN banner (the wifi-prediction visual): an amber pill warning
  * that the server is running without a network. Extracted from its old
  * absolutely-positioned strip so it can share the header's band row with
  * the connection-quality card — [modifier] carries the RowScope weight.
  */
 @Composable
-private fun WifiBanner(
-    variant: CameraDashboardPolicy.WifiBannerVariant,
+private fun LanBanner(
+    variant: CameraDashboardPolicy.LanBannerVariant,
     modifier: Modifier = Modifier,
 ) {
     Surface(
@@ -2776,8 +2812,8 @@ private fun WifiBanner(
             Text(
                 text = stringResource(
                     when (variant) {
-                        CameraDashboardPolicy.WifiBannerVariant.STREAM_ACTIVE -> R.string.camera_wifi_banner_active
-                        CameraDashboardPolicy.WifiBannerVariant.STREAM_IDLE -> R.string.camera_wifi_banner_idle
+                        CameraDashboardPolicy.LanBannerVariant.STREAM_ACTIVE -> R.string.camera_wifi_banner_active
+                        CameraDashboardPolicy.LanBannerVariant.STREAM_IDLE -> R.string.camera_wifi_banner_idle
                     }
                 ),
                 style = MaterialTheme.typography.labelSmall,
@@ -2793,7 +2829,7 @@ private fun WifiBanner(
  * cycling to the next rung — the live tab's rung-header shape, restyled to
  * the dashboard's scrim-chip aesthetics and riding the top overlay's status
  * row trailing slot (the header's band slot beneath stays the remote
- * branch's alone — the wifi banner and the connection-quality card are both
+ * branch's alone — the LAN banner and the connection-quality card are both
  * local-server chrome).
  */
 @Composable

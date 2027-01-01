@@ -5,8 +5,8 @@ import { API_DEFAULTS } from '../api/defaults'
 // (oldest/newest capture timestamps) and /api/system (used/quota bytes), so
 // vitest can pin every insufficient-data guard without a browser.
 // The retention/quota input clamps below are the StorageCard/StoragePanel
-// twins' shared free-typed-text guard (their number inputs debounce-save
-// only when the text parses, then clamp explicitly); clampIntText is the
+// shared input guards. StorageQuotaInput rejects a value that would need
+// clamping before submitting a finished edit. clampIntText is the
 // one ladder behind them and the MQTT broker-port inputs (both shells).
 
 const MS_PER_DAY = 86_400_000

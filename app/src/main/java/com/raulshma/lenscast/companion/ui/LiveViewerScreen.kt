@@ -54,6 +54,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.raulshma.lenscast.AppGraph
 import com.raulshma.lenscast.R
+import com.raulshma.lenscast.companion.model.PlaybackMode
 import com.raulshma.lenscast.companion.playback.ViewerPlayback
 import com.raulshma.lenscast.companion.playback.ViewerStatus
 import kotlinx.coroutines.delay
@@ -63,7 +64,9 @@ import kotlinx.coroutines.launch
 internal fun LiveViewerScreen(deviceId: String, onBack: () -> Unit, onDashboard: () -> Unit, onGallery: () -> Unit, onGrid: () -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext as AppGraph
-    val device = remember(deviceId) { app.companion.roster.find(deviceId) }
+    val saved = remember(deviceId) { app.companion.roster.find(deviceId) }
+    var useMain by remember(deviceId) { mutableStateOf(false) }
+    val device = if (useMain) saved?.copy(playbackMode = PlaybackMode.RTSP) else saved
     if (device == null) {
         LaunchedEffect(Unit) { onBack() }
         return
@@ -179,7 +182,16 @@ internal fun LiveViewerScreen(deviceId: String, onBack: () -> Unit, onDashboard:
                         ViewerStatus.RETRYING -> R.string.companion_reconnecting
                         else -> R.string.companion_connecting
                     }
-                    Text(stringResource(message), color = Color.White)
+                    if (device.playbackMode == PlaybackMode.SUB && playback.status == ViewerStatus.RETRYING) {
+                        // Main can require much more bandwidth. Only switch at the viewer's request,
+                        // leave the saved mode intact, and keep retrying Sub until they choose.
+                        Text(stringResource(R.string.viewer_sub_unavailable), color = Color.White)
+                        Button(onClick = { useMain = true }) {
+                            Text(stringResource(R.string.viewer_try_main))
+                        }
+                    } else {
+                        Text(stringResource(message), color = Color.White)
+                    }
                     if (playback.status != ViewerStatus.CONNECTING && playback.status != ViewerStatus.RETRYING) {
                         Button(onClick = { retry++ }) { Text(stringResource(R.string.onboarding_retry)) }
                     }

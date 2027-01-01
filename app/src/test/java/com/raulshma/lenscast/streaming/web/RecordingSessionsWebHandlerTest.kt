@@ -237,6 +237,34 @@ class RecordingSessionsWebHandlerTest {
     }
 
     @Test
+    fun `filtered motion at a continuous recording cut seeks to the correct side of the cut`() {
+        val cut = dayStartMs + 10_000_000L
+        fun segment(id: String, start: Long) = CaptureHistory(
+            id = id, type = CaptureType.VIDEO, fileName = "$id.mp4", filePath = "/Movies/$id.mp4",
+            timestamp = start + 60_000L, durationMs = 60_000L, trigger = "continuous",
+            playbackStartMs = start, timingQuality = "verified",
+        )
+        val historyStore = mockk<CaptureHistoryStore>()
+        every { historyStore.history } returns MutableStateFlow(
+            listOf(segment("before", cut - 60_000), segment("after", cut)),
+        )
+        val store = mockk<DetectionEventStore>()
+        every { store.markerIndex } returns null
+        every { store.allEvents(type = null) } returns listOf(-1L, 0L, 1L, 60_000L).map { offset ->
+            DetectionEvent(
+                id = "event-$offset", type = "motion", source = "camera",
+                timestampMs = cut + offset, labels = listOf("person"),
+            )
+        }
+        val handler = RecordingSessionsWebHandler(historyStore, store, nowMs = { cut + 90_000L })
+        val result = decode<RecordingSessionsResponseDto>(handler.sessions(day, "motion", "person"))
+        val markers = result.markers.sortedBy { it.timestampMs }
+        assertEquals(listOf("before", "after", "after", null), markers.map { it.mediaId })
+        assertEquals(listOf(59_999L, 0L, 1L, null), markers.map { it.offsetMs })
+        assertEquals("unresolved", markers.last().status)
+    }
+
+    @Test
     fun `a marker inside a verified span resolves ready with its jump target end to end`() {
         // A continuous segment filmed [origin, origin+300 s) but saved (and
         // timestamp-stamped) at its end — the issue #50 defect shape. The

@@ -8,7 +8,7 @@ import java.io.InputStream
 /**
  * The one upload seam the BackupWorker drives per capture. Implementations
  * (WebDavBackupTarget, TelegramUploader) keep it to transport I/O only —
- * WorkManager constraints, retries, backoff, and the Wi-Fi-only gate stay
+ * WorkManager constraints, retries, backoff, and the LAN-only gate stay
  * the worker's, unchanged across targets.
  */
 interface BackupTargetUploader {

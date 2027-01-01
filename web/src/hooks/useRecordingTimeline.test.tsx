@@ -272,6 +272,33 @@ describe('server-resolved markers (issue #50)', () => {
     expect(timeline().markers()).toHaveLength(3)
   })
 
+  it('opens the later clip at zero for a filtered event on a shared segment boundary', async () => {
+    const day = todayKey()
+    const origin = localDayWindow(day)!.startMs
+    const cut = origin + H
+    const sessions = ['first', 'next'].map((mediaId, index) => ({
+      id: mediaId, mediaId, startMs: origin + index * H, endMs: origin + (index + 1) * H,
+      playbackStartMs: origin + index * H, trigger: 'continuous', timingQuality: 'verified',
+    }))
+    const markers = [-1, 0, 1].map(delta => ({
+      id: String(delta), timestampMs: cut + delta, type: 'motion', labels: ['person'], status: 'ready',
+      mediaId: delta < 0 ? 'first' : 'next', offsetMs: delta < 0 ? H - 1 : delta,
+    }))
+    const { timeline } = mountTimeline({
+      getRecordingSessions: async () => serverBody(day, { sessions, markers }),
+      getDetectionEvents: async () => ({ events: [], total: 0 }),
+    })
+    await vi.waitFor(() => expect(timeline().markers()).toHaveLength(3))
+    timeline().toggleMarkerLabel('person')
+    const [before, at, after] = timeline().markers()
+    timeline().openMarker(before)
+    expect(viewerTarget()).toMatchObject({ id: 'first', seek: { offsetMs: H - 1, originMs: origin } })
+    timeline().openMarker(at)
+    expect(viewerTarget()).toMatchObject({ id: 'next', seek: { offsetMs: 0, originMs: cut } })
+    timeline().openMarker(after)
+    expect(viewerTarget()).toMatchObject({ id: 'next', seek: { offsetMs: 1, originMs: cut } })
+  })
+
   it('openMarker opens ready media at the offset and re-seeks in place; gap markers never open', async () => {
     const today = todayKey()
     const getRecordingSessions = vi.fn(async () => serverBody(today))

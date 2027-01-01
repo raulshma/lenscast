@@ -161,6 +161,9 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
             this,
             retentionDays = { settingsDataStore.captureRetentionDays.value },
             quotaMb = { settingsDataStore.storageQuotaMb.value },
+            // CaptureHistoryStore has a synchronous append contract. Only a deletion
+            // pass waits for disk truth. The gallery and status API render the shared flow.
+            evictionQuotaMb = { kotlinx.coroutines.runBlocking { settingsDataStore.storageQuotaMbFromDisk() } },
             // Nothing outlives the capture, whatever removed it (manual,
             // batch, retention, quota): its decrypted-photo cache file, and
             // a detection event's link into it — the event keeps its row
@@ -1231,7 +1234,7 @@ class MainApplication : Application(), SingletonImageLoader.Factory, AppGraph, R
      * The response beyond the alert fan-out is [TamperResponsePolicy]'s,
      * executed here: flush the detection-event log to disk, and (when backup
      * is armed) cancel-and-re-enqueue every pending capture backup as an
-     * expedited request that skips the Wi-Fi-only gate — the priority ladder
+     * expedited request that skips the LAN-only gate — the priority ladder
      * for a camera that may never see power again.
      */
     private fun initializeTamperMonitor() {

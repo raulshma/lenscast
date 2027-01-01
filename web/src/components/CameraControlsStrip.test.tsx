@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest'
-import { cleanup, render } from '@solidjs/testing-library'
+import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import CameraControlsStrip from './CameraControlsStrip'
 import type { CameraControlsDeps } from '../hooks/useCameraControls'
@@ -67,6 +67,7 @@ function mount(overrides: Partial<CameraControlsDeps> = {}) {
       lenses={lenses[0]}
       settings={settings[0]}
       isViewer={isViewer[0]}
+      updateStreamingDebounced={() => undefined}
       updateCamera={(patch) => cameraPatches.push(patch)}
       handleSelectLens={async () => undefined}
       {...overrides}
@@ -74,6 +75,23 @@ function mount(overrides: Partial<CameraControlsDeps> = {}) {
   ))
   return { status, lenses, settings, isViewer, cameraPatches }
 }
+
+describe('smoothing shortcut', () => {
+  it('keeps zero available and writes only the streaming setting for an admin', () => {
+    const patches: Partial<AllSettings['streaming']>[] = []
+    const { settings, isViewer, cameraPatches } = mount({ updateStreamingDebounced: p => patches.push(p) })
+    const base = baseSettings()
+    settings[1]({ ...base, streaming: { ...base.streaming, skinSmoothingPercent: 0 } })
+    const slider = screen.getByLabelText('Skin smoothing') as HTMLInputElement
+    fireEvent.input(slider, { target: { value: '40' } })
+    fireEvent.input(slider, { target: { value: '0' } })
+    isViewer[1](true)
+    expect(slider.disabled).toBe(true)
+    fireEvent.input(slider, { target: { value: '50' } })
+    expect(patches).toEqual([{ skinSmoothingPercent: 40 }, { skinSmoothingPercent: 0 }])
+    expect(cameraPatches).toEqual([])
+  })
+})
 
 describe('zoom group', () => {
   it('renders the slider with its device-mirror id and the readout, no reset chip at 1.0x', () => {
@@ -147,6 +165,7 @@ describe('lens group', () => {
         lenses={lenses[0]}
         settings={settings[0]}
         isViewer={() => false}
+        updateStreamingDebounced={() => undefined}
         updateCamera={() => undefined}
         handleSelectLens={async () => undefined}
       />

@@ -17,25 +17,25 @@ import java.util.Locale
 
 class CameraDashboardPolicyTest {
 
-    // ── wifi banner ──
+    // ── LAN banner ──
 
     @Test
-    fun `wifi banner shows only when the server runs off wifi`() {
-        assertTrue(CameraDashboardPolicy.shouldShowWifiBanner(wifiConnected = false, isServerRunning = true))
-        assertFalse(CameraDashboardPolicy.shouldShowWifiBanner(wifiConnected = false, isServerRunning = false))
-        assertFalse(CameraDashboardPolicy.shouldShowWifiBanner(wifiConnected = true, isServerRunning = true))
-        assertFalse(CameraDashboardPolicy.shouldShowWifiBanner(wifiConnected = true, isServerRunning = false))
+    fun `LAN banner shows only when the server runs off wifi`() {
+        assertTrue(CameraDashboardPolicy.shouldShowLanBanner(lanConnected = false, isServerRunning = true))
+        assertFalse(CameraDashboardPolicy.shouldShowLanBanner(lanConnected = false, isServerRunning = false))
+        assertFalse(CameraDashboardPolicy.shouldShowLanBanner(lanConnected = true, isServerRunning = true))
+        assertFalse(CameraDashboardPolicy.shouldShowLanBanner(lanConnected = true, isServerRunning = false))
     }
 
     @Test
-    fun `wifi banner shortens while a stream is live`() {
+    fun `LAN banner shortens while a stream is live`() {
         assertEquals(
-            CameraDashboardPolicy.WifiBannerVariant.STREAM_ACTIVE,
-            CameraDashboardPolicy.wifiBannerVariant(streamActive = true),
+            CameraDashboardPolicy.LanBannerVariant.STREAM_ACTIVE,
+            CameraDashboardPolicy.lanBannerVariant(streamActive = true),
         )
         assertEquals(
-            CameraDashboardPolicy.WifiBannerVariant.STREAM_IDLE,
-            CameraDashboardPolicy.wifiBannerVariant(streamActive = false),
+            CameraDashboardPolicy.LanBannerVariant.STREAM_IDLE,
+            CameraDashboardPolicy.lanBannerVariant(streamActive = false),
         )
     }
 

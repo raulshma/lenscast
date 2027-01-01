@@ -128,7 +128,9 @@ data class StreamingSettingsDto(
     val streamAudioChannels: Int = StreamDefaults.AUDIO_CHANNELS,
     val streamAudioEchoCancellation: Boolean = true,
     val streamAudioGainBoost: Boolean = false,
-    val skinSmoothingPercent: Int = 0,
+    val skinSmoothingPercent: Int = StreamDefaults.SMOOTHING_MIN_PERCENT,
+    val videoBitrateKbps: Int = StreamDefaults.BITRATE_AUTO_KBPS,
+    val recordingBitrateKbps: Int = StreamDefaults.BITRATE_AUTO_KBPS,
     val recordingAudioEnabled: Boolean = true,
     val rtspEnabled: Boolean = false,
     /**
@@ -403,7 +405,7 @@ data class StreamingSettingsDto(
     /** Audit-trail retention window in days; 0 keeps the trail forever (subject to its entry cap). */
     val auditRetentionDays: Int = StreamDefaults.RETENTION_DAYS_DISABLED,
     /**
-     * The capture-history storage quota in MB (100 MB–32 GB): the oldest
+     * The capture-history storage quota in MB (100 MB–256 GiB): the oldest
      * captures age out once LensCast's media passes it.
      */
     val storageQuotaMb: Int = StreamDefaults.STORAGE_QUOTA_MB_DEFAULT,
@@ -576,6 +578,8 @@ data class StreamingStatusDto(
     val rtspEnabled: Boolean = false,
     val rtspStreamingActive: Boolean = false,
     val rtspUrl: String = "",
+    val rtspError: String? = null,
+    val rtspSubState: String? = null,
     /** The RTMP push output: enabled gate, live flag, and its lifecycle state. */
     val rtmpEnabled: Boolean = false,
     val rtmpActive: Boolean = false,

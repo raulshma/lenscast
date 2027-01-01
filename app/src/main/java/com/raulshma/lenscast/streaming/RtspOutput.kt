@@ -3,6 +3,7 @@ package com.raulshma.lenscast.streaming
 import com.raulshma.lenscast.streaming.rtsp.EncodedNalUnit
 import android.util.Log
 import com.raulshma.lenscast.core.NetworkUtils
+import com.raulshma.lenscast.core.StreamDefaults
 import com.raulshma.lenscast.streaming.rtsp.RtspAuthSpec
 import com.raulshma.lenscast.streaming.rtsp.RtspConfig
 import com.raulshma.lenscast.streaming.rtsp.RtspConfigDiff
@@ -334,17 +335,18 @@ internal class RtspOutput(
      * restarts: an encoder dimension change is a NEEDS_RESTART verdict in
      * [RtspConfigDiff] (MediaCodec dims are fixed at `configure`), so a
      * hot-swap would silently keep the old size. While stopped the value is
-     * simply retained for the next start. A same-size call is a no-op, so a
-     * persisted-settings re-emission never churns a live output.
+     * simply retained for the next start. A bitrate-only change is applied live. Replaying
+     * the same size and bitrate leaves the output untouched.
      */
-    fun setResolution(resolution: RtspResolution) {
-        val unchanged = config.videoWidth == resolution.width && config.videoHeight == resolution.height
-        if (unchanged) return
-        update(RestartTrigger.WHILE_ACTIVE) {
+    fun setResolution(resolution: RtspResolution, bitrateKbps: Int = StreamDefaults.BITRATE_AUTO_KBPS) {
+        val kbps = StreamDefaults.bitrateKbps(bitrateKbps, StreamDefaults.VIDEO_BITRATE_MAX_KBPS)
+        val target = if (kbps == StreamDefaults.BITRATE_AUTO_KBPS) resolution.videoBitrate else kbps * 1000
+        // update handles resize before hot swaps. A bitrate-only edit must keep the listener alive.
+        update {
             it.copy(
                 videoWidth = resolution.width,
                 videoHeight = resolution.height,
-                videoBitrate = resolution.videoBitrate,
+                videoBitrate = target,
             )
         }
     }

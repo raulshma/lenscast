@@ -8,7 +8,14 @@ import com.raulshma.lenscast.core.StreamDefaults
  * The store keeps persistence/deletion; this owns the numbers so they're JVM-tested.
  */
 object StorageManager {
-    const val LOW_SPACE_FLOOR_BYTES: Long = 200L * 1024 * 1024
+    const val LOW_SPACE_FLOOR_BYTES: Long = StreamDefaults.STORAGE_LOW_SPACE_MIN_MB * 1024L * 1024
+
+    /** A large quota may exceed the entire volume. Still reclaim the actual shortfall. */
+    fun lowSpaceTarget(usedBytes: Long, quotaBytes: Long, freeBytes: Long): Long? {
+        if (freeBytes >= LOW_SPACE_FLOOR_BYTES) return null
+        val deficit = LOW_SPACE_FLOOR_BYTES - freeBytes.coerceAtLeast(0)
+        return minOf(quotaBytes / 2, (usedBytes - deficit).coerceAtLeast(0))
+    }
 
     fun quotaBytes(quotaMb: Int): Long =
         quotaMb.coerceIn(StreamDefaults.STORAGE_QUOTA_MB_MIN, StreamDefaults.STORAGE_QUOTA_MB_MAX) * 1024L * 1024

@@ -74,6 +74,17 @@ object StreamDefaults {
     // output clamps to this.
     const val VIDEO_BITRATE_MIN = 500_000
     const val VIDEO_BITRATE_MAX = 8_000_000
+    const val BITRATE_AUTO_KBPS = 0
+    const val SMOOTHING_MIN_PERCENT = 0
+    const val SMOOTHING_MAX_PERCENT = 100
+    const val VIDEO_BITRATE_MIN_KBPS = VIDEO_BITRATE_MIN / 1000
+    const val VIDEO_BITRATE_MAX_KBPS = VIDEO_BITRATE_MAX / 1000
+    const val RECORDING_BITRATE_MAX_KBPS = 50_000
+
+    /** Zero lets the resolution tier or CameraX choose the target. */
+    fun bitrateKbps(value: Int, max: Int): Int =
+        if (value <= BITRATE_AUTO_KBPS) BITRATE_AUTO_KBPS else value.coerceIn(VIDEO_BITRATE_MIN_KBPS, max)
+
     const val RTSP_FPS_MIN = 1
     const val RTSP_FPS_MAX = 60
     const val RTSP_VIDEO_WIDTH = 1280
@@ -131,7 +142,7 @@ object StreamDefaults {
 
     // Storage manager bounds.
     const val STORAGE_QUOTA_MB_MIN = 100
-    const val STORAGE_QUOTA_MB_MAX = 32_768
+    const val STORAGE_QUOTA_MB_MAX = 262_144
     const val STORAGE_QUOTA_MB_DEFAULT = 2048
     const val STORAGE_LOW_SPACE_MIN_MB = 200
 

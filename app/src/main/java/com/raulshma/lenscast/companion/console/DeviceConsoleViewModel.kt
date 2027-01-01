@@ -281,11 +281,11 @@ class DeviceConsoleViewModel(
     private val _thermalState = MutableStateFlow(ThermalState.NORMAL)
     override val thermalState: StateFlow<ThermalState> = _thermalState.asStateFlow()
 
-    // The wifi banner warns a LOCAL server host that no wifi means no
+    // The LAN banner warns a LOCAL server host that no LAN means no
     // viewers; the remote device just answered over the network, so the
     // banner never applies — held true to keep CameraDashboardPolicy's
-    // shouldShowWifiBanner verdict false.
-    override val wifiConnected: StateFlow<Boolean> = MutableStateFlow(true)
+    // shouldShowLanBanner verdict false.
+    override val lanConnected: StateFlow<Boolean> = MutableStateFlow(true)
 
     // The ABR chip renders only when enabled; the remote backend does not
     // drive this phone's encoder, so the disabled default keeps the chip

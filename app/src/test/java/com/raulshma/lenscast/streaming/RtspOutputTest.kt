@@ -493,6 +493,20 @@ class RtspOutputTest {
         assertEquals(listOf(4_000_000, 8_000_000, 2_000_000), h.hubBitrateCalls)
     }
 
+    @Test
+    fun `manual bitrate applies live survives resize and resets to the current tier`() {
+        val h = Harness()
+        val server = h.startEnabled()
+        h.output.setResolution(RtspResolution.P720, 3500)
+        assertEquals(1, h.servers.size)
+        assertEquals(3_500_000, server.applyCalls.single().videoBitrate)
+        h.output.setResolution(RtspResolution.P1440, 3500)
+        assertEquals(3_500_000, h.servers.last().startCalls.single().videoBitrate)
+        h.output.setResolution(RtspResolution.P1440, 0)
+        assertEquals(listOf(3_500_000, 4_000_000), h.hubBitrateCalls)
+        assertEquals(2, h.servers.size)
+    }
+
     // ── the update() diff routing ──
 
     @Test

@@ -2,6 +2,7 @@ package com.raulshma.lenscast.core
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import java.net.Inet4Address
 import java.net.NetworkInterface
@@ -70,6 +71,20 @@ object NetworkUtils {
     fun getHlsPlaylistUrl(port: Int, ssl: Boolean = false): String? {
         val ip = getLocalIpAddress() ?: return null
         return "${if (ssl) "https" else "http"}://${formatHostForUrl(ip)}:$port/hls/playlist.m3u8"
+    }
+
+    // Uploads follow the default route. An idle LAN alongside cellular is insufficient.
+    fun activeLanNetwork(context: Context): Network? {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val network = cm.activeNetwork ?: return null
+        val caps = cm.getNetworkCapabilities(network) ?: return null
+        return network.takeIf {
+            BackupTargetPolicy.allowsLanUpload(
+                wifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI),
+                ethernet = caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET),
+                cellular = caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR),
+            )
+        }
     }
 
     fun isWifiConnected(context: Context): Boolean {

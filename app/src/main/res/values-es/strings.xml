@@ -48,8 +48,8 @@
     <string name="camera_connection_quality_title">Calidad de conexión</string>
     <string name="camera_quality_label">Calidad</string>
     <string name="camera_per_client_stats">Estadísticas por cliente</string>
-    <string name="camera_wifi_banner_active">Sin WiFi</string>
-    <string name="camera_wifi_banner_idle">Sin WiFi — puede que el servidor no sea accesible</string>
+    <string name="camera_wifi_banner_active">Sin Wi-Fi ni Ethernet</string>
+    <string name="camera_wifi_banner_idle">Sin Wi-Fi ni Ethernet. Es posible que el servidor no sea accesible.</string>
     <string name="camera_server_status_live">Transmisión en vivo activa</string>
     <string name="camera_server_status_ready">Servidor listo</string>
     <string name="camera_server_status_offline">Sin conexión</string>
@@ -487,7 +487,7 @@
     <string name="settings_bind_address_invalid">Introduce una dirección IP válida (por ejemplo, 192.168.1.5 o 100.64.0.5).</string>
     <string name="settings_bind_warning">Solo la dirección de enlace puede acceder a este servidor; las demás interfaces rechazarán las conexiones.</string>
     <string name="settings_bind_warning_remote">Guardar una dirección de enlace en el dispositivo emparejado puede desconectar esta aplicación de él. Hazlo solo si puedes volver a abrir los ajustes del dispositivo.</string>
-    <string name="settings_adaptive_bitrate">Bitrate adaptativo</string>
+    <string name="settings_adaptive_bitrate">Bitrate adaptativo de MJPEG</string>
     <string name="settings_adaptive_encoded_bitrate">Bitrate adaptativo del codificador</string>
     <string name="settings_adaptive_encoded_bitrate_description">Reduce el bitrate del codificador en redes lentas (o con calor) y lo restaura al recuperar ancho de banda — medido en los envíos RTSP, WebSocket y HLS</string>
     <string name="settings_hls_dvr">Ventana DVR de HLS</string>
@@ -502,8 +502,8 @@
     <string name="settings_continuous_recording_description">Graba segmentos en bucle estilo NVR uno tras otro; los segmentos antiguos caducan según la ventana de retención de capturas</string>
     <string name="settings_segment_length">Duración del segmento (minutos)</string>
     <string name="settings_section_storage">Almacenamiento</string>
-    <string name="settings_storage_quota">Cuota de almacenamiento (MB)</string>
-    <string name="settings_storage_quota_description">Cuando los medios de LensCast superan la cuota, las capturas más antiguas se eliminan automáticamente (100 MB – 32 GB)</string>
+    <string name="settings_storage_quota">Cuota de almacenamiento (MiB)</string>
+    <string name="settings_storage_quota_description">Cuando los medios de LensCast superan la cuota, las capturas más antiguas se eliminan automáticamente (100 MiB – 256 GiB)</string>
     <string name="settings_encrypt_captures">Cifrar capturas en reposo</string>
     <string name="settings_encrypt_captures_description">Cifra las nuevas fotos y vídeos con AES-256-GCM bajo una clave respaldada por hardware. Las capturas existentes siguen siendo legibles de cualquier forma; mientras está activo, las miniaturas de vídeo muestran un marcador (la reproducción funciona) y las copias de seguridad se suben descifradas</string>
     <string name="settings_section_background">Segundo plano</string>
@@ -518,7 +518,7 @@
     <string name="settings_keep_awake">Mantener el dispositivo despierto</string>
     <string name="settings_keep_awake_description">Mantiene la CPU despierta mientras la app esté en ejecución, para que las reglas de automatización se activen puntualmente aun con la pantalla bloqueada. Consume más batería; al salir de la app se libera. El Doze profundo (sin cargar y en reposo) puede suspenderla igualmente: combínala con la excepción de optimización de batería de arriba.</string>
     <string name="settings_section_rtsp">Flujo RTSP</string>
-    <string name="settings_enable_rtsp">Activar transmisión RTSP</string>
+    <string name="settings_enable_rtsp">Permitir transmisión RTSP</string>
     <string name="settings_rtsp_port">Puerto RTSP</string>
     <string name="settings_rtsp_port_invalid">Introduce un puerto entre %1$d y %2$d</string>
     <string name="settings_rtsp_bind_address">Dirección de enlace RTSP</string>
@@ -697,7 +697,7 @@
     <string name="settings_backup_auto_upload">Subir capturas nuevas automáticamente</string>
     <string name="settings_backup_url">URL de colección WebDAV</string>
     <string name="settings_backup_password">Contraseña (dejar vacío para conservar)</string>
-    <string name="settings_backup_wifi_only">Subir solo con Wi-Fi</string>
+    <string name="settings_backup_wifi_only">Subir solo por Wi-Fi o Ethernet</string>
 
     <!-- Chips de lentes: la pantalla de cámara crea las etiquetas según el tipo de lente, nunca cadenas fijas. -->
     <string name="lens_front">Frontal</string>
@@ -1411,4 +1411,17 @@
     <string name="viewer_save_failed">No se pudo guardar el archivo</string>
     <string name="viewer_codec_note">Cambio opcional en la cámara. Elegir un códec y guardar reinicia el flujo principal para todos. Deja ambos sin marcar para conservar el códec actual.</string>
     <string name="viewer_rtsp_unavailable">Activa RTSP sin cifrar en una red de confianza o elige Automático para HTTP o HTTPS.</string>
+    <string name="settings_video_bitrate">Tasa del flujo (kbps)</string>
+    <string name="settings_recording_bitrate">Tasa de grabación (kbps)</string>
+    <string name="settings_video_bitrate_help">Es el límite del flujo adaptativo. La pregrabación usa la tasa del flujo.</string>
+    <string name="settings_recording_bitrate_help">Se aplica a la próxima grabación. Automático usa la calidad elegida.</string>
+    <string name="settings_rtsp_stopped">Habilitada, detenida</string>
+    <string name="settings_rtsp_listening">En escucha</string>
+    <string name="settings_storage_gib">%1$d GiB</string>
+    <string name="settings_rtsp_disabled">RTSP está desactivado</string>
+    <string name="settings_rtsp_start_failed">No se pudo iniciar RTSP</string>
+    <string name="settings_start_rtsp">Iniciar RTSP</string>
+    <string name="settings_stream_size">Resolución y relación de aspecto del flujo</string>
+    <string name="viewer_try_main">Probar el flujo RTSP principal</string>
+    <string name="viewer_sub_unavailable">Subflujo RTSP no disponible. Comprueba si está activado y si la cámara admite un segundo codificador.</string>
 </resources>

@@ -300,6 +300,21 @@ class StatusSnapshotBuilderTest {
     }
 
     @Test
+    fun `RTSP bind failures appear only for an enabled stopped listener`() {
+        fun error(enabled: Boolean, running: Boolean) = StatusSnapshotBuilder.build(
+            streaming = streaming().copy(
+                rtspEnabled = enabled, rtspStreamingActive = running, rtspError = "bind failed",
+            ),
+            thermal = thermal(), battery = battery(), watchdog = watchdog(),
+            adaptive = adaptive(enabled = true), network = network(),
+        ).streaming.rtspError
+
+        assertEquals("bind failed", error(true, false))
+        assertNull(error(true, true))
+        assertNull(error(false, false))
+    }
+
+    @Test
     fun `rtmp defaults fold to disabled idle with no error`() {
         val response = StatusSnapshotBuilder.build(
             streaming = streaming(active = true),
